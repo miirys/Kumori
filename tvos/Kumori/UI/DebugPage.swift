@@ -274,6 +274,7 @@ struct DebugPage: View {
 struct DebugRow: View {
     let title: String
     let value: String
+    @Environment(\.tvReduceMotion) private var reduced
 
     init(_ title: String, _ value: String) {
         self.title = title
@@ -291,7 +292,7 @@ struct DebugRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .contentTransition(.numericText())
-                    .animation(.snappy, value: value)
+                    .animation(reduced ? nil : .snappy, value: value)
             }
         }
         .accessibilityElement(children: .combine)

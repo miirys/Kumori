@@ -133,6 +133,25 @@ final class ScreenCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A game's page out of its card and back, caught at several points of the way back: the
+    /// card's own words should come up through the picture as it lands, not pop on after it.
+    func testCaptureCardRoundTrip() {
+        let app = FixtureHarness.launch("app-library")
+        Thread.sleep(forTimeInterval: 1.0)
+        FixtureHarness.press(.down)
+        Thread.sleep(forTimeInterval: 0.8)
+        FixtureHarness.capture("card-0-focused", in: self)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 3.0)
+        FixtureHarness.capture("card-1-page-open", in: self)
+        XCUIRemote.shared.press(.menu)
+        for (i, wait) in [0.05, 0.05, 0.1, 0.1, 0.2, 1.0].enumerated() {
+            Thread.sleep(forTimeInterval: wait)
+            FixtureHarness.capture("card-\(i + 2)-closing", in: self)
+        }
+        app.terminate()
+    }
+
     /// The End Game question with each button focused, for the End button's glass at rest
     /// and focused.
     func testCaptureEndConfirmationFocus() {

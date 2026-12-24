@@ -244,25 +244,27 @@ struct StreamOverlay: View {
 
     var body: some View {
         ZStack {
-            switch player.phase {
-            case .starting(let text), .connecting(let text):
-                StreamWaiting(stage: text, position: nil).transition(.opacity)
-            case .queued(let position):
-                StreamWaiting(stage: "Waiting for a free rig", position: position).transition(.opacity)
-            case .ended(let message, let error):
+            if let waiting {
+                StreamWaiting(stage: waiting.stage, position: waiting.position).transition(.opacity)
+            }
+            if case .ended(let message, let error) = player.phase {
                 StreamEnded(message: message, error: error).transition(.opacity)
-            case .live, .none:
-                EmptyView()
             }
             if player.phase == .live {
                 if settings.showStats && !player.menuOpen { StreamStatsLine().transition(.opacity) }
-                if let left = player.idleLeft, !player.menuOpen {
-                    StreamIdleWarning(secondsLeft: left)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let notice = player.notice, !player.menuOpen {
-                    StreamNotice(text: notice)
-                        .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                // Held at the bottom by a stack around them, so each is only as tall as itself
+                // and slides in by its own height. Framed to the screen, they came in from a
+                // whole screen away.
+                ZStack(alignment: .bottom) {
+                    if let left = player.idleLeft, !player.menuOpen {
+                        StreamIdleWarning(secondsLeft: left)
+                            .transition(reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    } else if let notice = player.notice, !player.menuOpen {
+                        StreamNotice(text: notice)
+                            .transition(reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 if player.menuOpen {
                     StreamMenu().transition(.asymmetric(
                         insertion: .identity,
@@ -279,6 +281,17 @@ struct StreamOverlay: View {
         .animation(TVMotion.panel(reduced: reduced), value: settings.statsDetailed)
         .animation(TVMotion.panel(reduced: reduced), value: player.idleLeft == nil)
         .animation(TVMotion.panel(reduced: reduced), value: player.belowTarget)
+    }
+
+    /// One waiting screen from Play to the picture. As separate screens for starting, queued
+    /// and connecting, every step faded the whole screen out and in again, dimming the art,
+    /// and took focus off Cancel.
+    private var waiting: (stage: String, position: Int?)? {
+        switch player.phase {
+        case .starting(let text), .connecting(let text): return (text, nil)
+        case .queued(let position): return ("Waiting for a free rig", position)
+        default: return nil
+        }
     }
 }
 
@@ -310,7 +323,7 @@ private struct StreamIdleWarning: View {
                 .font(.system(size: 54, weight: .bold).monospacedDigit())
                 .foregroundStyle(TVColor.primary)
                 .contentTransition(.numericText(countsDown: true))
-                .animation(.snappy, value: Int(secondsLeft))
+                .animation(reduced ? nil : .snappy, value: Int(secondsLeft))
         }
         .padding(.horizontal, 40)
         .padding(.vertical, 28)
@@ -318,7 +331,7 @@ private struct StreamIdleWarning: View {
         .tvLiquidGlass(radius: 36)
         .shadow(color: .black.opacity(0.4), radius: 40, y: 20)
         .padding(.bottom, TVTokens.group)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .frame(maxWidth: .infinity)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("stream-idle-warning")
@@ -359,6 +372,7 @@ private struct StreamWaiting: View {
     /// Place in the queue, when GeForce NOW says.
     let position: Int?
     @EnvironmentObject private var player: Player
+    @Environment(\.tvReduceMotion) private var reduced
     @FocusState private var cancelFocused: Bool
 
     var body: some View {
@@ -385,8 +399,8 @@ private struct StreamWaiting: View {
                         .foregroundStyle(TVColor.secondary)
                         .contentTransition(.opacity)
                         .id(stage)
-                        .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                                removal: .move(edge: .top).combined(with: .opacity)))
+                        .transition(reduced ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                                                     removal: .move(edge: .top).combined(with: .opacity)))
                         .accessibilityIdentifier("stream-stage")
                 }
                 Button { player.cancel() } label: { Label("Cancel", systemImage: "xmark") }
@@ -399,8 +413,8 @@ private struct StreamWaiting: View {
             .frame(maxWidth: TVTokens.heroTextWidth, alignment: .leading)
             // The system's 80 pt safe area already insets this screen; no second inset.
             .padding(.bottom, TVTokens.safeY)
-            .animation(.spring(duration: 0.45, bounce: 0.1), value: stage)
-            .animation(.spring(duration: 0.45, bounce: 0.1), value: position)
+            .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.1), value: stage)
+            .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.1), value: position)
         }
         .defaultFocus($cancelFocused, true)
         .task {
@@ -532,7 +546,7 @@ private struct StreamStatsLine: View {
             if settings.statsDetailed { detailed } else { compact }
             if let reason = flash, !settings.statsDetailed {
                 warning(reason)
-                    .transition(.asymmetric(
+                    .transition(reduced ? .opacity : .asymmetric(
                         insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .topTrailing)),
                         removal: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .topTrailing))))
             }
@@ -633,7 +647,7 @@ private struct StreamStatsLine: View {
                         .font(.system(size: 46, weight: .bold).monospacedDigit())
                         .foregroundStyle(Self.ink(fpsLevel))
                         .contentTransition(.numericText())
-                        .animation(.snappy, value: s.fps.map { Int($0) })
+                        .animation(reduced ? nil : .snappy, value: s.fps.map { Int($0) })
                     Text("of \(target) FPS")
                         .font(Self.rowFont.weight(.semibold))
                         .foregroundStyle(TVColor.tertiary)
@@ -767,7 +781,7 @@ private struct StreamNotice: View {
             .tvSurface(.overlay, radius: 20)
             // Bottom centre: the stats line owns the top trailing corner.
             .padding(.bottom, TVTokens.group)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity)
             .allowsHitTesting(false)
             .accessibilityIdentifier("stream-notice")
             .task(id: text) {
@@ -787,6 +801,7 @@ struct StreamMenu: View {
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceTransparency) private var opaque
+    @Environment(\.tvReduceMotion) private var reduced
     @State private var confirmEnd = false
     @State private var typing = false
     @State private var staged: StreamMode?
@@ -857,7 +872,7 @@ struct StreamMenu: View {
         }
         .ignoresSafeArea()
         .opacity(shown ? 1 : 0)
-        .animation(.easeOut(duration: 0.32), value: shown)
+        .animation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.32), value: shown)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
