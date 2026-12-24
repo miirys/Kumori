@@ -36,7 +36,6 @@ enum TVMotion {
     // with matching curves the row's width holds steady, so the cards beside them glide
     // instead of jostling.
     static let cardOpen = Animation.spring(duration: 0.46, bounce: 0)
-    static let cardClose = cardOpen
     /// One row of a Settings page arriving, after the page itself.
     static let settingsRow = Animation.spring(duration: 0.62, bounce: 0)
 
@@ -146,17 +145,10 @@ extension View {
     func tvSurface(_ kind: TVSurfaceKind, radius: CGFloat = TVTokens.panelRadius) -> some View {
         modifier(TVSurface(kind: kind, shape: RoundedRectangle(cornerRadius: radius, style: .continuous)))
     }
-
-    /// A dark scrim on the side of artwork that carries text, so text stays at 4.5:1 or better
-    /// whatever the picture. `edge` is where the text is.
-    func tvTextScrim(_ edge: Edge = .leading) -> some View {
-        overlay {
-            TVScrim(edge: edge).allowsHitTesting(false)
-        }
-    }
 }
 
-/// A gradient from `scrimNear` black at the text edge to `scrimFar` at the far side.
+/// A dark scrim on the side of artwork that carries text, so text stays at 4.5:1 or better
+/// whatever the picture: from `scrimNear` black at the text edge to `scrimFar` at the far side.
 struct TVScrim: View {
     var edge: Edge = .leading
 

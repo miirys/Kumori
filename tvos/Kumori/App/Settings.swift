@@ -26,9 +26,6 @@ struct StreamMode: Hashable, Identifiable {
 
     var id: String { "\(resolution.rawValue)@\(fps)" }
 
-    /// Every mode, smallest first: the order the picker scrolls through.
-    static let all: [StreamMode] = Resolution.allCases.reversed().flatMap { r in rates.map { StreamMode(resolution: r, fps: $0) } }
-
     var width: Int { resolution.width }
     var height: Int { resolution.height }
     var label: String { "\(resolution.label) at \(fps) fps" }

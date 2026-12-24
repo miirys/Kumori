@@ -84,8 +84,9 @@ struct Game: Identifiable, Hashable {
         hero = image(3840, "MARQUEE_HERO_IMAGE", "HERO_IMAGE", "KEY_ART", "FEATURE_IMAGE", "SCREENSHOTS")
         boxArt = image(720, "GAME_BOX_ART", "KEY_IMAGE")
         banner = image(1280, "TV_BANNER", "KEY_ART", "HERO_IMAGE", "FEATURE_IMAGE")
+        var seen = Set<String>()
         screenshots = images["SCREENSHOTS"].array.compactMap { s -> String? in
-            guard let url = s.string?.trimmingCharacters(in: .whitespaces), !url.isEmpty else { return nil }
+            guard let url = s.string?.trimmingCharacters(in: .whitespaces), !url.isEmpty, seen.insert(url).inserted else { return nil }
             return url.contains("img.nvidiagrid.net") ? "\(url);f=jpg;w=1280" : url
         }.prefix(8).map { $0 }
         variants = j["variants"].array.compactMap { v -> Variant? in
@@ -101,17 +102,45 @@ struct Game: Identifiable, Hashable {
                 owned: ["MANUAL", "PLATFORM_SYNC", "IN_LIBRARY"].contains(lib["status"].string ?? "")
             )
         }
-        summary = j["shortDescription"].string.map {
-            $0.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
-                .replacingOccurrences(of: "&nbsp;", with: " ")
-                .replacingOccurrences(of: "&quot;", with: "\"")
-                .replacingOccurrences(of: "&#0?39;|&apos;|&rsquo;", with: "\u{2019}", options: .regularExpression)
-                .replacingOccurrences(of: "&lt;", with: "<")
-                .replacingOccurrences(of: "&gt;", with: ">")
-                .replacingOccurrences(of: "&amp;", with: "&")
-                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces)
+        summary = j["shortDescription"].string.map(Self.plain)
+    }
+
+    private static let entities: [String: String] = [
+        "nbsp": " ", "quot": "\"", "apos": "\u{2019}", "lt": "<", "gt": ">", "amp": "&",
+        "lsquo": "\u{2018}", "rsquo": "\u{2019}", "ldquo": "\u{201C}", "rdquo": "\u{201D}",
+        "ndash": "\u{2013}", "mdash": "\u{2014}", "hellip": "\u{2026}",
+        "trade": "\u{2122}", "reg": "\u{00AE}", "copy": "\u{00A9}",
+    ]
+
+    /// Catalogue text as plain words: tags dropped and character codes read. A code it doesn't
+    /// know is left as it came.
+    static func plain(_ html: String) -> String {
+        var rest = Substring(html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression))
+        var out = ""
+        while let at = rest.firstIndex(of: "&") {
+            out += rest[..<at]
+            rest = rest[at...]
+            let body = rest.dropFirst().prefix { $0 != ";" && $0 != "&" && $0 != " " }
+            guard body.endIndex < rest.endIndex, rest[body.endIndex] == ";", let text = character(String(body)) else {
+                out += "&"
+                rest = rest.dropFirst()
+                continue
+            }
+            out += text
+            rest = rest[rest.index(after: body.endIndex)...]
         }
+        return (out + rest)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func character(_ code: String) -> String? {
+        guard code.hasPrefix("#") else { return entities[code] }
+        let digits = code.dropFirst()
+        let hex = digits.first == "x" || digits.first == "X"
+        guard let n = UInt32(hex ? digits.dropFirst() : digits, radix: hex ? 16 : 10), n >= 32,
+              let scalar = Unicode.Scalar(n) else { return nil }
+        return n == 39 ? "\u{2019}" : String(Character(scalar))
     }
 }
 
@@ -196,7 +225,8 @@ enum Stores {
         }
         let kept = words.filter { !filler.contains($0.lowercased()) }
         guard let first = kept.first, !first.isEmpty else { return full }
-        let word = first == first.uppercased() || first == first.lowercased() ? first.capitalized : first
+        // Three letters or fewer are initials.
+        let word = first.count > 3 && first == first.uppercased() || first == first.lowercased() ? first.capitalized : first
         return String(word.prefix(14))
     }
 
@@ -204,6 +234,6 @@ enum Stores {
         "Epic Games Store": "Epic", "Ubisoft Connect": "Ubisoft", "Kuro Games": "Kuro",
         "Rockstar Games Launcher": "Rockstar", "Wargaming Game Center": "Wargaming",
         "Riot Client": "Riot", "Microsoft Store": "Microsoft", "PC Game Pass": "Game Pass",
-        "Free to play": "GeForce NOW", "Own launcher": "its own launcher",
+        "EA app": "EA", "GeForce NOW": "GeForce NOW", "Free to play": "GeForce NOW", "Own launcher": "its own launcher",
     ]
 }

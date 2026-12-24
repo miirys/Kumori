@@ -935,9 +935,9 @@ private struct GlassRowLayout: Layout {
     }
 }
 
-/// The page's glass: clear glass is only a hairline rim and a faint sheen; as it lands it
-/// frosts (blur and tint come up, the rim quietens, a specular line appears on top), and
-/// focus brings the white fill, the dark label and the lift, all scaled by the frost.
+/// The page's glass before tvOS 26: a clear sheen that frosts as it lands (blur and tint come
+/// up), with no line around it. Focus brings the white fill, the dark label and the lift, all
+/// scaled by the frost.
 private struct PageGlassStyle: ButtonStyle {
     var frost: CGFloat
 
@@ -956,7 +956,7 @@ private struct PageGlassBody: View {
     var body: some View {
         let f: CGFloat = focused ? frost : 0
         let shape = Capsule(style: .continuous)
-        let tint = 0.06 + 0.12 * frost
+        let tint = 0.14 + 0.04 * frost
         configuration.label
             .labelStyle(.titleAndIcon)
             .lineLimit(1)
@@ -970,10 +970,6 @@ private struct PageGlassBody: View {
                     }
                     shape.fill(LinearGradient(colors: [.white.opacity(tint + 0.05 * frost), .white.opacity(tint)],
                                               startPoint: .top, endPoint: .bottom))
-                    shape.strokeBorder(.white.opacity(lerp(0.55, 0.14, frost)), lineWidth: lerp(2, 1.2, frost))
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35 * frost), .clear],
-                                                      startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.18)),
-                                       lineWidth: 1.5)
                     shape.fill(Color(white: 0.94).opacity(0.93 * f))
                 }
             }
