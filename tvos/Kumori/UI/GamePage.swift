@@ -707,15 +707,18 @@ private struct PageCarrier: ViewModifier {
         let bx = f.rect.minX - s * screen.minX
         let by = f.rect.maxY - s * screen.maxY
         let presence = clamp01(stage.motion.presence.x)
-        let opacity = presence * stage.motion.sinkWordsOpacity * max(0.02, stage.motion.cover)
+        // Each worked out on its own line: in one expression the compiler gives up on it.
+        let shift = CGSize(width: bx - origin.x * (1 - s), height: by - origin.y * (1 - s))
+        let opacity: CGFloat = presence * stage.motion.sinkWordsOpacity * max(0.02, stage.motion.cover)
+        // Leaving in place, the words sink back a touch as they fade. The picture only
+        // fades: shrunk with them, it showed the screen underneath around its edges.
+        let sink: CGFloat = reduced ? 1 : 1 - 0.035 * (1 - presence)
         // Placed by the springs alone, whatever else is animating in the same frame.
-        return content.animation(nil) {
-            $0.scaleEffect(s, anchor: .topLeading)
-                .offset(x: bx - origin.x * (1 - s), y: by - origin.y * (1 - s))
-                .opacity(opacity)
-                // Leaving in place, the words sink back a touch as they fade. The picture only
-                // fades: shrunk with them, it showed the screen underneath around its edges.
-                .scaleEffect(reduced ? 1 : 1 - 0.035 * (1 - presence))
+        return content.animation(nil) { view in
+            view.scaleEffect(s, anchor: .topLeading)
+                .offset(shift)
+                .opacity(Double(opacity))
+                .scaleEffect(sink)
         }
     }
 }
