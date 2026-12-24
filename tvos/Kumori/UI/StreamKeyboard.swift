@@ -47,7 +47,9 @@ struct StreamKeyboard: View {
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, alignment: .center))
                 .fixedSize()
-                .disabled(text.isEmpty)
+                // Sending empties the field. The pressed button stays enabled until focus is
+                // back on the field, or focus would fall out of the panel.
+                .disabled(text.isEmpty && focus?.hasPrefix("send") != true)
                 .padding(.top, 28)
                 .focusSection()
 
