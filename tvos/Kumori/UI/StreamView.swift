@@ -485,7 +485,7 @@ private struct StreamEnded: View {
                     if error, player.holdsSession {
                         // The game may still be running in the cloud. End it in one press,
                         // rather than leaving it to block the next launch.
-                        Button(role: .destructive) { player.quit() } label: { Text("End Session") }
+                        Button(role: .destructive) { player.quit() } label: { Text("End Game") }
                             .buttonStyle(TVActionStyle(role: .destructive, shape: .capsule, alignment: .center))
                             .focused($focus, equals: "end")
                             .accessibilityIdentifier("stream-end-session")
@@ -1078,7 +1078,7 @@ struct StreamMenu: View {
 
     /// What is playing now.
     private func modeNote(_ active: StreamMode) -> String {
-        "Streaming at \(active.label)"
+        "Streaming in \(active.label)"
     }
 
     private static func duration(_ t: TimeInterval) -> String {

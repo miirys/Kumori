@@ -73,7 +73,7 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
      * worn stick doesn't rest at zero: it sits at a small offset and jitters around it. Sent as
      * is, that offset is a constant push, so menus scroll and the game camera turns on its own.
      *
-     * Two things fix it. While a stick holds still near the middle for over a second, that spot
+     * Two things fix it. While a stick holds still near the middle for most of a second, that spot
      * is taken as its rest and subtracted, so an offset of any size up to [LEARN] goes away.
      * Then a radial deadzone of [DEADZONE] swallows the jitter left over, and the range past it
      * is stretched back to the full edge, so no reach is lost. A stick held still inside [LEARN]

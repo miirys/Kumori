@@ -691,7 +691,7 @@ extension AppModel {
         problem = s.problem
         challenge = s.challenge
         signInNote = s.signInNote
-        playSessions = s.playSessions
+        take(Playtime.Kept(s.playSessions))
         playHistoryChecked = true
     }
 }
