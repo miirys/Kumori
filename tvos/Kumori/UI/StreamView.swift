@@ -497,7 +497,7 @@ private struct StreamEnded: View {
                             .accessibilityIdentifier("stream-retry")
                     }
                     if error, player.offerSafeRetry {
-                        Button { player.retrySafe() } label: { Text("Try 1080p60 H.264") }
+                        Button { player.retrySafe() } label: { Text("Try 1080p at 60 fps") }
                             .focused($focus, equals: "safe")
                             .accessibilityIdentifier("stream-retry-safe")
                     }
@@ -681,7 +681,8 @@ private struct StreamStatsLine: View {
                 }
                 Spacer(minLength: 20)
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(s.width > 0 ? "\(s.width) \u{00D7} \(s.height)" : "Measuring")
+                    // Verbatim: a plain Text groups the digits, "2,560 \u{00D7} 1,440".
+                    Text(verbatim: s.width > 0 ? "\(s.width) \u{00D7} \(s.height)" : "Measuring")
                         .font(.system(size: 23, weight: .semibold).monospacedDigit())
                         .foregroundStyle(TVColor.primary)
                     if let codec = s.codec {
