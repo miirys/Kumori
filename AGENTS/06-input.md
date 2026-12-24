@@ -80,6 +80,13 @@ Lessons on the Android side:
 - Send every sample, and always send the newest state. Never queue states; a queue turns into lag.
 - Network lookups once ran on every packet and caused stutter. Run them every few seconds instead.
 - A packet shorter than the 4 byte header crashed the app. Check lengths before reading any field, on both ends.
+- Handle packets in the order they arrive. Jumping the queue once let a rumble overtake the stop that followed it.
+- Post pad input to the main thread as asynchronous messages. Ordinary ones wait behind a pending frame, which cost up to 16 ms.
+- Motors run on their own thread (`Motors.kt`). A slow controller must not hold up input.
+- A replaced Apple TV keeps saying HELLO. It only gets the box back when the new one is done, or the two swap it every second.
+- The relay outlives one screen: a second copy of the activity can start before the first is destroyed. Only the owner may stop it.
+- When the app loses focus, let go of every button. Android sends no release to a window that isn't in front.
+- With no Apple TV listening, nothing ticks and the Wi-Fi lock is released.
 
 Lessons on the tvOS side:
 
@@ -92,4 +99,8 @@ Lessons on the tvOS side:
 - A stick springing back past centre once read as a flick the other way. A rebound right after a release is ignored.
 - The box resends everything every 500 ms. If nothing is heard for longer while a direction is held, the release was lost; stop.
 - A held stick counts as released only once it falls well inside the tilt threshold, so a stick hovering at the edge does not flicker.
-- tvOS does not restart its screen saver countdown for relayed input, so each Link input holds the screen awake for 30 seconds (`Awake.swift`). It also does not play the focus tick, so `FocusClick` plays one.
+- tvOS does not restart its screen saver countdown for relayed input, so each Link input holds the screen awake for 30 seconds (`Awake.swift`). It also does not play the focus tick, so `FocusClick` plays one. Its audio engine rests 10 seconds after the last sound.
+- HELLO goes out only once the connection is ready, and a connection that hears nothing for 8 seconds is replaced. The status changes only on what is heard, so replacing it doesn't flicker.
+- When the lead controller leaves, the next one takes over the screens with whatever it holds counted as already pressed.
+- A relayed controller that finds all four players taken waits, and joins when one leaves.
+- An alert sits over the screen that asked for it. B cancels the alert, not the screen underneath.

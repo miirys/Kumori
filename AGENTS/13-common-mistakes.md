@@ -40,6 +40,11 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Letting B on the root screen close the app.
 - Reading a network packet before checking its length.
 - Capping stick vectors to the unit circle.
+- Sending on a network connection before it is ready. What was sent waits in line and arrives all at once.
+- Treating a network connection to the Link box as permanent. A receive error ends it for good, and the box can change address.
+- Keeping work for a controller running on a timer while nobody listens. Sleep until the next thing is due.
+- Registering a screen's Back action only when its frame changes. A tab that is shown again keeps its frame.
+- Calling an Android API newer than Link's lowest version (24). Run `:link:lintDebug`.
 
 ## Interface
 

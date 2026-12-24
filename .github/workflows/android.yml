@@ -87,6 +87,9 @@ jobs:
           version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Kumori-$version.apk"
 
+      - name: Test Kumori Link
+        run: ./gradlew --no-daemon :link:testDebugUnitTest :link:lintDebug
+
       - name: Build Kumori Link
         run: |
           ./gradlew --no-daemon :link:assembleRelease

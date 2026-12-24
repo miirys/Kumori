@@ -2,7 +2,6 @@ package app.kumori.link.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
@@ -10,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
@@ -47,11 +47,12 @@ object Soft {
  * frame. Presses warm the overhead light for a moment; that is the only part that moves.
  */
 class StageView(context: Context) : View(context) {
-    var picture: Bitmap? = null; private set
-    /** Bumped whenever [picture] is redrawn, so glass knows to sample it again. */
+    private var picture: Bitmap? = null
+    /** Bumped whenever [picture] goes out of date, so glass knows to sample it again. */
     var version = 0; private set
-    /** The floor line, as a fraction of the height. Set by the screen before layout. */
+    /** The floor line, as a fraction of the height. Set by the screen when it lays out. */
     var horizon = 0.8f
+        set(v) { if (field != v) { field = v; outdated() } }
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val lift = Paint(Paint.FILTER_BITMAP_FLAG)
     private val r = RectF()
@@ -60,13 +61,14 @@ class StageView(context: Context) : View(context) {
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = render(w, h)
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = outdated()
 
-    /** Draws the room again, after [horizon] moved. */
-    fun rebuild() { render(width, height); invalidate() }
+    private fun outdated() { picture = null; version++; invalidate() }
 
-    private fun render(w: Int, h: Int) {
-        if (w == 0 || h == 0) return
+    /** The room without the light a press adds, drawn the first time it is asked for. */
+    fun room(): Bitmap? = picture ?: if (width == 0 || height == 0) null else render(width, height).also { picture = it }
+
+    private fun render(w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(0xFF000000.toInt())
@@ -85,12 +87,11 @@ class StageView(context: Context) : View(context) {
         p.shader = floor
         // Only below the line where the controller stands, so none of it shows between the grips.
         c.drawRect(0f, fy - h * 0.004f, w.toFloat(), h.toFloat(), p)
-        picture = bmp
-        version++
+        return bmp
     }
 
     override fun onDraw(c: Canvas) {
-        picture?.let { c.drawBitmap(it, 0f, 0f, paint) }
+        room()?.let { c.drawBitmap(it, 0f, 0f, paint) }
         if (energy > 0.005f) {
             lift.alpha = (energy * 34).toInt()
             val rw = width * 0.42f; val rh = height * 0.4f
@@ -136,15 +137,16 @@ object Lighting {
  * bent at the edges the way a thick lens bends it, with a bright rim where the light catches
  * it and a fainter one opposite. The rim highlights move with [Lighting.angle].
  *
- * It samples [stage]'s picture, so it sits on the stage and never on other glass.
+ * It samples [stage]'s picture, so it sits beside the stage in the same parent, and never on
+ * other glass.
  */
 open class GlassCapsule(context: Context, private val stage: StageView) : FrameLayout(context) {
     private val mw = 28; private val mh = 6
     private val verts = FloatArray((mw + 1) * (mh + 1) * 2)
     private var source: Bitmap? = null
     private var builtFor = -1
-    private var builtW = 0; private var builtH = 0
-    private val at = IntArray(2); private val sat = IntArray(2)
+    private val builtAt = Rect()
+    private val at = Rect()
     private val meshPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val mask = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
     private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -173,9 +175,9 @@ open class GlassCapsule(context: Context, private val stage: StageView) : FrameL
 
     /** Samples the stage behind this capsule and bends it at the rim, like thick glass. */
     private fun build() {
-        val pic = stage.picture ?: return
-        getLocationInWindow(at); stage.getLocationInWindow(sat)
-        val x0 = at[0] - sat[0]; val y0 = at[1] - sat[1]
+        val pic = stage.room() ?: return
+        // Where it is laid out, not where an animation has it for now.
+        val x0 = left - stage.left; val y0 = top - stage.top
         val w = width; val h = height
         val m = (h * 0.45f).toInt()
         val sx = (x0 - m).coerceAtLeast(0); val sy = (y0 - m).coerceAtLeast(0)
@@ -204,13 +206,15 @@ open class GlassCapsule(context: Context, private val stage: StageView) : FrameL
             }
             verts[i++] = nx; verts[i++] = ny
         }
-        builtFor = stage.version; builtW = w; builtH = h
+        builtFor = stage.version
+        builtAt.set(at)
     }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         val rad = h / 2f
-        if (builtFor != stage.version || builtW != width || builtH != height) build()
+        at.set(left, top, right, bottom)
+        if (builtFor != stage.version || builtAt != at) build()
         rect.set(0f, 0f, w, h)
         source?.let {
             val layer = c.saveLayer(0f, 0f, w, h, null)

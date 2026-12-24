@@ -37,6 +37,7 @@ struct KumoriLinkSection: View {
         }
         .onAppear { if link.box == nil { link.search() } }
         .onDisappear { link.stopSearch() }
+        .onChange(of: link.found) { _, now in follow(now) }
         .onChange(of: link.box) { _, box in if box == nil { link.search() } else { link.stopSearch() } }
     }
 
@@ -49,6 +50,13 @@ struct KumoriLinkSection: View {
                 else { focused = link.found.first.map { "found-\($0.name)" } ?? "search" }
             }
         }
+    }
+
+    /// The row under focus can go away as boxes come and go. Focus moves to one that is there.
+    private func follow(_ found: [KumoriLink.Box]) {
+        guard link.box == nil, let row = focused, row == "search" || row.hasPrefix("found-") else { return }
+        guard !found.contains(where: { row == "found-\($0.name)" }) else { return }
+        land()
     }
 
     private var status: String {
