@@ -145,7 +145,9 @@ enum Playtime {
             } catch {
                 log.notice("history \(what, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 note("\(what) failed: \(error.localizedDescription)")
-                lastError = error
+                // No answer at all: every other way of asking would wait out the same
+                // timeout, five minutes of them with the network down.
+                throw error
             }
         }
         throw lastError
@@ -199,12 +201,20 @@ enum Playtime {
     }
 
     private static func session(_ d: [String: Any]) -> PlayedSession? {
-        let keys = d.keys.map { ($0, $0.lowercased()) }
-        let titleKey = keys.first { ["gamename", "gametitle", "title", "appname", "game"].contains($0.1) }
-            ?? keys.first { ($0.1.contains("game") || $0.1.contains("title")) && d[$0.0] is String }
-        guard let titleKey, let title = d[titleKey.0] as? String, !title.isEmpty else { return nil }
+        // In a fixed order: a dictionary's own differs from run to run, and so did which of
+        // two matching fields (a store and a platform, say) was read.
+        let keys = d.keys.sorted().map { ($0, $0.lowercased()) }
+        func key(_ words: [String], where fits: (Any?) -> Bool = { _ in true }) -> String? {
+            for w in words { if let k = keys.first(where: { $0.1.contains(w) && fits(d[$0.0]) }) { return k.0 } }
+            return nil
+        }
+        let titleKey = ["gamename", "gametitle", "title", "appname", "game"].lazy
+            .compactMap { name in keys.first { $0.1 == name && d[$0.0] is String } }.first?.0
+            ?? key(["game", "title"]) { $0 is String }
+        guard let titleKey, let title = d[titleKey] as? String, !title.isEmpty else { return nil }
         let startKey = keys.first { $0.1.contains("start") }
-        let endKey = keys.first { $0.1.contains("end") && !$0.1.contains("spend") }
+        // "vendor" and "calendar" hold the letters of "end" too.
+        let endKey = keys.first { k in k.1.contains("end") && !["spend", "vendor", "calendar", "gender", "render"].contains(where: k.1.contains) }
         let start = startKey.flatMap { d[$0.0] }.map { "\($0)" } ?? ""
         var seconds: Int?
         // The start and end, when both are there, say exactly how long it was; a bare
@@ -212,18 +222,15 @@ enum Playtime {
         if let s = startKey.flatMap({ date(d[$0.0]) }), let e = endKey.flatMap({ date(d[$0.0]) }), e > s {
             seconds = Int(e.timeIntervalSince(s))
         }
-        if seconds == nil, let k = keys.first(where: { ["duration", "minute", "second", "playtime", "timeplayed", "length"].contains(where: $0.1.contains) && !$0.1.contains("start") && !$0.1.contains("end") }) {
+        if seconds == nil, let k = keys.first(where: { ["duration", "hour", "minute", "second", "playtime", "timeplayed", "length"].contains(where: $0.1.contains) && !$0.1.contains("start") && !$0.1.contains("end") }) {
             seconds = duration(d[k.0], key: k.1)
-        }
-        if seconds == nil, let s = startKey.flatMap({ date(d[$0.0]) }), let e = endKey.flatMap({ date(d[$0.0]) }), e > s {
-            seconds = Int(e.timeIntervalSince(s))
         }
         guard let seconds, seconds >= 0 else { return nil }
         func text(_ words: [String]) -> String? {
-            keys.first { k in words.contains { k.1.contains($0) } && d[k.0] is String }.flatMap { d[$0.0] as? String }
+            key(words) { $0 is String }.flatMap { d[$0] as? String }
         }
         func number(_ words: [String]) -> Int? {
-            keys.first { k in words.contains { k.1.contains($0) } && d[k.0] is NSNumber }.flatMap { (d[$0.0] as? NSNumber)?.intValue }
+            key(words) { $0 is NSNumber }.flatMap { (d[$0] as? NSNumber)?.intValue }
         }
         var resolution = text(["resolution"])
         if resolution == nil, let h = number(["height"]), h > 0 { resolution = h >= 2160 ? "4K" : "\(h)p" }
@@ -247,18 +254,23 @@ enum Playtime {
             let h = (d["hours"] as? NSNumber)?.doubleValue ?? 0
             let m = (d["minutes"] as? NSNumber)?.doubleValue ?? 0
             let s = (d["seconds"] as? NSNumber)?.doubleValue ?? 0
-            return h + m + s > 0 ? Int(h * 3600 + m * 60 + s) : nil
+            return h + m + s > 0 ? whole(h * 3600 + m * 60 + s) : nil
         }
         return nil
     }
 
-    private static func scaled(_ v: Double, key: String) -> Int {
-        if key.contains("ms") || key.contains("milli") { return Int(v / 1000) }
-        if key.contains("hour") { return Int(v * 3600) }
-        if key.contains("min") || key.contains("playtime") { return Int(v * 60) }
-        if key.contains("sec") { return Int(v) }
+    /// Whole seconds, or nil for a number no session can have. Turning "nan" or a huge
+    /// number into an Int would end the app.
+    private static func whole(_ v: Double) -> Int? { v.isFinite && abs(v) < 1e9 ? Int(v) : nil }
+
+    private static func scaled(_ v: Double, key: String) -> Int? {
+        // Milliseconds first: "milliseconds" also has "sec" in it.
+        if key.hasSuffix("ms") || key.contains("milli") { return whole(v / 1000) }
+        if key.contains("hour") { return whole(v * 3600) }
+        if key.contains("sec") { return whole(v) }
+        if key.contains("min") || key.contains("playtime") { return whole(v * 60) }
         // A bare "duration": milliseconds when it's that large, else seconds.
-        return v > 200_000 ? Int(v / 1000) : Int(v)
+        return whole(v > 200_000 ? v / 1000 : v)
     }
 
     private static func isoDuration(_ s: String) -> Int? {
@@ -274,7 +286,7 @@ enum Playtime {
             default: break
             }
         }
-        return Int(total)
+        return whole(total)
     }
 
     private static func date(_ v: Any?) -> Date? {
@@ -296,9 +308,21 @@ enum Playtime {
     static func remember(_ list: [PlayedSession]) -> [PlayedSession] {
         var all = Dictionary(remembered().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for s in list { all[s.id] = s }
-        let sorted = all.values.sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }
+        // Capped: tvOS ends an app whose user defaults pass 1 MB, and a list that only grows
+        // would get there. This many is years of play at about 250 KB.
+        let sorted = Array(all.values.sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }.prefix(keep))
         if let data = try? JSONEncoder().encode(sorted) { UserDefaults.standard.set(data, forKey: storeKey) }
         return sorted
+    }
+
+    private static let keep = 1000
+
+    /// Drops what is kept, when another account signs in.
+    static func forget() {
+        UserDefaults.standard.removeObject(forKey: storeKey)
+        traceLock.lock()
+        traceLines = []
+        traceLock.unlock()
     }
 
     static func remembered() -> [PlayedSession] {

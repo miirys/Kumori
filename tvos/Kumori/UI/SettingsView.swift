@@ -870,8 +870,8 @@ private struct SettingsDestination: View {
         case .bitrate:
             ChoiceList(
                 symbol: "speedometer", title: "Bitrate",
-                options: Settings.bitrates, label: { "\($0) Mbps" },
-                selection: $settings.bitrateMbps
+                options: Settings.bitrates, label: Settings.bitrateLabel,
+                selection: $settings.bitrateChoice
             )
         case .region:
             ChoiceList(
@@ -909,6 +909,13 @@ private struct SettingsDestination: View {
             ChoiceList(
                 symbol: "hifispeaker", title: "Sound",
                 options: AudioLayout.allCases, label: \.label,
+                // Only the native stream carries surround. 1080p at 60 fps and below come
+                // from the TV client's, in stereo.
+                detail: { layout in
+                    let m = settings.mode
+                    let native = NativeRequest.wanted(width: m.width, height: m.height, fps: m.fps)
+                    return !native && [.surround51, .surround71].contains(layout) ? "1440p or 120 fps" : nil
+                },
                 selection: $settings.audioLayout
             )
         case .displayChain:
@@ -935,7 +942,7 @@ private struct SettingsDestination: View {
                 link(.mode, "Resolution", value: settings.mode.resolution.label)
                 link(.fps, "Frame Rate", value: "\(settings.mode.fps) fps")
                 link(.codec, "Video Codec", value: settings.codec.label)
-                link(.bitrate, "Bitrate", value: "\(settings.bitrateMbps) Mbps")
+                link(.bitrate, "Bitrate", value: Settings.bitrateLabel(settings.bitrateChoice))
                 Button { settings.cycleStats() } label: {
                     SettingsRow(title: "Stats While Playing", value: settings.statsLabel)
                 }

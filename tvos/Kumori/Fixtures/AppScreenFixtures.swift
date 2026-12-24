@@ -113,7 +113,7 @@ struct AppScreenFixture: View {
     private static func seed(_ name: String, settings: Settings, app: AppModel, player: Player) {
         settings.mode = StreamMode(resolution: .qhd, fps: 60)
         settings.codec = .auto
-        settings.bitrateMbps = 50
+        settings.bitrateChoice = 0
         settings.region = ""
         settings.showStats = name == "app-stream-live" || name == "app-stream-live-compact"
         settings.statsDetailed = name == "app-stream-live"

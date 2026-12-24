@@ -19,6 +19,8 @@ None of this is documented by NVIDIA. It was learned from the official clients, 
 Sign in uses the device code flow: the TV shows a code and a link, the player approves on a phone or computer, and the TV polls `/token` until it gets tokens.
 
 - `access` and `id` tokens last about a day. The `client` token is long lived and renews them. A `refresh` token is not always given to device sign ins, so renewal tries the client token first, then the refresh token, under each client id the sign in may belong to.
+- Renewing with the client token needs the account's user id. A renewed answer may come without an ID token, so the id is saved with the tokens (`Tokens.user`).
+- One renewal runs at a time and every request waits for it (`AppModel.serviceToken`). For 30 seconds after a renewal, another 401 does not start a new one.
 - GFN services take the ID token while it is valid, otherwise the access token.
 - A 401 before a token's expiry (revoked, or the TV's clock is off) means: renew and send the request once more. Do not fail the launch or show "sign in expired" for it.
 - A 5xx from the sign in service is not a reason to sign the user out. An early version signed users out on any server error, which logged people out during NVIDIA outages. Only a definite refusal of the client token signs out.
@@ -117,6 +119,13 @@ Each game lists the store or launcher it runs from (Steam, Epic, Ubisoft and so 
 
 - A raw store value of NONE or UNKNOWN means the publisher's own launcher (a direct launch). It is valid. Never hide, filter or "fix" these games. Doing so once broke launching them.
 - Short store names (for example `KUROGAMESLAUNCHER` shown as "Kuro") are only for the small hours caption next to the buttons. The store picker button keeps the full name.
+
+## Reading the library
+
+- `Nvidia.apps` follows `pageInfo.endCursor` until there is no next page. It stops when a cursor repeats, and drops a game it has already read.
+- GraphQL answers HTTP 200 with `errors` and an empty `data` when a lookup fails. That is a failure, not an empty library. Throw, so the screen offers Try Again.
+- Reads go through `HTTP.read`, which asks once more after a 5xx or a dropped connection. Requests that start, claim or end a session must not use it.
+- The store a game starts on is the one picked on the account, else one that is owned, else the first listed.
 
 ## Hours left and play history
 
