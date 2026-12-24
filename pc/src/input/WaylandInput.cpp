@@ -340,9 +340,18 @@ struct WaylandBackend::Wayland {
             if (over && look)
                 look();
             else if (!over)
-                owner.m_hooks.toolkitPointer();
+                handBack();
         }
         core.pointerAt(at);
+    }
+
+    // The toolkit says nothing to the compositor when it believes its arrow is up already, so the
+    // arrow is put up from here before it takes over.
+    void handBack()
+    {
+        if (inside)
+            applyShape(PointerShape::Arrow);
+        owner.m_hooks.toolkitPointer();
     }
 
     void turnWheel()
@@ -707,8 +716,8 @@ void WaylandBackend::hide()
 
 void WaylandBackend::release()
 {
-    m_wl->setLook({});
-    m_hooks.toolkitPointer();
+    m_wl->look = {};
+    m_wl->handBack();
 }
 
 void WaylandBackend::lock()
