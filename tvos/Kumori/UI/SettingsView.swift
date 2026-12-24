@@ -21,8 +21,9 @@ enum SettingsRoute: Hashable {
 enum SettingsFocus: Hashable {
     case rail(SettingsRoute)
     case row(SettingsRoute)
-    /// A row by position, on a page whose rows open nothing (Playtime, About).
-    case item(Int)
+    /// A row by position, on a page whose rows open nothing (Playtime, About). It names its
+    /// page: the one sliding out is still on screen while the next comes in.
+    case item(SettingsRoute, Int)
     /// A choice on a choice page, by position.
     case choice(Int)
 }
@@ -91,7 +92,7 @@ struct SettingsView: View {
         .padding(.top, SettingsMetrics.top)
         // Down from the tab bar lands on the category on show, never somewhere in the pane.
         .defaultFocus($focus, .rail(category), priority: .userInitiated)
-        .environment(\.settingsNav, SettingsNav(open: open, focus: $focus))
+        .environment(\.settingsNav, SettingsNav(open: open, page: { [category] + path }, focus: $focus))
         .alert("Sign out of GeForce NOW?", isPresented: $signingOut) {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) { app.signOut() }
@@ -225,7 +226,7 @@ struct SettingsView: View {
             settle { focus = .row(opened) }
             return
         }
-        focus = Self.firstRow[category].map { .row($0) } ?? .item(0)
+        focus = Self.firstRow[category].map { .row($0) } ?? .item(category, 0)
     }
 
     private func open(_ route: SettingsRoute) {
@@ -384,6 +385,8 @@ extension View {
 /// What a page inside the pane needs from Settings: a way to open another page, and focus.
 struct SettingsNav {
     let open: (SettingsRoute) -> Void
+    /// The category and the pages open inside it, now.
+    let page: () -> [SettingsRoute]
     let focus: FocusState<SettingsFocus?>.Binding
 }
 
@@ -558,8 +561,6 @@ enum SettingsMetrics {
     static let railGroupGap: CGFloat = 6
     /// Above every group after the first.
     static let railGroupBreak: CGFloat = 20
-    /// How much graphite lies over the blur on Settings' glass, so the light behind shows.
-    static let glassTint: Double = 0.58
     static let paneGap: CGFloat = 40
     static let paneRadius: CGFloat = 44
     static let paneInsetX: CGFloat = 64
@@ -814,8 +815,12 @@ struct ChoiceList<Value: Hashable>: View {
             // The choice in use has focus when the page opens. Asked a few times, because
             // the page is still sliding in and the focus engine may not take it at once.
             guard let nav, let target = landing else { return }
+            let mine = nav.page()
             for wait in [80, 160, 320, 400] {
                 try? await Task.sleep(for: .milliseconds(wait))
+                // Back was pressed already: this page is still sliding out, and asking now
+                // would pull focus into it.
+                if Task.isCancelled || nav.page() != mine { return }
                 if case .choice? = nav.focus.wrappedValue { return }
                 nav.focus.wrappedValue = .choice(target)
             }
@@ -892,7 +897,12 @@ private struct SettingsDestination: View {
             ChoiceList(
                 symbol: "globe", title: "Server Location",
                 options: [""] + app.regions.map(\.name), label: { $0.isEmpty ? "Automatic" : $0 },
-                selection: $settings.region
+                // A saved location that is no longer offered streams as Automatic, so that is
+                // the choice in use.
+                selection: Binding(
+                    get: { app.regions.contains { $0.name == settings.region } ? settings.region : "" },
+                    set: { settings.region = $0 }
+                )
             )
         case .dlssModel:
             ChoiceList(symbol: "cpu", title: "DLSS Model", options: DlssModel.allCases, label: \.label,
@@ -995,7 +1005,7 @@ private struct SettingsDestination: View {
         SettingsPage(symbol: "person.crop.circle", title: "Account") {
             Section("Profile") {
                 ValueRow(title: "Name", value: app.profile?.name ?? "Unavailable")
-                    .settingsFocus(.item(0))
+                    .settingsFocus(.item(.account, 0))
                 if let email = app.profile?.email, !email.isEmpty {
                     ValueRow(title: "Email", value: email)
                 }
@@ -1009,8 +1019,7 @@ private struct SettingsDestination: View {
             }
             Section("Library") {
                 ValueRow(title: "Games", value: app.library.count.formatted())
-                Button { Task { await app.load() } } label: { SettingsRow(title: "Reload Library", icon: "arrow.clockwise") }
-                    .accessibilityIdentifier("settings-reload")
+                ReloadRow()
             }
         }
     }
@@ -1035,9 +1044,8 @@ private struct SettingsDestination: View {
                 AboutHeader()
             }
             Section("Kumori") {
-                ValueRow(title: "Version", value: BuildInfo.current.version)
-                    .settingsFocus(.item(0))
                 ValueRow(title: "Build", value: BuildInfo.current.build)
+                    .settingsFocus(.item(.about, 0))
                 ValueRow(title: "Commit", value: BuildInfo.current.commit)
             }
             Section("This Apple TV") {
@@ -1075,6 +1083,40 @@ private struct ValueRow: View {
     var body: some View {
         Button {} label: { SettingsRow(title: title, value: value) }
             .accessibilityElement(children: .combine)
+    }
+}
+
+/// Reads the library again, and says how that went. Not disabled while it runs: a focused
+/// row turning disabled throws focus out of the page.
+private struct ReloadRow: View {
+    private enum Phase { case idle, running, done, failed }
+    @EnvironmentObject private var app: AppModel
+    @State private var phase = Phase.idle
+
+    var body: some View {
+        Button(action: reload) {
+            SettingsRow(title: "Reload Library", icon: "arrow.clockwise", value: note)
+        }
+        .accessibilityValue(note ?? "")
+        .accessibilityIdentifier("settings-reload")
+    }
+
+    private var note: String? {
+        switch phase {
+        case .idle: return nil
+        case .running: return "Reloading\u{2026}"
+        case .done: return "Up to date"
+        case .failed: return "Couldn\u{2019}t reload"
+        }
+    }
+
+    private func reload() {
+        guard phase != .running else { return }
+        phase = .running
+        Task { @MainActor in
+            await app.load()
+            phase = app.problem == nil ? .done : .failed
+        }
     }
 }
 
@@ -1153,15 +1195,5 @@ extension Settings {
         if region.isEmpty { return "Automatic" }
         if !regions.isEmpty, !regions.contains(where: { $0.name == region }) { return "Automatic" }
         return region
-    }
-}
-
-/// "1.3.0 (10300)", from the bundle.
-enum AppVersion {
-    static var display: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        let build = info?["CFBundleVersion"] as? String
-        return build.map { "\(version) (\($0))" } ?? version
     }
 }

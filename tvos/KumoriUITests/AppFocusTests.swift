@@ -59,7 +59,10 @@ final class AppFocusTests: XCTestCase {
             XCTAssertTrue(now.hasPrefix("lockup-"), "Down #\(i) between shelves went to \(now)")
             seen.append(now)
         }
-        XCTAssertEqual(Set(seen).count, seen.count, "Down between shelves stuck somewhere: \(seen)")
+        // The same game can be on two shelves, just not on two next to each other here.
+        for (above, below) in zip(seen, seen.dropFirst()) {
+            XCTAssertNotEqual(above, below, "Down between shelves stuck somewhere: \(seen)")
+        }
         FixtureHarness.press(.down)
         XCTAssertEqual(focused(app), seen.last, "Down from the last shelf should stay on it")
         XCTAssertTrue(pressUntil(app, .up, times: 6) { $0.hasPrefix("hero-") },

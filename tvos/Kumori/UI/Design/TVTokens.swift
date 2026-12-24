@@ -45,12 +45,8 @@ enum TVTokens {
 
     // MARK: Components
 
-    static let rowHeight: CGFloat = 76
-    static let rowInsetX: CGFloat = 24
-    static let rowInsetY: CGFloat = 12
     static let heroHeight: CGFloat = 480
     static let heroTextWidth: CGFloat = 880
-    static let menuWidth: CGFloat = 720
     static let menuInset: CGFloat = 32
     static let dialogWidth: CGFloat = 860
 

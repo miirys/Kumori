@@ -25,19 +25,14 @@ final class LinkBack {
 
     func remove(_ e: Entry) { entries.removeAll { $0 === e } }
 
-    /// The innermost screen whose frame holds the focused item, or the newest one when the
-    /// focused item's frame isn't known.
+    /// The newest screen whose frame holds the focused item, or the newest of all when the
+    /// focused item's frame isn't known. Newest, not smallest: a game's page opened from
+    /// Settings lies over the pane, which stays registered underneath with a smaller frame.
     func action(around focused: CGRect?) -> (() -> Void)? {
         let live = entries.filter { $0.frame.width > 1 && $0.frame.height > 1 }
-        if let f = focused {
-            let p = CGPoint(x: f.midX, y: f.midY)
-            let holding = live.filter { $0.frame.contains(p) }
-            return holding.min { area($0.frame) < area($1.frame) || (area($0.frame) == area($1.frame) && $0.order > $1.order) }?.action
-        }
-        return live.max { $0.order < $1.order }?.action
+        let under = focused.map { f in live.filter { $0.frame.contains(CGPoint(x: f.midX, y: f.midY)) } } ?? live
+        return under.max { $0.order < $1.order }?.action
     }
-
-    private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
 }
 
 private struct OnBack: ViewModifier {
