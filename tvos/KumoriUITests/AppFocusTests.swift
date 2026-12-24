@@ -123,9 +123,38 @@ final class AppFocusTests: XCTestCase {
 
     // MARK: Settings
 
+    /// Select on a category goes into its page, whichever page it is.
+    func testSelectEntersEveryCategory() {
+        for name in ["stream", "dlss", "controllers", "account", "playtime", "about", "debug"] {
+            let app = FixtureHarness.launch("app-settings")
+            enter(app, "settings-\(name)")
+            FixtureHarness.press(.menu)
+            check(app, is: "settings-\(name)", "Back from \(name) returns to its category")
+            app.terminate()
+        }
+    }
+
+    /// Goes down the categories to `id` and presses Select, then waits for focus to be in its page.
+    private func enter(_ app: XCUIApplication, _ id: String, line: UInt = #line) {
+        let rail = ["stream", "dlss", "controllers", "account", "playtime", "about", "debug", "sign-out"].map { "settings-" + $0 }
+        // A page opened by the fixture may already have focus: come out to the categories.
+        // Down first: Left on the tab bar would change tabs.
+        XCTAssertTrue(pressUntil(app, .down, times: 1) { rail.contains($0) } || pressUntil(app, .left, times: 3) { rail.contains($0) },
+                      "Never reached the categories (on \(focused(app)))", line: line)
+        if !pressUntil(app, .down, times: 8, { $0 == id }) { _ = pressUntil(app, .up, times: 8) { $0 == id } }
+        check(app, is: id, "on the category", line: line)
+        FixtureHarness.press(.select)
+        Thread.sleep(forTimeInterval: 1.0)
+        let now = focused(app)
+        XCTAssertFalse(rail.contains(now) || now.isEmpty, "Select on \(id) didn't go into its page (on \(now))", line: line)
+    }
+
     /// Paging to the last page and past it keeps focus on the pager.
     func testPlaytimePagerKeepsFocus() {
         let app = FixtureHarness.launch("app-settings-playtime")
+        // The fixture moves focus into the page a moment after it shows.
+        Thread.sleep(forTimeInterval: 1.5)
+        enter(app, "settings-playtime")
         XCTAssertTrue(pressUntil(app, .down, times: 12) { $0.hasPrefix("playtime-") },
                       "Never reached the pager (ended on \(focused(app)))")
         _ = pressUntil(app, .right, times: 1) { $0 == "playtime-next" }
