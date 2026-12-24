@@ -212,7 +212,7 @@ struct SignInView: View {
                     .font(TVType.title)
                     .foregroundStyle(TVColor.primary)
                     .accessibilityAddTraits(.isHeader)
-                Text("Scan the code, or enter it at the address below.")
+                Text("Scan the QR code, or enter the code at the address below.")
                     .font(TVType.body)
                     .foregroundStyle(TVColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)

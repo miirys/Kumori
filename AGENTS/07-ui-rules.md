@@ -34,6 +34,15 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 - No filler, no marketing tone, no exclamation marks, no emoji.
 - No em dashes and no middle dots as separators in readouts. Use a comma, a line break, or separate labels.
 - Fewer full stops in notices. A notice reads as one natural sentence, not several short choppy ones.
+- A notice over the stream is one sentence with no full stop at the end. If it needs two thoughts, join them with "so" or "because".
+- Raw protocol errors never reach the screen. Give `Player.end` a plain sentence as `message` and the exact cause as `detail`, which goes to the 4K log on the Debug page and to the stream history. GeForce NOW's own error numbers do stay on screen, because support and forums go by them.
+- One word for one thing: "playtime" (not "play time"), "rig" for the cloud machine (GeForce NOW's own word), "Bitrate", "Latency", and "Resend Requests" wherever those numbers show.
+- Times: "42 h", "2 h 40 min", "35 min", "Under a minute", "None". `TimeLeft.label` and `PlaytimeFormat` are the only places that write them. Settings and the in-game menu once said different things for the same time left.
+- Counts always handle one ("1 game", "2 games") and use `formatted()` once they can pass a thousand.
+- A value that is missing reads "Unavailable" in Settings and "--" in the stats, never a dash character.
+- Labels are not in capitals. The one exception is the publisher above a game's title, which is part of the approved page.
+- Apostrophes on screen are typographic, written `\u{2019}`.
+- Icon-only buttons need an `accessibilityLabel` in words.
 - Error messages name the problem and the way forward ("Your plan doesn't include 4K. Streaming at 1440p.").
 - Store names: the store button shows the full name. Short names only in the small hours caption (see 04).
 - Never say anything about the specific person's own TV or setup in the interface. The app is for everyone.

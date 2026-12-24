@@ -64,7 +64,7 @@ struct EndSessionConfirmation: View {
                     .modifier(EndGlass())
                     .fixedSize()
                     .accessibilityLabel("End Game")
-                    .accessibilityHint("Ends the game. Unsaved progress will be lost.")
+                    .accessibilityHint("Unsaved progress will be lost.")
                     .focused($focus, equals: .end)
                     .accessibilityIdentifier("confirm-end")
                 }

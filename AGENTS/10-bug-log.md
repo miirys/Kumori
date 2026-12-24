@@ -259,6 +259,21 @@ Entry shape:
 - Cause: results started empty and errors were turned into an empty list.
 - Fix: loading, empty and error are separate states (`TVStatusView`).
 
+### The same time left read differently on two screens
+- Symptom: Settings said "12 h" left where the in-game menu and the game page said "12 h 40 min", and a month with nothing played said "1 min".
+- Cause: three separate functions turned seconds into words, and one rounded everything up to a minute.
+- Fix: `TimeLeft.label` writes every time left, and `PlaytimeFormat.duration` says "None" for zero.
+- Avoid: do not write another duration formatter.
+
+### Genres read "Rpg" and "Free To Play"
+- Cause: the catalogue's upper case names went through `capitalized`, which knows no initials.
+- Fix: `Game.genreLabel` in `Net/Models.swift`, run once when the catalogue is read.
+
+### A refused request was blamed on the sign in
+- Symptom: an HTTP 403 said "Your sign-in has expired".
+- Cause: 401 and 403 shared one message, though the sign in has already been renewed by the time a 403 reaches the screen.
+- Fix: 403 says GeForce NOW refused the request and keeps the number (`HTTP.json`, `Cloudmatch.message`).
+
 ### Screen saver blocked on the "stream stopped" screen
 - Cause: the idle timer was released only when the stream screen disappeared.
 - Fix: release it when the stream ends.

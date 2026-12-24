@@ -179,7 +179,7 @@ final class AppModel: ObservableObject {
                         case .slowDown: wait += 5
                         case .expired: break waiting
                         case .denied:
-                            signInNote = "The sign-in was declined. Here is a new code."
+                            signInNote = "The sign-in was declined, so here\u{2019}s a new code"
                             keepNote = true
                             break waiting
                         case .done(let t):

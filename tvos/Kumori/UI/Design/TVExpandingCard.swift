@@ -179,7 +179,7 @@ struct TVExpandingCard: View {
             withAnimation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25)) { wideReady = true }
         }
         .accessibilityIdentifier("lockup-\(id)")
-        .accessibilityLabel([title, line, running ? "Running" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([title, line, running ? "Still running" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 
     /// Darkness rising from the bottom and in from the left, under the words.

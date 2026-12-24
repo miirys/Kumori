@@ -65,7 +65,7 @@ struct TVLockup: View {
             if now { ambient?.show(backdrop ?? art) }
         }
         .accessibilityIdentifier("lockup-\(id)")
-        .accessibilityLabel([title, subtitle, running ? "Running" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([title, subtitle, running ? "Still running" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var captionLines: Int {

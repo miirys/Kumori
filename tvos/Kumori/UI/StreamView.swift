@@ -372,7 +372,7 @@ private struct StreamWaiting: View {
                     .minimumScaleFactor(0.75)
                     .accessibilityAddTraits(.isHeader)
                 if let position {
-                    Text(position == 1 ? "You\u{2019}re next in the queue" : "Number \(position) in the queue")
+                    Text(position == 1 ? "You\u{2019}re next in the queue" : "Number \(position.formatted()) in the queue")
                         .font(TVType.shelf)
                         .foregroundStyle(TVColor.primary)
                         .contentTransition(.numericText())
@@ -453,7 +453,7 @@ private struct StreamEnded: View {
                     .accessibilityIdentifier("stream-ended-message")
                 if error, let t = player.trace {
                     // Enough to tell one failure from another in a photo of the screen.
-                    Text("\(t.lastGood?.label ?? "Play pressed"), \(String(format: "%.0f", t.elapsed)) s. Launch \(t.id). Build \(BuildInfo.current.display).")
+                    Text("Last step: \(t.lastGood?.label ?? "Play pressed"), \(String(format: "%.0f", t.elapsed)) s\nLaunch \(t.id), Kumori \(BuildInfo.current.display)")
                         .font(TVType.detail.monospacedDigit())
                         .foregroundStyle(TVColor.tertiary)
                         .multilineTextAlignment(.center)
@@ -609,7 +609,7 @@ private struct StreamStatsLine: View {
 
     private func metric(_ value: String?, _ unit: String?, level: Int = 0, small: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: small ? 4 : 6) {
-            Text(value ?? "\u{2014}")
+            Text(value ?? "--")
                 .font((small ? TVType.caption : TVType.callout).weight(.semibold).monospacedDigit())
                 .foregroundStyle(Self.ink(level))
             if let unit {
@@ -629,7 +629,7 @@ private struct StreamStatsLine: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(s.fps.map { String(format: "%.0f", $0) } ?? "\u{2014}")
+                    Text(s.fps.map { String(format: "%.0f", $0) } ?? "--")
                         .font(.system(size: 46, weight: .bold).monospacedDigit())
                         .foregroundStyle(Self.ink(fpsLevel))
                         .contentTransition(.numericText())
@@ -643,9 +643,11 @@ private struct StreamStatsLine: View {
                     Text(s.width > 0 ? "\(s.width) \u{00D7} \(s.height)" : "Measuring")
                         .font(.system(size: 23, weight: .semibold).monospacedDigit())
                         .foregroundStyle(TVColor.primary)
-                    Text(Self.codecName(s.codec) ?? "Codec pending")
-                        .font(Self.rowFont)
-                        .foregroundStyle(TVColor.secondary)
+                    if let codec = s.codec {
+                        Text(CodecChoice.name(codec))
+                            .font(Self.rowFont)
+                            .foregroundStyle(TVColor.secondary)
+                    }
                 }
             }
             if let reason = player.belowTarget {
@@ -660,18 +662,18 @@ private struct StreamStatsLine: View {
                 row("Decoded", s.decodedFps.map { String(format: "%.1f fps", $0) })
                 row("Target", "\(target) fps")
                 row("TV Refresh", s.refreshHz.map { FrameHealth.hz($0) })
-                row("Dropped Here", s.framesDroppedHere.map { $0.formatted() })
+                row("Dropped on Apple TV", s.framesDroppedHere.map { $0.formatted() })
             }
             group("Network") {
                 row("Latency", s.rttMs.map { String(format: "%.0f ms", $0) }, level: latencyLevel)
                 row("Jitter", s.jitterMs.map { String(format: "%.1f ms", $0) })
                 row("Packets Lost", packetsLost, level: lossLevel)
-                if let resent = s.packetsResent { row("Packets Resent", resent.formatted()) }
-                row("Bandwidth", s.bitrateMbps.map { String(format: "%.1f Mbps", $0) })
+                if let resent = s.packetsResent { row("Resend Requests", resent.formatted()) }
+                row("Bitrate", s.bitrateMbps.map { String(format: "%.1f Mbps", $0) })
                 if let t = s.transport { row("Transport", t) }
             }
             group("Video") {
-                row("Codec", Self.codecName(s.codec))
+                row("Codec", s.codec.map(CodecChoice.name))
                 if let d = s.codecDetail { row("Format", d) }
                 if let hw = s.hardwareDecode { row("Decoder", hw ? "Hardware" : "Software") }
                 row("Decode Time", s.decodeMs.map { String(format: "%.1f ms", $0) },
@@ -705,9 +707,8 @@ private struct StreamStatsLine: View {
 
     private func group<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title.uppercased())
+            Text(title)
                 .font(.system(size: 15, weight: .semibold))
-                .tracking(1.4)
                 .foregroundStyle(TVColor.tertiary)
             VStack(alignment: .leading, spacing: 3) { rows() }
         }
@@ -717,7 +718,7 @@ private struct StreamStatsLine: View {
         HStack(alignment: .firstTextBaseline) {
             Text(name).foregroundStyle(TVColor.secondary)
             Spacer(minLength: 16)
-            Text(text ?? "\u{2014}")
+            Text(text ?? "--")
                 .foregroundStyle(Self.ink(level))
                 .lineLimit(1)
         }
@@ -732,17 +733,6 @@ private struct StreamStatsLine: View {
 
     private static func ink(_ level: Int) -> Color {
         level == 2 ? TVColor.danger : level == 1 ? Color(red: 1, green: 0.78, blue: 0.3) : TVColor.primary
-    }
-
-    /// The codec the stream negotiated, by its common name.
-    static func codecName(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        switch raw.uppercased() {
-        case "H265", "HEVC": return "HEVC (H.265)"
-        case "H264", "AVC": return "H.264"
-        case "AV1": return "AV1"
-        default: return raw
-        }
     }
 
     /// 1440 → "1440p", 2160 → "4K".
@@ -985,12 +975,12 @@ struct StreamMenu: View {
                     .focused($focus, equals: "sound")
                     .accessibilityIdentifier("menu-sound")
                     Button { typing = true } label: {
-                        optionTile("Type in the Game", "keyboard", value: "Keyboard")
+                        optionTile("Type in the Game", "keyboard")
                     }
                     .focused($focus, equals: "type")
                     .accessibilityIdentifier("menu-type")
                     Button { player.refreshPicture() } label: {
-                        optionTile("Refresh Picture", "sparkles.tv", value: "New Frame")
+                        optionTile("Refresh Picture", "sparkles.tv")
                     }
                     .focused($focus, equals: "refresh")
                     .accessibilityIdentifier("menu-refresh")
@@ -1007,17 +997,17 @@ struct StreamMenu: View {
 
     private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title.uppercased())
+            Text(title)
                 .font(TVType.detail.weight(.semibold))
-                .tracking(1.6)
                 .foregroundStyle(TVColor.tertiary)
                 .accessibilityAddTraits(.isHeader)
             content()
         }
     }
 
-    /// An option as a tile: the icon at the top, the name, and what it is set to now.
-    private func optionTile(_ title: String, _ icon: String, value: String) -> some View {
+    /// An option as a tile: the icon at the top, the name, and what it is set to now, for one
+    /// that has a setting.
+    private func optionTile(_ title: String, _ icon: String, value: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(systemName: icon)
                 .font(.system(size: 30, weight: .semibold))
@@ -1028,11 +1018,13 @@ struct StreamMenu: View {
                 .font(TVType.callout.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Text(value)
-                .font(TVType.detail)
-                .opacity(0.62)
-                .lineLimit(1)
-                .padding(.top, 2)
+            if let value {
+                Text(value)
+                    .font(TVType.detail)
+                    .opacity(0.62)
+                    .lineLimit(1)
+                    .padding(.top, 2)
+            }
         }
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)

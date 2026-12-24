@@ -50,7 +50,7 @@ struct PlaytimePage: View {
             guard let title, r.seconds >= 60 else { return nil }
             return PlayedSession(title: title, start: iso.string(from: r.startedAt), seconds: r.seconds,
                                  startDate: r.startedAt, store: nil,
-                                 resolution: r.height.map { "\($0)p" }, fps: r.targetFps,
+                                 resolution: r.height.map { $0 >= 2160 ? "4K" : "\($0)p" }, fps: r.targetFps,
                                  device: "This Apple TV", membership: nil)
         }
     }
@@ -58,12 +58,13 @@ struct PlaytimePage: View {
 
     private var sessionsHeader: String {
         if sessions.isEmpty { return "Sessions" }
-        return app.playSessions.isEmpty ? "On This Apple TV \u{00B7} \(sessions.count)" : "Sessions \u{00B7} \(sessions.count)"
+        let count = sessions.count == 1 ? "1 session" : "\(sessions.count.formatted()) sessions"
+        return app.playSessions.isEmpty ? "\(count) on this Apple TV" : count
     }
 
     @ViewBuilder private var sessionsList: some View {
         if sessions.isEmpty {
-            Text(app.playHistoryChecked ? "No sessions yet." : "Loading your play history\u{2026}")
+            Text(app.playHistoryChecked ? "No sessions yet" : "Loading your play history\u{2026}")
                 .font(TVType.callout)
                 .foregroundStyle(TVColor.secondary)
                 .frame(minHeight: SettingsMetrics.rowHeight)
@@ -89,19 +90,21 @@ struct PlaytimePage: View {
         }
     }
 
-    /// ‹ 2 / 8 ›, the way the playtime page on nvidia.com pages its sessions.
+    /// "2 of 8" between two arrows, the way the playtime page on nvidia.com pages its sessions.
     private func pager(_ current: Int) -> some View {
         HStack(spacing: 22) {
             Button { turn(to: current - 1) } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Previous page")
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
                 .disabled(current == 0)
-            Text("\(current + 1) / \(pages)")
+            Text("\(current + 1) of \(pages)")
                 .font(TVType.callout.weight(.semibold).monospacedDigit())
                 .foregroundStyle(TVColor.secondary)
                 .contentTransition(.numericText())
                 .frame(minWidth: 120)
             Button { turn(to: current + 1) } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Next page")
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
                 .disabled(current >= pages - 1)
@@ -133,7 +136,7 @@ struct PlaytimePage: View {
     @ViewBuilder private var gamesList: some View {
         let totals = gameTotals
         if totals.isEmpty {
-            Text(app.playHistoryChecked ? "No games played yet." : "Loading your play history\u{2026}")
+            Text(app.playHistoryChecked ? "No games played yet" : "Loading your play history\u{2026}")
                 .font(TVType.callout)
                 .foregroundStyle(TVColor.secondary)
                 .frame(minHeight: SettingsMetrics.rowHeight)
@@ -186,16 +189,16 @@ struct PlaytimePage: View {
 
 /// "142 h", "3 h 20 min", "12 min".
 enum PlaytimeFormat {
-    /// Time left on the plan, from NVIDIA's hours: "None" under a minute, never "1 min" for
-    /// nothing at all.
+    /// Time left on the plan, from NVIDIA's hours, in the words every other screen uses.
     static func left(hours: Double) -> String {
-        let seconds = Int((hours * 3600).rounded())
-        return seconds < 60 ? "None" : duration(seconds)
+        TimeLeft(seconds: hours * 3600, unlimited: false).label
     }
 
+    /// "None" for nothing at all: "1 min" was shown for a month without a single session.
     static func duration(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "None" }
         let h = seconds / 3600, m = (seconds % 3600) / 60
-        if h >= 10 { return "\(h) h" }
+        if h >= 10 { return "\(h.formatted()) h" }
         if h > 0 { return m > 0 ? "\(h) h \(m) min" : "\(h) h" }
         return "\(max(1, m)) min"
     }
@@ -215,11 +218,11 @@ private struct PlaytimeSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
             HStack(alignment: .firstTextBaseline, spacing: 40) {
-                figure(PlaytimeFormat.duration(used), localOnly ? "played on this Apple TV, last 30 days" : "played in the last 30 days")
+                figure(PlaytimeFormat.duration(used), localOnly ? "played on this Apple TV in the last 30 days" : "played in the last 30 days")
                 if unlimited {
                     figure("Unlimited", "time left")
                 } else if let left {
-                    figure(left < 60 ? "None" : PlaytimeFormat.duration(left), "left this month")
+                    figure(PlaytimeFormat.left(hours: Double(left) / 3600), "left this month")
                 }
                 Spacer(minLength: 0)
             }
@@ -306,7 +309,7 @@ private struct UsageBar: View {
         .onAppear {
             withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.9, dampingFraction: 0.85).delay(0.15)) { grown = true }
         }
-        .accessibilityLabel("\(Int(fraction * 100)) percent of this month used")
+        .accessibilityLabel("\(Int((fraction * 100).rounded())) percent of this month\u{2019}s time used")
     }
 }
 
@@ -340,9 +343,8 @@ private struct SessionRow: View {
                 HStack(alignment: .top, spacing: 48) {
                     ForEach(details, id: \.0) { d in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(d.0.uppercased())
+                            Text(d.0)
                                 .font(TVType.detail.weight(.semibold))
-                                .tracking(1.2)
                                 .foregroundStyle(.tertiary)
                             Text(d.1)
                                 .font(TVType.callout.weight(.semibold))
@@ -357,19 +359,22 @@ private struct SessionRow: View {
 
     private var dateLine: String {
         guard let d = session.startDate else { return session.start }
-        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()
+        // The history goes back years: a date from another year says which.
+        let thisYear = Calendar.current.isDate(d, equalTo: Date(), toGranularity: .year)
+        return d.formatted(thisYear ? style : style.year())
     }
 
     private var details: [(String, String)] {
         var out: [(String, String)] = []
-        if let s = session.startDate, let e = session.endDate {
-            out.append(("Time", "\(s.formatted(date: .omitted, time: .shortened)) \u{2013} \(e.formatted(date: .omitted, time: .shortened))"))
+        if let s = session.startDate, let e = session.endDate, s < e {
+            out.append(("Time", (s..<e).formatted(date: .omitted, time: .shortened)))
         }
         if let store = session.store { out.append(("Store", Stores.label(store))) }
         let quality = [session.resolution, session.fps.map { "\($0) fps" }].compactMap { $0 }.joined(separator: ", ")
         if !quality.isEmpty { out.append(("Quality", quality)) }
         if let device = session.device { out.append(("Device", device)) }
-        if let tier = session.membership { out.append(("Membership", tier.capitalized)) }
+        if let tier = session.membership { out.append(("Membership", tier.replacingOccurrences(of: "_", with: " ").capitalized)) }
         if out.isEmpty { out.append(("Length", PlaytimeFormat.duration(session.seconds))) }
         return out
     }
@@ -399,7 +404,7 @@ private struct GameTotalRow: View {
                             }
                     }
                     .frame(height: 6)
-                    Text(sessions == 1 ? "1 session" : "\(sessions) sessions")
+                    Text(sessions == 1 ? "1 session" : "\(sessions.formatted()) sessions")
                         .font(TVType.detail)
                         .foregroundStyle(.tertiary)
                         .fixedSize()

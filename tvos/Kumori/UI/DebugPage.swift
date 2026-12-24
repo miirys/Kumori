@@ -68,22 +68,22 @@ struct DebugPage: View {
             // The ended stream's numbers stay in `stats` until its "stream ended" screen is left.
             if let s = live || (player.phase != nil && player.stats.width > 0) ? Optional(player.stats) : player.lastStats {
                 DebugRow("Picture", "\(s.width) \u{00D7} \(s.height)")
-                DebugRow("Frame Rate", s.fps.map { String(format: "%.0f fps", $0) } ?? "\u{2014}")
+                DebugRow("Frame Rate", s.fps.map { String(format: "%.0f fps", $0) } ?? "Unavailable")
                 if let d = s.decodedFps { DebugRow("Decoded", String(format: "%.1f fps", d)) }
                 if let t = s.targetFps { DebugRow("Target", "\(t) fps") }
                 if let hz = s.refreshHz { DebugRow("TV Refresh", FrameHealth.hz(hz)) }
                 if let n = s.framesDroppedHere { DebugRow("Dropped on Apple TV", n.formatted()) }
-                DebugRow("Codec", s.codec ?? "Unknown")
+                DebugRow("Codec", s.codec.map(CodecChoice.name) ?? "Unknown")
                 if let d = s.codecDetail { DebugRow("Format", d) }
                 if let hw = s.hardwareDecode { DebugRow("Decoder", hw ? "Hardware" : "Software") }
                 if let t = s.transport { DebugRow("Transport", t) }
-                DebugRow("Bitrate", s.bitrateMbps.map { String(format: "%.1f Mbps", $0) } ?? "\u{2014}")
-                DebugRow("Round Trip", s.rttMs.map { String(format: "%.0f ms", $0) } ?? "\u{2014}")
-                DebugRow("Packet Loss", s.lossPct.map { String(format: "%.2f%%", $0) } ?? "\u{2014}")
+                DebugRow("Bitrate", s.bitrateMbps.map { String(format: "%.1f Mbps", $0) } ?? "Unavailable")
+                DebugRow("Latency", s.rttMs.map { String(format: "%.0f ms", $0) } ?? "Unavailable")
+                DebugRow("Packet Loss", s.lossPct.map { String(format: "%.2f%%", $0) } ?? "Unavailable")
                 if let lost = s.packetsLost { DebugRow("Packets Lost", lost.formatted()) }
                 if let resent = s.packetsResent { DebugRow("Resend Requests", resent.formatted()) }
                 if let j = s.jitterMs { DebugRow("Jitter", String(format: "%.1f ms", j)) }
-                DebugRow("Decode Time", s.decodeMs.map { String(format: "%.1f ms", $0) } ?? "\u{2014}")
+                DebugRow("Decode Time", s.decodeMs.map { String(format: "%.1f ms", $0) } ?? "Unavailable")
                 DebugRow("Frames Decoded", s.framesDecoded.formatted())
                 DebugRow("Packets Received", s.packetsReceived.formatted())
                 if let f = s.framesReceived { DebugRow("Frames Received", f.formatted()) }
@@ -117,7 +117,7 @@ struct DebugPage: View {
         Section("Last Launch") {
             if let t = player.trace {
                 DebugRow("ID", t.id)
-                DebugRow("Furthest Step", t.lastGood.map(Self.words) ?? "None")
+                DebugRow("Furthest Step", t.lastGood.map(\.label) ?? "None")
                 DebugRow("Steps", "\(t.events.count)")
                 DebugRow("Time", String(format: "%.1f s", t.events.last?.at ?? 0))
                 Button { nav?.open(.launchLog) } label: {
@@ -159,14 +159,14 @@ struct DebugPage: View {
                 case .off: return "Off"
                 case .connecting: return "Connecting"
                 case .connected: return "Connected"
-                case .lost: return "Not Found"
+                case .lost: return "Not found"
                 }
             }())
-            DebugRow("Box", l.boxModel ?? "\u{2014}")
-            DebugRow("Box Version", l.boxVersion ?? "\u{2014}")
-            DebugRow("Last Sender", l.lastSender ?? "\u{2014}")
+            DebugRow("Box", l.boxModel ?? "Unavailable")
+            DebugRow("Box Version", l.boxVersion ?? "Unavailable")
+            DebugRow("Last Sender", l.lastSender ?? "Unavailable")
             DebugRow("Packets Received", l.received.formatted())
-            DebugRow("Round Trip", l.roundTripMs.map { String(format: "%.1f ms", $0) } ?? "\u{2014}")
+            DebugRow("Round Trip", l.roundTripMs.map { String(format: "%.1f ms", $0) } ?? "Unavailable")
             DebugRow("Controllers", "\(l.controllers)")
         }
     }
@@ -206,7 +206,7 @@ struct DebugPage: View {
             DebugRow("HDR", AVPlayer.eligibleForHDRPlayback ? "Available" : "Off")
             DebugRow("Temperature", ProcessInfo.processInfo.thermalState.label)
             DebugRow("Hardware Decoding", HardwareDecoders.describe)
-            DebugRow("AV1", HardwareDecoders.av1Hardware ? "Hardware" : "Software only")
+            DebugRow("AV1", HardwareDecoders.av1Hardware ? "Hardware" : "Software")
         }
     }
 
@@ -235,7 +235,7 @@ struct DebugPage: View {
             return (cap(rest[..<comma.lowerBound]), cap(rest[comma.upperBound...]))
         }
         if let failed = rest.range(of: " failed before the first picture") {
-            return (cap(rest[..<failed.lowerBound]), "Failed before the picture")
+            return (cap(rest[..<failed.lowerBound]), "Failed before the first picture")
         }
         return ("Attempt", cap(rest))
     }
@@ -247,15 +247,6 @@ struct DebugPage: View {
         case .desktop: return "PC"
         case .native: return "Native"
         }
-    }
-
-    /// "firstFrame" → "First frame".
-    static func words(_ stage: LaunchStage) -> String {
-        var out = ""
-        for c in stage.rawValue {
-            if c.isUppercase { out += " " + c.lowercased() } else { out.append(c) }
-        }
-        return out.prefix(1).uppercased() + out.dropFirst()
     }
 
     /// "AppleTV14,1".
@@ -313,7 +304,7 @@ struct LaunchLogPage: View {
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                                     .frame(width: 130, alignment: .leading)
-                                Text(DebugPage.words(e.stage))
+                                Text(e.stage.label)
                                 Spacer(minLength: TVTokens.group)
                                 if !e.fields.isEmpty {
                                     Text(e.fields.text)

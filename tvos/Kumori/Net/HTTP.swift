@@ -32,9 +32,11 @@ enum HTTP {
     /// Like `send`, but anything other than a 2xx answer is an error.
     static func json(_ r: URLRequest) async throws -> J {
         let (code, j) = try await send(r)
-        if code == 401 || code == 403 { throw APIError(message: "Your sign-in has expired.", code: code) }
-        guard (200..<300).contains(code) else { throw APIError(message: "The server answered \(code).", code: code) }
-        guard j.exists else { throw APIError(message: "The server sent an unreadable answer.") }
+        if code == 401 { throw APIError(message: "Your sign-in has expired. Sign out in Settings and sign in again.", code: code) }
+        // By the time a 403 reaches the screen the sign-in has already been renewed.
+        if code == 403 { throw APIError(message: "GeForce NOW refused the request. Try again later. (Error 403)", code: code) }
+        guard (200..<300).contains(code) else { throw APIError(message: "NVIDIA\u{2019}s servers returned error \(code). Try again in a moment.", code: code) }
+        guard j.exists else { throw APIError(message: "NVIDIA sent an answer Kumori couldn\u{2019}t read. Try again.") }
         return j
     }
 
