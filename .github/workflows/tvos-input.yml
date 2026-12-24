@@ -2,8 +2,10 @@ name: Apple TV input tests
 
 # The controller input logic (slots, the Menu gesture, packet bytes) has its own small
 # package of tests, which need no Simulator.
+# Pull requests run it; pushes only on main, so a PR branch doesn't run it twice.
 on:
   push:
+    branches: [main]
     paths:
       - "tvos/Kumori/Stream/PadLogic.swift"
       - "tvos/Kumori/Stream/InputEncoder.swift"
@@ -22,12 +24,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: tvos-input-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: swift test
     runs-on: macos-26
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Test

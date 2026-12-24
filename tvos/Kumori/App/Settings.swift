@@ -158,13 +158,21 @@ extension CaseIterable where Self: Equatable {
 final class Settings: ObservableObject {
     private let store = UserDefaults.standard
 
-    static let bitrates = [15, 20, 30, 40, 50, 60, 75, 90, 100]
+    /// What Settings offers. 0 is Automatic.
+    static let bitrates = [0, 15, 20, 30, 40, 50, 60, 75, 90, 100]
 
     @Published var mode: StreamMode { didSet { store.set(mode.resolution.rawValue, forKey: "resolution"); store.set(mode.fps, forKey: "fps") } }
-    @Published var bitrateMbps: Int { didSet { store.set(bitrateMbps, forKey: "bitrate") } }
-    /// A bitrate was picked in Settings. Its default, 50 Mbps, is also a choice in the list,
-    /// so the number alone can't say whether the mode's own balanced rate should be used.
-    var bitrateChosen: Bool { store.object(forKey: "bitrate") != nil }
+    /// The bitrate picked in Settings, or 0 for Automatic: each mode's own balanced rate.
+    @Published var bitrateChoice: Int {
+        didSet { if bitrateChoice > 0 { store.set(bitrateChoice, forKey: "bitrate") } else { store.removeObject(forKey: "bitrate") } }
+    }
+    var bitrateChosen: Bool { bitrateChoice > 0 }
+    /// The most to ask for where a number is needed: the one picked, else 50.
+    var bitrateMbps: Int {
+        get { bitrateChosen ? bitrateChoice : 50 }
+        set { bitrateChoice = newValue }
+    }
+    static func bitrateLabel(_ mbps: Int) -> String { mbps > 0 ? "\(mbps) Mbps" : "Automatic" }
     @Published var codec: CodecChoice { didSet { store.set(codec.rawValue, forKey: "codec") } }
     /// Name of the chosen server location, or empty for automatic.
     @Published var region: String { didSet { store.set(region, forKey: "region") } }
@@ -250,12 +258,12 @@ final class Settings: ObservableObject {
     @Published private(set) var log4k: [String]
 
     init() {
-        mode = StreamMode(
-            // 1440p until the player asks for more. 4K needs Ultimate and a rig that offers it.
-            resolution: Resolution(rawValue: store.integer(forKey: "resolution")) ?? (Self.nativeResolution.height >= 1440 ? .qhd : Self.nativeResolution),
-            fps: StreamMode.rates.contains(store.integer(forKey: "fps")) ? store.integer(forKey: "fps") : 60
-        )
-        bitrateMbps = store.object(forKey: "bitrate") as? Int ?? 50
+        // 1440p until the player asks for more. 4K needs Ultimate and a rig that offers it.
+        let resolution = Resolution(rawValue: store.integer(forKey: "resolution")) ?? (Self.nativeResolution.height >= 1440 ? .qhd : Self.nativeResolution)
+        let fps = StreamMode.rates.contains(store.integer(forKey: "fps")) ? store.integer(forKey: "fps") : 60
+        // 4K at 120 fps used to be offered, and always streamed at 60.
+        mode = StreamMode(resolution: resolution, fps: resolution == .uhd ? 60 : fps)
+        bitrateChoice = max(0, store.integer(forKey: "bitrate"))
         codec = CodecChoice(rawValue: store.string(forKey: "codec") ?? "") ?? .auto
         region = store.string(forKey: "region") ?? ""
         showStats = store.bool(forKey: "stats")
@@ -289,7 +297,7 @@ final class Settings: ObservableObject {
     }
 
     /// Lets failures older than a day lapse. The app can stay open for days, so this runs
-    /// each time 4K is asked for, not only at launch.
+    /// when the Debug page opens and when the local API is asked, not only at launch.
     func expireFailedRoutes() {
         let recent = Self.recentFailures(store)
         if recent != failedRoutes { failedRoutes = recent }
@@ -351,6 +359,9 @@ enum Capabilities {
     }
 
     @MainActor static func check(_ mode: StreamMode, membership: Membership?) -> Verdict {
+        // The Apple TV puts out 4K at 60 Hz at most, so 4K is only ever asked for at 60 fps
+        // (see `NativeRequest.ladder`). Offering 120 there promised something no launch did.
+        if mode.fps > 60, mode.height >= 2160 { return Verdict(blocked: true, note: "Up to 1440p") }
         if mode.fps > maxFps { return Verdict(blocked: true, note: "Up to \(maxFps) fps") }
         if let m = membership, m.tier != "Ultimate", !m.modes.isEmpty, !m.modes.contains(where: { $0.height >= mode.height && $0.fps >= mode.fps }) {
             return Verdict(blocked: true, note: "Not in your plan")

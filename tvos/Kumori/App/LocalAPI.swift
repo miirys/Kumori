@@ -63,6 +63,12 @@ final class LocalAPI: ObservableObject {
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { LocalAPI.shared.listen() }
         }
+        // tvOS takes the port away from a suspended app without always saying so, and the
+        // server then read as running while nothing answered. So it is closed on the way out
+        // and opened again on the way back.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { LocalAPI.shared.close() }
+        }
     }
 
     /// "http://192.168.1.20:8090", or nil without a local address.
@@ -92,6 +98,12 @@ final class LocalAPI: ObservableObject {
         }
     }
 
+    private func close() {
+        listener?.cancel()
+        listener = nil
+        running = false
+    }
+
     private func changed(_ state: NWListener.State) {
         switch state {
         case .ready:
@@ -103,8 +115,13 @@ final class LocalAPI: ObservableObject {
             problem = "Stopped: \(e.localizedDescription)"
             listener?.cancel()
             listener = nil
-            // Usually the network went away for a moment. Try again shortly.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { LocalAPI.shared.listen() } }
+            // Usually the network went away for a moment. Try again shortly, unless the app
+            // has gone to the background meanwhile: coming back opens it then.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                MainActor.assumeIsolated {
+                    if UIApplication.shared.applicationState != .background { LocalAPI.shared.listen() }
+                }
+            }
         case .cancelled:
             running = false
         default:
@@ -154,7 +171,8 @@ final class LocalAPI: ObservableObject {
         head += "Content-Type: \(type)\r\n"
         head += "Content-Length: \(body.count)\r\n"
         if status.hasPrefix("405") { head += "Allow: GET, HEAD\r\n" }
-        head += "Access-Control-Allow-Origin: *\r\n"
+        // No Access-Control-Allow-Origin: with it, any website open in a browser on this
+        // network could read what is played here and when.
         head += "Cache-Control: no-store\r\n"
         head += "Connection: close\r\n\r\n"
         // A HEAD answer has the length of the body it would have sent, and no body.
@@ -203,7 +221,9 @@ final class LocalAPI: ObservableObject {
         case "/sessions": return json(r.sessions)
         case "/history": return json(r.history)
         case "/games": return json(r.games)
-        case "/settings": return json(r.settingsJSON)
+        case "/settings":
+            settings.expireFailedRoutes()
+            return json(r.settingsJSON)
         case "/account": return json(r.account)
         case "/playtime": return json(["requests": Playtime.trace, "sessions": app.playSessions.count, "checked": app.playHistoryChecked] as [String: Any])
         case "/device": return json(r.device)
