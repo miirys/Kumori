@@ -203,7 +203,7 @@ struct AppScreenFixture: View {
         case "app-stream-idle":
             player.applyFixture(phase: .live, game: game, liveFor: 5_400, idleLeft: 104)
         case "app-stream-notice":
-            player.applyFixture(phase: .live, game: game, notice: "Controller connected.", liveFor: 60)
+            player.applyFixture(phase: .live, game: game, notice: "Xbox Wireless Controller connected as player 1", liveFor: 60)
         case "app-settings-debug":
             var last = StreamStats()
             last.width = 2560
