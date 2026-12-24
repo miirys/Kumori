@@ -114,6 +114,30 @@ Entry shape:
 - Fix: `Player.endForSure` always finishes with `doneEnding` or `windingDown`. A session the server still lists stays off Home through a separate set.
 - Avoid: a set that holds something back needs a way out on every path, success included.
 
+### Cancel brought the waiting screen back
+- Symptom: Cancel in the queue closed the screen, then it came back and stayed on "Preparing your rig".
+- Cause: cancelling a task makes its request in flight fail like any other. The queue loop counted that as a missed poll and went on to set the session and the phase of a launch that was over.
+- Fix: every step of a launch checks for cancellation after a wait and before it changes the player (`Player.waitForSeat`, `giveBackIfCalledOff`, `ModeLadder.run`).
+- Avoid: a `catch` inside a cancellable loop has to look at `Task.isCancelled` before it carries on.
+
+### Play did nothing for some seconds after leaving a game
+- Symptom: Play or Resume right after leaving a 4K or 120 fps game showed nothing for up to five seconds.
+- Cause: the launch waits for the last native stream's teardown, and the player had no phase until that was over.
+- Fix: `Player.begin` sets the first waiting text before it waits for anything.
+- Avoid: a press has to change the screen at once, whatever the work behind it waits for.
+
+### A dropped connection came back in 1080p
+- Symptom: the network dropped during a 4K game, and Try Again reconnected at 1080p60.
+- Cause: any failure before a picture counted against the native route, a request that never left the Apple TV included.
+- Fix: only an answer from the session service starts the fallback. A route that has shown a picture in this launch is kept, and a mode change that fails goes back to the mode that played (`Player.lastLive`).
+- Avoid: ask what a failure says about the route before leaving the route.
+
+### Try Again asked for a session that was over
+- Symptom: "That session has ended", and the same after every Try Again.
+- Cause: the ended session was kept as the one to go back to.
+- Fix: `SessionError.gone` clears it, so Try Again starts the game fresh.
+- Avoid: when the service says a session is gone, forget it everywhere.
+
 ## Picture and display
 
 ### Black screen while video was decoding
@@ -198,6 +222,18 @@ Entry shape:
 - Cause: WebRTC's audio source volume was set to 10 (a gain), about 20 dB too loud.
 - Fix: 1.0.
 - Avoid: check what a "volume" property's scale is before setting it.
+
+### A native stream went live before it had a picture
+- Symptom: a black screen that counted as playing, with no fallback.
+- Cause: a received frame was reported as a decoded one until the decoder had a count of its own.
+- Fix: `NativeEngine` reports the decoder's own count.
+- Avoid: only a decoded or shown frame means there is a picture.
+
+### The keyboard took the stream apart
+- Symptom: coming back from tvOS's keyboard, the game could be black or at another refresh rate.
+- Cause: a full screen keyboard makes the stream screen disappear, and that ran the same cleanup as leaving the stream.
+- Fix: `StreamController` cleans up only when it was sent away, and `StreamPresenter.hide` does it when the screen goes while covered.
+- Avoid: `viewDidDisappear` also means covered. Check which one it is.
 
 ## Input
 
@@ -309,6 +345,18 @@ Entry shape:
 ### Rumble kept running, or stopped too early, on a Link controller
 - Cause: packets were put at the front of the queue, so two that arrived together were handled in reverse.
 - Fix: packets are handled in order, and motors stop when the Apple TV leaves. Tested without a device only.
+
+### A Kumori Link controller could not press Cancel
+- Symptom: while a 4K or 120 fps stream was connecting, a relayed controller did nothing on the waiting screen.
+- Cause: the game was given input from the moment the rig played, up to 30 seconds before a picture.
+- Fix: the game owns input from the first picture on.
+- Avoid: whoever is on screen owns input. Local and relayed controllers follow the same rule.
+
+### The first press after a stream was lost
+- Symptom: after a stream ended, or after another controller opened the menu, the first press on a relayed controller did nothing.
+- Cause: the whole first report counted as already held, the new press included.
+- Fix: `KumoriLink.navigate` adopts what was held before that report, then handles the report.
+- Avoid: adopt the old state, never the new one.
 
 ## Interface
 

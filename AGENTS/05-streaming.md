@@ -46,6 +46,10 @@ Fixes that made native streams smooth. Keep them:
 
 Native video formats are announced as "8bit_420", "10bit_420", "8bit_444" or "10bit_444". Audio channels are 2, 6 or 8. Sizes larger than a few megabytes per access unit occur on 4K keyframes at high bitrates. Size the reassembly limits for that, or big keyframes are dropped and requested again in a loop (this happened on Android).
 
+## The session limit
+
+The rig sends how long the session has left, on the control channel for native streams and as a message for WebRTC. It may repeat it, so Kumori says it once at each mark from 60 minutes down to 1 (`SessionEnd`). A native stream can also end with a pause: the session is still there, so the screen offers Try Again and End Session.
+
 ## Codecs
 
 - H.264 and HEVC decode through VideoToolbox on every supported Apple TV.

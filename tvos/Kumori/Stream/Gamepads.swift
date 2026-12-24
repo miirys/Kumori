@@ -304,6 +304,8 @@ final class Gamepads {
         holdTimers.removeValue(forKey: id)?.invalidate()
         let gen = generation
         if pressed {
+            // A short press reaches the game as Start, and the idle warning says any button does.
+            onActivity?()
             g.press(at: clock(), paused: paused)
             holdTimers[id] = Timer.scheduledTimer(withTimeInterval: MenuGesture.hold, repeats: false) { [weak self] _ in
                 guard let self, self.generation == gen, var g = self.gestures[id] else { return }

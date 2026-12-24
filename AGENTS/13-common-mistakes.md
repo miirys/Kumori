@@ -16,6 +16,8 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Filtering out NONE or UNKNOWN store values. They are publisher launchers. Launches break.
 - Shortening the store name on the store button. Short names are only for the hours caption.
 - Resuming a session as a different client than it was started with.
+- Carrying on after a cancelled request as if it had only failed. Check for cancellation before touching the player's state.
+- Counting a dead network against the route a session was asked for with.
 - Ending a session with one request and assuming it worked.
 - Remembering a route failure across launches.
 - Adding a re sign in timer to signaling.
@@ -26,6 +28,7 @@ Read this as a checklist before you finish a change. Every line here cost someon
 
 ## Display
 
+- Cleaning up in `viewDidDisappear` without checking that the screen really left and isn't just covered.
 - Changing the HDMI mode while a screen is being dismissed.
 - Restoring a mode other than the exact one that was saved.
 - Reading the mode to restore after the stream has started.

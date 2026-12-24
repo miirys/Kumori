@@ -173,6 +173,7 @@ actor NativeStreamNVST {
     private let onDiagnostic: (@Sendable (String) -> Void)?
     private let onRumble: (@Sendable ([NvstHapticEvent]) -> Void)?
     private let onInputReady: (@Sendable () -> Void)?
+    private let onTimeLeft: (@Sendable (Int) -> Void)?
     private let clock = NvstSessionClock()
     private var reserver: NvstLocalBundleReserver?
     private var rtsp: NvstRtspSession?
@@ -215,7 +216,8 @@ actor NativeStreamNVST {
          onProgress: @escaping @Sendable (NvstRtspStage) -> Void,
          onDiagnostic: (@Sendable (String) -> Void)? = nil,
          onRumble: (@Sendable ([NvstHapticEvent]) -> Void)? = nil,
-         onInputReady: (@Sendable () -> Void)? = nil) {
+         onInputReady: (@Sendable () -> Void)? = nil,
+         onTimeLeft: (@Sendable (Int) -> Void)? = nil) {
         self.options = options
         self.muted = options.muted
         self.onFrame = onFrame; self.onSample = onSample; self.onFailure = onFailure
@@ -224,6 +226,7 @@ actor NativeStreamNVST {
         self.onDiagnostic = onDiagnostic
         self.onRumble = onRumble
         self.onInputReady = onInputReady
+        self.onTimeLeft = onTimeLeft
     }
 
     func start() async throws {
@@ -294,6 +297,7 @@ actor NativeStreamNVST {
             nativeBundle.onAudioDiagnostic = { [onDiagnostic] message in onDiagnostic?("audio: \(message)") }
             // The game's rumble. Haptics are switched on with input (activateInput).
             nativeBundle.onHapticEvents = onRumble
+            nativeBundle.onSessionLimitUpdate = { [onTimeLeft] update in onTimeLeft?(update.remainingSeconds) }
             // Kumori sends no microphone.
             let identity = try await nativeBundle.prepare(microphone: nil, audioChannelCount: options.audioChannelCount,
                                                           seatAudioLayouts: seatAudioLayouts)
