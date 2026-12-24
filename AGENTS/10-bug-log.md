@@ -293,8 +293,14 @@ Entry shape:
 ### Pictures blanked and faded in again when a screen came back
 - Symptom: tiles went empty for a moment after a stream or a tab change.
 - Cause: a view's `.task` runs again each time it comes back on screen, and it cleared the picture it was showing when the cache no longer held it.
-- Fix: the view remembers which address its picture came from and keeps it.
+- Fix: the view remembers which address its picture came from and keeps it (`TVPicture`).
 - Avoid: work in `.task` must allow for the view already being set up.
+
+### Scrolling through a big library kept every picture in memory
+- Symptom: memory grew with every row scrolled past and never came back.
+- Cause: lazy rows are kept once made, and each card held its decoded picture itself, outside the cache and its limit.
+- Fix: pictures off screen are let go of, oldest first, past a limit (`TVRestingPictures`).
+- Avoid: a cache limit only counts what nothing else holds on to.
 
 ### A stream redrew the screens behind it
 - Symptom: none visible, but main thread work several times a second during a stream.

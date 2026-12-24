@@ -212,52 +212,106 @@ extension TVArtworkSource {
     }
 }
 
+/// The picture one view is showing.
+@MainActor
+final class TVPicture: ObservableObject {
+    @Published private(set) var image: UIImage?
+    /// The address `image` came from.
+    private(set) var url: URL?
+
+    init(_ url: URL) { recall(url) }
+
+    func show(_ image: UIImage?, from url: URL) {
+        self.image = image
+        self.url = url
+    }
+
+    /// Takes the picture from memory if it is there, without waiting for a frame.
+    @discardableResult
+    func recall(_ url: URL) -> Bool {
+        if image != nil, self.url == url { return true }
+        guard let hit = TVImageCache.shared.image(url) else { return false }
+        show(hit, from: url)
+        return true
+    }
+
+    fileprivate func drop() { image = nil }
+}
+
+/// Pictures whose views have gone off screen. A lazy stack keeps every row it has ever made,
+/// and each card in it kept its picture, so scrolling through a big library held all of it
+/// decoded, past any limit on the cache. The ones that left longest ago let go of theirs once
+/// they add up to too much. The latest keep them, so a screen that is only covered, by a
+/// game's page or a stream, comes back whole.
+@MainActor
+final class TVRestingPictures {
+    static let shared = TVRestingPictures(limit: 160 * 1024 * 1024)
+    private struct Entry { weak var picture: TVPicture? }
+    private var entries: [Entry] = []
+    private let limit: Int
+
+    init(limit: Int) { self.limit = limit }
+
+    func left(_ picture: TVPicture) {
+        back(picture)
+        entries.append(Entry(picture: picture))
+        var total = 0
+        var kept: [Entry] = []
+        for e in entries.reversed() {
+            guard let p = e.picture, let image = p.image else { continue }
+            total += TVImageCache.cost(image)
+            if total <= limit { kept.append(e) } else { p.drop() }
+        }
+        entries = kept.reversed()
+    }
+
+    func back(_ picture: TVPicture) {
+        entries.removeAll { $0.picture == nil || $0.picture === picture }
+    }
+}
+
 /// A catalogue picture: from memory at once when it's there, otherwise faded in once loaded.
 private struct TVRemoteImage: View {
     let url: URL
-    var loaded: () -> Void = {}
+    /// Told true once the picture covers its frame, and false when it has to load again.
+    let arrived: (Bool) -> Void
     @Environment(\.tvReduceMotion) private var reduced
-    @State private var image: UIImage?
-    /// The address `image` came from.
-    @State private var showing: URL?
+    @StateObject private var picture: TVPicture
 
-    init(url: URL, loaded: @escaping () -> Void = {}) {
+    init(url: URL, arrived: @escaping (Bool) -> Void) {
         self.url = url
-        self.loaded = loaded
-        let hit = TVImageCache.shared.image(url)
-        _image = State(initialValue: hit)
-        _showing = State(initialValue: hit == nil ? nil : url)
+        self.arrived = arrived
+        _picture = StateObject(wrappedValue: TVPicture(url))
     }
 
     var body: some View {
         ZStack {
-            if let image {
+            if let image = picture.image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
             }
         }
+        .onAppear {
+            TVRestingPictures.shared.back(picture)
+            picture.recall(url)
+        }
+        .onDisappear { TVRestingPictures.shared.left(picture) }
+        // Runs again each time the picture comes back on screen (from another tab, from a
+        // stream). It is usually still here then: loading it again blanked it and faded it
+        // back in.
         .task(id: url) {
-            // This runs again each time the picture comes back on screen (from another tab,
-            // from a stream). It is still here then, even if the cache has let go of it:
-            // loading it again blanked it and faded it back in.
-            if image != nil, showing == url {
-                loaded()
+            if picture.recall(url) {
+                arrived(true)
                 return
             }
-            if let hit = TVImageCache.shared.image(url) {
-                image = hit
-                showing = url
-                loaded()
-                return
-            }
-            image = nil
+            arrived(false)
+            picture.show(nil, from: url)
             let got = await TVImageCache.shared.load(url)
             if Task.isCancelled { return }
-            showing = url
-            withAnimation(TVMotion.artFade(reduced: reduced)) { image = got }
+            withAnimation(TVMotion.artFade(reduced: reduced)) { picture.show(got, from: url) }
             if got != nil {
                 // After the fade, so the panel underneath goes only once it is covered.
                 try? await Task.sleep(for: .milliseconds(200))
-                loaded()
+                if !Task.isCancelled { arrived(true) }
             }
         }
     }
@@ -309,7 +363,7 @@ struct TVArtwork: View {
             if placeholder { placeholderPanel.opacity(artReady ? 0 : 1) }
             switch source {
             case .remote(let url):
-                TVRemoteImage(url: url) { arrived = true }
+                TVRemoteImage(url: url) { arrived = $0 }
             case .generated(let seed, let delay):
                 // With no delay it is "already downloaded": there from the first frame.
                 if generatedReady || delay == 0 {

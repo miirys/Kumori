@@ -89,6 +89,37 @@ final class ImageCacheTests: XCTestCase {
     }
 }
 
+/// Cards that scrolled away let go of their pictures, the oldest first, and no others do.
+@MainActor
+final class RestingPicturesTests: XCTestCase {
+    private func picture(_ n: Int) -> TVPicture {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let url = URL(string: "https://example.invalid/\(n)")!
+        let p = TVPicture(url)
+        p.show(UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format).image { _ in }, from: url)
+        return p
+    }
+
+    func testOldestLetGoFirst() throws {
+        let all = (0..<4).map(picture)
+        let one = TVImageCache.cost(try XCTUnwrap(all[0].image))
+        let resting = TVRestingPictures(limit: one * 2)
+        resting.left(all[0])
+        resting.left(all[1])
+        XCTAssertTrue(all.allSatisfy { $0.image != nil }, "within the limit")
+        // The first is back on screen, so it no longer counts.
+        resting.back(all[0])
+        resting.left(all[2])
+        XCTAssertNotNil(all[1].image)
+        resting.left(all[3])
+        XCTAssertNil(all[1].image, "gone the longest")
+        XCTAssertNotNil(all[0].image)
+        XCTAssertNotNil(all[2].image)
+        XCTAssertNotNil(all[3].image)
+    }
+}
+
 /// The backgrounds stop only while a game's page really hides them.
 final class PageCoversTests: XCTestCase {
     private func settle(_ m: GamePageMotion, from t: inout CFTimeInterval, frames: Int = 600) {
