@@ -17,6 +17,8 @@ import SwiftUI
 ///                             right, a, b) to LinkNavigator, one a second, then show
 ///                             `link-done` and the navigator's trace in `link-trace`
 ///   -linkDelay <seconds>      wait this long after settling before the script (default 1)
+///   -linkWait 1               also wait, up to 60 s, for the UI test to say it is ready
+///                             (`LinkScriptGate`), for tests that first move focus themselves
 ///
 /// When the screen has settled it shows an invisible accessibility element called
 /// `ready-<name>`; UI tests wait for it before taking a screenshot.
@@ -29,6 +31,7 @@ struct FixtureConfig: Equatable {
     var safeFrame = false
     var linkScript: [String] = []
     var linkDelay = 1.0
+    var linkWait = false
 
     /// The fixture the process was launched with, or nil for a normal launch.
     static let launched: FixtureConfig? = parse(ProcessInfo.processInfo.arguments)
@@ -47,6 +50,7 @@ struct FixtureConfig: Equatable {
         c.safeFrame = value("safeFrame") == "1"
         c.linkScript = value("linkScript")?.split(separator: ",").map(String.init) ?? []
         c.linkDelay = value("linkDelay").flatMap(Double.init) ?? 1
+        c.linkWait = value("linkWait") == "1"
         return c
     }
 
@@ -70,6 +74,28 @@ struct FixtureConfig: Equatable {
         if name == "art-load" { return .milliseconds(2600) }
         // The real screens go through TabView, NavigationStack and lists before they settle.
         return name.hasPrefix("app-") ? .milliseconds(2000) : .milliseconds(1200)
+    }
+}
+
+/// Lets a UI test say when the Link script may start. A fixed delay was a guess at how long the
+/// test's own remote presses take, and a slow simulator kept outlasting it.
+@MainActor
+enum LinkScriptGate {
+    /// The Darwin notification the test posts. `LinkNavigationTests` uses the same name.
+    static let name = "kumori.fixture.link-start"
+    private static var open = false
+
+    static func listen() {
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in Task { @MainActor in LinkScriptGate.open = true } },
+            name as CFString, nil, .deliverImmediately
+        )
+    }
+
+    static func wait() async {
+        let end = Date().addingTimeInterval(60)
+        while !open, !Task.isCancelled, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }
 
@@ -124,9 +150,12 @@ struct FixtureRoot: View {
         )
         .preferredColorScheme(.dark)
         .task {
+            // Before `ready`, so the test can't post before anything listens.
+            if config.linkWait { LinkScriptGate.listen() }
             try? await Task.sleep(for: config.settle)
             ready = true
             guard !config.linkScript.isEmpty else { return }
+            if config.linkWait { await LinkScriptGate.wait() }
             try? await Task.sleep(for: .seconds(config.linkDelay))
             for step in config.linkScript {
                 var r = PadReport()
