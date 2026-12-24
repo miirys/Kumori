@@ -38,39 +38,68 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
     @Environment(\.tvLayout) private var layout
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.tvShelfColumn) private var column
+    @Environment(\.tvReduceMotion) private var reduced
     @FocusState private var focused: String?
     @State private var lefts = TVShelfLefts()
 
     var body: some View {
         let width = TVExpandingCard.posterWidth(in: layout, at: typeSize)
-        VStack(alignment: .leading, spacing: 0) {
-            if let title { TVSectionHeader(title: title) }
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: TVExpandingCard.gap) {
-                    ForEach(items) { item in
-                        let key = "\(item.id)"
-                        card(item, width, $focused)
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
-                                lefts.x[key] = x
-                            }
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                if let title { TVSectionHeader(title: title) }
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: TVExpandingCard.gap) {
+                        ForEach(items) { item in
+                            let key = "\(item.id)"
+                            card(item, width, $focused)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
+                                    lefts.x[key] = x
+                                }
+                        }
                     }
+                    .padding(.horizontal, TVTokens.safeX)
+                    .padding(.top, title == nil ? TVTokens.medium : TVTokens.group)
+                    .padding(.bottom, TVTokens.focusClearance)
                 }
-                .padding(.horizontal, TVTokens.safeX)
-                .padding(.top, title == nil ? TVTokens.medium : TVTokens.group)
-                .padding(.bottom, TVTokens.focusClearance)
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             }
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
+            // The column is read inside a modifier, so a move along any row re-evaluates only
+            // where each row would land, not every row's cards: before, every focus move on Home
+            // rebuilt every shelf on the page.
+            .modifier(ShelfLanding(ids: items.map { "\($0.id)" }, column: column, lefts: lefts, focused: $focused))
+            .onChange(of: focused) { was, now in
+                guard let now, let x = lefts.x[now] else { return }
+                // Moving right, the card on the left is still open and about to close, which
+                // brings this one back by that much. Taken as it stands, the next Down landed
+                // a card or two to the right.
+                let closing = was.flatMap { lefts.x[$0] }.map { $0 < x } ?? false
+                column?.x = max(TVTokens.safeX, closing ? x - (TVExpandingCard.openWidth(for: width) - width) : x)
+            }
+            // Again once the card is open and the row has stopped scrolling: where it really is.
+            .task(id: focused) {
+                guard let now = focused else { return }
+                try? await Task.sleep(for: .milliseconds(480))
+                guard !Task.isCancelled, let x = lefts.x[now] else { return }
+                column?.x = settle(now, at: x, width: width, proxy)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .focusSection()
-        // The column is read inside a modifier, so a move along any row re-evaluates only
-        // where each row would land, not every row's cards: before, every focus move on Home
-        // rebuilt every shelf on the page.
-        .modifier(ShelfLanding(ids: items.map { "\($0.id)" }, column: column, lefts: lefts, focused: $focused))
-        .onChange(of: focused) { _, now in
-            if let now, let x = lefts.x[now] { column?.x = x }
+    }
+
+    /// Brings an opened card fully on screen: near the end of a row it opens to the right of
+    /// where it was as a poster, and could run off the edge. Returns where its left edge ends up.
+    private func settle(_ key: String, at x: CGFloat, width: CGFloat, _ proxy: ScrollViewProxy) -> CGFloat {
+        let open = TVExpandingCard.openWidth(for: width)
+        guard x + open > layout.width - TVTokens.safeX / 2,
+              let item = items.first(where: { "\($0.id)" == key }) else { return x }
+        let left = layout.width - TVTokens.safeX - open
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) {
+            // The anchor that puts the card's right edge on the safe edge.
+            proxy.scrollTo(item.id, anchor: UnitPoint(x: left / (layout.width - open), y: 0.5))
         }
+        return left
     }
 }
 
@@ -135,8 +164,12 @@ struct TVExpandingCard: View {
 
     static let gap: CGFloat = 36
 
-    private var height: CGFloat { (width / TVTokens.poster).rounded() }
-    private var openWidth: CGFloat { (height * 16 / 9).rounded() }
+    /// How wide a card with this poster width opens.
+    static func openWidth(for width: CGFloat) -> CGFloat { (posterHeight(for: width) * 16 / 9).rounded() }
+    private static func posterHeight(for width: CGFloat) -> CGFloat { (width / TVTokens.poster).rounded() }
+
+    private var height: CGFloat { Self.posterHeight(for: width) }
+    private var openWidth: CGFloat { Self.openWidth(for: width) }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: TVTokens.artRadius, style: .continuous) }
 
     var body: some View {

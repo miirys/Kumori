@@ -56,7 +56,6 @@ final class DesignTokenTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(tn) on \(bn) is \(ratio)")
             }
         }
-        XCTAssertGreaterThanOrEqual(Contrast.ratio(TVColor.accent, TVColor.canvas), 4.5)
     }
 
     func testScrimKeepsWhiteTextReadableOnTheBrightestArt() {

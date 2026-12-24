@@ -38,6 +38,7 @@ struct StreamKeyboard: View {
                         .focused($focus, equals: "send")
                         .accessibilityIdentifier("keyboard-send")
                     Button { send(enter: true) } label: { Label("Send and Enter", systemImage: "return") }
+                        .focused($focus, equals: "send-enter")
                         .accessibilityIdentifier("keyboard-send-enter")
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, alignment: .center))
@@ -52,8 +53,10 @@ struct StreamKeyboard: View {
                     .padding(.top, 32)
                 HStack(spacing: 14) {
                     Button { setCase(.lowercased) } label: { Label("all lowercase", systemImage: "textformat.size.smaller") }
+                        .focused($focus, equals: "lowercase")
                         .accessibilityIdentifier("keyboard-lowercase")
                     Button { setCase(.capitalizedFirst) } label: { Label("Capitalize first", systemImage: "textformat") }
+                        .focused($focus, equals: "capitalize")
                         .accessibilityIdentifier("keyboard-capitalize")
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 68, alignment: .center))
@@ -90,6 +93,16 @@ struct StreamKeyboard: View {
             .shadow(color: .black.opacity(0.45), radius: 50, y: 24)
         }
         .defaultFocus($focus, "field")
+        .task {
+            // The menu underneath gives focus up in the same moment, so the field may not get
+            // it by itself, and with nothing focused Back would leave the app. Ask until
+            // something here has it.
+            for wait in [30, 150, 400] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled || focus != nil { return }
+                focus = "field"
+            }
+        }
         .onBack(perform: close)
     }
 
@@ -100,6 +113,7 @@ struct StreamKeyboard: View {
         } label: {
             Label(title, systemImage: icon)
         }
+        .focused($focus, equals: "key-\(title)")
         .accessibilityIdentifier("keyboard-key-\(title.lowercased())")
     }
 
