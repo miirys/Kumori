@@ -16,6 +16,10 @@ final class NativeEngine {
     var onTerminated: (String) -> Void = { _ in }
     /// The game's rumble for a player slot: heavy and light motor 0...1, held for seconds.
     var onRumble: (_ slot: Int, _ low: Double, _ high: Double, _ seconds: Double) -> Void = { _, _, _, _ in }
+    /// The rig takes input now: what the controllers hold should be sent.
+    var onInputReady: () -> Void = {}
+    /// What happened to controller input in this stream, as of the last sample.
+    private(set) var input = InputStats()
     var trace: LaunchTrace?
 
     /// The handshake reached PLAY, so the rig is sending.
@@ -23,12 +27,17 @@ final class NativeEngine {
     /// The last handshake step reached, for the error screen and the log.
     private(set) var lastStage: NvstRtspStage?
     private(set) var codec: String?
-    var muted = false { didSet { let m = muted; Task { await stream?.setAudioMuted(m) } } }
+    var muted = false { didSet { let m = muted; order { await $0.setAudioMuted(m) } } }
 
     private let options: NativeStreamOptions
     private let feed: PictureFeed
     private var stream: NativeStreamNVST?
     private var task: Task<Void, Never>?
+    /// Input for the stream, carried out one at a time in the order it was made. A task for
+    /// each report could overtake the one before it, and a button let go then stayed down.
+    private typealias Order = @Sendable (NativeStreamNVST) async -> Void
+    private var orders: AsyncStream<Order>.Continuation?
+    private var carrier: Task<Void, Never>?
     private var closed = false
     private var lastSample: (at: Double, decoded: UInt64, bytes: UInt64, lost: UInt64, packets: UInt64)?
     private var lastLogged = Date.distantPast
@@ -57,15 +66,22 @@ final class NativeEngine {
         let line = "native start \(o.width)x\(o.height)@\(o.fps) \(o.codec.rawValue) \(o.colorQuality) \(o.bitrateKbps) kbps audio \(o.audioChannelCount)ch endpoints \(Self.describe(o.endpoints))"
         Self.logger.notice("\(line, privacy: .public)")
         let feed = feed
+        let run = feed.startPacing()
         let stream = NativeStreamNVST(options: o,
-            onFrame: { frame in feed.showPaced(frame.pixelBuffer) },
+            onFrame: { frame in feed.showPaced(frame.pixelBuffer, from: run) },
             onSample: { [weak self] sample in Task { @MainActor in self?.sampled(sample) } },
             onFailure: { [weak self] reason in Task { @MainActor in self?.failed(reason) } },
             onTermination: { [weak self] event in Task { @MainActor in self?.terminated(event) } },
             onProgress: { [weak self] stage in Task { @MainActor in self?.progressed(stage) } },
             onDiagnostic: { line in Self.logger.notice("nvst: \(Self.redact(line), privacy: .public)") },
-            onRumble: { [weak self] events in Task { @MainActor in self?.rumbled(events) } })
+            onRumble: { [weak self] events in Task { @MainActor in self?.rumbled(events) } },
+            onInputReady: { [weak self] in Task { @MainActor in self?.inputReady() } })
         self.stream = stream
+        let (queue, orders) = AsyncStream.makeStream(of: Order.self)
+        self.orders = orders
+        carrier = Task.detached(priority: .userInitiated) {
+            for await order in queue { await order(stream) }
+        }
         task = Task { [weak self] in
             do {
                 try await stream.start()
@@ -78,14 +94,14 @@ final class NativeEngine {
         }
     }
 
+    private func order(_ work: @escaping Order) { orders?.yield(work) }
+
     func sendGamepad(slot: Int, connected: Int, buttons: Int, lt: Int, rt: Int, lx: Int, ly: Int, rx: Int, ry: Int) {
-        guard let stream else { return }
-        Task { await stream.sendGamepad(slot: slot, connected: connected, buttons: buttons, lt: lt, rt: rt, lx: lx, ly: ly, rx: rx, ry: ry) }
+        order { _ = await $0.sendGamepad(slot: slot, connected: connected, buttons: buttons, lt: lt, rt: rt, lx: lx, ly: ly, rx: rx, ry: ry) }
     }
 
     func sendMouse(dx: Int, dy: Int, wheel: Int, buttons: [(button: Int, pressed: Bool)]) {
-        guard let stream else { return }
-        Task { await stream.sendMouse(dx: dx, dy: dy, wheel: wheel, buttons: buttons) }
+        order { _ = await $0.sendMouse(dx: dx, dy: dy, wheel: wheel, buttons: buttons) }
     }
 
     /// Types keys on the rig, one after another, each pressed and let go.
@@ -112,8 +128,7 @@ final class NativeEngine {
     private var typing: Task<Void, Never>?
 
     func requestKeyframe() {
-        guard let stream else { return }
-        Task { await stream.requestKeyframe() }
+        order { await $0.requestKeyframe() }
     }
 
     /// Stops the stream. The returned task finishes once the rig has been told (RTSPS
@@ -125,9 +140,17 @@ final class NativeEngine {
         closed = true
         task?.cancel()
         feed.stopPacing()
-        let stream = stream
+        let stream = stream, starting = task, carrier = carrier
         self.stream = nil
-        return Task { await stream?.close() }
+        orders?.finish()
+        orders = nil
+        return Task {
+            // The last reports let go of every button, and the game may play on without us.
+            await carrier?.value
+            await stream?.close()
+            // Closed while still connecting, the handshake tells the rig itself as it stops.
+            await starting?.value
+        }
     }
 
     // MARK: Events
@@ -140,6 +163,12 @@ final class NativeEngine {
         Self.logger.notice("\(line, privacy: .public)")
         if stage == .play { trace?.once(.nativePlay) } else { trace?.record(.nativeStep, TraceFields(n: Self.stageNumber(stage))) }
         onProgress(Self.step(stage))
+    }
+
+    private func inputReady() {
+        guard !closed else { return }
+        Self.logger.notice("native input ready")
+        onInputReady()
     }
 
     private func negotiated() {
@@ -169,6 +198,7 @@ final class NativeEngine {
             stats.lossPct = got + lost > 0 ? Double(lost) / Double(got + lost) * 100 : nil
         }
         lastSample = (at, s.decoded, s.bytes, s.lost, s.packets)
+        input = s.input
         stats.rttMs = s.pingMilliseconds
         stats.decodeMs = s.decodeMilliseconds
         // The codec's name, not the decoder's format summary (7a1adc8 showed "8BIT420").
@@ -276,11 +306,18 @@ final class NativeEngine {
     /// Strips keys, passwords and session ids from a diagnostic line.
     nonisolated static func redact(_ line: String) -> String {
         var out = line
-        for pattern in [#"(?i)(key|pwd|password|ufrag|fingerprint|sessionid|x-nv-sessionid)[=:]\s*\S+"#,
-                        #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"#,
-                        #"\b\d{1,3}(\.\d{1,3}){3}\b"#] {
-            out = out.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression)
+        for secret in secrets {
+            out = secret.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "[redacted]")
         }
         return out
     }
+
+    /// Made once: the handshake alone puts hundreds of lines through here.
+    private nonisolated static let secrets: [NSRegularExpression] = [
+        #"(?i)(key|pwd|password|ufrag|fingerprint|sessionid|session|iceremote)[=:]\s*[^\s,)]+"#,
+        // A rig's host name spells out its address with dashes.
+        #"(?<=://)[^\s/:]+"#,
+        #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"#,
+        #"\b\d{1,3}([.-]\d{1,3}){3}\b"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
 }

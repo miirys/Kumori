@@ -298,6 +298,13 @@ extension NvstRtspNegotiator {
             steps: steps,
             release: { reason in
                 await connection.stopKeepAlive()
+                // On a dead network the answer never comes, and the next launch or reconnect
+                // waits for this. The request itself has long gone out by the time it is cut off.
+                let limit = Task {
+                    do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                    await connection.close()
+                }
+                defer { limit.cancel() }
                 _ = try? await connection.request(method: "TEARDOWN", uri: requestURI, headers: common + [("Session", releaseIdentifier)])
                 await connection.close()
                 logger?("NVST RTSPS control session released (\(reason))")

@@ -35,6 +35,9 @@ final class Player: ObservableObject {
     }
     /// Set while the stream has stayed below its target for a few seconds, with why.
     @Published private(set) var belowTarget: BelowTargetReason?
+    /// When the stats overlay last showed its below-target card. Kept here because the overlay
+    /// leaves the screen while the menu is open, and forgot that it had just shown it.
+    var lowCardAt: Date?
     /// Seconds until the idle timer ends the session, while its warning is up.
     @Published private(set) var idleLeft: Double?
     private var health = FrameHealth()
@@ -59,6 +62,8 @@ final class Player: ObservableObject {
     private var native: NativeEngine?
     /// The last native stream's teardown, still on its way to the rig.
     private var nativeClosing: Task<Void, Never>?
+    /// When that teardown was done, on the system's uptime clock.
+    private var nativeClosedAt: Double?
     /// The on-screen video view's feed. The stream view hands it over; the native receiver
     /// draws into it directly, as a WebRTC track does.
     weak var screen: PictureFeed?
@@ -181,7 +186,9 @@ final class Player: ObservableObject {
                 return
             }
             let warn = idle.warning(at: now)
-            idleLeft = warn ? idle.left(at: now) : nil
+            // Assigned only when it changes: every assignment redraws what watches the player.
+            let left = warn ? idle.left(at: now) : nil
+            if idleLeft != left { idleLeft = left }
         }
         // The membership's time: say so once at an hour left, and again at 15 minutes.
         if let left = timeLeft, !left.unlimited {
@@ -382,9 +389,10 @@ final class Player: ObservableObject {
         }
     }
 
-    private func begin(_ g: Game?, _ obtain: @escaping @MainActor (Cloudmatch) async throws -> CloudSession) {
+    /// `again` for a reconnect to the rig in hand.
+    private func begin(_ g: Game?, again: Bool = false, _ obtain: @escaping @MainActor (Cloudmatch) async throws -> CloudSession) {
         recordStream(endedBy: "switched", message: nil)
-        stopEngine()
+        stopEngine(again: again)
         job?.cancel()
         // A launch from the browsing screens starts a new record; a retry, reconnect or
         // fallback inside the player keeps adding to the one in hand.
@@ -398,18 +406,9 @@ final class Player: ObservableObject {
         liveSince = nil
         let cm = Cloudmatch { [app] force in try await app.serviceToken(force: force) }
         cloud = cm
-        let closing = nativeClosing
-        nativeClosing = nil
         job = Task {
             do {
-                if let closing {
-                    // The old native stream's TEARDOWN must reach the rig before anything is
-                    // claimed again, or it lands after the claim and ends the new stream
-                    // (the in-game resolution and frame rate switch did exactly that). The
-                    // rig also needs a moment after it to let the seat go.
-                    await Self.awaitClosing(closing, seconds: 4)
-                    try await Task.sleep(nanoseconds: 1_500_000_000)
-                }
+                try await settleNative()
                 let s = try await obtain(cm)
                 if Task.isCancelled { return }
                 session = s
@@ -435,26 +434,39 @@ final class Player: ObservableObject {
     static func remember(_ id: String, route: Route, mode: (width: Int, height: Int, fps: Int)) {
         guard !id.isEmpty else { return }
         var all = UserDefaults.standard.dictionary(forKey: modesKey) as? [String: String] ?? [:]
-        if all.count > 20 { all = [:] }
-        all[id] = "\(route.rawValue)|\(mode.width)|\(mode.height)|\(mode.fps)"
-        UserDefaults.standard.set(all, forKey: modesKey)
+        all[id] = "\(route.rawValue)|\(mode.width)|\(mode.height)|\(mode.fps)|\(Int(Date().timeIntervalSince1970))"
+        UserDefaults.standard.set(newest(all), forKey: modesKey)
+    }
+
+    /// The 20 sessions remembered last. Emptying the list when it was full also forgot the
+    /// session still running. An entry from before times were kept counts as the oldest.
+    nonisolated static func newest(_ all: [String: String], keep: Int = 20) -> [String: String] {
+        guard all.count > keep else { return all }
+        func time(_ entry: String) -> Int {
+            let p = entry.split(separator: "|")
+            return p.count == 5 ? Int(p[4]) ?? 0 : 0
+        }
+        return Dictionary(uniqueKeysWithValues: all.sorted { time($0.value) > time($1.value) }.prefix(keep).map { ($0.key, $0.value) })
     }
 
     static func recall(_ id: String) -> (route: Route, mode: (width: Int, height: Int, fps: Int))? {
         guard let s = (UserDefaults.standard.dictionary(forKey: modesKey) as? [String: String])?[id] else { return nil }
         let p = s.split(separator: "|").map(String.init)
-        guard p.count == 4, let r = Route(rawValue: p[0]), let w = Int(p[1]), let h = Int(p[2]), let f = Int(p[3]) else { return nil }
+        guard p.count == 4 || p.count == 5, let r = Route(rawValue: p[0]), let w = Int(p[1]), let h = Int(p[2]), let f = Int(p[3]) else { return nil }
         return (r, (w, h, f))
     }
 
-    /// Waits for a teardown, but never longer than `seconds`.
-    private nonisolated static func awaitClosing(_ closing: Task<Void, Never>, seconds: Double) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await closing.value }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
-            await group.next()
-            group.cancelAll()
-        }
+    /// The old native stream's TEARDOWN must reach the rig before anything is claimed again,
+    /// or it lands after the claim and ends the new stream (the in-game resolution and frame
+    /// rate switch did exactly that). The rig also needs a moment after it to let the seat go.
+    /// Neither is waited for longer than needed: a game started minutes after the last one
+    /// starts at once.
+    private func settleNative() async throws {
+        guard let closing = nativeClosing else { return }
+        await BoundedWait.finish(of: closing, within: 4)
+        let since = nativeClosedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+        if since < 1.5 { try await Task.sleep(nanoseconds: UInt64((1.5 - since) * 1_000_000_000)) }
+        if nativeClosing == closing { nativeClosing = nil }
     }
 
     private func startFresh(_ g: Game) {
@@ -737,6 +749,11 @@ final class Player: ObservableObject {
             // its own deadline.
             Task { @MainActor in if let self, let e, self.engine === e { self.armWatchdog(e, seconds: SignalingPolicy.standard.firstPicture) } }
         }
+        e.onRumble = { [weak self, weak e] slot, low, high, seconds in
+            Task { @MainActor in
+                if let self, let e, self.engine === e { self.pads.rumble(slot: slot, low: low, high: high, seconds: seconds) }
+            }
+        }
         engine = e
         pads.send = { [weak e] slot, connected, buttons, lt, rt, lx, ly, rx, ry in
             e?.sendGamepad(slot: slot, connected: connected, buttons: buttons, lt: lt, rt: rt, lx: lx, ly: ly, rx: rx, ry: ry)
@@ -815,7 +832,13 @@ final class Player: ObservableObject {
             if n.playing { self.armNativeWatchdog(n, seconds: SignalingPolicy.standard.firstPicture) }
         }
         n.onStats = { [weak self, weak n] stats in
-            if let self, let n, self.native === n { self.update(stats) }
+            guard let self, let n, self.native === n else { return }
+            self.inputStats = n.input
+            self.update(stats)
+        }
+        // As on the other route: a stick already held shouldn't wait for the next report.
+        n.onInputReady = { [weak self, weak n] in
+            if let self, let n, self.native === n { self.pads.reportAll() }
         }
         n.onFailed = { [weak self, weak n] message in
             if let self, let n, self.native === n { self.end("The native stream stopped: \(message)", error: true) }
@@ -895,12 +918,13 @@ final class Player: ObservableObject {
         health.reset()
         belowTarget = nil
         lowNoticeShown = false
+        lowCardAt = nil
         StreamHistory.shared.clearSamples()
         startSafetyTimer()
         // The time left is counted down from a fresh number.
         Task { await app.refreshMembership() }
         // Puts the TV in 1440p or 1080p at 120 Hz for a 120 fps stream, where the box allows it.
-        HDMIMode.streamStarted(fps: streamFps, width: stats.width > 0 ? stats.width : settings.mode.width)
+        HDMIMode.streamStarted(fps: streamFps, width: stats.width > 0 ? stats.width : asked?.width ?? settings.mode.width)
     }
 
     private func update(_ incoming: StreamStats) {
@@ -1045,7 +1069,7 @@ final class Player: ObservableObject {
         let keep = route
         // Said at once: the old stream's teardown is waited for before the claim.
         phase = .starting(step)
-        begin(game) { [self] cm in
+        begin(game, again: true) { [self] cm in
             phase = .starting(step)
             return try await cm.claim(a, claimRequest(appId, keep: keep, mode: mode))
         }
@@ -1335,10 +1359,12 @@ final class Player: ObservableObject {
                                                 mbps: s.bitrateMbps, lossPct: s.lossPct, dropped: s.framesDroppedHere))
     }
 
-    private func stopEngine() {
+    /// `again` when the stream is connected once more right away, so the TV keeps the mode it
+    /// was put in rather than leaving it and coming back.
+    private func stopEngine(again: Bool = false) {
         stopSafetyTimer()
         feedSample = nil
-        HDMIMode.streamEnded()
+        HDMIMode.streamEnded(again: again)
         warnedHot = false
         watchdog?.cancel()
         if inputStats.ready || inputStats.sent > 0 { lastInput = inputStats }
@@ -1351,8 +1377,20 @@ final class Player: ObservableObject {
         engine = nil
         video = nil
         if let n = native {
-            nativeClosing = n.close()
             native = nil
+            nativeClosing = n.close()
+            nativeClosedAt = nil
+            if let closing = nativeClosing {
+                // Leaving with the Home button suspended the app before the rig was told, and
+                // it held the seat until it noticed by itself.
+                let grant = BackgroundGrant(name: "Close stream")
+                Task { [weak self] in
+                    await closing.value
+                    grant.finish()
+                    guard let self, self.nativeClosing == closing else { return }
+                    self.nativeClosedAt = ProcessInfo.processInfo.systemUptime
+                }
+            }
             screen?.onFirst = nil
             screen?.reset()
         }

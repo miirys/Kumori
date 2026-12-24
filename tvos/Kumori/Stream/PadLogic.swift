@@ -183,6 +183,60 @@ struct HeldButtonFilter {
     mutating func reset() { suppressed = 0 }
 }
 
+/// Tells a controller being used from one lying still. Each report is measured against where the
+/// controller was when it last counted as used, not against the report before it: a stick
+/// pushed over slowly moves only a little from one report to the next, and a session played
+/// with the sticks alone was ended as idle.
+struct ActivityGate {
+    private var rest: PadReport?
+
+    /// Sticks rest a little off centre and drift; a deliberate push moves them far more.
+    private static let stick = 4000
+    private static let trigger = 20
+
+    mutating func moved(_ r: PadReport) -> Bool {
+        guard let b = rest else { rest = r; return false }
+        let used = r.buttons != b.buttons
+            || max(abs(r.lt - b.lt), abs(r.rt - b.rt)) > Self.trigger
+            || max(abs(r.lx - b.lx), abs(r.ly - b.ly), abs(r.rx - b.rx), abs(r.ry - b.ry)) > Self.stick
+        if used { rest = r }
+        return used
+    }
+}
+
+/// One rumble for a player's controller: motor strengths 0...1, held for `seconds`.
+struct PadRumbleEvent: Equatable {
+    let slot: Int
+    /// The heavy motor.
+    let low: Double
+    /// The light motor.
+    let high: Double
+    let seconds: Double
+}
+
+/// The game's rumble on the WebRTC route's input channel. The records are the ones the native
+/// route carries (`NvstHapticEvent`): command 0x010b, then a kind, a byte count and that many
+/// bytes of records, all little-endian. Kind 1 is a pad and its two motors, kind 2 adds
+/// milliseconds; none given means one second. It has not been seen on this route yet, so a
+/// message is only taken when every length in it adds up.
+enum RumbleMessage {
+    static func parse(_ b: [UInt8]) -> [PadRumbleEvent]? {
+        func u16(_ at: Int) -> Int { Int(b[at]) | (Int(b[at + 1]) << 8) }
+        guard b.count >= 6, u16(0) == 0x010b else { return nil }
+        // On the native route the command is followed by the length of the rest.
+        let start = b.count >= 8 && u16(2) == b.count - 4 && u16(6) == b.count - 8 ? 4 : 2
+        let kind = u16(start), length = u16(start + 2), first = start + 4
+        let size = kind == 1 ? 6 : 8
+        guard kind == 1 || kind == 2, length == b.count - first, length % size == 0 else { return nil }
+        return stride(from: first, to: b.count, by: size).compactMap { at in
+            guard u16(at) < 4 else { return nil }
+            let ms = kind == 2 ? u16(at + 6) : 0
+            return PadRumbleEvent(slot: u16(at), low: Double(u16(at + 2)) / 65535, high: Double(u16(at + 4)) / 65535,
+                                  seconds: ms == 0 ? 1 : Double(ms) / 1000)
+        }
+    }
+}
+
 /// Who gets controller presses on the stream screen. Kumori's own screens (the waiting card,
 /// the menu, the ended card) take them through focus; the game takes them only while the
 /// picture is up and the menu is closed.
