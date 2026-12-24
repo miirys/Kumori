@@ -25,6 +25,14 @@ extension EnvironmentValues {
 /// Where each card in a row sits, written as they lay out; nothing redraws when it changes.
 private final class TVShelfLefts {
     var x: [String: CGFloat] = [:]
+    /// The card focus reached from another row, while it opens.
+    var arriving: String?
+}
+
+/// A card's left edge and width on screen.
+private struct TVCardSpan: Equatable {
+    let x: CGFloat
+    let width: CGFloat
 }
 
 /// A row of expanding cards, aligned to the safe edge, with an optional title.
@@ -52,8 +60,16 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
                         ForEach(items) { item in
                             let key = "\(item.id)"
                             card(item, width, $focused)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
-                                    lefts.x[key] = x
+                                .onGeometryChange(for: TVCardSpan.self) {
+                                    let f = $0.frame(in: .global)
+                                    return TVCardSpan(x: f.minX, width: f.width)
+                                } action: { span in
+                                    lefts.x[key] = span.x
+                                    // Opening at the end of the row, it is held at the safe edge
+                                    // as it grows, so it opens leftwards instead of off screen.
+                                    if lefts.arriving == key, span.x + span.width > layout.width - TVTokens.safeX + 1 {
+                                        pin(item.id, width: span.width, proxy)
+                                    }
                                 }
                         }
                     }
@@ -71,6 +87,8 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
             // rebuilt every shelf on the page.
             .modifier(ShelfLanding(ids: items.map { "\($0.id)" }, column: column, lefts: lefts, focused: $focused))
             .onChange(of: focused) { was, now in
+                // Along a row the system scrolls the card into view itself.
+                lefts.arriving = was == nil ? now : nil
                 guard let now, let x = lefts.x[now] else { return }
                 // Moving right, the card on the left is still open and about to close, which
                 // brings this one back by that much. Taken as it stands, the next Down landed
@@ -88,18 +106,20 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
         }
     }
 
-    /// Brings an opened card fully on screen: near the end of a row it opens to the right of
-    /// where it was as a poster, and could run off the edge. Returns where its left edge ends up.
+    /// A backstop once the card is open: if it still runs off the right edge, brings it fully
+    /// on screen. Returns where its left edge ends up.
     private func settle(_ key: String, at x: CGFloat, width: CGFloat, _ proxy: ScrollViewProxy) -> CGFloat {
         let open = TVExpandingCard.openWidth(for: width)
         guard x + open > layout.width - TVTokens.safeX / 2,
               let item = items.first(where: { "\($0.id)" == key }) else { return x }
-        let left = layout.width - TVTokens.safeX - open
-        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) {
-            // The anchor that puts the card's right edge on the safe edge.
-            proxy.scrollTo(item.id, anchor: UnitPoint(x: left / (layout.width - open), y: 0.5))
-        }
-        return left
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) { pin(item.id, width: open, proxy) }
+        return layout.width - TVTokens.safeX - open
+    }
+
+    /// Scrolls the row so that a card this wide ends on the safe edge.
+    private func pin(_ id: Item.ID, width: CGFloat, _ proxy: ScrollViewProxy) {
+        guard layout.width > width else { return }
+        proxy.scrollTo(id, anchor: UnitPoint(x: (layout.width - TVTokens.safeX - width) / (layout.width - width), y: 0.5))
     }
 }
 
