@@ -44,8 +44,6 @@ struct Game: Identifiable, Hashable {
 
     var lastPlayed: Date? { variants.compactMap(\.lastPlayed).max() }
 
-    /// A stand-in game, for places that need one to hold before any is chosen. The title
-    /// must not be empty: an empty string reads as missing, and the parse would fail.
     /// The catalogue sends genres as "ROLE_PLAYING" or "RPG". Shown as "Role Playing" and "RPG".
     static func genreLabel(_ raw: String) -> String {
         let initials: Set<String> = ["RPG", "JRPG", "ARPG", "MMO", "MMORPG", "FPS", "TPS", "RTS", "MOBA", "VR"]
@@ -58,19 +56,13 @@ struct Game: Identifiable, Hashable {
         }.joined(separator: " ")
     }
 
+    /// A stand-in game, for places that need one to hold before any is chosen. The title
+    /// must not be empty: an empty string reads as missing, and the parse would fail.
     static let placeholder = Game(J(["id": "placeholder", "title": "Kumori"]))!
 
     /// The variant a launch uses: the one picked on the account, else one the player owns,
     /// else the first. (Taking the first outright started a game owned on Epic on Steam.)
     var launchVariant: Variant? { variants.first(where: \.selected) ?? variants.first(where: \.owned) ?? variants.first }
-
-    // Made once: a library parses hundreds of games, and these are slow to make.
-    nonisolated(unsafe) private static let iso = ISO8601DateFormatter()
-    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
 
     var store: String? { launchVariant.map { Stores.label($0.store, publisher: publisher) } }
 
