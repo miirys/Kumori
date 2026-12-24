@@ -21,20 +21,42 @@ The standard is that browsing, focus moves and every animation are perfectly smo
 - A Home card fetches and decodes its wide picture only after it has been focused (or held open) once. A card that has only ever rested as a poster keeps one picture, not two. This was most of what scrolling quickly through Library used to decode.
 - Until the wide picture is decoded, the poster stays over it, so a card never fades to black.
 - Rows do not redraw on every focus move. Where each card sits is written as they lay out, without triggering a redraw.
-- The library is sorted once when it changes (`AppModel.libraryAToZ`), not on every redraw.
+- The library is sorted once when it changes (`AppModel.libraryAToZ`), not on every redraw. The same goes for the recently played row, the featured game and the play history's totals.
+- Home's shelves are in a `LazyVStack` under the hero. In a plain `VStack` every shelf built its cards and decoded their pictures before the first frame.
+- The ambient drift and the Settings light stop while a game's page fully covers them (`GamePageMotion.covers`) and carry on before the page starts to shrink. The screen is composed again for as long as anything on it moves, seen or not.
+- A picture that fails to load leaves the last background up. It used to fall back to a blur drawn live on every frame.
 - The app once re-sent an unchanged list of running sessions on every poll, which redrew screens that showed it. Only publish when the list actually changes.
 
 ### Artwork
 
 - Full screen art is fetched at 3840 wide, pixel for pixel what an Apple TV 4K draws a page at. 2560 was upscaled by half again and looked soft on a 4K TV.
 - Cards and posters are fetched small from the server (a card size hero is a ninth of the pixels). Only full screen backdrops are asked for at 4K.
-- Decoded images are cached with a cost limit (room for about a dozen decoded 4K backdrops next to the shelves' art).
+- Decoded images are cached with a cost limit: an eighth of the device's memory, at most room for about a dozen decoded 4K backdrops next to the shelves' art. The cache empties on a memory warning and when a stream goes live. Views hold on to the pictures they show.
+- A lazy stack keeps every row it has made, with its state. Cards off screen give up their pictures once those add up to 160 MB, the ones that left longest ago first (`TVRestingPictures`). Never keep a decoded picture in a card's own `@State`.
+- At launch only the pictures Home opens on are decoded. The rest are only downloaded to the disk cache (`TVImageCache.warm`). Decoding all of them took hundreds of megabytes and pushed out the ones in use.
+- A download stops when the last view waiting for it has gone.
+- Only a good answer that decodes stays in the disk cache. A stored error page would otherwise be served as that picture every time.
+- Lists with small thumbnails ask for small pictures (`Game.tvThumb`), not the card size.
 
 ### Settings
 
 - The Settings light is drawn by the GPU at a third of the screen's size and scaled up. A field this soft looks the same as full size at a ninth of the cost.
 - It runs at the screen's full frame rate, but only while Settings is on screen or fading out. It is stopped the rest of the time.
 - Its shaders are compiled in the background at launch. Left to first use, SwiftUI compiled them on the main thread as Settings opened, which held the screen for a fraction of a second.
+
+### Watching models
+
+- Do not watch the player from a screen that shows nothing of it. It publishes several times a second during a stream, and everything that watches it is worked out again behind the picture. Take it from the environment instead (`\.player`) to start or end a stream.
+- The app root holds its models in `@State`, not `@StateObject`, for the same reason.
+- A counter that changes with every packet is not published. The screen that shows it reads it when something else redraws it (`KumoriLink.received`).
+- Assigning a `@Published` value announces a change even when the value is the same. Compare first.
+- A default value in `@State` is worked out each time the view's struct is made. Put anything slow in a `@StateObject` or load it in `.task`.
+
+### Launch
+
+- Requests that don't need each other's answers run side by side (`AppModel.loadAll`): the library, shelves, membership and running sessions. One after another, each added its own wait to the splash.
+- The saved play history is read and added up off the main thread.
+- Date readers are made once (`ISODate`). Making one takes far longer than reading a date with it.
 
 ### Glass
 

@@ -2,8 +2,6 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var player: Player
-    @EnvironmentObject private var settings: Settings
     @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
@@ -21,9 +19,41 @@ struct RootView: View {
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.loading)
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.signedIn)
         .task { await app.start() }
-        .onChange(of: player.active) { _, active in
-            if active { StreamPresenter.show(player: player, settings: settings, app: app) } else { StreamPresenter.hide() }
-        }
+        .background { StreamWatcher() }
+    }
+}
+
+/// Puts the stream's screen up and takes it away. On its own, because it watches the player,
+/// which changes several times a second during a stream: watched from the root, every one of
+/// those worked out the screens underneath again.
+private struct StreamWatcher: View {
+    @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var settings: Settings
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: player.active) { _, active in
+                if active { StreamPresenter.show(player: player, settings: settings, app: app) } else { StreamPresenter.hide() }
+            }
+            .onChange(of: player.phase == .live) { _, live in
+                // The picture covers everything now, and the stream needs the memory more.
+                if live { TVImageCache.shared.trim() }
+            }
+    }
+}
+
+private struct PlayerKey: EnvironmentKey {
+    static let defaultValue: Player? = nil
+}
+
+extension EnvironmentValues {
+    /// The player, to start or end a stream from a screen that shows nothing of it. Watching
+    /// it (`@EnvironmentObject`) redraws the screen several times a second during a stream.
+    var player: Player? {
+        get { self[PlayerKey.self] }
+        set { self[PlayerKey.self] = newValue }
     }
 }
 
@@ -67,9 +97,7 @@ struct MainView: View {
 
     var body: some View {
         ZStack {
-            TVAmbientBackdrop(ambient: ambient)
-            // Settings sits on black with drifting light instead of a game's art.
-            TVGlowBackdrop(visible: tab == .settings)
+            MainBackground(ambient: ambient, settings: tab == .settings, motion: pageMotion)
             tabs
                 // Never scaled under a page: scaling the tab view made the whole screen
                 // jump and every tile resize as a page opened and closed (removed once
@@ -175,6 +203,21 @@ struct MainView: View {
             try? await Task.sleep(for: .milliseconds(600))
             if detail == nil, detailSource == source { detailSource = nil }
         }
+    }
+}
+
+/// What is behind the tabs. A view of its own, so the page's motion stopping and starting it
+/// redraws nothing else.
+private struct MainBackground: View {
+    let ambient: TVAmbient
+    /// Settings is the tab on screen.
+    let settings: Bool
+    let motion: GamePageMotion
+
+    var body: some View {
+        TVAmbientBackdrop(ambient: ambient, covered: motion.covers)
+        // Settings sits on black with drifting light instead of a game's art.
+        TVGlowBackdrop(visible: settings, covered: motion.covers)
     }
 }
 
@@ -306,12 +349,14 @@ struct SignInView: View {
 }
 
 enum QRCode {
+    private static let context = CIContext()
+
     static func image(_ text: String) -> UIImage? {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(Data(text.utf8), forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
         guard let out = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
-              let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+              let cg = context.createCGImage(out, from: out.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
 }

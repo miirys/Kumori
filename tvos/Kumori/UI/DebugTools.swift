@@ -62,16 +62,26 @@ private struct FindingRow: View {
     }
 }
 
+/// What the display chain reads as. Held here so it is read once for the page and again after
+/// a test; as a plain default value it was read each time the page was redrawn.
+@MainActor
+private final class ChainReading: ObservableObject {
+    @Published private(set) var chain = DisplayChain.read()
+    func again() { chain = DisplayChain.read() }
+}
+
 /// Settings › Debug › Display Chain: whether 120 Hz and HDR get from the Apple TV through a
 /// receiver to the TV or projector, what is blocking them, and a live 120 Hz test.
 struct DisplayChainPage: View {
     @EnvironmentObject private var player: Player
     @StateObject private var probe = DisplayProbe()
-    @State private var chain = DisplayChain.read()
+    @StateObject private var reading = ChainReading()
     @State private var testing = false
     @State private var result: String?
     @State private var resultLevel = DisplayChain.Level.unknown
     @Environment(\.tvReduceMotion) private var reduced
+
+    private var chain: DisplayChain { reading.chain }
 
     var body: some View {
         SettingsPage(symbol: "cable.connector", title: "Display Chain") {
@@ -122,7 +132,7 @@ struct DisplayChainPage: View {
         result = nil
         HDMIMode.trial(hz: 120, seconds: 6, measure: { probe.measure() }) { mode in
             testing = false
-            chain = DisplayChain.read()
+            reading.again()
             guard let mode else {
                 resultLevel = .blocked
                 result = "Your TV doesn\u{2019}t offer 120 Hz"
@@ -151,7 +161,7 @@ struct SendLogPage: View {
     @EnvironmentObject private var controllers: ControllerCenter
     @ObservedObject private var api = LocalAPI.shared
     @State private var saved: LogReport.Saved?
-    @State private var list = LogReport.saved()
+    @State private var list: [LogReport.Saved] = []
     @State private var working = false
     @Environment(\.tvReduceMotion) private var reduced
 
@@ -167,15 +177,7 @@ struct SendLogPage: View {
                 Section("Saved") {
                     VStack(alignment: .leading, spacing: 24) {
                         HStack(alignment: .center, spacing: 40) {
-                            if let url = address(saved), let qr = QRCode.image(url) {
-                                Image(uiImage: qr)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .frame(width: 260, height: 260)
-                                    .padding(16)
-                                    .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                    .accessibilityLabel("QR code for the report")
-                            }
+                            if let url = address(saved) { ReportCode(url: url) }
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Scan or open")
                                     .font(TVType.callout)
@@ -203,6 +205,7 @@ struct SendLogPage: View {
             }
         }
         .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.2), value: saved?.name)
+        .task { list = await Self.reports() }
     }
 
     private func address(_ s: LogReport.Saved) -> String? {
@@ -212,12 +215,35 @@ struct SendLogPage: View {
     private func send() {
         guard !working else { return }
         working = true
-        // Let the button show it's working before the report is gathered.
-        DispatchQueue.main.async {
-            saved = LogReport.save(APIReport(app: app, player: player, settings: settings, controllers: controllers))
-            list = LogReport.saved()
+        Task {
+            saved = await LogReport.save(APIReport(app: app, player: player, settings: settings, controllers: controllers))
+            list = await Self.reports()
             working = false
         }
+    }
+
+    private static func reports() async -> [LogReport.Saved] {
+        await Task.detached { LogReport.saved() }.value
+    }
+}
+
+/// The report's address as a QR code, drawn once per address.
+private struct ReportCode: View {
+    let url: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).interpolation(.none).resizable()
+            }
+        }
+        .frame(width: 260, height: 260)
+        .padding(16)
+        .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .accessibilityElement()
+        .accessibilityLabel("QR code for the report")
+        .task(id: url) { image = QRCode.image(url) }
     }
 }
 

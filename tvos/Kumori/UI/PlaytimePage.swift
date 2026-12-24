@@ -8,15 +8,20 @@ struct PlaytimePage: View {
     @Environment(\.openGamePage) private var openGame
     @State private var byGame = false
     @State private var page = 0
+    @State private var gamesPage = 0
     @State private var expanded: String?
 
     private static let perPage = 6
 
     var body: some View {
+        // Worked out once for the whole page: every part of it reads the same sessions.
+        let mine = local
+        let sessions = app.playSessions.isEmpty ? mine : app.playSessions
+        let totals = app.playSessions.isEmpty ? Playtime.byGame(mine) : app.gameTotals
         SettingsPage(symbol: "clock", title: "Playtime") {
             Section {
-                PlaytimeSummary(used: usedThisMonth, left: app.membership?.hoursLeft.map { Int($0 * 3600) },
-                                unlimited: app.membership?.unlimited ?? false, top: topGames,
+                PlaytimeSummary(used: usedThisMonth(sessions), left: app.membership?.hoursLeft.map { Int($0 * 3600) },
+                                unlimited: app.membership?.unlimited ?? false, top: topGames(totals),
                                 localOnly: app.playSessions.isEmpty)
             }
             Section {
@@ -27,48 +32,46 @@ struct PlaytimePage: View {
                 .focusSection()
             }
             if byGame {
-                Section(app.playSessions.isEmpty ? "On This Apple TV" : "All Time") { gamesList }
+                Section(app.playSessions.isEmpty ? "On This Apple TV" : "All Time") { gamesList(totals) }
             } else {
-                Section(sessionsHeader) { sessionsList }
+                Section(sessionsHeader(sessions)) { sessionsList(sessions) }
             }
         }
     }
 
     // MARK: Sessions
 
-    /// The account's history from NVIDIA, every device. Until NVIDIA gives it, the streams
-    /// this Apple TV has played itself, so the page is never empty after you've played.
-    private var sessions: [PlayedSession] {
-        if !app.playSessions.isEmpty { return app.playSessions }
-        return local
-    }
-
+    /// The streams this Apple TV has played itself. They stand in for the account's history
+    /// from NVIDIA (every device) until that has come, so the page is never empty after
+    /// you've played.
     private var local: [PlayedSession] {
-        let iso = ISO8601DateFormatter()
+        guard app.playSessions.isEmpty else { return [] }
         return StreamHistory.shared.records.reversed().compactMap { r in
             let title = r.title ?? r.gameId.flatMap { id in app.library.first { $0.id == id }?.title }
             guard let title, r.seconds >= 60 else { return nil }
-            return PlayedSession(title: title, start: iso.string(from: r.startedAt), seconds: r.seconds,
+            return PlayedSession(title: title, start: ISODate.string(r.startedAt), seconds: r.seconds,
                                  startDate: r.startedAt, store: nil,
                                  resolution: r.height.map { $0 >= 2160 ? "4K" : "\($0)p" }, fps: r.targetFps,
                                  device: "This Apple TV", membership: nil)
         }
     }
-    private var pages: Int { max(1, (sessions.count + Self.perPage - 1) / Self.perPage) }
 
-    private var sessionsHeader: String {
+    private static func pages(_ count: Int) -> Int { max(1, (count + perPage - 1) / perPage) }
+
+    private func sessionsHeader(_ sessions: [PlayedSession]) -> String {
         if sessions.isEmpty { return "Sessions" }
         let count = sessions.count == 1 ? "1 session" : "\(sessions.count.formatted()) sessions"
         return app.playSessions.isEmpty ? "\(count) on this Apple TV" : count
     }
 
-    @ViewBuilder private var sessionsList: some View {
+    @ViewBuilder private func sessionsList(_ sessions: [PlayedSession]) -> some View {
         if sessions.isEmpty {
             Text(app.playHistoryChecked ? "No sessions yet" : "Loading your play history\u{2026}")
                 .font(TVType.callout)
                 .foregroundStyle(TVColor.secondary)
                 .frame(minHeight: SettingsMetrics.rowHeight)
         } else {
+            let pages = Self.pages(sessions.count)
             let current = min(page, pages - 1)
             let slice = Array(sessions.dropFirst(current * Self.perPage).prefix(Self.perPage))
             ForEach(slice) { s in
@@ -79,23 +82,23 @@ struct PlaytimePage: View {
                 } label: {
                     SessionRow(session: s, art: art(for: s.title), open: expanded == s.id)
                 }
-                if expanded == s.id, let g = game(for: s.title), let openGame {
+                if expanded == s.id, let g = app.game(titled: s.title), let openGame {
                     Button { openGame(g) } label: {
                         SettingsRow(title: "Open \(g.title)", icon: "arrow.up.forward.app", chevron: true)
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            if pages > 1 { pager(current) }
+            if pages > 1 { pager(current, of: pages, turning: $page) }
         }
     }
 
     /// "2 of 8" between two arrows, the way the playtime page on nvidia.com pages its sessions.
-    private func pager(_ current: Int) -> some View {
+    private func pager(_ current: Int, of pages: Int, turning page: Binding<Int>) -> some View {
         HStack(spacing: 22) {
             // Not disabled at the ends: the press that reaches the last page would disable the
             // button under focus and throw focus out of the page. The arrow dims instead.
-            Button { turn(to: current - 1) } label: {
+            Button { turn(page, to: current - 1, of: pages) } label: {
                 Image(systemName: "chevron.left").opacity(current == 0 ? 0.3 : 1)
             }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
@@ -107,7 +110,7 @@ struct PlaytimePage: View {
                 .foregroundStyle(TVColor.secondary)
                 .contentTransition(.numericText())
                 .frame(minWidth: 120)
-            Button { turn(to: current + 1) } label: {
+            Button { turn(page, to: current + 1, of: pages) } label: {
                 Image(systemName: "chevron.right").opacity(current >= pages - 1 ? 0.3 : 1)
             }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
@@ -120,28 +123,17 @@ struct PlaytimePage: View {
         .focusSection()
     }
 
-    private func turn(to p: Int) {
+    private func turn(_ page: Binding<Int>, to p: Int, of pages: Int) {
         guard (0..<pages).contains(p) else { return }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
-            page = p
+            page.wrappedValue = p
             expanded = nil
         }
     }
 
     // MARK: By game
 
-    private var gameTotals: [(title: String, seconds: Int, count: Int)] {
-        var by: [String: (String, Int, Int)] = [:]
-        for s in sessions {
-            let k = Playtime.key(s.title)
-            let old = by[k] ?? (s.title, 0, 0)
-            by[k] = (old.0, old.1 + s.seconds, old.2 + 1)
-        }
-        return by.values.map { (title: $0.0, seconds: $0.1, count: $0.2) }.sorted { $0.seconds > $1.seconds }
-    }
-
-    @ViewBuilder private var gamesList: some View {
-        let totals = gameTotals
+    @ViewBuilder private func gamesList(_ totals: [Playtime.GameTotal]) -> some View {
         if totals.isEmpty {
             Text(app.playHistoryChecked ? "No games played yet" : "Loading your play history\u{2026}")
                 .font(TVType.callout)
@@ -149,14 +141,19 @@ struct PlaytimePage: View {
                 .frame(minHeight: SettingsMetrics.rowHeight)
         } else {
             let most = max(1, totals.first?.seconds ?? 1)
-            ForEach(totals, id: \.title) { t in
+            // A page at a time, like the sessions: every row is its own piece of glass, and a
+            // long history put a hundred of them in the page at once.
+            let pages = Self.pages(totals.count)
+            let current = min(gamesPage, pages - 1)
+            ForEach(totals.dropFirst(current * Self.perPage).prefix(Self.perPage), id: \.key) { t in
                 Button {
-                    if let g = game(for: t.title), let openGame { openGame(g) }
+                    if let g = app.game(titled: t.title), let openGame { openGame(g) }
                 } label: {
                     GameTotalRow(title: t.title, seconds: t.seconds, sessions: t.count,
                                  share: CGFloat(t.seconds) / CGFloat(most), art: art(for: t.title))
                 }
             }
+            if pages > 1 { pager(current, of: pages, turning: $gamesPage) }
         }
     }
 
@@ -174,23 +171,17 @@ struct PlaytimePage: View {
     }
 
     /// Time played in the last 30 days, the length of a playtime month.
-    private var usedThisMonth: Int {
+    private func usedThisMonth(_ sessions: [PlayedSession]) -> Int {
         let since = Date().addingTimeInterval(-30 * 86400)
         return sessions.filter { ($0.startDate ?? .distantPast) >= since }.reduce(0) { $0 + $1.seconds }
     }
 
-    private var topGames: [(title: String, seconds: Int, art: TVArtworkSource)] {
-        gameTotals.prefix(3).map { (title: $0.title, seconds: $0.seconds, art: art(for: $0.title)) }
-    }
-
-    private func game(for title: String) -> Game? {
-        let k = Playtime.key(title)
-        return app.library.first { Playtime.key($0.title) == k }
-            ?? app.shelves.lazy.flatMap(\.games).first { Playtime.key($0.title) == k }
+    private func topGames(_ totals: [Playtime.GameTotal]) -> [(title: String, seconds: Int, art: TVArtworkSource)] {
+        totals.prefix(3).map { (title: $0.title, seconds: $0.seconds, art: art(for: $0.title)) }
     }
 
     private func art(for title: String) -> TVArtworkSource {
-        game(for: title)?.tvHeroCard ?? .missing
+        app.game(titled: title)?.tvThumb ?? .missing
     }
 }
 
@@ -279,7 +270,8 @@ private struct PlaytimeSummary: View {
     }
 }
 
-/// Time used, as a bar whose length is the real share of the month.
+/// Time used, as a bar whose length is the real share of the month. It fills once, as the
+/// page opens, and then stays still.
 private struct UsageBar: View {
     let fraction: CGFloat
     @Environment(\.tvReduceMotion) private var reduced
