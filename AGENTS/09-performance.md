@@ -78,6 +78,9 @@ The standard is that browsing, focus moves and every animation are perfectly smo
 - Ask the display link for the stream's rate (see 05).
 - Keep heavy work off the decode and network threads. Log only the first few problems of a stream.
 - Kumori Link on Android: network lookups once ran on every packet and caused stutter. Run them every few seconds.
+- Kumori Link on Android looks at resting sticks again for a moment after their last movement, and then stops. It used to look four times a second for as long as a controller was connected.
+- State that a stream shares between threads is marked `@Guarded` (`Launch/Guarded.swift`), which keeps it behind a lock. Use `exchange` where only one caller may win, such as ending a stream.
+- `LifetimeTests` opens and closes streams against this machine and checks that they are freed and that their sockets are closed. Add to it when a new part of a stream owns a socket, a timer or a thread.
 
 ## Lessons from the other platforms
 
