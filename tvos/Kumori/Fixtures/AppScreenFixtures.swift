@@ -60,6 +60,12 @@ struct AppScreenFixture: View {
         case "app-settings-about": MainView(tab: .settings, settingsPath: [.about])
         case "app-settings-controllers": MainView(tab: .settings, settingsPath: [.controllers])
         case "app-settings-debug": MainView(tab: .settings, settingsPath: [.debug])
+        case "app-settings-playtime": MainView(tab: .settings, settingsPath: [.playtime])
+        case "app-stream-keyboard":
+            ZStack {
+                Color.black.ignoresSafeArea()
+                StreamKeyboard {}
+            }
         default:
             // The stream screens: the overlay over a stand-in for the video.
             ZStack {
@@ -152,6 +158,8 @@ struct AppScreenFixture: View {
             s.problem = "The request timed out."
         case "app-search-error":
             s.searchFails = true
+        case "app-settings-playtime":
+            s.playSessions = CatalogueFixtures.playSessions
         default:
             break
         }
@@ -187,6 +195,14 @@ struct AppScreenFixture: View {
             player.applyFixture(phase: .ended("You played for 45 minutes. Lanternfall is closed on GeForce NOW.", error: false), game: game)
         case "app-stream-error":
             player.applyFixture(phase: .ended("The connection to the rig dropped and didn\u{2019}t come back. Your game may still be running in the cloud.", error: true), game: game)
+        case "app-stream-error-running":
+            // All four buttons: the game may still be running, and a safer mode is on offer.
+            player.applyFixture(phase: .ended("The connection to the rig dropped and didn\u{2019}t come back. Your game may still be running in the cloud.", error: true), game: game,
+                                resumed: session("fx-lanternfall"))
+        case "app-stream-idle":
+            player.applyFixture(phase: .live, game: game, liveFor: 5_400, idleLeft: 104)
+        case "app-stream-notice":
+            player.applyFixture(phase: .live, game: game, notice: "Controller connected.", liveFor: 60)
         case "app-settings-debug":
             var last = StreamStats()
             last.width = 2560
@@ -223,6 +239,8 @@ enum AppScreenNames {
         "app-settings-debug",
         "app-stream-starting", "app-stream-queued", "app-stream-connecting",
         "app-stream-live", "app-stream-live-compact", "app-stream-menu", "app-stream-ended", "app-stream-error",
+        "app-stream-error-running", "app-stream-idle", "app-stream-notice", "app-stream-keyboard",
+        "app-settings-playtime",
     ]
 }
 #endif

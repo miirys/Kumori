@@ -356,6 +356,25 @@ Entry shape:
 - Cause: the idle timer was released only when the stream screen disappeared.
 - Fix: release it when the stream ends.
 
+### Reaching the last Playtime page threw focus out of the page
+- Cause: the next and previous buttons were disabled at the ends, so the press that reached the last page disabled the button under focus.
+- Fix: the arrow dims and a press past the end is ignored.
+- Avoid: never disable a control that can hold focus. Dim it and ignore the press.
+
+### Down from a card landed a card or two to the right
+- Cause: a row noted where the focused card was in the moment focus arrived, while the card on its left was still open and had not closed yet.
+- Fix: take off the width the closing card gives back, then note the place again once the row has settled (`TVExpandingShelf`).
+
+### The four buttons on "The stream stopped" ran out of the panel
+- Cause: a fixed size row, wide enough for three. The fourth appears only when the game may still be running and a safer mode is on offer, so no screenshot showed it.
+- Fix: four buttons, or large text, stand one under the other. Fixture `app-stream-error-running`.
+- Avoid: give every optional button a fixture with all of them on at once.
+
+### Text at the end of a page could not be scrolled to
+- Cause: the Legal text on the About page sat under the last row and could not take focus. A tvOS page scrolls only as far as focus goes.
+- Fix: it is a row like the others.
+- Avoid: nothing goes under the last focusable row of a page.
+
 ## Local API and diagnostics
 
 ### The local API held connections and stalled the interface

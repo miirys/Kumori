@@ -56,6 +56,15 @@ enum CatalogueFixtures {
         Entry(id: "fx-pollen", title: "Pollen", store: "EPIC", genres: ["CASUAL"], art: 17, playedHoursAgo: nil),
     ]
 
+    /// Fourteen sessions, so the Playtime page has three pages, the last one short.
+    static let playSessions: [PlayedSession] = (0..<14).map { i in
+        let game = entries[i % 5]
+        let start = Date().addingTimeInterval(-Double(i + 1) * 40_000)
+        return PlayedSession(title: game.title, start: "fixture-\(i)", seconds: 1_500 + i * 900, startDate: start,
+                             store: game.store, resolution: "1440p", fps: 120, device: "Apple TV 4K",
+                             membership: "PERFORMANCE")
+    }
+
     /// Games running in the cloud right now.
     static let runningIDs: Set<String> = ["fx-tidebreaker"]
 

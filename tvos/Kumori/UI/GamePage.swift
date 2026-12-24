@@ -937,7 +937,7 @@ private struct PageGlassBody: View {
     let frost: CGFloat
     @Environment(\.isFocused) private var focused
     @Environment(\.tvReduceMotion) private var reduced
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.tvReduceTransparency) private var opaque
 
     var body: some View {
         let f: CGFloat = focused ? frost : 0

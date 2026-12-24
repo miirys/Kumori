@@ -412,6 +412,7 @@ extension AppModel {
         var challenge: DeviceChallenge?
         var signInNote: String?
         var searchFails = false
+        var playSessions: [PlayedSession] = []
     }
 
     func applyFixture(_ s: FixtureState) {
@@ -431,6 +432,8 @@ extension AppModel {
         problem = s.problem
         challenge = s.challenge
         signInNote = s.signInNote
+        playSessions = s.playSessions
+        playHistoryChecked = true
     }
 }
 #endif
