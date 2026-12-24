@@ -1,5 +1,6 @@
 #pragma once
 
+#include "input/Keys.h"
 #include "stream/InputLink.h"
 
 #include <QObject>
@@ -10,26 +11,41 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
+#include <set>
+#include <vector>
 
+class QKeyEvent;
 class QQuickWindow;
 
 namespace kumori {
 
+class WindowInput;
+
 // Mouse, keyboard and cursor for a running stream. The stream page owns one and tells it where
 // the picture is; it reads the devices, speaks to the rig through InputLink, and says when the
 // player used one of the stream's shortcuts.
+//
+// While the game has the mouse and keyboard the window's own mouse and key events are held back,
+// so nothing in the interface reacts to them.
 class StreamInput : public QObject {
     Q_OBJECT
 
 public:
+    // Same order as StreamAction. Paste is done in here and never reported.
     enum class Shortcut {
         Menu,
         Stats,
         Fullscreen,
-        ReleasePointer,
         Microphone,
         Paste,
         EndGame,
+        KeyboardInput,
+        Screenshot,
+        PhotoMode,
+        Record,
+        SaveReplay,
+        ToggleReplay,
     };
     Q_ENUM(Shortcut)
 
@@ -50,6 +66,12 @@ public:
     // and nothing reaches the game. Held keys and buttons are let go on the way in.
     void setMenuOpen(bool open);
 
+    // The shortcuts taken from the game. Starts as defaultStreamShortcuts().
+    void setShortcuts(std::vector<StreamShortcut> shortcuts);
+
+    // Sends Alt+Tab, the Super key and the like to the game instead of the desktop.
+    void setKeyboardGrab(bool on);
+
     // Types text into the game.
     void typeText(const QString& text);
 
@@ -61,13 +83,28 @@ signals:
     // The game took or gave back the pointer (mouse-look).
     void relativeChanged(bool relative);
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    void onAction(StreamAction action, std::uint32_t time);
+    void onRelative(bool relative);
+    void onToolkitPointer();
+    void updateWindow();
+    void updateClipboard();
+    bool holdBackKey(QKeyEvent& event);
+
+    std::unique_ptr<WindowInput> m_input;
     std::atomic<std::int64_t> m_lastActivityMs{0};
+    std::atomic<bool> m_active{false};
     QPointer<QQuickWindow> m_window;
     std::shared_ptr<InputLink> m_link;
     QRectF m_picture;
     QSize m_streamSize;
     bool m_menuOpen = false;
+    bool m_relative = false;
+    std::optional<std::uint32_t> m_shortcutTime;
+    std::set<quint32> m_heldBack;
 };
 
 } // namespace kumori
