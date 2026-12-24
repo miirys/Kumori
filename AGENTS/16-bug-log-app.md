@@ -1,0 +1,246 @@
+# 16. Bug log: the app around the stream
+
+The second half of the bug log: the interface, the account, library and settings, the local API, and memory and speed. Launching, the picture and input are in 10-bug-log.md, which also shows the shape of an entry. Search both before you fix a bug.
+
+## Interface
+
+### Home jumped and the game page ended up shrunken with black borders
+- Symptom: opening or closing a game page made the screen jump; the page sometimes stopped at about two thirds size with rounded corners and black borders.
+- Cause: Home was scaled behind the page, and the motion had two frame drivers and no backstop.
+- Fix: Home only dims. One display link clock with a SwiftUI backstop (see 08).
+- Avoid: never scale the screen behind a page. This came back twice.
+
+### A dropped frame threw the game page's words off the screen
+- Symptom: scrolling a game page, its words sometimes jumped far away and back for a frame.
+- Cause: the scroll links are very stiff (0.018 s). Stepped twelve times a frame they are only stable up to a frame of about 29 ms, and one dropped frame at 60 Hz is 33 ms. In a test, one dropped frame put the words more than 500 pt out.
+- Fix: `MotionSpring.step` solves the spring exactly for any frame length (`GamePageMotionTests`).
+- Avoid: never step a stiff spring by adding up small steps. Test springs with a 1/30 s frame.
+
+### The game page's picture trailed behind the page as it opened
+- Symptom: a black band beside and under the picture while the page grew.
+- Cause: the picture faded in inside `withAnimation`, which animated its size along with its opacity while the page's springs were resizing it every frame.
+- Fix: art fades with an animation scoped to its opacity (`ArtArrival`), and nothing the springs place takes an animation from outside.
+- Avoid: see "Things learned the hard way" in 08.
+
+### Lower sections stayed dim after a quick up and down
+- Symptom: on a game page, a screenshot or a column stayed grey and dim under focus.
+- Cause: moves waiting in the reveal's queue were kept when focus turned around, and an old "tuck away" fired after the new "reveal".
+- Fix: `setFocusSection` drops what is still waiting for a section before queueing its new move.
+- Avoid: anything delayed must be cancelled by whatever reverses it.
+
+### The background blinked darker while moving quickly along a shelf
+- Symptom: moving steadily across games, the blurred background dimmed for a moment.
+- Cause: with more than three pictures fading in, the oldest was taken away, and it was the only one fully drawn.
+- Fix: the next picture waits until there is room (`TVAmbientBackdrop`).
+- Avoid: never remove a layer before what covers it is opaque.
+
+### Ghost title through fades
+- Cause: a fallback text title sat under loaded art.
+- Fix: placeholders hide their name and panel once the picture is in memory.
+
+### Banner Details snapped back
+- Symptom: going back from the banner's Details, the picture sat on top for about 2 seconds, then the banner snapped on.
+- Fix: see 08, "The Home banner's Details".
+
+### Blank game page with no way back
+- Cause: a page opened while the previous one was still being dismissed.
+- Fix: do not open a page while the last is dismissing, and take the picture away if the page never comes up.
+
+### End Game confirmation reported both End and Cancel
+- Cause: a 0.35 s fallback that ends the session when the dialog's dismissal is not reported cleared the confirmation, so the late dismissal also called cancel. Caught by the focus tests.
+- Fix: mark the presentation handled when the fallback ends it.
+
+### Text 160 pt from the edge
+- Cause: `TVTokens.safeX` added inside a full screen view that already has the system safe area.
+- Fix: no extra inset outside `TVPage`.
+
+### Settings sidebar pushed Sign Out off the screen
+- Cause: a new row was added without checking the column's height.
+- Avoid: check every list at the largest text size.
+
+### Search said "Nothing found" while loading
+- Cause: results started empty and errors were turned into an empty list.
+- Fix: loading, empty and error are separate states (`TVStatusView`).
+
+### The same time left read differently on two screens
+- Symptom: Settings said "12 h" left where the in-game menu and the game page said "12 h 40 min", and a month with nothing played said "1 min".
+- Cause: three separate functions turned seconds into words, and one rounded everything up to a minute.
+- Fix: `TimeLeft.label` writes every time left, and `PlaytimeFormat.duration` says "None" for zero.
+- Avoid: do not write another duration formatter.
+
+### The stats said "2,560 × 1,440"
+- Cause: `Text("\(width)")` is a localized string, and SwiftUI groups the digits of a number inside one.
+- Fix: `Text(verbatim:)`, or build a `String` first.
+- Avoid: never put a bare number that can pass 999 inside a `Text` literal.
+
+### Genres read "Rpg" and "Free To Play"
+- Cause: the catalogue's upper case names went through `capitalized`, which knows no initials.
+- Fix: `Game.genreLabel` in `Net/Models.swift`, run once when the catalogue is read.
+
+### A refused request was blamed on the sign in
+- Symptom: an HTTP 403 said "Your sign-in has expired".
+- Cause: 401 and 403 shared one message, though the sign in has already been renewed by the time a 403 reaches the screen.
+- Fix: 403 says GeForce NOW refused the request and keeps the number (`HTTP.json`, `Cloudmatch.message`).
+
+### Screen saver blocked on the "stream stopped" screen
+- Cause: the idle timer was released only when the stream screen disappeared.
+- Fix: release it when the stream ends.
+
+### Reaching the last Playtime page threw focus out of the page
+- Cause: the next and previous buttons were disabled at the ends, so the press that reached the last page disabled the button under focus.
+- Fix: the arrow dims and a press past the end is ignored.
+- Avoid: never disable a control that can hold focus. Dim it and ignore the press.
+
+### Down from a card landed a card or two to the right
+- Cause: a row noted where the focused card was in the moment focus arrived, while the card on its left was still open and had not closed yet.
+- Fix: take off the width the closing card gives back, then note the place again once the row has settled (`TVExpandingShelf`).
+
+### The four buttons on "The stream stopped" ran out of the panel
+- Cause: a fixed size row, wide enough for three. The fourth appears only when the game may still be running and a safer mode is on offer, so no screenshot showed it.
+- Fix: four buttons, or large text, stand one under the other. Fixture `app-stream-error-running`.
+- Avoid: give every optional button a fixture with all of them on at once.
+
+### A card at the end of a row opened off the screen
+- Cause: Down onto a card near the right edge finds the row already in view, so the system does not scroll, and the card then opens to the right past the edge. Seen in the simulator.
+- Fix: the row scrolls with the card as it grows, holding its right edge on the safe edge (`TVExpandingShelf`).
+
+### Select on Account, Playtime, About or Controllers relied on the system to pick a row
+- Symptom: in the simulator, focus asked for that way stayed on the tab bar.
+- Cause: `resetFocus` was used for pages with no row that opens something.
+- Fix: every page names the row that takes focus (`SettingsFocus.item`).
+- Avoid: move focus with `FocusState`, to a named row.
+
+### Text at the end of a page could not be scrolled to
+- Cause: the Legal text on the About page sat under the last row and could not take focus. A tvOS page scrolls only as far as focus goes.
+- Fix: it is a row like the others.
+- Avoid: nothing goes under the last focusable row of a page.
+
+### A focused card turned black when its wide picture was missing
+- Symptom: a card opened under focus and its poster faded out over nothing.
+- Cause: the wide picture counted as ready once its download had ended, also when it had failed or there was no address for it.
+- Fix: the poster stays unless the wide picture really came. One that failed is asked for again the next time the card opens (`TVExpandingCard`).
+- Avoid: "finished" is not "arrived". Check what a load returned.
+
+### Back from a choice page jumped into it again
+- Symptom: Back right after opening Resolution or another choice page sometimes put focus back on the page that was leaving.
+- Cause: the page asks for focus up to four times while it slides in, and kept asking on its way out.
+- Fix: it stops once Settings shows another page (`SettingsNav.page`).
+- Avoid: a view that is animating out still runs its tasks. Check that it is still the one on show.
+
+### Playtime moved with Reduce Motion on
+- Symptom: details slid out from under a session, and the page number rolled.
+- Cause: the page used its own springs and `.move` transitions without reading `tvReduceMotion`.
+- Fix: one animation for the page and one transition, both of which follow the setting (`PlaytimePage.motion`, `unfold`).
+- Avoid: a new `withAnimation`, `.transition` or `.contentTransition` needs its Reduce Motion version in the same change.
+
+## Account, library and settings
+
+### Signed out after a restart although the sign in was still good
+- Symptom: (found by reading the code) the sign in ended about a day after it was made, or was gone after the app was closed at a bad moment.
+- Cause: two things. The user id needed for a renewal was read from the ID token, and a renewed answer does not always have one. The keychain entry was deleted before the new one was added, so an interruption between the two lost it.
+- Fix: `Tokens.user` keeps the id, and `Keychain.save` updates the entry in place.
+- Avoid: save what the next renewal needs, not only what this answer happened to contain.
+
+### A failed lookup looked like an empty library
+- Symptom: (found by reading the code) "No games" on an account full of games.
+- Cause: GraphQL answered 200 with an error and no `apps`, which was read as an empty list.
+- Fix: `Nvidia.apps` throws when the list itself is missing.
+- Avoid: tell "nothing there" from "no answer" where the answer is parsed.
+
+### Another account saw the last one's play history
+- Symptom: (found by reading the code) after signing out and in as someone else, Playtime still counted the first account's games.
+- Cause: the play history and the stream history are stored on the device, not per account.
+- Fix: `AppModel.claimHistory` clears both when a different account signs in. The same account signing in again keeps them.
+- Avoid: anything stored about an account needs to know whose it is.
+
+### Settings said 50 Mbps while 38 was used
+- Symptom: the bitrate row showed 50 Mbps on a new install, and 1440p at 120 fps asked for 38.
+- Cause: "nothing picked" was shown as the default number, while each mode used its own balanced rate.
+- Fix: the list starts with Automatic (`Settings.bitrateChoice`, 0).
+- Avoid: when the app decides for the player, the row says Automatic.
+
+### 4K at 120 fps was offered and streamed at 60
+- Symptom: Settings accepted 4K with 120 fps, and every launch came up at 60.
+- Cause: the Apple TV puts out 4K at 60 Hz at most, so the launch lowered it without a word.
+- Fix: `Capabilities.check` blocks more than 60 fps at 4K and says "Up to 1440p". A saved 4K at 120 loads as 4K at 60.
+- Avoid: do not offer a setting that no launch can honour.
+
+### No server location was ticked
+- Symptom: the row said Automatic, but its page showed no choice as the one in use.
+- Cause: the saved location was no longer offered, and only the row allowed for that.
+- Fix: the list treats a location that is gone as Automatic too.
+- Avoid: a row and the page it opens must read the setting the same way.
+
+## Local API and diagnostics
+
+### The local API held connections and stalled the interface
+- Cause: a connection that never finished its request was held forever; an old listener's late cancel marked the new one stopped; `/log` walked every log line on the main actor.
+- Fix: idle connections are dropped, a replaced listener's late states are ignored, HEAD gets no body, the log is filtered in the store and read off the main thread.
+
+### An ended stream reported as live
+- Cause: `/stats` said live while the ended screen was up, and input counters read zero because they had moved.
+- Fix: report the last stream as ended, with its last counters.
+
+### Play history lines never reached the device log
+- Cause: they were logged below notice level.
+- Fix: every history request is kept and served at `/playtime`.
+
+### The local API stopped answering after the TV slept
+- Symptom: (found by reading the code) Settings showed the API running, and nothing answered on its address.
+- Cause: tvOS took the port from the suspended app without telling the listener.
+- Fix: `LocalAPI` closes when the app goes to the background and opens when it returns.
+- Avoid: open sockets again on return instead of trusting their last state.
+
+### Send Log froze the page
+- Symptom: after pressing Send Log, nothing moved until the report was saved.
+- Cause: the system log was read and the file written on the main thread.
+- Fix: both happen off it (`LogReport.save`).
+
+## Memory and speed
+
+### Launch decoded hundreds of pictures nobody saw
+- Symptom: high memory use after launch, and pictures that had to load again when scrolled to.
+- Cause: the launch prefetch decoded about 280 posters and wide pictures into a cache with room for 160, so most were thrown away again before use.
+- Fix: decode only what Home opens on, and only download the rest (`TVImageCache.prefetch`, `TVImageCache.warm`).
+- Avoid: a prefetch must fit in the cache it fills.
+
+### Pictures blanked and faded in again when a screen came back
+- Symptom: tiles went empty for a moment after a stream or a tab change.
+- Cause: a view's `.task` runs again each time it comes back on screen, and it cleared the picture it was showing when the cache no longer held it.
+- Fix: the view remembers which address its picture came from and keeps it (`TVPicture`).
+- Avoid: work in `.task` must allow for the view already being set up.
+
+### Scrolling through a big library kept every picture in memory
+- Symptom: memory grew with every row scrolled past and never came back.
+- Cause: lazy rows are kept once made, and each card held its decoded picture itself, outside the cache and its limit.
+- Fix: pictures off screen are let go of, oldest first, past a limit (`TVRestingPictures`).
+- Avoid: a cache limit only counts what nothing else holds on to.
+
+### A stream redrew the screens behind it
+- Symptom: none visible, but main thread work several times a second during a stream.
+- Cause: the app root, Home and the game page watched the player only to call it, and every stat it published worked them out again.
+- Fix: `StreamWatcher` watches it alone. The others take it unwatched from the environment.
+- Avoid: see "Watching models" in 09.
+
+### A failed reload emptied the screen
+- Symptom: shelves and the membership disappeared after a reload with a bad connection.
+- Cause: a request that failed was stored as an empty answer.
+- Fix: what could not be fetched stays as it was (`AppModel.loadAll`).
+
+### Backing out of a launch left the native receiver running
+- Symptom: (found by reading the code) none on screen. A socket and a thread stayed busy, sending to the rig's address many times a second, until Kumori was closed.
+- Cause: `NvstNativeBundle.prepare` runs on another thread than `close()`. A close that landed in the middle found no transport to stop, marked the bundle closed, and `prepare` then started one that nothing would ever stop.
+- Fix: the transport is handed over under the same lock that `close()` takes. If the bundle is already closed, `prepare` closes the transport and throws. `Signaling.connect` had the same gap and runs on its own queue now.
+- Avoid: when making something takes time, check that it is still wanted at the moment it is stored, under the lock that the close uses. `LifetimeTests` closes streams at different moments and checks that they are freed.
+
+### The display test ran on after its page was left
+- Symptom: (found by reading the code) after leaving Debug during the 120 Hz test, the app was woken for every refresh from then on.
+- Cause: the run loop keeps a `CADisplayLink`, and the link only knew the probe weakly. With the probe gone nobody was left to stop it.
+- Fix: the link's target stops the link when the probe is gone (`DisplayProbe`).
+- Avoid: a weak target needs its own way to stop the thing that calls it.
+
+### Every video packet searched its whole block
+- Symptom: (measured in a test program) with error correction in use, each packet cost about 2.4 microseconds at 80 packets a frame, and more the larger the frame.
+- Cause: `NvstFecRecovery` looked up every packet of the block each time one arrived, to see if any was missing. The stats also kept lists that grew by three numbers a second, and were copied again each time something read them.
+- Fix: packets are counted as they arrive, which brought it to about 0.9 microseconds, and the lists are gone.
+- Avoid: nothing on the receive path may take longer the larger the frame or the longer the stream.
