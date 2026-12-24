@@ -407,6 +407,8 @@ void X11Input::hide() { setCursor(m_empty); }
 
 void X11Input::release()
 {
+    // The toolkit says nothing to the server when it believes its arrow is up already.
+    showShape(PointerShape::Arrow);
     setCursor(0);
     m_hooks.toolkitPointer();
 }

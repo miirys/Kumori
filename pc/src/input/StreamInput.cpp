@@ -92,7 +92,7 @@ void StreamInput::attach(QQuickWindow* window)
                 QMetaObject::invokeMethod(this, &StreamInput::onToolkitPointer, Qt::QueuedConnection);
             },
             .needsFrame = [this] {
-                QMetaObject::invokeMethod(this, [this] { if (m_window) m_window->requestUpdate(); }, Qt::QueuedConnection);
+                QMetaObject::invokeMethod(this, [this] { if (m_window) m_window->update(); }, Qt::QueuedConnection);
             },
         };
         if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>())
