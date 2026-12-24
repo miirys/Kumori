@@ -175,6 +175,12 @@ Entry shape:
 - Fix: the handler closes the descriptor itself when the receiver is gone, and a reservation closes its socket when it is released.
 - Avoid: a dispatch source's cancel handler must own what it closes.
 
+### A leftover OpenSSL error could end a healthy stream
+- Symptom: found by reading the code. Not seen on a TV.
+- Cause: OpenSSL keeps its errors in a queue per thread. `SSL_get_error` reads that queue, so an error left by anything else on the thread looked like the stream's own failure.
+- Fix: `NvstDtlsHandshake` clears the queue before each call to `SSL_read`, `SSL_write` and `SSL_do_handshake`.
+- Avoid: never call `SSL_get_error` without clearing the queue before the call it asks about.
+
 ### The first frames of a new stream belonged to the old one
 - Cause: a decoder hands over a frame or two after its stream was closed. One of those restarted the frame pacer with nobody left to stop it, or counted as the next stream's first picture.
 - Fix: `PictureFeed` gives each stream a number and drops frames from any other.
