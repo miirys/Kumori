@@ -15,7 +15,7 @@ Nothing here is signed. Windows SmartScreen asks once (More info, then Run anywa
 - Optional gamepad layout (Settings, Layout) with the big tiles from the TV apps. The mouse keeps working in it
 - Streams over the same route as GeForce NOW in a browser, with H.264, H.265 or AV1, up to 240 fps. 16:9 and ultrawide sizes up to 4K. 4K asks for the PC app's size list and steps down to 1440p if the rig refuses
 - Resolution, frame rate, bitrate, codec, server region and DLSS override settings
-- Fullscreen with F11, with system keys such as Alt+Tab going to the game while fullscreen
+- Fullscreen with F11. System keys such as Alt+Tab go to the game while it is fullscreen
 - Reconnects on its own after a network drop, and resumes a session left running
 - Ctrl+G opens the in-game menu (Guide, or Back+Start held, on a controller). Up to four controllers
 - Stats overlay

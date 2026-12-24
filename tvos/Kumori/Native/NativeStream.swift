@@ -589,7 +589,7 @@ actor NativeStreamNVST {
         case .failed:
             fail(bundle?.isControlChannelOpen == true
                 ? "Video stopped arriving from the rig."
-                : "The rig's control channel didn't connect.")
+                : "The rig\u{2019}s control channel didn\u{2019}t connect.")
             return
         }
         let counters = receiver.feedbackCounters

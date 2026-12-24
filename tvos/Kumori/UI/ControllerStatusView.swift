@@ -35,7 +35,7 @@ struct ControllerStatusView: View {
                     .accessibilityIdentifier("controller-link-\(slot)")
                 }
                 if center.pads.isEmpty && linkPads == 0 {
-                    Button {} label: { SettingsRow(title: "None connected") }
+                    Button {} label: { SettingsRow(title: "None") }
                 } else {
                     ForEach(center.pads) { pad in
                         // Focusable so the list can scroll to it; it does nothing when pressed.
@@ -62,7 +62,7 @@ struct ControllerStatusView: View {
 
             Section("In a Game") {
                 PairRow(brand: "Kumori Menu", how: "Hold Menu")
-                PairRow(brand: "Mouse", how: "Click both sticks")
+                PairRow(brand: "Mouse Mode", how: "Click both sticks")
             }
 
             Section {
@@ -184,7 +184,9 @@ private struct InputPicture: View {
     private func held(_ bit: Int) -> Bool { report.buttons & bit != 0 }
 
     private var pressed: String {
-        let down = Self.names.filter { held($0.1) }.map(\.0)
+        // The arrows are drawn as symbols, which VoiceOver doesn't read as directions.
+        let spoken = ["\u{2191}": "Up", "\u{2193}": "Down", "\u{2190}": "Left", "\u{2192}": "Right"]
+        let down = Self.names.filter { held($0.1) }.map { spoken[$0.0] ?? $0.0 }
         return down.isEmpty ? "Nothing pressed" : down.joined(separator: ", ")
     }
 }

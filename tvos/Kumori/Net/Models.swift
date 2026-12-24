@@ -29,6 +29,18 @@ struct Game: Identifiable, Hashable {
 
     /// A stand-in game, for places that need one to hold before any is chosen. The title
     /// must not be empty: an empty string reads as missing, and the parse would fail.
+    /// The catalogue sends genres as "ROLE_PLAYING" or "RPG". Shown as "Role Playing" and "RPG".
+    static func genreLabel(_ raw: String) -> String {
+        let initials: Set<String> = ["RPG", "JRPG", "ARPG", "MMO", "MMORPG", "FPS", "TPS", "RTS", "MOBA", "VR"]
+        let words = raw.split(whereSeparator: { $0 == "_" || $0 == " " }).map(String.init)
+        return words.enumerated().map { i, word in
+            if initials.contains(word.uppercased()) { return word.uppercased() }
+            if i > 0, ["to", "and", "of", "the"].contains(word.lowercased()) { return word.lowercased() }
+            // A name already in mixed case is kept as it was sent.
+            return word == word.uppercased() || word == word.lowercased() ? word.capitalized : word
+        }.joined(separator: " ")
+    }
+
     static let placeholder = Game(J(["id": "placeholder", "title": "Kumori"]))!
 
     /// The variant a launch uses: the one picked on the account, else one the player owns,
@@ -59,7 +71,7 @@ struct Game: Identifiable, Hashable {
         self.id = id
         self.title = title
         publisher = j["publisherName"].string ?? j["developerName"].string
-        genres = j["genres"].array.compactMap(\.string).map { $0.replacingOccurrences(of: "_", with: " ").capitalized }
+        genres = j["genres"].array.compactMap(\.string).map(Self.genreLabel)
         hero = image(3840, "MARQUEE_HERO_IMAGE", "HERO_IMAGE", "KEY_ART", "FEATURE_IMAGE", "SCREENSHOTS")
         boxArt = image(720, "GAME_BOX_ART", "KEY_IMAGE")
         banner = image(1280, "TV_BANNER", "KEY_ART", "HERO_IMAGE", "FEATURE_IMAGE")
@@ -82,6 +94,11 @@ struct Game: Identifiable, Hashable {
         }
         summary = j["shortDescription"].string.map {
             $0.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+                .replacingOccurrences(of: "&nbsp;", with: " ")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#0?39;|&apos;|&rsquo;", with: "\u{2019}", options: .regularExpression)
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
                 .replacingOccurrences(of: "&amp;", with: "&")
                 .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces)

@@ -171,7 +171,7 @@ final class Cloudmatch {
     }
 
     func create(base streamingBase: String, _ r: LaunchRequest) async throws -> CloudSession {
-        guard Int(r.appId) != nil else { throw SessionError(message: "This game can't be launched from here yet.") }
+        guard Int(r.appId) != nil else { throw SessionError(message: "Kumori can\u{2019}t start this game yet.") }
         route = r.route.wire
         let base = streamingBase.hasSuffix("/") ? String(streamingBase.dropLast()) : streamingBase
         let req = try HTTP.request(
@@ -277,7 +277,7 @@ final class Cloudmatch {
                 if Task.isCancelled { throw error }
             }
         }
-        throw SessionError(message: "The session didn't come back. It may have ended on the other device.")
+        throw SessionError(message: "The session didn\u{2019}t come back. It may have ended on the other device.")
     }
 
     /// The request for a session, at the mode the session itself reports.
@@ -466,13 +466,13 @@ final class Cloudmatch {
             if code > 1, !text.contains("Error") { text += " (Error \(code))" }
             throw SessionError(message: text, statusCode: code, http: http, detail: detail)
         }
-        guard j.exists else { throw SessionError(message: "The session service sent an unreadable answer.", http: http) }
+        guard j.exists else { throw SessionError(message: "GeForce NOW sent an answer Kumori couldn\u{2019}t read. Try again.", http: http) }
         return j
     }
 
     private func parse(_ j: J, base: String) throws -> CloudSession {
         let s = j["session"]
-        guard s.isObject else { throw SessionError(message: "The session service didn't describe the session.") }
+        guard s.isObject else { throw SessionError(message: "GeForce NOW sent an answer Kumori couldn\u{2019}t read. Try again.") }
         let conns = s["connectionInfo"].array
         func usage(_ c: J) -> Int { c["usage"].int ?? -1 }
         func path(_ c: J) -> String { c["resourcePath"].string ?? "" }
@@ -585,34 +585,36 @@ final class Cloudmatch {
     /// Plain reasons for the session service's status codes.
     static func message(_ code: Int, _ detail: String?, _ http: Int, _ unified: String?) -> String {
         switch code {
-        case 2: return "GeForce NOW refused the request."
+        case 2: return "GeForce NOW refused the request. Try again."
         case 7, 11, 50: return "Another game is already running on your account. Resume it or end it first."
-        case 10: return "Too many requests in a row. Wait a moment and try again."
-        case 13: return "You've used all the playtime your membership includes for now."
+        case 10: return "GeForce NOW is getting too many requests. Wait a moment and try again."
+        case 13: return "You\u{2019}ve used all the playtime in your membership."
         case 14, 15, 16, 17, 37, 38: return "Your sign-in has expired. Sign in again to continue."
-        case 18, 68: return "Your membership doesn't include this game or setting."
-        case 19, 20, 42: return "This game isn't available to stream right now."
-        case 23: return "Accept GeForce NOW's terms on another device first, then try again."
-        case 24, 56: return "GeForce NOW is under maintenance. Try again a little later."
-        case 25, 48: return "GeForce NOW isn't available right now. Try again a little later."
+        case 18, 68: return "Your membership doesn\u{2019}t include this game or setting."
+        case 19, 20, 42: return "This game isn\u{2019}t available to stream right now."
+        case 23: return "Accept GeForce NOW\u{2019}s terms on another device first, then try again."
+        case 24, 56: return "GeForce NOW is under maintenance. Try again later."
+        case 25, 48: return "GeForce NOW isn\u{2019}t available right now. Try again later."
         case 26, 27, 28: return "Steam needs you to sign in again. Launch the game once on another device to fix it."
-        case 29: return "Your Steam profile is private, so your games can't be checked."
-        case 30, 31, 32, 33, 45, 52, 53, 63: return "GeForce NOW isn't available in your region."
-        case 34: return "This session can't be resumed right now."
+        case 29: return "Your Steam profile is private, so your games can\u{2019}t be checked."
+        case 30, 31, 32, 33, 45, 52, 53, 63: return "GeForce NOW isn\u{2019}t available in your region."
+        case 34: return "This session can\u{2019}t be resumed right now."
         case 35: return "Verify your email address with NVIDIA first."
         case 41: return "This game is being updated. Try again in a few minutes."
         case 46: return "The session was taken over by another device."
         case 49: return "The session expired."
         case 51, 58, 59, 60: return "All rigs nearby are busy. Try again in a moment."
-        case 54, 55: return "Your region is temporarily paused for new sessions."
-        case 62: return "The queue is full right now. Try again a little later."
+        case 54, 55: return "GeForce NOW has paused new sessions in your region. Try again later."
+        case 62: return "The queue is full right now. Try again later."
         case 69: return "You left the queue."
         default:
-            if http == 401 || http == 403 { return "Your sign-in has expired. Sign in again to continue." }
+            if http == 401 { return "Your sign-in has expired. Sign in again to continue." }
             // Keep the raw code visible. It's what NVIDIA support and forums go by.
             var ref = unified.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
-            if ref == nil { ref = code > 0 ? "status \(code)" : (http > 0 ? "HTTP \(http)" : nil) }
-            return "GeForce NOW couldn't start the game." + (ref.map { " Error \($0)." } ?? "")
+            if ref == nil { ref = code > 0 ? "\(code)" : (http > 0 ? "\(http)" : nil) }
+            // A 403 comes after the sign-in was already renewed, so it isn't an expired one.
+            let what = http == 403 ? "GeForce NOW refused the request." : "GeForce NOW couldn\u{2019}t start the game."
+            return what + (ref.map { " Error \($0)." } ?? "")
         }
     }
 }

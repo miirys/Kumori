@@ -26,7 +26,7 @@ struct StreamKeyboard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
 
-                TextField("Text, an email or a password", text: $text)
+                TextField("Text to type", text: $text)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($focus, equals: "field")
@@ -52,10 +52,10 @@ struct StreamKeyboard: View {
                     .foregroundStyle(TVColor.tertiary)
                     .padding(.top, 32)
                 HStack(spacing: 14) {
-                    Button { setCase(.lowercased) } label: { Label("all lowercase", systemImage: "textformat.size.smaller") }
+                    Button { setCase(.lowercased) } label: { Label("Lowercase", systemImage: "textformat.size.smaller") }
                         .focused($focus, equals: "lowercase")
                         .accessibilityIdentifier("keyboard-lowercase")
-                    Button { setCase(.capitalizedFirst) } label: { Label("Capitalize first", systemImage: "textformat") }
+                    Button { setCase(.capitalizedFirst) } label: { Label("Capitalize First", systemImage: "textformat") }
                         .focused($focus, equals: "capitalize")
                         .accessibilityIdentifier("keyboard-capitalize")
                 }
@@ -140,9 +140,10 @@ struct StreamKeyboard: View {
         let typed = KeyText.keys(text).count
         player.typeText(text, enter: enter)
         text = ""
-        let what = typed == count ? "\(count) character\(count == 1 ? "" : "s")"
-            : "\(typed) of \(count) characters (the rest have no key on a US keyboard)"
-        sentNote = "Typed \(what)\(enter ? " and pressed Enter" : "")"
+        let entered = enter ? " and pressed Enter" : ""
+        sentNote = typed == count
+            ? "Typed \(count) \(count == 1 ? "character" : "characters")\(entered)"
+            : "Typed \(typed) of \(count) characters\(entered), as a US keyboard has no key for the rest"
         focus = "field"
     }
 }
