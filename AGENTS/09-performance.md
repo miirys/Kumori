@@ -32,6 +32,7 @@ The standard is that browsing, focus moves and every animation are perfectly smo
 - Full screen art is fetched at 3840 wide, pixel for pixel what an Apple TV 4K draws a page at. 2560 was upscaled by half again and looked soft on a 4K TV.
 - Cards and posters are fetched small from the server (a card size hero is a ninth of the pixels). Only full screen backdrops are asked for at 4K.
 - Decoded images are cached with a cost limit: an eighth of the device's memory, at most room for about a dozen decoded 4K backdrops next to the shelves' art. The cache empties on a memory warning and when a stream goes live. Views hold on to the pictures they show.
+- A lazy stack keeps every row it has made, with its state. Cards off screen give up their pictures once those add up to 160 MB, the ones that left longest ago first (`TVRestingPictures`). Never keep a decoded picture in a card's own `@State`.
 - At launch only the pictures Home opens on are decoded. The rest are only downloaded to the disk cache (`TVImageCache.warm`). Decoding all of them took hundreds of megabytes and pushed out the ones in use.
 - A download stops when the last view waiting for it has gone.
 - Only a good answer that decodes stays in the disk cache. A stored error page would otherwise be served as that picture every time.
