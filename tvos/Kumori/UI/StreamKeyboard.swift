@@ -20,7 +20,11 @@ struct StreamKeyboard: View {
                     .font(TVType.section)
                     .foregroundStyle(TVColor.primary)
                     .accessibilityAddTraits(.isHeader)
-                Text("Hold the mic button to dictate")
+                // What was just sent takes this line's place, rather than a line of its own at
+                // the bottom, which left the panel with an empty strip under the keys.
+                Text(sentNote ?? "Hold the mic button to dictate")
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.25), value: sentNote)
                     .font(TVType.callout)
                     .foregroundStyle(TVColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -79,13 +83,6 @@ struct StreamKeyboard: View {
                 .fixedSize()
                 .padding(.top, 14)
                 .focusSection()
-
-                Text(sentNote ?? " ")
-                    .font(TVType.caption)
-                    .foregroundStyle(TVColor.tertiary)
-                    .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.25), value: sentNote)
-                    .padding(.top, 24)
             }
             .padding(56)
             .frame(width: 1040, alignment: .leading)
