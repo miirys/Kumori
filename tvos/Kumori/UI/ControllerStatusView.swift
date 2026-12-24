@@ -209,7 +209,6 @@ private struct Stick: View {
                     .fill(Color.white)
                     .frame(width: dot, height: dot)
                     .scaleEffect(clicked ? 1.3 : 1)
-                    .shadow(color: .white.opacity(clicked ? 0.5 : 0.18), radius: clicked ? 16 : 8)
                     // Up on the stick is up on screen.
                     .offset(x: CGFloat(x) / 32768 * reach, y: -CGFloat(y) / 32768 * reach)
             }

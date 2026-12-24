@@ -92,19 +92,27 @@ struct PlaytimePage: View {
     /// ‹ 2 / 8 ›, the way the playtime page on nvidia.com pages its sessions.
     private func pager(_ current: Int) -> some View {
         HStack(spacing: 22) {
-            Button { turn(to: current - 1) } label: { Image(systemName: "chevron.left") }
+            // Not disabled at the ends: the press that reaches the last page would disable the
+            // button under focus and throw focus out of the page. The arrow dims instead.
+            Button { turn(to: current - 1) } label: {
+                Image(systemName: "chevron.left").opacity(current == 0 ? 0.3 : 1)
+            }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
-                .disabled(current == 0)
+                .accessibilityLabel("Previous page")
+                .accessibilityIdentifier("playtime-previous")
             Text("\(current + 1) / \(pages)")
                 .font(TVType.callout.weight(.semibold).monospacedDigit())
                 .foregroundStyle(TVColor.secondary)
                 .contentTransition(.numericText())
                 .frame(minWidth: 120)
-            Button { turn(to: current + 1) } label: { Image(systemName: "chevron.right") }
+            Button { turn(to: current + 1) } label: {
+                Image(systemName: "chevron.right").opacity(current >= pages - 1 ? 0.3 : 1)
+            }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
-                .disabled(current >= pages - 1)
+                .accessibilityLabel("Next page")
+                .accessibilityIdentifier("playtime-next")
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 18)
@@ -112,8 +120,9 @@ struct PlaytimePage: View {
     }
 
     private func turn(to p: Int) {
+        guard (0..<pages).contains(p) else { return }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
-            page = max(0, min(pages - 1, p))
+            page = p
             expanded = nil
         }
     }
@@ -269,8 +278,7 @@ private struct PlaytimeSummary: View {
     }
 }
 
-/// Time used as a bar of light with a gentle sheen drifting along it. The sheen is only
-/// decoration; the bar's length is the real share of the month.
+/// Time used, as a bar whose length is the real share of the month.
 private struct UsageBar: View {
     let fraction: CGFloat
     @Environment(\.tvReduceMotion) private var reduced
@@ -283,23 +291,8 @@ private struct UsageBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.1))
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(white: 0.96), Color(white: 0.78)], startPoint: .leading, endPoint: .trailing))
+                    .fill(Color(white: 0.92))
                     .frame(width: fill)
-                    .overlay {
-                        if !reduced {
-                            TimelineView(.animation) { context in
-                                let t = context.date.timeIntervalSinceReferenceDate
-                                let phase = CGFloat((t.truncatingRemainder(dividingBy: 3.2)) / 3.2)
-                                LinearGradient(colors: [.clear, .white.opacity(0.55), .clear],
-                                               startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 140)
-                                    .offset(x: -140 + (fill + 140) * phase)
-                                    .blendMode(.plusLighter)
-                            }
-                            .frame(width: fill, alignment: .leading)
-                            .clipShape(Capsule())
-                        }
-                    }
             }
         }
         .frame(height: 16)
@@ -337,7 +330,7 @@ private struct SessionRow: View {
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
             if open {
-                HStack(alignment: .top, spacing: 48) {
+                HStack(alignment: .top, spacing: 36) {
                     ForEach(details, id: \.0) { d in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(d.0.uppercased())
@@ -346,6 +339,8 @@ private struct SessionRow: View {
                                 .foregroundStyle(.tertiary)
                             Text(d.1)
                                 .font(TVType.callout.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                     }
                 }
@@ -401,7 +396,7 @@ private struct GameTotalRow: View {
                     .frame(height: 6)
                     Text(sessions == 1 ? "1 session" : "\(sessions) sessions")
                         .font(TVType.detail)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .fixedSize()
                 }
             }

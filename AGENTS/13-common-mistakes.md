@@ -54,6 +54,8 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Letting a screen show "Nothing found" while it is loading, or replacing content with a spinner.
 - Opening a page while the previous one is still being dismissed.
 - Leaving a screen with nothing focused. On tvOS, Back then leaves the app.
+- Disabling the control under focus, such as the next page button on the last page.
+- Putting text under the last focusable row, where the remote cannot scroll to it.
 
 ## Motion
 

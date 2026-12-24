@@ -2,14 +2,15 @@ import SwiftUI
 
 // Settings › Debug's three tools: the HDMI chain check, Send Log and the local API.
 
-/// A finding's mark: a filled circle that says ok, a warning or blocked at a glance.
+/// A finding's mark: its shape says ok, a warning or blocked at a glance. In the row's own
+/// ink, so it stays readable on the white platter under focus.
 private struct FindingMark: View {
     let level: DisplayChain.Level
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 30, weight: .semibold))
-            .foregroundStyle(color)
+            .foregroundStyle(level == .warning || level == .blocked ? .primary : .secondary)
             .frame(width: 44)
             .accessibilityLabel(level.rawValue)
     }
@@ -20,15 +21,6 @@ private struct FindingMark: View {
         case .warning: return "exclamationmark.triangle.fill"
         case .blocked: return "xmark.octagon.fill"
         case .unknown: return "questionmark.circle"
-        }
-    }
-
-    private var color: Color {
-        switch level {
-        case .ok: return Color(red: 0.45, green: 0.86, blue: 0.6)
-        case .warning: return Color(red: 1, green: 0.78, blue: 0.3)
-        case .blocked: return TVColor.accent
-        case .unknown: return TVColor.tertiary
         }
     }
 }

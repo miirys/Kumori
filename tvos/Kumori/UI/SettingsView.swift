@@ -57,21 +57,19 @@ struct SettingsView: View {
         HStack(alignment: .top, spacing: SettingsMetrics.paneGap) {
             // Rows and breaks sized so all seven categories and Sign Out fit under the tab
             // bar: at the old sizes Playtime pushed Sign Out off the bottom of the screen.
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 24) {
                 rail
                 // On its own under the categories, where it's easy to find.
                 // A row like the categories above it, with the same platter under focus, set apart
-                // by a hairline, rather than a red pill that belonged to no other screen.
-                Rectangle()
-                    .fill(TVColor.hairline)
-                    .frame(height: 1)
-                    .padding(.horizontal, SettingsMetrics.railItemInset)
-                    .accessibilityHidden(true)
+                // by space, rather than a red pill that belonged to no other screen.
                 Button { signingOut = true } label: {
                     SettingsRailItem(title: "Sign Out", icon: "rectangle.portrait.and.arrow.right", value: nil)
                 }
                 .buttonStyle(SettingsRailStyle(selected: false, glide: railGlide))
                 .accessibilityIdentifier("settings-sign-out")
+                // The categories sit this far inside their glass; the same here lines the
+                // symbols and platters up.
+                .padding(.horizontal, SettingsMetrics.railInset)
             }
                 .frame(width: SettingsMetrics.railWidth, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -1020,10 +1018,16 @@ private struct SettingsDestination: View {
                 ValueRow(title: "Server", value: settings.regionLabel(app.regions))
             }
             Section("Legal") {
-                Text("Kumori is an independent app. It is not made, endorsed or supported by NVIDIA. GeForce NOW is a trademark of NVIDIA Corporation.")
-                    .font(TVType.caption)
-                    .foregroundStyle(TVColor.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                // A row, so the remote can reach it: as plain text under the last row it could
+                // stay below the edge with no way to scroll to it.
+                Button {} label: {
+                    Text("Kumori is an independent app. It is not made, endorsed or supported by NVIDIA. GeForce NOW is a trademark of NVIDIA Corporation.")
+                        .font(TVType.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("settings-legal")
             }
         }
     }

@@ -83,6 +83,19 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-44-settings-pushed", "app-settings-stream", ["-select", "-settle"]),
         ("app-45-stream-menu-end", "app-stream-menu", ["-press", "down"]),
         ("app-46-library-focused", "app-library", ["-press", "down1"]),
+        ("app-47-stream-error-running", "app-stream-error-running", []),
+        ("app-48-stream-idle", "app-stream-idle", []),
+        ("app-49-stream-notice", "app-stream-notice", []),
+        ("app-50-stream-keyboard", "app-stream-keyboard", []),
+        ("app-51-settings-playtime", "app-settings-playtime", []),
+        ("app-52-stream-menu-large-text", "app-stream-menu", ["-typeSize", "ax3"]),
+        ("app-53-detail-large-text", "app-detail-running", ["-typeSize", "ax3"]),
+        ("app-54-settings-large-text", "app-settings-stream", ["-typeSize", "ax3"]),
+        ("app-55-stream-error-large-text", "app-stream-error-running", ["-typeSize", "ax3"]),
+        ("app-56-detail-opaque", "app-detail", ["-reduceTransparency", "1"]),
+        ("app-57-settings-opaque", "app-settings-stream", ["-reduceTransparency", "1"]),
+        ("app-58-stream-error-opaque", "app-stream-error", ["-reduceTransparency", "1"]),
+        ("app-59-stream-live-opaque", "app-stream-live", ["-reduceTransparency", "1"]),
     ]
 
     func testCaptureEveryAppScreen() {
@@ -131,6 +144,35 @@ final class ScreenCaptureTests: XCTestCase {
             FixtureHarness.capture("hero-\(i + 2)-closing", in: self)
         }
         app.terminate()
+    }
+
+    /// Places only a run of presses reaches: the end of a row, and the far end of a long page
+    /// and back.
+    func testCaptureEdges() {
+        var app = FixtureHarness.launch("app-library")
+        FixtureHarness.press(.down)
+        FixtureHarness.press(.right, times: 6)
+        Thread.sleep(forTimeInterval: 1.5)
+        FixtureHarness.capture("edge-0-library-row-end", in: self)
+        XCUIRemote.shared.press(.down)
+        Thread.sleep(forTimeInterval: 0.3)
+        FixtureHarness.capture("edge-1-library-next-row-end-opening", in: self)
+        Thread.sleep(forTimeInterval: 1.5)
+        FixtureHarness.capture("edge-2-library-next-row-end", in: self)
+        app.terminate()
+        for (name, fixture, rows) in [("about", "app-settings-about", 11), ("playtime", "app-settings-playtime", 8),
+                                      ("controllers", "app-settings-controllers", 8)] {
+            app = FixtureHarness.launch(fixture)
+            Thread.sleep(forTimeInterval: 1.0)
+            FixtureHarness.press(.down, times: rows)
+            Thread.sleep(forTimeInterval: 0.8)
+            FixtureHarness.capture("edge-3-\(name)-bottom", in: self)
+            // Not one press too many: Up from the first row goes to the tab bar.
+            FixtureHarness.press(.up, times: rows - 1)
+            Thread.sleep(forTimeInterval: 0.8)
+            FixtureHarness.capture("edge-4-\(name)-top", in: self)
+            app.terminate()
+        }
     }
 
     /// The End Game question with each button focused, for the End button's glass at rest
