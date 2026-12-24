@@ -68,6 +68,11 @@ struct SessionError: LocalizedError, ClassifiedRefusal {
     /// A server-side failure that another server or a smaller stream often avoids.
     var retryable: Bool { refusal == .server }
 
+    /// The session itself is over, so there is nothing left to connect to or to end.
+    var gone: Bool { http == 404 || statusCode == Self.ended }
+    /// Kumori's own code for a session whose listing says it has ended.
+    static let ended = -1
+
     /// Worth asking again for a smaller stream: a server-side failure, or the server turning
     /// down the size that was asked for.
     var stepDown: Bool { refusal.stepsDown }
@@ -269,7 +274,7 @@ final class Cloudmatch {
             do {
                 let s = try await get(base, active.sessionId)
                 if s.ready { return s }
-                if !(1...3).contains(s.status) { throw SessionError(message: "That session has ended.", statusCode: -1) }
+                if !(1...3).contains(s.status) { throw SessionError(message: "That session has ended.", statusCode: SessionError.ended) }
             } catch let e as SessionError where e.http == 404 || e.statusCode != 0 {
                 // The session is gone. Waiting out the clock would not bring it back.
                 throw e.http == 404 ? SessionError(message: "That session has ended.", http: 404) : e

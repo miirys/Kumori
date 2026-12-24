@@ -85,6 +85,26 @@ public struct FrameHealth: Equatable {
     }
 }
 
+/// The rig's own limit on one session. It may repeat how long is left as often as it likes,
+/// so it is said once at each mark, and not at all while there is still over an hour to go.
+public enum SessionEnd {
+    /// In minutes.
+    static let marks = [60, 30, 15, 10, 5, 2, 1]
+
+    /// The mark `seconds` has reached, or nil when it says nothing worth a notice.
+    public static func mark(seconds: Int) -> Int? {
+        guard seconds > 0 else { return nil }
+        return marks.last { minutes(seconds) <= $0 }
+    }
+
+    public static func words(seconds: Int) -> String {
+        let m = minutes(seconds)
+        return "Your session ends in \(m) \(m == 1 ? "minute" : "minutes")"
+    }
+
+    private static func minutes(_ seconds: Int) -> Int { (seconds + 59) / 60 }
+}
+
 /// The idle timer: how long since anyone touched a controller, and when that ends the session.
 public struct IdleClock: Equatable {
     /// The choices offered in Settings, in minutes. 0 is off.

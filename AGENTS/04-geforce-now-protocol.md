@@ -46,6 +46,7 @@ So the rule in Kumori is:
 - Up to 1080p at 60 fps: ask as the TV client, stream over WebRTC.
 - Anything above 1080p, or above 60 fps: ask as the native client, stream over NVST.
 - If the native route fails (refused, no picture, handshake error): fall back to the TV client at 1080p60 and tell the player in one plain sentence that the stream fell back and why.
+- Do not fall back when the network is down, when the session is gone, or on a reconnect to a rig that already streamed natively. None of these says anything about the route. After a failed mode change, go back to the mode that played.
 
 The `transport` of a route decides the receiver. A native session never sends a WebRTC offer, and a WebRTC session has no RTSPS endpoint, so a session must always be played by the receiver that matches how it was asked for. Polls, claims and ends must also use the same identity the session was created with.
 
