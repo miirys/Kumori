@@ -531,7 +531,6 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.name)
                         .font(TVType.detail.weight(.semibold))
-                        .tracking(1.2)
                         .foregroundStyle(TVColor.tertiary)
                     Text(row.value)
                         .font(TVType.callout.weight(.semibold))
@@ -1160,7 +1159,6 @@ private struct GameStreamSettings: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title)
                 .font(TVType.detail.weight(.semibold))
-                .tracking(1.6)
                 .foregroundStyle(TVColor.tertiary)
             HStack(spacing: 14) { content() }
         }
