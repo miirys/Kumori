@@ -1,0 +1,197 @@
+#pragma once
+
+#include "app/AppModel.h"
+#include "app/StreamHealth.h"
+#include "pads/Pads.h"
+#include "input/StreamInput.h"
+#include "stream/Engine.h"
+
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QSize>
+#include <QTimer>
+
+namespace kumori {
+
+class Cloudmatch;
+class PictureFeed;
+
+// Starts a game, follows it through the queue, runs the stream and ends it.
+class Player : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("One per app")
+
+    Q_PROPERTY(Phase phase READ phase NOTIFY phaseChanged)
+    Q_PROPERTY(bool active READ active NOTIFY phaseChanged)
+    Q_PROPERTY(QString message READ message NOTIFY phaseChanged)
+    Q_PROPERTY(int queue READ queue NOTIFY phaseChanged)
+    Q_PROPERTY(bool failed READ failed NOTIFY phaseChanged)
+    Q_PROPERTY(bool holdsSession READ holdsSession NOTIFY phaseChanged)
+    Q_PROPERTY(bool offersSafeMode READ offersSafeMode NOTIFY phaseChanged)
+    Q_PROPERTY(bool resuming READ resuming NOTIFY phaseChanged)
+    Q_PROPERTY(kumori::Game game READ game NOTIFY gameChanged)
+    Q_PROPERTY(kumori::StreamStats stats READ stats NOTIFY statsChanged)
+    Q_PROPERTY(QString modeText READ modeText NOTIFY statsChanged)
+    Q_PROPERTY(QString rig READ rig NOTIFY statsChanged)
+    Q_PROPERTY(QString shortfall READ shortfall NOTIFY shortfallChanged)
+    Q_PROPERTY(double idleLeft READ idleLeft NOTIFY idleChanged)
+    Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY statsChanged)
+    Q_PROPERTY(QString playedFor READ playedFor NOTIFY statsChanged)
+    Q_PROPERTY(bool menuOpen READ menuOpen WRITE setMenuOpen NOTIFY menuChanged)
+    Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    Q_PROPERTY(QStringList trace READ trace NOTIFY phaseChanged)
+
+public:
+    enum class Phase { None, Starting, Queued, Connecting, Live, Ended };
+    Q_ENUM(Phase)
+
+    Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent = nullptr);
+    ~Player() override;
+
+    Phase phase() const { return m_phase; }
+    bool active() const { return m_phase != Phase::None; }
+    QString message() const { return m_message; }
+    int queue() const { return m_queue; }
+    bool failed() const { return m_failed; }
+    bool holdsSession() const { return m_session.valid() || m_resumed; }
+    bool resuming() const { return m_resumed.has_value(); }
+    bool offersSafeMode() const;
+    Game game() const { return m_game; }
+    StreamStats stats() const { return m_stats; }
+    QString modeText() const;
+    QString rig() const { return m_session.gpu; }
+    QString shortfall() const { return m_shortfallWords; }
+    double idleLeft() const { return m_idleLeft; }
+    QString timeLeft() const;
+    QString playedFor() const;
+    bool menuOpen() const { return m_menuOpen; }
+    void setMenuOpen(bool open);
+    bool muted() const { return m_muted; }
+    void setMuted(bool on);
+    QStringList trace() const { return m_trace; }
+
+    std::shared_ptr<PictureFeed> feed() const { return m_feed; }
+    std::shared_ptr<InputLink> link() const { return m_engine ? m_engine->input() : nullptr; }
+    // The display the stream will be shown on, for its shape and refresh rate.
+    void setDisplay(QSize pixels, double hz);
+    void setInput(StreamInput* input) { m_input = input; }
+
+    // Play or Resume. Ignored while a stream is up or on its way: a press that reached a page under
+    // the stream must not tear it down.
+    Q_INVOKABLE void play(const kumori::Game& g);
+    Q_INVOKABLE void cancel();      // backs out before the picture
+    Q_INVOKABLE void leave();       // keeps the game running in the cloud
+    Q_INVOKABLE void quit();        // ends it
+    Q_INVOKABLE void quitRunning(const kumori::Game& g); // ends one that is not open here
+    Q_INVOKABLE void retry();
+    Q_INVOKABLE void retrySafe();
+    Q_INVOKABLE void dismiss();
+    Q_INVOKABLE void changeMode(int lines, int fps);
+    Q_INVOKABLE void refreshPicture();
+    // The window is closing. Emits `quitReady` once the session is dealt with.
+    void shutDown();
+    bool settled() const { return m_ending == 0 && !m_engine; }
+
+    void showFixture(Phase phase, const QString& message, int queue, const Game& g, const StreamStats& s, bool failed);
+
+signals:
+    void phaseChanged();
+    void gameChanged();
+    void statsChanged();
+    void shortfallChanged();
+    void idleChanged();
+    void menuChanged();
+    void mutedChanged();
+    void notice(const QString& text);
+    void linkChanged();
+    void quitReady();
+
+private:
+    using Obtain = std::function<QCoro::Task<CloudSession>(std::shared_ptr<Cloudmatch>, int run)>;
+
+    void setPhase(Phase p, const QString& message = {}, int queue = 0);
+    void note(const QString& stage, const QString& detail = {});
+    void touched();
+
+    Mode chosen() const;
+    Mode target();
+    void start(const Game& g);
+    void resume(const ActiveSession& a, const Game& g);
+    void begin(const Game& g, Obtain obtain);
+    QCoro::Task<void> work(int run, Obtain obtain);
+    QCoro::Task<CloudSession> obtainFresh(std::shared_ptr<Cloudmatch> cm, int run, Game g);
+    QCoro::Task<CloudSession> tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest base, QList<Mode> modes);
+    QCoro::Task<CloudSession> waitForSeat(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s);
+    LaunchRequest claimRequest(const QString& appId, std::optional<Route> keep, std::optional<Mode> mode);
+    void reconnect(const QString& step, std::optional<Mode> mode);
+
+    void connectTo(const CloudSession& s);
+    void goLive();
+    void tick();
+    void judge(double now);
+    void end(const QString& words, const QString& detail, bool failed);
+    bool fallBack(const QString& detail);
+    bool restartSilent();
+    void afterPause(int ms, std::function<void()> then);
+    void stopEngine();
+    void finish();
+    void endForSure(QString id, std::shared_ptr<Cloudmatch> cm, QStringList bases);
+    QCoro::Task<void> endLoop(QString id, std::shared_ptr<Cloudmatch> cm, QStringList bases);
+    QCoro::Task<void> sweep(Game g, QSet<QString> known);
+    std::shared_ptr<Cloudmatch> newCloud();
+    void remember(const QString& id);
+    std::optional<std::pair<Route, Mode>> recall(const QString& id) const;
+    void checkSettled();
+
+    AppModel* m_app;
+    Settings* m_settings;
+    Pads* m_pads;
+    QPointer<StreamInput> m_input;
+    std::shared_ptr<PictureFeed> m_feed;
+    StreamEngine* m_engine = nullptr;
+    QFuture<void> m_closing;
+    QElapsedTimer m_closedAt, m_clock;
+    std::shared_ptr<Cloudmatch> m_cloud;
+    int m_run = 0; // goes up with every attempt; older work lets go
+
+    Phase m_phase = Phase::None;
+    QString m_message;
+    int m_queue = 0;
+    bool m_failed = false, m_menuOpen = false, m_muted = false;
+    Game m_game;
+    CloudSession m_session;
+    std::optional<ActiveSession> m_resumed;
+    StreamStats m_stats;
+    QString m_pending; // said when the picture comes up
+
+    QSize m_displaySize{1920, 1080};
+    double m_displayHz = 60;
+
+    Route m_route = Route::Web;
+    Mode m_asked;
+    bool m_fresh = false, m_claimed = false, m_safe = false;
+    bool m_noNative = false;
+    int m_nativeCeiling = 0;
+    QString m_codecInstead;
+    bool m_everLive = false, m_answered = false, m_restarted = false;
+    QSet<QString> m_known;
+
+    QTimer m_watchdog, m_ticker;
+    QDateTime m_liveSince, m_pictureSince;
+    qint64 m_lastPresented = 0;
+    double m_lastPresentedAt = 0;
+    int m_sizeChecks = 0;
+    FrameHealth m_health;
+    QString m_shortfallWords;
+    bool m_lowSaid = false;
+    IdleClock m_idle;
+    double m_idleLeft = -1;
+    std::int64_t m_inputSeen = 0;
+    QSet<int> m_warned;
+    int m_ending = 0;
+    bool m_shutting = false;
+    QStringList m_trace;
+};
+
+} // namespace kumori
