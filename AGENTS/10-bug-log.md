@@ -277,6 +277,16 @@ Entry shape:
 - Fix: four buttons, or large text, stand one under the other. Fixture `app-stream-error-running`.
 - Avoid: give every optional button a fixture with all of them on at once.
 
+### A card at the end of a row opened off the screen
+- Cause: Down onto a card near the right edge finds the row already in view, so the system does not scroll, and the card then opens to the right past the edge. Seen in the simulator.
+- Fix: the row scrolls with the card as it grows, holding its right edge on the safe edge (`TVExpandingShelf`).
+
+### Select on Account, Playtime, About or Controllers relied on the system to pick a row
+- Symptom: in the simulator, focus asked for that way stayed on the tab bar.
+- Cause: `resetFocus` was used for pages with no row that opens something.
+- Fix: every page names the row that takes focus (`SettingsFocus.item`).
+- Avoid: move focus with `FocusState`, to a named row.
+
 ### Text at the end of a page could not be scrolled to
 - Cause: the Legal text on the About page sat under the last row and could not take focus. A tvOS page scrolls only as far as focus goes.
 - Fix: it is a row like the others.

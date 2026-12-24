@@ -20,6 +20,8 @@ enum SettingsRoute: Hashable {
 enum SettingsFocus: Hashable {
     case rail(SettingsRoute)
     case row(SettingsRoute)
+    /// A row by position, on a page whose rows open nothing (Playtime, About).
+    case item(Int)
     /// A choice on a choice page, by position.
     case choice(Int)
 }
@@ -35,10 +37,8 @@ struct SettingsView: View {
     @State private var settling = false
     @State private var startInPane: Bool
     @FocusState private var focus: SettingsFocus?
-    @Namespace private var pane
     /// The soft fill behind the category on show glides from one category to the next.
     @Namespace private var railGlide
-    @Environment(\.resetFocus) private var resetFocus
     @Environment(\.tvReduceMotion) private var reduced
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
@@ -81,14 +81,13 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.paneRadius, style: .continuous))
                 .tvLiquidGlass(radius: SettingsMetrics.paneRadius)
-                .focusScope(pane)
                 .focusSection()
                 .onBack(perform: back)
         }
         .padding(.top, SettingsMetrics.top)
         // Down from the tab bar lands on the category on show, never somewhere in the pane.
         .defaultFocus($focus, .rail(category), priority: .userInitiated)
-        .environment(\.settingsNav, SettingsNav(open: open, focus: $focus, pane: pane))
+        .environment(\.settingsNav, SettingsNav(open: open, focus: $focus))
         .alert("Sign out of GeForce NOW?", isPresented: $signingOut) {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) { app.signOut() }
@@ -106,7 +105,8 @@ struct SettingsView: View {
             for wait in [300, 300, 400] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if case .rail? = focus {} else if focus != nil { return }
-                enterPane()
+                // A choice page puts focus on its own choice.
+                if path.isEmpty { enterPane() }
             }
         }
     }
@@ -207,13 +207,16 @@ struct SettingsView: View {
         }
     }
 
-    /// Select (or Right) on a category: into its page, on the first row that opens something.
+    /// Select on a category: into its page, on the first row that opens something, or the
+    /// first row. With one of its choice pages open, back to the category's own page, on the
+    /// row that opened it.
     private func enterPane() {
-        if let first = Self.firstRow[current] {
-            focus = .row(first)
-        } else {
-            resetFocus(in: pane)
+        if let opened = path.first {
+            change(.pop) { path = [] }
+            settle { focus = .row(opened) }
+            return
         }
+        focus = Self.firstRow[category].map { .row($0) } ?? .item(0)
     }
 
     private func open(_ route: SettingsRoute) {
@@ -365,7 +368,6 @@ extension View {
 struct SettingsNav {
     let open: (SettingsRoute) -> Void
     let focus: FocusState<SettingsFocus?>.Binding
-    let pane: Namespace.ID
 }
 
 private struct SettingsNavKey: EnvironmentKey {
@@ -646,8 +648,13 @@ struct SettingsRowGlass: View {
             Color.clear.glassEffect(.regular, in: shape)
         } else {
             shape.fill(Color.white.opacity(opaque ? 0.1 : 0.07))
-                .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.07), .clear],
-                                                   startPoint: .top, endPoint: .center)))
+                .overlay {
+                    // Only where it stands in for glass. Opaque rows are flat.
+                    if !opaque {
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.07), .clear],
+                                                  startPoint: .top, endPoint: .center))
+                    }
+                }
         }
     }
 }
@@ -962,6 +969,7 @@ private struct SettingsDestination: View {
         SettingsPage(symbol: "person.crop.circle", title: "Account") {
             Section("Profile") {
                 ValueRow(title: "Name", value: app.profile?.name ?? "Unavailable")
+                    .settingsFocus(.item(0))
                 if let email = app.profile?.email, !email.isEmpty {
                     ValueRow(title: "Email", value: email)
                 }
@@ -1003,6 +1011,7 @@ private struct SettingsDestination: View {
             }
             Section("Kumori") {
                 ValueRow(title: "Version", value: BuildInfo.current.version)
+                    .settingsFocus(.item(0))
                 ValueRow(title: "Build", value: BuildInfo.current.build)
                 ValueRow(title: "Commit", value: BuildInfo.current.commit)
             }

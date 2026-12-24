@@ -32,14 +32,17 @@ struct ControllerStatusView: View {
                                     icon: "gamecontroller", value: "Connected",
                                     detail: link.box?.name)
                     }
+                    .settingsFocus(.item(linkSlots.firstIndex(of: slot) ?? 0))
                     .accessibilityIdentifier("controller-link-\(slot)")
                 }
                 if center.pads.isEmpty && linkPads == 0 {
                     Button {} label: { SettingsRow(title: "None connected") }
+                        .settingsFocus(.item(0))
                 } else {
                     ForEach(center.pads) { pad in
                         // Focusable so the list can scroll to it; it does nothing when pressed.
                         Button {} label: { PadRow(pad: pad) }
+                            .settingsFocus(.item(linkPads + (center.pads.firstIndex { $0.id == pad.id } ?? 0)))
                             .accessibilityIdentifier("controller-\(pad.id)")
                     }
                 }
