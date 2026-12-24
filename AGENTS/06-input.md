@@ -60,6 +60,26 @@ With no game controller, the Siri Remote acts as a simple pad: clickpad edges ar
 - On the native route, mouse input goes on the native control channel (see 05).
 - `UI/StreamKeyboard.swift` is the on screen keyboard for typing into the game. `Launch/KeyText.swift` turns text into key presses, with tests.
 
+## Mouse and keyboard on the desktop port (`pc/src/input`)
+
+The pointer on screen is always the system's own. The rig only decides what it looks like and when it is locked for mouse-look, so it moves at the mouse's rate and never waits for a frame.
+
+- `StreamInput` is what the stream page talks to. `InputCore` holds every decision and knows no windowing system. `WaylandInput` and `X11Input` read the devices. `CursorProtocol` reads the rig's pointer messages, `InputRecords` writes what the rig hears.
+- All of it runs on one thread of its own (`InputThread`). Do not call the interface from it, and do not make it wait for the interface.
+- Lock the pointer the moment the game hides it, also while a button is held. Waiting for the button to come up breaks turning the camera with the right button, which is how many games do it.
+- In mouse-look, send the mouse's own counts, before the desktop's acceleration. Otherwise the desktop and the game both accelerate.
+- Positions are sent in the stream's own pixels, so the tip of the pointer is exactly where the game sees it.
+- A click carries its position first, on the ordered channel.
+- Wayland: this reads on its own event queue beside Qt's, over Qt's connection. A pointer that comes back at a new place needs `wp_pointer_warp_v1`, or a position hint that only counts from the window's next frame.
+- Wayland pointer images have whole sizes in interface pixels. At 125 or 150 percent the image gets an empty border that makes its size and hotspot come out even. Without it the compositor blurs it.
+- X11: movement comes from XInput raw events. A pointer inside XWayland is only locked when it is hidden and then moved by the program.
+- Qt sends nothing when it believes its arrow is already up. Put the arrow back first, then hand over to Qt, or the game's pointer stays over the menu.
+- Qt hears each key too. `StreamInput` holds back every key that went to the game or was a shortcut, so the G of Ctrl+G does not also press something in the menu it opened.
+
+To try it without a stream, build and run the `pointer_lab` target. It opens a window with a pretend rig and takes commands on standard input; the top of `pc/tests/pointer_lab.cpp` lists them. `input_test` holds the byte sequences and the rules above.
+
+Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 and 200 percent. Not yet checked against a real rig, on GNOME's compositor, or with a physical mouse.
+
 ## Rumble
 
 Rumble works on native streams only (the routes above 1080p60). The WebRTC route does not deliver rumble events. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
