@@ -23,9 +23,38 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
     var lx = 0f; var ly = 0f; var rx = 0f; var ry = 0f
     var events = 0L
 
+    /**
+     * True once the trigger has reported how far it is pulled. Many pads (DualShock, DualSense)
+     * send a button as well, from the first few percent of the pull: taking that for a full
+     * pull made every light touch a hard one.
+     */
+    var analogLt = false
+    var analogRt = false
+
+    /** The trigger axes have said anything but 0. Only for pads whose triggers rest at -1. */
+    var heardLt = false
+    var heardRt = false
+
+    /** The sticks as last sent, with their drift taken out, for the drawing. Y points down. */
+    var sentLx = 0f; var sentLy = 0f; var sentRx = 0f; var sentRy = 0f
+
     val buttons get() = keys or hat
-    fun ltByte() = ((if (l2Key) 1f else lt).coerceIn(0f, 1f) * 255).roundToInt()
-    fun rtByte() = ((if (r2Key) 1f else rt).coerceIn(0f, 1f) * 255).roundToInt()
+    fun ltByte() = ((if (l2Key && !analogLt) 1f else lt).coerceIn(0f, 1f) * 255).roundToInt()
+    fun rtByte() = ((if (r2Key && !analogRt) 1f else rt).coerceIn(0f, 1f) * 255).roundToInt()
+
+    /** Nothing pressed, pulled or pushed. */
+    val resting get() = buttons == 0 && ltByte() == 0 && rtByte() == 0 && sentLx == 0f && sentLy == 0f && sentRx == 0f && sentRy == 0f
+
+    /**
+     * Lets go of everything. Android tells an app in the background nothing, so whatever was
+     * held when it lost the controllers would otherwise come back as held and stay that way.
+     */
+    fun letGo() {
+        keys = 0; hat = 0; l2Key = false; r2Key = false
+        lt = 0f; rt = 0f; lx = 0f; ly = 0f; rx = 0f; ry = 0f
+        sentLx = 0f; sentLy = 0f; sentRx = 0f; sentRy = 0f
+    }
+
     /** Android's Y axes point down. XInput's point up. */
     fun stick(v: Float, flip: Boolean) = ((if (flip) -v else v).coerceIn(-1f, 1f) * 32767).roundToInt()
 
@@ -170,8 +199,18 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         return x
     }
 
+    /**
+     * Android learned something new about a device. Bluetooth pads can show up before their
+     * buttons and sticks are known, and were then taken for something else for good.
+     */
+    fun changed(dev: InputDevice): Pad? {
+        notPads.remove(dev.id)
+        return if (all.containsKey(dev.id) || !isPad(dev)) null else padFor(dev)
+    }
+
     fun removed(deviceId: Int) {
         notPads.remove(deviceId)
+        lastLogged.remove(deviceId)
         all.remove(deviceId)?.let {
             LogBook.add("input", "player ${it.slot + 1} left: ${it.name}")
             onGone(it)
@@ -240,18 +279,24 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         p.lx = axis(MotionEvent.AXIS_X)
         p.ly = axis(MotionEvent.AXIS_Y)
         if (p.sticksOnRx) {
-            // These triggers rest at -1 and reach 1 when fully pulled.
-            fun pull(a: Int) = ((raw(a) + 1f) / 2f).coerceIn(0f, 1f).let { if (it < 0.02f) 0f else it }
+            // These triggers rest at -1 and reach 1 when fully pulled. Until one is first
+            // touched Android says 0, which would read as pulled halfway.
+            fun pull(v: Float) = ((v + 1f) / 2f).coerceIn(0f, 1f).let { if (it < 0.02f) 0f else it }
+            val z = raw(MotionEvent.AXIS_Z); val rz = raw(MotionEvent.AXIS_RZ)
+            if (z != 0f) p.heardLt = true
+            if (rz != 0f) p.heardRt = true
             p.rx = axis(MotionEvent.AXIS_RX)
             p.ry = axis(MotionEvent.AXIS_RY)
-            p.lt = pull(MotionEvent.AXIS_Z)
-            p.rt = pull(MotionEvent.AXIS_RZ)
+            p.lt = if (p.heardLt) pull(z) else 0f
+            p.rt = if (p.heardRt) pull(rz) else 0f
         } else {
             p.rx = axis(MotionEvent.AXIS_Z)
             p.ry = axis(MotionEvent.AXIS_RZ)
             p.lt = maxOf(axis(MotionEvent.AXIS_LTRIGGER), axis(MotionEvent.AXIS_BRAKE))
             p.rt = maxOf(axis(MotionEvent.AXIS_RTRIGGER), axis(MotionEvent.AXIS_GAS))
         }
+        if (p.lt > 0f) p.analogLt = true
+        if (p.rt > 0f) p.analogRt = true
         p.events++
         // Sticks move hundreds of times a second. Log a sample now and then, not all of them.
         if (h < 0) {

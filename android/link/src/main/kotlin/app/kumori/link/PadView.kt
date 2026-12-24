@@ -32,27 +32,37 @@ import kotlin.math.min
  */
 class PadView(context: Context) : View(context) {
     var pad: Pad? = null
-        set(value) { if (field !== value) { field = value; lastButtons = value?.buttons ?: 0; snap = true }; invalidate() }
+        set(value) {
+            if (field === value) return
+            field = value
+            lastButtons = value?.buttons ?: 0
+            playStation = value != null && (value.vendor == 0x054c || value.name.contains("DualSense", true) || value.name.contains("DualShock", true))
+            snap = true
+            invalidate()
+        }
 
     /** Where the light hits the shell, -1..1 each way from the middle. */
     var lightX = 0f
     var lightY = 0f
 
-    private companion object {
+    companion object {
+        /** How far down this view the controller's lowest edge is, from 0 to 1. */
+        const val STANDS_AT = 72.3f / 74f
+
         // Design units: the controller is 100 wide. Bumpers and triggers rise above it.
-        const val UX0 = -1f; const val UY0 = -4f; const val UW = 102f; const val UH = 74f
-        val BITS = intArrayOf(Btn.A, Btn.B, Btn.X, Btn.Y, Btn.UP, Btn.DOWN, Btn.LEFT, Btn.RIGHT,
+        private const val UX0 = -1f; private const val UY0 = -4f; private const val UW = 102f; private const val UH = 74f
+        private val BITS = intArrayOf(Btn.A, Btn.B, Btn.X, Btn.Y, Btn.UP, Btn.DOWN, Btn.LEFT, Btn.RIGHT,
             Btn.LB, Btn.RB, Btn.BACK, Btn.START, Btn.GUIDE, Btn.LS, Btn.RS)
-        const val IA = 0; const val IB = 1; const val IX = 2; const val IY = 3
-        const val IUP = 4; const val IDOWN = 5; const val ILEFT = 6; const val IRIGHT = 7
-        const val ILB = 8; const val IRB = 9; const val IVIEW = 10; const val IMENU = 11; const val IGUIDE = 12
-        const val ILS = 13; const val IRS = 14
+        private const val IA = 0; private const val IB = 1; private const val IX = 2; private const val IY = 3
+        private const val IUP = 4; private const val IDOWN = 5; private const val ILEFT = 6; private const val IRIGHT = 7
+        private const val ILB = 8; private const val IRB = 9; private const val IVIEW = 10; private const val IMENU = 11; private const val IGUIDE = 12
+        private const val ILS = 13; private const val IRS = 14
 
         // Where things sit, in design units.
-        const val LSX = 22f; const val LSY = 25f
-        const val RSX = 64f; const val RSY = 39f
-        const val DPX = 36f; const val DPY = 39f
-        const val FX = 78f; const val FY = 25f; const val FD = 6.3f
+        private const val LSX = 22f; private const val LSY = 25f
+        private const val RSX = 64f; private const val RSY = 39f
+        private const val DPX = 36f; private const val DPY = 39f
+        private const val FX = 78f; private const val FY = 25f; private const val FD = 6.3f
     }
 
     private var s = 1f
@@ -123,7 +133,8 @@ class PadView(context: Context) : View(context) {
     val leftX get() = shownLx
     val leftY get() = shownLy
 
-    private val playStation get() = pad?.let { it.vendor == 0x054c || it.name.contains("DualSense", true) || it.name.contains("DualShock", true) } ?: false
+    /** PlayStation pads get their own symbols on the face buttons. */
+    private var playStation = false
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
@@ -135,30 +146,33 @@ class PadView(context: Context) : View(context) {
         return down != 0
     }
 
-    /** Moves animation on by [dt] seconds. Returns whether anything is still moving. */
+    /** Moves animation on by [dt] seconds. Returns whether anything changed and needs drawing. */
     fun step(dt: Float): Boolean {
-        val p = pad ?: return false
+        val first = snap
         val motion = Look.motion && !snap
         snap = false
-        var busy = false
+        val p = pad ?: return first
+        var changed = first
         val b = p.buttons
         for (i in BITS.indices) {
             val target = if (b and BITS[i] != 0) 1f else 0f
             // In quickly, out a little slower, like a key light fading.
-            val tau = if (target > level[i]) 0.018f else 0.12f
-            level[i] = if (motion) level[i] + (target - level[i]) * (1f - exp(-dt / tau)) else target
-            if (abs(target - level[i]) > 0.004f) busy = true else level[i] = target
+            val next = follow(level[i], target, if (target > level[i]) 0.018f else 0.12f, dt, motion)
+            if (next != level[i]) { level[i] = next; changed = true }
         }
-        fun follow(shown: Float, target: Float, tau: Float): Float {
-            if (!motion) return target
-            val v = shown + (target - shown) * (1f - exp(-dt / tau))
-            if (abs(target - v) > 0.002f) busy = true else return target
-            return v
-        }
-        shownLx = follow(shownLx, p.lx, 0.03f); shownLy = follow(shownLy, p.ly, 0.03f)
-        shownRx = follow(shownRx, p.rx, 0.03f); shownRy = follow(shownRy, p.ry, 0.03f)
-        shownLt = follow(shownLt, p.ltByte() / 255f, 0.025f); shownRt = follow(shownRt, p.rtByte() / 255f, 0.025f)
-        return busy
+        val lx = follow(shownLx, p.sentLx, 0.03f, dt, motion); val ly = follow(shownLy, p.sentLy, 0.03f, dt, motion)
+        val rx = follow(shownRx, p.sentRx, 0.03f, dt, motion); val ry = follow(shownRy, p.sentRy, 0.03f, dt, motion)
+        val lt = follow(shownLt, p.ltByte() / 255f, 0.025f, dt, motion); val rt = follow(shownRt, p.rtByte() / 255f, 0.025f, dt, motion)
+        if (lx != shownLx || ly != shownLy || rx != shownRx || ry != shownRy || lt != shownLt || rt != shownRt) changed = true
+        shownLx = lx; shownLy = ly; shownRx = rx; shownRy = ry; shownLt = lt; shownRt = rt
+        return changed
+    }
+
+    /** One step from [shown] toward [target], landing on it exactly once it is too close to see. */
+    private fun follow(shown: Float, target: Float, tau: Float, dt: Float, motion: Boolean): Float {
+        if (!motion || shown == target) return target
+        val v = shown + (target - shown) * (1f - exp(-dt / tau))
+        return if (abs(target - v) > 0.002f) v else target
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -348,7 +362,6 @@ class PadView(context: Context) : View(context) {
             dome(c, cx, cy, rad, k, key)
             val col = ink(k)
             if (!ps) { text(c, letter, cx, cy, 2.9f, col); return }
-            // PlayStation pads get their own symbols, in the same places.
             val g = 1.35f * s
             stroke.color = col
             stroke.strokeWidth = 0.42f * s
@@ -406,7 +419,11 @@ class PadView(context: Context) : View(context) {
         c.drawCircle(X(LSX), Y(LSY), 7.8f * s, stroke)
         c.drawCircle(X(RSX), Y(RSY), 7.8f * s, stroke)
         c.drawPath(dpad, stroke)
-        for ((u, v) in listOf(FX to FY - FD, FX - FD to FY, FX + FD to FY, FX to FY + FD)) c.drawCircle(X(u), Y(v), 3.4f * s, stroke)
+        for (i in 0..3) {
+            val u = if (i == 0) FX - FD else if (i == 1) FX + FD else FX
+            val v = if (i == 2) FY - FD else if (i == 3) FY + FD else FY
+            c.drawCircle(X(u), Y(v), 3.4f * s, stroke)
+        }
         c.drawCircle(X(50f), Y(16f), 3.2f * s, stroke)
     }
 }

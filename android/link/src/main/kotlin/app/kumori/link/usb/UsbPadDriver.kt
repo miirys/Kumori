@@ -18,7 +18,6 @@ import android.os.Process
 import android.os.SystemClock
 import app.kumori.link.LogBook
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 /**
  * Our own USB controller driver. Some TV kernels don't recognise 2.4 GHz dongles such as
@@ -34,30 +33,27 @@ class UsbPadDriver(
     private val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
     private val readers = ConcurrentHashMap<String, Reader>()
     private val asked = HashSet<String>()
+    /** Times in a row a device failed to open, so a dead one isn't tried forever. */
+    private val failures = HashMap<String, Int>()
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var started = false
 
-    /** True while a game is playing. A permission dialog then would take focus from the game. */
-    @Volatile var quiet = false
-        set(value) {
-            if (field == value) return
-            field = value
-            if (!value) main.post { if (started) scan() }
-        }
-
     private val rescan = Runnable { if (started) scan() }
-
-    /** Rumble goes out on its own thread: a USB write can wait, and the reader is busy reading. */
-    private val writer = Executors.newSingleThreadExecutor { Thread(it, "usb-rumble").apply { isDaemon = true } }
 
     /**
      * Runs the motors of the pad with this key (as [onState] gave it): [low] is the heavy
      * left motor, [high] the light right one, both 0 to 255. 0 and 0 stops them. Pads read as
      * plain HID have no rumble report Kumori Link knows, so they stay still.
+     *
+     * A USB write can take a while, so call it away from the main thread.
      */
     fun rumble(key: String, low: Int, high: Int) {
-        val r = readers.values.firstOrNull { it.key == key } ?: return
-        runCatching { writer.execute { r.rumble(low.coerceIn(0, 255), high.coerceIn(0, 255)) } }
+        readers.values.firstOrNull { it.key == key }?.rumble(low.coerceIn(0, 255), high.coerceIn(0, 255))
+    }
+
+    /** Lights the pad's player light for [slot], 0 to 3, where it has them. Same rule as [rumble]. */
+    fun light(key: String, slot: Int) {
+        readers.values.firstOrNull { it.key == key }?.light(slot)
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -74,6 +70,8 @@ class UsbPadDriver(
                     val dev = device(intent) ?: return
                     readers.remove(dev.deviceName)?.stop()
                     asked.remove(dev.deviceName)
+                    logged.remove(dev.deviceName)
+                    failures.remove(dev.deviceName)
                 }
             }
         }
@@ -104,7 +102,6 @@ class UsbPadDriver(
         }
         readers.values.forEach { it.stop() }
         readers.clear()
-        writer.shutdownNow()
     }
 
     /**
@@ -120,11 +117,11 @@ class UsbPadDriver(
             val pick = kind(dev)
             if (readers.containsKey(dev.deviceName) || pick == null) continue
             if (!usb.hasPermission(dev)) {
-                // Devices the manifest lists get the system's own "Open Kumori?" prompt when
+                // Devices the manifest lists get the system's own "Open Kumori Link?" prompt when
                 // they are plugged in while the app is running, which also grants permission.
                 // Asking as well would stack a second dialog on top of it.
                 val systemAsks = started && listed(dev, pick) && attachedLive(dev)
-                if (ask && !quiet && !systemAsks && asked.add(dev.deviceName)) {
+                if (ask && !systemAsks && asked.add(dev.deviceName)) {
                     val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                     val pi = PendingIntent.getBroadcast(
                         context, 0, Intent(ACTION_PERMISSION).setPackage(context.packageName), flags,
@@ -213,6 +210,14 @@ class UsbPadDriver(
         private val id = "usb:" + dev.deviceName
         val key get() = id
         private var gipSequence = 0
+        /**
+         * Held for every write from outside the reader's thread and for closing. Closing a
+         * connection while a write is still in it can crash inside Android's USB code.
+         */
+        private val gate = Any()
+        private var motorsOn = false
+        /** Its descriptor says it is no gamepad. Trying again won't change that. */
+        private var hopeless = false
         private val name = (dev.productName ?: "USB controller").trim() + " (USB)"
         /** The Xbox button on Xbox One pads comes in its own report. */
         private var guide = false
@@ -235,17 +240,32 @@ class UsbPadDriver(
                     if (ok) loop(conn!!, pick!!)
                 } finally {
                     val stopped = !running
-                    runCatching { pick?.let { conn?.releaseInterface(it.intf) } }
-                    runCatching { conn?.close() }
-                    conn = null
+                    synchronized(gate) {
+                        // The pad holds its motors until told otherwise, even after we're gone.
+                        if (motorsOn) runCatching { write(0, 0) }
+                        running = false
+                        runCatching { pick?.let { conn?.releaseInterface(it.intf) } }
+                        runCatching { conn?.close() }
+                        conn = null
+                    }
                     readers.remove(dev.deviceName, this)
                     onGone(id)
-                    // Stopped and started again before this thread let go of the device:
-                    // look again now that it is free.
                     LogBook.add("usb", "${dev.deviceName}: closed")
-                    if (stopped) main.post(rescan)
+                    // Stopped and started again before this thread let go of the device: look
+                    // again now that it is free. One that is still plugged in but wouldn't open
+                    // or went dead gets a few more tries, further apart.
+                    if (stopped) main.post(rescan) else if (!hopeless) main.post { retry() }
                 }
             }, "usb-pad").start()
+        }
+
+        private fun retry() {
+            if (!started || dev.deviceName !in usb.deviceList) return
+            val n = (failures[dev.deviceName] ?: 0) + 1
+            if (n > 5) return
+            failures[dev.deviceName] = n
+            main.removeCallbacks(rescan)
+            main.postDelayed(rescan, 500L * n)
         }
 
         private fun open(): Boolean {
@@ -257,10 +277,9 @@ class UsbPadDriver(
             when (p.kind) {
                 Kind.XINPUT -> {
                     // Third-party 360 pads (8BitDo included) stay silent until the host sends
-                    // this vendor request, as Linux's xpad does. Then light player 1.
+                    // this vendor request, as Linux's xpad does.
                     val buf = ByteArray(20)
                     c.controlTransfer(0xC1, 0x01, 0x0100, 0x0000, buf, buf.size, 200)
-                    p.outEp?.let { c.bulkTransfer(it, byteArrayOf(0x01, 0x03, 0x02), 3, 200) }
                 }
                 Kind.GIP -> p.outEp?.let { c.bulkTransfer(it, byteArrayOf(0x05, 0x20, 0x00, 0x01, 0x00), 5, 200) }
                 Kind.HID -> {
@@ -269,6 +288,7 @@ class UsbPadDriver(
                     hid = if (n > 0) HidGamepad.parse(desc, n, dev.vendorId == VENDOR_8BITDO) else null
                     if (hid == null) {
                         LogBook.add("usb", "${dev.deviceName}: HID descriptor unreadable or not a gamepad ($n bytes)")
+                        hopeless = n > 0
                         return false
                     }
                     // SET_IDLE 0: report only on change, which keeps the 8BitDo dongle quiet.
@@ -306,6 +326,7 @@ class UsbPadDriver(
                     continue
                 }
                 errors = 0
+                if (reports == 0) main.post { failures.remove(dev.deviceName) }
                 if (reports < 8 || SystemClock.uptimeMillis() - lastRaw > 2000) {
                     reports++
                     lastRaw = SystemClock.uptimeMillis()
@@ -329,6 +350,8 @@ class UsbPadDriver(
                     }
                     Kind.HID -> hid?.decode(buf, n)
                 } ?: continue
+                // Stopped while this report was on its way: the pad is already gone to the app.
+                if (!running) break
                 if (s != last) {
                     last = s
                     onState(id, name, s)
@@ -336,9 +359,22 @@ class UsbPadDriver(
             }
         }
 
-        /** Called on the rumble thread. The connection may close under it, which only fails the write. */
-        fun rumble(low: Int, high: Int) {
-            if (!running) return
+        fun rumble(low: Int, high: Int) = synchronized(gate) {
+            if (running) {
+                motorsOn = low > 0 || high > 0
+                write(low, high)
+            }
+        }
+
+        /** Xbox 360 pads take 6 to 9 for a steady light in one of the four quarters. */
+        fun light(slot: Int) = synchronized(gate) {
+            val p = pick
+            if (running && p?.kind == Kind.XINPUT && p.outEp != null) {
+                conn?.bulkTransfer(p.outEp, byteArrayOf(0x01, 0x03, (0x06 + slot.coerceIn(0, 3)).toByte()), 3, 100)
+            }
+        }
+
+        private fun write(low: Int, high: Int) {
             val c = conn ?: return
             val p = pick ?: return
             val out = p.outEp ?: return
@@ -361,7 +397,6 @@ class UsbPadDriver(
     }
 
     companion object {
-        private const val TAG = "KumoriUsb"
         private const val ACTION_PERMISSION = "app.kumori.link.USB_PERMISSION"
         const val VENDOR_8BITDO = 0x2DC8
 

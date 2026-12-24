@@ -1,10 +1,12 @@
 package app.kumori.link
 
+import android.os.SystemClock
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.concurrent.Semaphore
 
 /**
  * A small web page with the log and a Copy button, at http://<this box>:47821 on any
@@ -13,25 +15,42 @@ import java.net.URLDecoder
 class LogServer(private val state: () -> String, private val header: () -> String) {
     companion object { const val PORT = 47821 }
 
-    private var server: ServerSocket? = null
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var stopped = false
+    /** Page loads being answered. More than a few at once is not a person reading a log. */
+    private val busy = Semaphore(8)
 
     fun start() {
         Thread({
-            try {
-                val s = ServerSocket(PORT)
-                server = s
-                LogBook.add("web", "log page on port $PORT")
-                while (!s.isClosed) {
-                    val c = try { s.accept() } catch (e: Exception) { break }
-                    Thread({ serve(c) }, "web").apply { isDaemon = true; start() }
-                }
-            } catch (e: Exception) {
-                LogBook.add("web", "log page failed to start: ${e.message}")
+            val s = open() ?: return@Thread
+            LogBook.add("web", "log page on port $PORT")
+            while (!stopped) {
+                val c = try { s.accept() } catch (e: Exception) { break }
+                if (!busy.tryAcquire()) { runCatching { c.close() }; continue }
+                Thread({ try { serve(c) } finally { busy.release() } }, "web").apply { isDaemon = true; start() }
             }
+            runCatching { s.close() }
         }, "web-accept").apply { isDaemon = true; start() }
     }
 
-    fun stop() { runCatching { server?.close() } }
+    /** The port can still be busy for a moment when the app is closed and opened again. */
+    private fun open(): ServerSocket? {
+        for (attempt in 1..5) {
+            if (stopped) return null
+            try {
+                return ServerSocket(PORT).also { server = it; if (stopped) it.close() }
+            } catch (e: Exception) {
+                if (attempt == 5) LogBook.add("web", "log page failed to start: ${e.message}")
+                else SystemClock.sleep(1000)
+            }
+        }
+        return null
+    }
+
+    fun stop() {
+        stopped = true
+        runCatching { server?.close() }
+    }
 
     private fun serve(c: Socket) {
         c.use { runCatching {
@@ -67,7 +86,6 @@ class LogServer(private val state: () -> String, private val header: () -> Strin
             append("Content-Type: $type\r\n")
             append("Content-Length: ${bytes.size}\r\n")
             append("Cache-Control: no-store\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
             if (download) append("Content-Disposition: attachment; filename=\"kumori-link-log.txt\"\r\n")
             append("Connection: close\r\n\r\n")
         }
@@ -82,53 +100,66 @@ private val PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kumori Link log</title>
 <style>
-:root{color-scheme:dark;--bg:#0b0a0d;--panel:#16131a;--line:#2a2530;--text:#ece8f0;--dim:#9a93a3;--accent:#f27ba6}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;z-index:1}
-h1{font-size:16px;margin:0 12px 0 0;font-weight:600}
-button,a.btn{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer;text-decoration:none}
-button.primary{background:var(--accent);border-color:var(--accent);color:#16111b;font-weight:600}
-label{color:var(--dim);display:flex;gap:6px;align-items:center}
-#msg{color:var(--accent);margin-left:4px}
-main{padding:12px 16px;display:grid;gap:12px}
-section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow:auto}
-h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:0 0 6px;font-weight:600}
-pre{margin:0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
-#log{max-height:65vh;overflow:auto}
+:root{color-scheme:dark;--panel:#1c1c1e;--dim:#9a9a9a}
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;font:500 15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;background:#000;padding:16px 24px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:20px;margin:0 14px 0 0;font-weight:600}
+h2{font-size:15px;margin:0 0 8px;font-weight:600}
+button,a.btn{background:var(--panel);color:#fff;border:0;border-radius:10px;padding:9px 16px;font:inherit;cursor:pointer;text-decoration:none}
+button:hover,a.btn:hover,button:focus-visible,a.btn:focus-visible{background:#fff;color:#121212;outline:0}
+label{color:var(--dim);display:flex;gap:8px;align-items:center;margin-left:6px}
+input{accent-color:#fff}
+#msg{color:var(--dim)}
+main{padding:8px 24px 24px;display:grid;gap:24px}
+pre{margin:0;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+#log{height:60vh;overflow:auto}
 </style></head><body>
 <header>
 <h1>Kumori Link</h1>
-<button class="primary" id="copy">Copy log</button>
+<button id="copy">Copy log</button>
 <a class="btn" href="/log.txt?download=1">Download</a>
 <button id="clear">Clear</button>
 <label><input type="checkbox" id="follow" checked> Live</label>
-<span id="msg"></span>
+<span id="msg" role="status"></span>
 </header>
 <main>
-<section><h2>Now</h2><pre id="state">…</pre></section>
-<section><h2>Log</h2><pre id="log"></pre></section>
+<section><h2>Now</h2><pre id="state"></pre></section>
+<section><h2>Log</h2><pre id="log" tabindex="0"></pre></section>
 </main>
-<textarea id="buf" style="position:fixed;left:-9999px;top:0" readonly></textarea>
+<textarea id="buf" style="position:fixed;left:-9999px;top:0" readonly tabindex="-1" aria-hidden="true"></textarea>
 <script>
-let from=0;const log=document.getElementById('log'),msg=document.getElementById('msg');
-function say(t){msg.textContent=t;setTimeout(()=>{if(msg.textContent===t)msg.textContent=''},2500)}
+const el=id=>document.getElementById(id),log=el('log'),msg=el('msg'),follow=el('follow');
+let from=0,size=0,said=0;
+function say(t){msg.textContent=t;clearTimeout(said);said=setTimeout(()=>{msg.textContent=''},2500)}
+function empty(){log.textContent='';size=0}
 async function tail(){
-  if(!document.getElementById('follow').checked)return;
-  try{const t=await (await fetch('/tail?from='+from)).text();const i=t.indexOf('\n');const n=+t.slice(0,i);const body=i<0?'':t.slice(i+1);
-    if(n<from){log.textContent='';}
-    if(body){const atEnd=log.scrollTop+log.clientHeight>=log.scrollHeight-20;log.textContent+=(log.textContent?'\n':'')+body;
-      if(log.textContent.length>800000)log.textContent=log.textContent.slice(-600000);if(atEnd)log.scrollTop=log.scrollHeight}
-    from=n}catch(e){}
+  const t=await(await fetch('/tail?from='+from)).text(),i=t.indexOf('\n'),n=+t.slice(0,i),body=t.slice(i+1);
+  // Fewer lines than last time: the app was started again.
+  if(n<from)empty();
+  from=n;
+  if(!body)return;
+  const atEnd=log.scrollTop+log.clientHeight>=log.scrollHeight-20;
+  log.append(body+'\n');size+=body.length+1;
+  while(size>800000&&log.childNodes.length>1){size-=log.firstChild.length;log.firstChild.remove()}
+  if(atEnd)log.scrollTop=log.scrollHeight;
 }
-async function state(){try{document.getElementById('state').textContent=JSON.stringify(await (await fetch('/state.json')).json(),null,2)}catch(e){}}
-document.getElementById('copy').onclick=async()=>{
-  const text=await (await fetch('/log.txt')).text();
+async function state(){el('state').textContent=JSON.stringify(await(await fetch('/state.json')).json(),null,2)}
+// One request at a time: on a slow network two would fetch the same lines twice.
+async function loop(){
+  if(follow.checked&&!document.hidden){try{await tail();await state()}catch(e){el('state').textContent='No answer from the box.'}}
+  setTimeout(loop,600);
+}
+el('copy').onclick=async()=>{
+  let text;
+  try{text=await(await fetch('/log.txt')).text()}catch(e){say('No answer from the box');return}
   // The page is plain http on the local network, where the clipboard API is often blocked.
   try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);say('Copied');return}}catch(e){}
-  const b=document.getElementById('buf');b.value=text;b.focus();b.select();b.setSelectionRange(0,text.length);
-  say(document.execCommand('copy')?'Copied':'Copy blocked. Use Download.')
+  const b=el('buf');b.value=text;b.focus();b.select();b.setSelectionRange(0,text.length);
+  const ok=document.execCommand('copy');b.value='';el('copy').focus();
+  say(ok?'Copied':'Copy is blocked here. Use Download.')
 };
-document.getElementById('clear').onclick=async()=>{await fetch('/clear',{method:'POST'});from=0;log.textContent='';say('Cleared')};
-tail();state();setInterval(tail,700);setInterval(state,500);
+el('clear').onclick=async()=>{try{await fetch('/clear',{method:'POST'});empty();say('Cleared')}catch(e){say('No answer from the box')}};
+loop();
 </script></body></html>
 """

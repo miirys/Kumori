@@ -27,9 +27,6 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
     private val last = LongArray(fields.size)
     private val seen = BooleanArray(fields.size)
 
-    val buttonCount = fields.count { it.page == PAGE_BUTTON }
-    val axisCount = fields.count { it.page == PAGE_DESKTOP && it.usage in U_X..U_RZ }
-
     fun decode(data: ByteArray, length: Int): PadState? {
         var offsetBits = 0
         var id = 0
@@ -157,6 +154,9 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
         private const val U_ACCELERATOR = 0xC4
         private const val U_BRAKE = 0xC5
 
+        /** The longest report read, in bits: far past any gamepad's. */
+        private const val MAX_BITS = 8192
+
         private fun bits(data: ByteArray, start: Int, size: Int, signed: Boolean): Long {
             var v = 0L
             for (i in 0 until size) {
@@ -203,7 +203,10 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
                             val constant = u and 1L != 0L
                             val variable = u and 2L != 0L
                             val start = offsets[g.reportId] ?: 0
-                            if (!constant && variable) {
+                            // A report never holds this much. A broken descriptor can claim
+                            // billions of fields, and reading them all would hang the pad.
+                            if (g.size < 0 || g.count !in 0..MAX_BITS || start + g.size.toLong() * g.count > MAX_BITS) return null
+                            if (!constant && variable && g.size in 1..32) {
                                 for (n in 0 until g.count) {
                                     val usage = when {
                                         usages.isNotEmpty() -> usages[minOf(n, usages.size - 1)]

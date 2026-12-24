@@ -49,6 +49,8 @@ Lessons from the desktop work (some from the earlier Qt based Cloudlight desktop
 
 The Android helper that relays controllers to the Apple TV. See 06 for how it works and its lessons, and `docs/kumori-link-protocol.md` for the wire format.
 
-Files, under `android/link/src/main/kotlin/app/kumori/link`: `LinkActivity.kt` (the screen), `Relay.kt` (the UDP relay and Bonjour), `Pads.kt` (controller state, rest point learning, dead zone), `usb/` (the userspace USB driver for dongles the kernel does not know), `PadView.kt` (the live controller drawing), `LogServer.kt` and `LogBook.kt` (the log page on port 47821).
+Files, under `android/link/src/main/kotlin/app/kumori/link`: `LinkActivity.kt` (the screen), `Relay.kt` (the UDP relay and Bonjour), `Pads.kt` (controller state, rest point learning, dead zone), `Motors.kt` (rumble on a thread of its own), `usb/` (the userspace USB driver for dongles the kernel does not know), `PadView.kt` (the live controller drawing), `LogServer.kt` and `LogBook.kt` (the log page on port 47821).
 
-Its interface follows the same design rules as tvOS: black, monochrome, system style glass where available, no pills or outlines.
+Its interface follows the same design rules as tvOS: black, monochrome, system style glass where available, no pills or outlines. Its fonts are in `src/main/assets`, because Android 7 can't load them from resources.
+
+Tests are in `android/link/src/test` and need no device: `./gradlew :link:testDebugUnitTest` in `android/`. They run the relay over a real local socket and draw every state of the screen. `-Dlink.shots=<folder>` saves the pictures. Run `:link:lintDebug` too: it catches calls that older Android versions don't have. CI runs both.
