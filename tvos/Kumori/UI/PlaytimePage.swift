@@ -8,6 +8,7 @@ struct PlaytimePage: View {
     @Environment(\.openGamePage) private var openGame
     @State private var byGame = false
     @State private var page = 0
+    @State private var gamesPage = 0
     @State private var expanded: String?
 
     private static let perPage = 6
@@ -54,9 +55,8 @@ struct PlaytimePage: View {
                                  device: "This Apple TV", membership: nil)
         }
     }
-    private static func pages(_ sessions: [PlayedSession]) -> Int {
-        max(1, (sessions.count + perPage - 1) / perPage)
-    }
+
+    private static func pages(_ count: Int) -> Int { max(1, (count + perPage - 1) / perPage) }
 
     private func sessionsHeader(_ sessions: [PlayedSession]) -> String {
         if sessions.isEmpty { return "Sessions" }
@@ -70,7 +70,7 @@ struct PlaytimePage: View {
                 .foregroundStyle(TVColor.secondary)
                 .frame(minHeight: SettingsMetrics.rowHeight)
         } else {
-            let pages = Self.pages(sessions)
+            let pages = Self.pages(sessions.count)
             let current = min(page, pages - 1)
             let slice = Array(sessions.dropFirst(current * Self.perPage).prefix(Self.perPage))
             ForEach(slice) { s in
@@ -88,14 +88,14 @@ struct PlaytimePage: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            if pages > 1 { pager(current, of: pages) }
+            if pages > 1 { pager(current, of: pages, turning: $page) }
         }
     }
 
     /// ‹ 2 / 8 ›, the way the playtime page on nvidia.com pages its sessions.
-    private func pager(_ current: Int, of pages: Int) -> some View {
+    private func pager(_ current: Int, of pages: Int, turning page: Binding<Int>) -> some View {
         HStack(spacing: 22) {
-            Button { turn(to: current - 1, of: pages) } label: { Image(systemName: "chevron.left") }
+            Button { turn(page, to: current - 1, of: pages) } label: { Image(systemName: "chevron.left") }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
                 .disabled(current == 0)
@@ -104,7 +104,7 @@ struct PlaytimePage: View {
                 .foregroundStyle(TVColor.secondary)
                 .contentTransition(.numericText())
                 .frame(minWidth: 120)
-            Button { turn(to: current + 1, of: pages) } label: { Image(systemName: "chevron.right") }
+            Button { turn(page, to: current + 1, of: pages) } label: { Image(systemName: "chevron.right") }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
                 .disabled(current >= pages - 1)
@@ -114,9 +114,9 @@ struct PlaytimePage: View {
         .focusSection()
     }
 
-    private func turn(to p: Int, of pages: Int) {
+    private func turn(_ page: Binding<Int>, to p: Int, of pages: Int) {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
-            page = max(0, min(pages - 1, p))
+            page.wrappedValue = max(0, min(pages - 1, p))
             expanded = nil
         }
     }
@@ -131,7 +131,11 @@ struct PlaytimePage: View {
                 .frame(minHeight: SettingsMetrics.rowHeight)
         } else {
             let most = max(1, totals.first?.seconds ?? 1)
-            ForEach(totals, id: \.key) { t in
+            // A page at a time, like the sessions: every row is its own piece of glass, and a
+            // long history put a hundred of them in the page at once.
+            let pages = Self.pages(totals.count)
+            let current = min(gamesPage, pages - 1)
+            ForEach(totals.dropFirst(current * Self.perPage).prefix(Self.perPage), id: \.key) { t in
                 Button {
                     if let g = app.game(titled: t.title), let openGame { openGame(g) }
                 } label: {
@@ -139,6 +143,7 @@ struct PlaytimePage: View {
                                  share: CGFloat(t.seconds) / CGFloat(most), art: art(for: t.title))
                 }
             }
+            if pages > 1 { pager(current, of: pages, turning: $gamesPage) }
         }
     }
 
