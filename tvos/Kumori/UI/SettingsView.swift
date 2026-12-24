@@ -21,8 +21,9 @@ enum SettingsRoute: Hashable {
 enum SettingsFocus: Hashable {
     case rail(SettingsRoute)
     case row(SettingsRoute)
-    /// A row by position, on a page whose rows open nothing (Playtime, About).
-    case item(Int)
+    /// A row by position, on a page whose rows open nothing (Playtime, About). It names its
+    /// page: the one sliding out is still on screen while the next comes in.
+    case item(SettingsRoute, Int)
     /// A choice on a choice page, by position.
     case choice(Int)
 }
@@ -225,7 +226,7 @@ struct SettingsView: View {
             settle { focus = .row(opened) }
             return
         }
-        focus = Self.firstRow[category].map { .row($0) } ?? .item(0)
+        focus = Self.firstRow[category].map { .row($0) } ?? .item(category, 0)
     }
 
     private func open(_ route: SettingsRoute) {
@@ -1004,7 +1005,7 @@ private struct SettingsDestination: View {
         SettingsPage(symbol: "person.crop.circle", title: "Account") {
             Section("Profile") {
                 ValueRow(title: "Name", value: app.profile?.name ?? "Unavailable")
-                    .settingsFocus(.item(0))
+                    .settingsFocus(.item(.account, 0))
                 if let email = app.profile?.email, !email.isEmpty {
                     ValueRow(title: "Email", value: email)
                 }
@@ -1044,7 +1045,7 @@ private struct SettingsDestination: View {
             }
             Section("Kumori") {
                 ValueRow(title: "Build", value: BuildInfo.current.build)
-                    .settingsFocus(.item(0))
+                    .settingsFocus(.item(.about, 0))
                 ValueRow(title: "Commit", value: BuildInfo.current.commit)
             }
             Section("This Apple TV") {
