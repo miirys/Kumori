@@ -15,7 +15,7 @@ Motion is where Kumori has had the most rounds of feedback. The bar is high: eve
 
 ## The game page ("take 5", approved)
 
-Implemented in `UI/GamePageMotion.swift` and `UI/GamePage.swift`. There are no timers or delays: one driver spring, the art's grow, moves the page, and every other piece follows it through springs of its own, ticked once a frame. Each spring is solved exactly for the time a frame took (`MotionSpring.step`), so a long frame can never make one overshoot wildly, and each settles exactly on its target once it is close enough to be still. (It used to add up twelve small steps a frame. That came apart on a single dropped frame; see 10.)
+Implemented in `UI/GamePageMotion.swift` and `UI/GamePage.swift`. There are no timers or delays: one driver spring, the art's grow, moves the page, and every other piece follows it through springs of its own, ticked once a frame. Each spring is solved exactly for the time a frame took (`MotionSpring.step`), so a long frame can never make one overshoot wildly, and each settles exactly on its target once it is close enough to be still. (It used to add up twelve small steps a frame. That came apart on a single dropped frame; see 16.)
 
 Springs:
 
