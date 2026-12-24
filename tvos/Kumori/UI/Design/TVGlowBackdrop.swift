@@ -61,7 +61,7 @@ struct TVGlowBackdrop: View {
             glow = 1
         }
         .onChange(of: visible) { _, now in
-            let fade = reduced ? 0.25 : 0.9
+            let fade = reduced ? 0.1 : 0.9
             if now {
                 running = true
                 withAnimation(.easeInOut(duration: fade)) { glow = 1 }

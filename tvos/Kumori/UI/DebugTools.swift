@@ -70,6 +70,7 @@ struct DisplayChainPage: View {
     @State private var testing = false
     @State private var result: String?
     @State private var resultLevel = DisplayChain.Level.unknown
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         SettingsPage(symbol: "cable.connector", title: "Display Chain") {
@@ -92,7 +93,7 @@ struct DisplayChainPage: View {
                             Text(result).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
                 DebugRow("Refresh Now", probe.label)
             }
@@ -109,7 +110,7 @@ struct DisplayChainPage: View {
             if HDMIMode.testing { testing = true }
         }
         .onDisappear { probe.stop() }
-        .animation(.snappy, value: result)
+        .animation(reduced ? TVMotion.reducedFade : .snappy, value: result)
     }
 
     private func test() {
@@ -150,6 +151,7 @@ struct SendLogPage: View {
     @State private var saved: LogReport.Saved?
     @State private var list = LogReport.saved()
     @State private var working = false
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         SettingsPage(symbol: "doc.text", title: "Send Log") {
@@ -187,7 +189,7 @@ struct SendLogPage: View {
                         }
                     }
                     .padding(.vertical, 12)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .transition(reduced ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
                 }
             }
             if !list.isEmpty {
@@ -198,7 +200,7 @@ struct SendLogPage: View {
                 }
             }
         }
-        .animation(.spring(duration: 0.45, bounce: 0.2), value: saved?.name)
+        .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.2), value: saved?.name)
     }
 
     private func address(_ s: LogReport.Saved) -> String? {

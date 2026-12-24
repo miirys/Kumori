@@ -252,7 +252,7 @@ struct TVArtwork: View {
             overdue = false
             guard source != .missing else { return }
             try? await Task.sleep(for: .milliseconds(1500))
-            if !Task.isCancelled, !artReady { withAnimation(.easeOut(duration: 0.3)) { overdue = true } }
+            if !Task.isCancelled, !artReady { withAnimation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.3)) { overdue = true } }
         }
     }
 }
@@ -273,7 +273,7 @@ struct TVBackdrop: View {
             if let shown {
                 TVArtwork(source: shown, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
                     .id(shown)
-                    .transition(.opacity)
+                    .transition(.tvCover(0.18))
             }
             TVScrim(edge: textEdge)
         }
@@ -291,6 +291,10 @@ struct TVBackdrop: View {
                 return
             }
             try? await Task.sleep(for: TVMotion.artDwell)
+            if Task.isCancelled { return }
+            // Ready before it replaces the old one, or the screen fades to an empty frame
+            // and the new picture pops in a moment later.
+            if let url = source.remoteURL { _ = await TVImageCache.shared.load(url) }
             if Task.isCancelled { return }
             withAnimation(TVMotion.artFade(reduced: reduced)) { shown = source }
         }
