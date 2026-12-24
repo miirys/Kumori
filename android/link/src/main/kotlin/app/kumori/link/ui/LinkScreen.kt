@@ -283,7 +283,7 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
     private fun refreshHint() = hint.say(when {
         SystemClock.uptimeMillis() < infoUntil -> "Kumori Link ${BuildConfig.VERSION_NAME}" + (ip?.let { ". Logs at http://$it:${LogServer.PORT}" } ?: "")
         ip == null -> "Connect this box to the same network as your Apple TV."
-        !connected -> "On Apple TV, open Kumori, go to Settings > Controllers and choose “${announced ?: Link.name}”."
+        !connected -> "On Apple TV, open Controllers in Kumori’s Settings and choose “${announced ?: Link.name}”."
         else -> ""
     })
 
@@ -473,7 +473,6 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
     private var dropL = 0f; private var dropR = 0f
     private var anim: ValueAnimator? = null
     private val drop = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dropEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val r = RectF()
 
     init {
@@ -558,9 +557,6 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
             val rad = r.height() / 2
             drop.color = 0x26FFFFFF
             c.drawRoundRect(r, rad, rad, drop)
-            dropEdge.color = 0x40FFFFFF
-            dropEdge.strokeWidth = dp(1f)
-            c.drawRoundRect(r, rad, rad, dropEdge)
         }
         super.dispatchDraw(c)
     }

@@ -152,6 +152,10 @@ struct TVExpandingCard: View {
     /// The wide picture is decoded and ready. Until it is, the poster stays over it, so a
     /// card whose wide picture is still on its way never fades to black.
     @State private var wideReady = false
+    /// Which try at the wide picture this is. One that failed is tried again the next time
+    /// the card opens.
+    @State private var wideTry = 0
+    @State private var wideFailed = false
     /// This card on screen, for Link's select: a game can be on two shelves at once.
     @State private var token = UUID().uuidString
     /// Focus has come back to this card from its game's page, so from here on it opens and
@@ -185,7 +189,7 @@ struct TVExpandingCard: View {
             // just runs the same frames backwards. Nothing has a timing or delay of its own,
             // so no layer can snap ahead of the frame or lag behind it.
             CardMorph(progress: open ? 1 : 0, width: width, openWidth: openWidth, height: height,
-                      reduced: reduced, wide: wide, showsWide: warm || open, wideReady: wideReady, poster: poster, title: title,
+                      reduced: reduced, wide: wide, showsWide: warm || open, wideTry: wideTry, wideReady: wideReady, poster: poster, title: title,
                       shade: shade, info: info)
         }
         .buttonStyle(TVPlainCardStyle())
@@ -205,22 +209,34 @@ struct TVExpandingCard: View {
         // Open while focused, and while this card's game page is open over it, so the page
         // shrinks back into the same open card it grew out of.
         .onChange(of: wantsOpen) { _, now in
-            if now { warm = true }
+            if now {
+                warm = true
+                if wideFailed { wideFailed = false; wideTry += 1 }
+            }
             // In one transaction, so the cards beside this one move with it.
             withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) {
                 open = now
             }
         }
-        .task(id: warm) {
+        .task(id: WideTry(warm: warm, count: wideTry)) {
             guard warm, !wideReady else { return }
+            // With no wide picture the poster stays: it used to fade out over nothing. A game
+            // with neither turns into the plain panel, so its name isn't there twice.
+            if wide == .missing, poster != .missing { return }
             guard let url = wide.remoteURL else { wideReady = true; return }
             if TVImageCache.shared.image(url) != nil { wideReady = true; return }
-            _ = await TVImageCache.shared.load(url)
+            let got = await TVImageCache.shared.load(url)
             guard !Task.isCancelled else { return }
+            guard got != nil else { wideFailed = true; return }
             withAnimation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25)) { wideReady = true }
         }
         .accessibilityIdentifier("lockup-\(id)")
         .accessibilityLabel([title, line, running ? "Still running" : nil].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private struct WideTry: Hashable {
+        let warm: Bool
+        let count: Int
     }
 
     /// Darkness rising from the bottom and in from the left, under the words.
@@ -281,6 +297,7 @@ private struct CardMorph<Shade: View, Info: View>: View, Animatable {
     let wide: TVArtworkSource
     /// The wide picture is in the tree. Off for a card that has never opened.
     let showsWide: Bool
+    let wideTry: Int
     let wideReady: Bool
     let poster: TVArtworkSource
     let title: String
@@ -309,7 +326,8 @@ private struct CardMorph<Shade: View, Info: View>: View, Animatable {
         // skips), so no picture is ever reloaded mid-morph and flashes.
         ZStack(alignment: .leading) {
             if showsWide {
-                TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
+                TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: wide == .missing)
+                    .id(wideTry)
                     // Arrives whole, behind the poster. Fading in while the poster faded out
                     // over it let the black card through.
                     .transaction { $0.animation = nil }
