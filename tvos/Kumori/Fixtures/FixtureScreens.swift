@@ -382,7 +382,6 @@ struct FixtureGallery: View {
                         swatch(TVColor.placeholder, "art")
                         swatch(TVColor.secondary, "text 2")
                         swatch(TVColor.tertiary, "text 3")
-                        swatch(TVColor.accent, "accent")
                     }
                     .padding(.top, TVTokens.group)
                 }
@@ -427,7 +426,6 @@ struct FixtureGallery: View {
         VStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(color)
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(TVColor.hairline))
                 .frame(width: 96, height: 64)
             Text(name).font(TVType.detail).foregroundStyle(TVColor.secondary)
         }

@@ -1421,7 +1421,8 @@ private final class BackgroundGrant {
 extension Player {
     func applyFixture(phase: Phase?, game: Game?, stats: StreamStats = StreamStats(),
                       menuOpen: Bool = false, notice: String? = nil, liveFor: TimeInterval? = nil,
-                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil) {
+                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil,
+                      resumed: ActiveSession? = nil, idleLeft: Double? = nil) {
         self.lastStats = lastStats
         self.lastInput = lastInput
         self.phase = phase
@@ -1430,6 +1431,8 @@ extension Player {
         self.menuOpen = menuOpen
         self.notice = notice
         liveSince = liveFor.map { Date().addingTimeInterval(-$0) }
+        lastResume = resumed
+        self.idleLeft = idleLeft
     }
 }
 #endif

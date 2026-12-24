@@ -96,7 +96,45 @@ final class AppFocusTests: XCTestCase {
                       "Up from the grid never reached the tab bar (ended on \(focused(app)))")
     }
 
+    /// Six presses along and down: the last card of a row opens fully on screen, and Down
+    /// keeps the column rather than drifting to the right.
+    func testLibraryRowEndAndColumn() {
+        let app = FixtureHarness.launch("app-library")
+        reachContent(app, prefix: "lockup-")
+        // Second card, then straight down: the card in the same column of the next row.
+        FixtureHarness.press(.right)
+        Thread.sleep(forTimeInterval: 0.8)
+        let above = app.buttons[focused(app)].firstMatch.frame
+        FixtureHarness.press(.down)
+        Thread.sleep(forTimeInterval: 0.8)
+        let below = app.buttons[focused(app)].firstMatch.frame
+        XCTAssertEqual(above.minX, below.minX, accuracy: 60, "Down left the column: \(above) to \(below)")
+        FixtureHarness.press(.up)
+        FixtureHarness.press(.right, times: 6)
+        Thread.sleep(forTimeInterval: 1.0)
+        let end = app.buttons[focused(app)].firstMatch.frame
+        XCTAssertLessThanOrEqual(end.maxX, 1900, "The last card of a row runs off the screen: \(end)")
+        FixtureHarness.press(.down)
+        Thread.sleep(forTimeInterval: 1.5)
+        let next = app.buttons[focused(app)].firstMatch.frame
+        XCTAssertLessThanOrEqual(next.maxX, 1900, "A card opened at the end of a row runs off the screen: \(next)")
+        XCTAssertGreaterThanOrEqual(next.minX, 0, "The card opened off the left of the screen: \(next)")
+    }
+
     // MARK: Settings
+
+    /// Paging to the last page and past it keeps focus on the pager.
+    func testPlaytimePagerKeepsFocus() {
+        let app = FixtureHarness.launch("app-settings-playtime")
+        XCTAssertTrue(pressUntil(app, .down, times: 12) { $0.hasPrefix("playtime-") },
+                      "Never reached the pager (ended on \(focused(app)))")
+        _ = pressUntil(app, .right, times: 1) { $0 == "playtime-next" }
+        for i in 1...3 {
+            FixtureHarness.press(.select)
+            Thread.sleep(forTimeInterval: 0.6)
+            check(app, is: "playtime-next", "Select #\(i) on Next Page")
+        }
+    }
 
     func testSettingsRows() {
         let app = FixtureHarness.launch("app-settings")
@@ -168,6 +206,28 @@ final class AppFocusTests: XCTestCase {
                       "Right never reached Close (ended on \(focused(app)))")
         XCTAssertTrue(pressUntil(app, .left, times: 3) { $0 == "stream-retry" },
                       "Left never got back to Try Again (ended on \(focused(app)))")
+    }
+
+    /// With all four buttons, they stand one under the other; every one is reachable.
+    func testStreamErrorWithARunningGame() {
+        let app = FixtureHarness.launch("app-stream-error-running")
+        check(app, is: "stream-retry", "starts on Try Again")
+        for id in ["stream-retry-safe", "stream-end-session", "stream-close"] {
+            FixtureHarness.press(.down)
+            check(app, is: id, "Down to \(id)")
+        }
+        let panel = CGRect(x: 460, y: 0, width: 1000, height: 1080)
+        for id in ["stream-retry", "stream-retry-safe", "stream-end-session", "stream-close"] {
+            XCTAssertTrue(panel.contains(app.buttons[id].frame), "\(id) is outside the panel: \(app.buttons[id].frame)")
+        }
+    }
+
+    /// Typing opens on the field, and every row of buttons can be reached.
+    func testStreamKeyboard() {
+        let app = FixtureHarness.launch("app-stream-keyboard")
+        check(app, is: "keyboard-field", "starts on the field")
+        XCTAssertTrue(pressUntil(app, .down, times: 4) { $0.hasPrefix("keyboard-key-") },
+                      "Down never reached the keys (ended on \(focused(app)))")
     }
 
     func testStreamMenu() {

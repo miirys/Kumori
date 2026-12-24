@@ -53,6 +53,7 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 - Never put `accessibilityIdentifier` on a container. It replaces the identifiers of the views inside it, which breaks UI tests and Link selection.
 - Every focusable game is keyed by its game id (`lockup-<id>`). Art arriving late must never change a frame's size. Back from a game page restores focus to the tile that opened it (`BrowseMemory`).
 - Check that nothing outgrows the screen. Adding a Playtime row to the Settings sidebar once pushed Sign Out off the bottom. A sidebar with too much empty space at the bottom was also called out. Test with larger text (`-typeSize ax3`).
+- Glass over a running game (a notice, the idle warning) is as wide as its words. Put a width limit outside the glass, not inside, or a short notice becomes a long empty bar.
 - Text over art always has a scrim behind it. Text colours pass 4.5 to 1 contrast (unit tested).
 
 ## The screens as approved

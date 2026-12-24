@@ -98,6 +98,8 @@ private struct TVActionBody: View {
             .labelStyle(TVActionLabelStyle())
             .foregroundStyle(ink(destructive: destructive))
             .lineLimit(1)
+            // Large text shrinks a little before it is cut off with dots.
+            .minimumScaleFactor(0.75)
             .padding(.horizontal, style.shape == .capsule ? 36 : 28)
             .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.alignment)
             .background { background(lifted: lifted) }

@@ -1,12 +1,10 @@
 import SwiftUI
 
 /// The power symbol, drawn rather than taken from SF Symbols: an open ring and a stem with
-/// round ends, in plain white on a disc of glass. No glow. As it appears the ring draws
+/// round ends, in plain white on a quiet disc. As it appears the ring draws
 /// itself round from the gap, then the stem drops in.
 struct TVPowerGlyph: View {
     var size: CGFloat = 92
-    /// Kept for callers; the symbol is white whatever it's for.
-    var tint: Color = TVColor.danger
     @Environment(\.tvReduceMotion) private var reduced
     @State private var drawn = false
 

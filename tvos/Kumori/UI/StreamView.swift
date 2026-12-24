@@ -299,7 +299,6 @@ struct StreamOverlay: View {
 /// stop it. Any button on any controller does.
 private struct StreamIdleWarning: View {
     let secondsLeft: Double
-    @EnvironmentObject private var settings: Settings
     @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
@@ -307,8 +306,6 @@ private struct StreamIdleWarning: View {
             Image(systemName: "hourglass")
                 .font(.system(size: 44, weight: .semibold))
                 .foregroundStyle(TVColor.primary)
-                // Still with Reduce Motion on: the words and the countdown say it all.
-                .symbolEffect(.pulse, options: .repeating, isActive: !reduced)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Still playing?")
@@ -327,7 +324,7 @@ private struct StreamIdleWarning: View {
         }
         .padding(.horizontal, 40)
         .padding(.vertical, 28)
-        .frame(maxWidth: 1180)
+        // As wide as its words: given a width, the glass ran on empty past both ends.
         .tvLiquidGlass(radius: 36)
         .shadow(color: .black.opacity(0.4), radius: 40, y: 20)
         .padding(.bottom, TVTokens.group)
@@ -411,8 +408,7 @@ private struct StreamWaiting: View {
                     .padding(.top, TVTokens.small)
             }
             .frame(maxWidth: TVTokens.heroTextWidth, alignment: .leading)
-            // The system's 80 pt safe area already insets this screen; no second inset.
-            .padding(.bottom, TVTokens.safeY)
+            // The system's safe area already insets this screen; no second inset.
             .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.1), value: stage)
             .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.1), value: position)
         }
@@ -436,6 +432,7 @@ private struct StreamEnded: View {
     let message: String
     let error: Bool
     @EnvironmentObject private var player: Player
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: String?
 
     var body: some View {
@@ -444,7 +441,7 @@ private struct StreamEnded: View {
             // One pane of glass in the middle of the game's art.
             VStack(spacing: 0) {
                 if !error {
-                    TVPowerGlyph(size: 88, tint: TVColor.primary)
+                    TVPowerGlyph(size: 88)
                         .padding(.bottom, 32)
                 }
                 if let title = player.game?.title {
@@ -474,7 +471,7 @@ private struct StreamEnded: View {
                         .padding(.top, 14)
                         .accessibilityIdentifier("stream-launch-trace")
                 }
-                HStack(spacing: 20) {
+                actions {
                     if error {
                         Button { player.retry() } label: { Label("Try Again", systemImage: "arrow.clockwise") }
                             .focused($focus, equals: "retry")
@@ -498,7 +495,6 @@ private struct StreamEnded: View {
                         .accessibilityIdentifier("stream-close")
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, alignment: .center))
-                .fixedSize()
                 .padding(.top, 44)
                 .focusSection()
             }
@@ -522,6 +518,17 @@ private struct StreamEnded: View {
             }
         }
         .onBack { player.dismiss() }
+    }
+
+    /// The buttons side by side, or one under the other when all four are there or the text
+    /// is large: in one row they ran out past both sides of the glass. One layout that changes
+    /// shape, so a button never loses focus to a second copy of itself.
+    @ViewBuilder private func actions<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        let stacked = typeSize.isAccessibilitySize || (error && player.offerSafeRetry && player.holdsSession)
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 20))
+        layout { buttons() }
+            .frame(width: stacked ? 520 : nil)
+            .fixedSize(horizontal: !stacked, vertical: true)
     }
 }
 
@@ -778,8 +785,10 @@ private struct StreamNotice: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, TVTokens.group)
             .padding(.vertical, TVTokens.medium)
+            // The same glass as everything else over the game, as wide as its words. The
+            // limit goes outside the glass, so a short notice isn't a long empty bar.
+            .tvLiquidGlass(radius: 28)
             .frame(maxWidth: 1100)
-            .tvSurface(.overlay, radius: 20)
             // Bottom centre: the stats line owns the top trailing corner.
             .padding(.bottom, TVTokens.group)
             .frame(maxWidth: .infinity)
@@ -803,6 +812,7 @@ struct StreamMenu: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceTransparency) private var opaque
     @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmEnd = false
     @State private var typing = false
     @State private var staged: StreamMode?
@@ -882,7 +892,8 @@ struct StreamMenu: View {
 
     private var gameColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let game = player.game {
+            // Large text needs the height: the picture goes, so every button stays on screen.
+            if let game = player.game, !typeSize.isAccessibilitySize {
                 TVArtwork(source: game.tvArt, title: game.title, shape: .landscape)
                     .frame(width: 352)
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -969,7 +980,9 @@ struct StreamMenu: View {
 
             Group {
                 if let staged, staged != active {
-                    Button { player.changeMode(staged); self.staged = nil } label: {
+                    // `staged` stays as it is: clearing it here swapped the pressed button
+                    // for a line of text while the menu was still fading out.
+                    Button { player.changeMode(staged) } label: {
                         Label("Switch to \(staged.label)", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .buttonStyle(TVActionStyle(selected: true))
@@ -1094,14 +1107,8 @@ private struct StreamTimeCard: View {
                 cell("Time Left", player.timeLeft?.label ?? "Unavailable",
                      note: player.timeLeft?.unlimited == true ? "On your plan" : "This month",
                      low: (player.timeLeft.map { !$0.unlimited && $0.seconds < 3600 }) ?? false)
-                Rectangle()
-                    .fill(TVColor.primary.opacity(0.14))
-                    .frame(width: 1)
-                    .padding(.vertical, 6)
                 cell("Idle Timer", idleValue, note: idleNote, low: player.idleLeft != nil)
             }
-            // As tall as the words. The divider has no height of its own and stretched the
-            // card to whatever the column offered, leaving it half empty.
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 22)
             .frame(width: 600, alignment: .leading)
