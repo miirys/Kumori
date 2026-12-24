@@ -27,6 +27,7 @@ struct PlaytimePage: View {
             Section {
                 HStack(spacing: 18) {
                     tab("Sessions", on: !byGame) { byGame = false }
+                        .settingsFocus(.item(0))
                     tab("By Game", on: byGame) { byGame = true }
                 }
                 .focusSection()
@@ -255,6 +256,8 @@ private struct PlaytimeSummary: View {
             let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
             SettingsRowGlass(shape: shape)
         }
+        // As wide as the rows under it.
+        .padding(.horizontal, -SettingsMetrics.platterOutset)
         .accessibilityElement(children: .combine)
     }
 
