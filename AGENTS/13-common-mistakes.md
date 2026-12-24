@@ -73,6 +73,7 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Two drivers stepping the same frame.
 - No backstop when the display link stops.
 - Fading during the slow creep at the end of a critically damped spring, which reads as a wait.
+- Loading something inside `withAnimation` when only its opacity should move. Its size and place animate as well. Use the scoped `.animation(_:body:)` around the opacity.
 - Forgetting Reduce Motion. It covers `contentTransition` and `.animation(_:value:)` on changing values too, not only screens opening.
 - Leaving a delayed step in a queue when the person turns around.
 

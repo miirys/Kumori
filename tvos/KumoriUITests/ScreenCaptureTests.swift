@@ -165,6 +165,38 @@ final class ScreenCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Turned around partway, over and over: the page and the screen under it must come to rest
+    /// whole, with nothing left dim, small, soft or pushed aside.
+    func testCaptureInterruptedMotion() {
+        var app = FixtureHarness.launch("app-library")
+        Thread.sleep(forTimeInterval: 1.0)
+        FixtureHarness.press(.down)
+        Thread.sleep(forTimeInterval: 0.8)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 0.15)
+        FixtureHarness.capture("turn-0-opening", in: self)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 0.1)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 2.0)
+        FixtureHarness.capture("turn-1-page-after-back-select", in: self)
+        for button in [XCUIRemote.Button.down, .up, .down, .up] { XCUIRemote.shared.press(button) }
+        Thread.sleep(forTimeInterval: 2.0)
+        FixtureHarness.capture("turn-2-page-after-down-up", in: self)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 2.5)
+        FixtureHarness.capture("turn-3-library-after", in: self)
+        app.terminate()
+
+        app = FixtureHarness.launch("app-settings-stream")
+        Thread.sleep(forTimeInterval: 1.0)
+        XCUIRemote.shared.press(.select)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 2.0)
+        FixtureHarness.capture("turn-4-settings-after-select-back", in: self)
+        app.terminate()
+    }
+
     /// Places only a run of presses reaches: the end of a row, and the far end of a long page
     /// and back.
     func testCaptureEdges() {

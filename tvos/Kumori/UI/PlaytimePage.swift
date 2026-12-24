@@ -6,6 +6,7 @@ import SwiftUI
 struct PlaytimePage: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.openGamePage) private var openGame
+    @Environment(\.tvReduceMotion) private var reduced
     @State private var byGame = false
     @State private var page = 0
     @State private var gamesPage = 0
@@ -77,7 +78,7 @@ struct PlaytimePage: View {
             let slice = Array(sessions.dropFirst(current * Self.perPage).prefix(Self.perPage))
             ForEach(slice) { s in
                 Button {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                    withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.42, dampingFraction: 0.86)) {
                         expanded = expanded == s.id ? nil : s.id
                     }
                 } label: {
@@ -87,7 +88,7 @@ struct PlaytimePage: View {
                     Button { openGame(g) } label: {
                         SettingsRow(title: "Open \(g.title)", icon: "arrow.up.forward.app", chevron: true)
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
             }
             if pages > 1 { pager(current, of: pages, turning: $page) }
@@ -109,7 +110,7 @@ struct PlaytimePage: View {
             Text("\(current + 1) of \(pages)")
                 .font(TVType.callout.weight(.semibold).monospacedDigit())
                 .foregroundStyle(TVColor.secondary)
-                .contentTransition(.numericText())
+                .contentTransition(reduced ? .opacity : .numericText())
                 .frame(minWidth: 120)
             Button { turn(page, to: current + 1, of: pages) } label: {
                 Image(systemName: "chevron.right").opacity(current >= pages - 1 ? 0.3 : 1)
@@ -126,7 +127,7 @@ struct PlaytimePage: View {
 
     private func turn(_ page: Binding<Int>, to p: Int, of pages: Int) {
         guard (0..<pages).contains(p) else { return }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
+        withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9)) {
             page.wrappedValue = p
             expanded = nil
         }
@@ -162,7 +163,7 @@ struct PlaytimePage: View {
 
     private func tab(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
+            withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9)) {
                 action()
                 expanded = nil
             }
@@ -293,7 +294,7 @@ private struct UsageBar: View {
         }
         .frame(height: 16)
         .onAppear {
-            withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.9, dampingFraction: 0.85).delay(0.15)) { grown = true }
+            withAnimation(reduced ? nil : .spring(response: 0.9, dampingFraction: 0.85).delay(0.15)) { grown = true }
         }
         .accessibilityLabel("\(Int((fraction * 100).rounded())) percent of this month\u{2019}s time used")
     }
@@ -305,6 +306,7 @@ private struct SessionRow: View {
     let session: PlayedSession
     let art: TVArtworkSource
     let open: Bool
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -340,7 +342,7 @@ private struct SessionRow: View {
                     }
                 }
                 .padding(.leading, 118)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
     }
