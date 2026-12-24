@@ -126,3 +126,24 @@ Each game lists the store or launcher it runs from (Steam, Epic, Ubisoft and so 
 ## Region ping
 
 Region latency uses each region's unauthenticated `v2/serverInfo`. It needs no sign in, so it can run before the user signs in.
+
+## The pointer
+
+The rig does not have to paint a pointer into the video. It can say which pointer the game shows, and the app lets the system draw it. Read from NVIDIA's own web client in December 2026.
+
+WebRTC, data channel `cursor_channel`. One message is, in order: kind (1 byte, 0 for a standard pointer, 1 for the game's own image), id (1 byte), hotspot x and y (1 byte each), length of the type name (1 byte), type name, length of the image (2 bytes, little endian), the image as base64 text, then optionally the position (x and y, 2 bytes each, as fractions of 65535 of the picture), then optionally the scale times 100 (2 bytes).
+
+- Standard pointer ids: 0 hidden, 1 arrow, 2 text, 3 wait, 4 crosshair, 5 progress, 6 resize NW to SE, 7 resize NE to SW, 8 resize left and right, 9 resize up and down, 10 move, 11 arrow again (Windows' "unavailable"), 12 hand, 13 help. It is easy to miss that 11 is a second arrow, which shifts the last two by one.
+- A game's own image comes once. Later messages with an empty image mean "the one with this id".
+- Id 0 means the game wants raw movement. The position counts only in the message that ends that.
+- NVIDIA enlarges a pointer only by whole numbers, by screen scale divided by the message's scale, and never by the size of the window.
+
+NVST, control commands. `0x0308` with one byte says whether the rig paints its pointer into the video. `0x030d` asks for pointer updates. `0x010f` is a standard pointer: id (4 bytes, little endian) and optionally the position. `0x0110` is the game's own image. The layout of `0x0110` is not known. The desktop app accepts it only when a plain layout explains every byte, otherwise asks the rig to paint that pointer, and keeps up to 20 such messages in `~/.local/state/kumori/pointer-samples`. One file from a native session in a game with its own pointer (League of Legends, Path of Exile) should settle it.
+
+Keyboard details from the same source:
+
+- Keys are sent by their place on a US keyboard, whatever is printed on them. The rig learns the player's layout from `keyboardLayout` in the session request, for example `fr-FR`. Sending `en-US` for everyone gives other layouts wrong letters.
+- A key that is held is sent once. Windows repeats it on the rig.
+- Caps Lock, Num Lock and Scroll Lock are not sent as keys. Record type 19 carries their state in one byte: 1 caps, 2 num, 4 scroll, plus 0x70 to say all three are meant.
+- Text (record type 23) is UTF-8 and goes without the outer timestamp.
+- NVIDIA's default shortcuts: Ctrl+G menu, Ctrl+N statistics, Ctrl+M microphone, Ctrl+V paste, Alt+F4 quit, Ctrl+K keyboard, Ctrl+1 screenshot, Ctrl+2 photo mode, Ctrl+9 record, Ctrl+0 save replay, Ctrl+Shift+0 replay on or off. It has none for full screen or for letting go of the pointer.

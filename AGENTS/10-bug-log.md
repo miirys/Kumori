@@ -223,6 +223,12 @@ Entry shape:
 - Cause: controllers were not handed back to the interface when the stream screen went.
 - Fix: hand them back when the screen closes.
 
+### Desktop: the hand pointer showed as a question mark
+- Symptom: found by reading, not reported. The hand came out as "help", and "unavailable" as a hand.
+- Cause: the table of standard pointers missed id 11, a second arrow, so 12 and 13 were off by one.
+- Fix: the table in `desktop/app/js/cursor.js` has all 14.
+- Avoid: check tables of ids against NVIDIA's own client, also the entries that look redundant (see 04).
+
 ## Interface
 
 ### Home jumped and the game page ended up shrunken with black borders
