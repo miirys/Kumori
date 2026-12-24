@@ -28,7 +28,7 @@ struct PlaytimePage: View {
             Section {
                 HStack(spacing: 18) {
                     tab("Sessions", on: !byGame) { byGame = false }
-                        .settingsFocus(.item(0))
+                        .settingsFocus(.item(.playtime, 0))
                     tab("By Game", on: byGame) { byGame = true }
                 }
                 .focusSection()
