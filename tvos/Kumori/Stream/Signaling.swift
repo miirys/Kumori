@@ -42,7 +42,13 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
         self.attempt = attempt
     }
 
+    /// On this object's own queue, where `close()` runs too. A socket opened after the close
+    /// had nobody left to shut it, and its session kept this object with it.
     func connect() {
+        queue.async { if !self.closed { self.open() } }
+    }
+
+    private func open() {
         guard let address = SignIn.url(base: url, peerName: peerName, sessionId: sessionId, extraQuery: extraQuery), let u = URL(string: address) else {
             SignalingLog.note(attempt, "bad address \(SignalingLog.safe(url))")
             onClosed(.badAddress)

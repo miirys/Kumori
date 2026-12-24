@@ -19,7 +19,8 @@ import Foundation
 ///
 /// Changed for Kumori: the parts below are kept behind a lock, because `close()` takes them away
 /// while the transport's queue and the render thread are using them, and a mute set before the
-/// audio device exists is remembered for it.
+/// audio device exists is remembered for it. A `close()` that lands while `prepare` is running
+/// stops the transport `prepare` makes.
 public final class NvstNativeBundle: @unchecked Sendable {
     public struct MicrophoneSetup: Equatable, Sendable {
         public let volume: Double
@@ -145,7 +146,6 @@ public final class NvstNativeBundle: @unchecked Sendable {
     private let identity: NvstDtlsIdentity
     private let logger: (@Sendable (String) -> Void)?
     private var microphoneSetup: MicrophoneSetup?
-    private var reservation: NvstUdpPortReservation?
     /// What `close()` takes apart. Only read or replaced under `partsLock`; anything slower than
     /// that, a stop or a close, happens outside it.
     private struct Parts {
@@ -241,7 +241,6 @@ public final class NvstNativeBundle: @unchecked Sendable {
         // a requested microphone is advertised here rather than when the pipeline is finally built.
         microphoneSenderSsrc = microphone == nil ? nil : NvstAudioSendPipeline.microphoneSSRC
         let reservation = try NvstUdpPortReservation.bindEphemeral()
-        self.reservation = reservation
         // Before the socket is taken: until then the reservation closes it if this fails.
         let handshake = try NvstDtlsHandshake(role: .client,
                                               identity: identity,
@@ -256,7 +255,6 @@ public final class NvstNativeBundle: @unchecked Sendable {
                                               localPort: reservation.port,
                                               peerAddress: handoff.videoPeerIP,
                                               peerPort: handoff.videoPeerPort)
-        self.transport = transport
         // The seat's front end routes this socket by the STUN username, so the punch must carry the
         // DESCRIBE ufrag — which already ends in the seat's internal bundle port — or the ClientHello
         // is never forwarded to the bundle service and the handshake dies on its deadline.
@@ -283,6 +281,17 @@ public final class NvstNativeBundle: @unchecked Sendable {
             self?.logger?("NVST native bundle DTLS failed: \(error.localizedDescription)")
             self?.onFailure?("Native NVST DTLS failed: \(error.localizedDescription)")
         }
+        // Backing out during a launch closes the bundle while this runs, and that close found no
+        // transport to stop. Started anyway, its thread and its socket ran for as long as the app.
+        let isWanted = partsLock.withLock {
+            guard !parts.isClosed else { return false }
+            parts.transport = transport
+            return true
+        }
+        guard isWanted else {
+            transport.close()
+            throw BundleError.socketUnavailable("the bundle was closed while it was being prepared")
+        }
         transport.start()
         return Identity(bundlePort: reservation.port, localAddress: localAddress, dtlsFingerprint: identity.fingerprint)
     }
@@ -297,7 +306,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
         do {
             try startAssociation()
             try startAudio(microphone: microphoneSetup)
-            logger?("NVST native bundle DTLS established on port \(reservation?.port ?? 0)")
+            logger?("NVST native bundle DTLS established on port \(transport?.localPort ?? 0)")
         } catch {
             guard !isClosed else { return }
             logger?("NVST native bundle bring-up failed after DTLS: \(error.localizedDescription)")
@@ -403,8 +412,6 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         guard !wasClosed else { return }
         takeApart()
-        reservation?.release()
-        reservation = nil
     }
 
     private func takeApart() {

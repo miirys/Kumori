@@ -2,6 +2,7 @@ package app.kumori.link
 
 import android.os.Looper
 import app.kumori.link.ui.LinkScreen
+import app.kumori.link.usb.PadState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowChoreographer
+import java.lang.ref.WeakReference
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -65,5 +67,43 @@ class LinkActivityTest {
         assertFalse(screen(a.get()) === before)
         assertEquals(relay, Link.relay)
         a.get().finish(); a.pause().stop().destroy(); Thread.sleep(200)
+    }
+
+    private fun field(a: LinkActivity, name: String): Any? =
+        LinkActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(a)
+
+    @Test fun `a resting stick is corrected, and then nothing keeps looking at it`() {
+        val a = open()
+        val main = shadowOf(Looper.getMainLooper())
+        val pads = field(a.get(), "pads") as Pads
+        pads.usb("test", "Test pad", PadState(lx = 0.12f))
+        val pad = pads.all.values.single()
+        assertTrue("sent as pushed at first", pad.sentLx > 0f)
+        assertEquals(true, field(a.get(), "checking"))
+        // In steps: one long wait moves the clock first and only then runs what was due.
+        repeat(24) { main.idleFor(Duration.ofMillis(125)) }
+        assertEquals(0f, pad.sentLx)
+        assertEquals(false, field(a.get(), "checking"))
+        // The next touch starts it again.
+        pads.usb("test", "Test pad", PadState(lx = 0.14f))
+        assertEquals(true, field(a.get(), "checking"))
+        a.get().finish(); a.pause().stop().destroy(); Thread.sleep(200)
+    }
+
+    private fun threads() = Thread.getAllStackTraces().keys.map { it.name }.filter { it in setOf("relay", "relay-rx", "rumble", "web", "web-accept") }
+
+    @Test fun `opening and closing it again and again leaves no screen, thread or port behind`() {
+        val screens = (1..5).map {
+            val a = open()
+            (field(a.get(), "pads") as Pads).usb("test", "Test pad", PadState(lx = 0.5f))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            a.get().finish(); a.pause().stop().destroy()
+            WeakReference(a.get())
+        }
+        Thread.sleep(500)
+        assertEquals(emptyList<String>(), threads())
+        // Robolectric itself remembers the last one, so that one doesn't count.
+        for (i in 1..20) { System.gc(); if (screens.dropLast(1).all { it.get() == null }) break; Thread.sleep(50) }
+        assertEquals(0, screens.dropLast(1).count { it.get() != null })
     }
 }
