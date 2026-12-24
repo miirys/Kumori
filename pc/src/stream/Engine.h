@@ -1,0 +1,93 @@
+#pragma once
+
+#include "gfn/Cloudmatch.h"
+#include "stream/InputLink.h"
+
+#include <QFuture>
+#include <QObject>
+#include <QtQml/qqmlregistration.h>
+
+#include <atomic>
+#include <memory>
+
+namespace kumori {
+
+class PictureFeed;
+
+struct StreamStats {
+    Q_GADGET
+    QML_VALUE_TYPE(streamStats)
+    Q_PROPERTY(int width MEMBER width)
+    Q_PROPERTY(int height MEMBER height)
+    Q_PROPERTY(int targetFps MEMBER targetFps)
+    Q_PROPERTY(double fps MEMBER fps)
+    Q_PROPERTY(double decodedFps MEMBER decodedFps)
+    Q_PROPERTY(double refreshHz MEMBER refreshHz)
+    Q_PROPERTY(double rttMs MEMBER rttMs)
+    Q_PROPERTY(double jitterMs MEMBER jitterMs)
+    Q_PROPERTY(double decodeMs MEMBER decodeMs)
+    Q_PROPERTY(double mbps MEMBER mbps)
+    Q_PROPERTY(double lossPct MEMBER lossPct)
+    Q_PROPERTY(qlonglong dropped MEMBER framesDropped)
+    Q_PROPERTY(qlonglong lost MEMBER packetsLost)
+    Q_PROPERTY(QString codec MEMBER codec)
+    Q_PROPERTY(QString decoder MEMBER decoder)
+    Q_PROPERTY(QString transport MEMBER transport)
+    Q_PROPERTY(QString audio MEMBER audio)
+public:
+    int width = 0, height = 0, targetFps = 0;
+    // Negative while unknown.
+    double fps = -1, shownFps = -1, decodedFps = -1, refreshHz = -1;
+    double rttMs = -1, jitterMs = -1, decodeMs = -1, mbps = -1, lossPct = -1;
+    qint64 framesDecoded = 0, framesShown = 0, framesDropped = 0;
+    qint64 packetsReceived = 0, packetsLost = 0;
+    QString codec, decoder, transport, audio;
+};
+
+struct EngineConfig {
+    CloudSession session;
+    Mode mode;
+    QString codec = QStringLiteral("auto"); // auto, h264, hevc, av1
+    int kbps = 20000;
+    int audioChannels = 2;
+    double displayHz = 60;
+    bool muted = false;
+    std::shared_ptr<PictureFeed> feed;
+};
+
+// One connection to a rig. The work happens on the engine's own threads; the signals arrive on
+// the thread the engine was made on.
+class StreamEngine : public QObject {
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+
+    virtual void start() = 0;
+    // Says goodbye to the rig and stops everything. The future is done when the rig has been told.
+    virtual QFuture<void> close() = 0;
+    virtual void setMuted(bool muted) = 0;
+    virtual void requestKeyframe() = 0;
+    virtual std::shared_ptr<InputLink> input() = 0;
+    virtual StreamStats stats() = 0;
+
+    // The rig answered: a WebRTC offer came, or the native handshake sent PLAY.
+    bool answered() const { return m_answered; }
+
+    static StreamEngine* make(const EngineConfig& c, QObject* parent);
+
+signals:
+    void progress(const QString& step);
+    void rigAnswered();
+    void inputReady();
+    void rumble(int slot, double low, double high, int ms);
+    void timeWarning(int seconds);
+    // The stream is over. `words` is for the player, `detail` for the log. `normal` when the game
+    // or the service ended it rather than the network.
+    void stopped(const QString& words, const QString& detail, bool normal);
+
+protected:
+    bool m_answered = false;
+};
+
+} // namespace kumori
