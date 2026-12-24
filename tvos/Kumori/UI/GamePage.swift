@@ -166,7 +166,9 @@ struct DetailView: View {
     let close: () -> Void
 
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var player: Player
+    @Environment(\.player) private var player
+    /// Redraws the hours played when a stream ends.
+    @ObservedObject private var history = StreamHistory.shared
     @EnvironmentObject private var settings: Settings
     @Environment(\.tvReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -267,7 +269,7 @@ struct DetailView: View {
             isPresented: $confirming, title: game.title,
             onCancel: { focus = "end" },
             onEnd: {
-                if let running { player.quit(running) }
+                if let running { player?.quit(running) }
                 focus = "play"
             }
         )
@@ -345,7 +347,7 @@ struct DetailView: View {
                     motion: motion, running: running != nil,
                     store: game.variants.count > 1 && running == nil ? storeName : nil,
                     focus: $focus,
-                    play: { if leaving { turnBack() } else { player.launch(game, session: nil) } },
+                    play: { if leaving { turnBack() } else { launch() } },
                     end: { if leaving { turnBack() } else { confirming = true } },
                     cycleStore: { if leaving { turnBack() } else { settings.cycleStore(for: game) } },
                     tune: { if leaving { turnBack() } else { tuning = true } }
@@ -582,7 +584,7 @@ struct DetailView: View {
     /// hasn't been streamed here.
     private var playedLine: String? {
         let ids = Set([game.id] + game.variants.map(\.id))
-        let here = StreamHistory.shared.records.reduce(0) { $0 + ($1.gameId.map { ids.contains($0) } == true ? $1.seconds : 0) }
+        let here = history.records.reduce(0) { $0 + ($1.gameId.map { ids.contains($0) } == true ? $1.seconds : 0) }
         // The account's own history (every device) when NVIDIA gives it; this Apple TV's
         // record otherwise.
         let account = app.secondsPlayed(game)
@@ -599,6 +601,8 @@ struct DetailView: View {
         if seconds >= 60 { return "\(seconds / 60) min\(on)" }
         return store.isEmpty ? nil : "On \(store)"
     }
+
+    private func launch() { player?.launch(game, session: nil) }
 
     // MARK: Arriving and leaving
 

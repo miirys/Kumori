@@ -107,16 +107,14 @@ enum Playtime {
     /// until one is accepted. Every try is noted (sign-in kind, parameters, status, NVIDIA's
     /// error code and the answer's shape; never a token).
     private static func fetch(from a: Date, to b: Date, style: Style?, unlimited: Bool, token: String, access: String) async throws -> (J, Style) {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let styles = style.map { [$0] } ?? (0..<3).flatMap { p in authKinds.indices.map { Style(auth: $0, params: p) } }
         var lastError: Error = APIError(message: "No play history.")
         let days = Int((b.timeIntervalSince(a) / 86400).rounded())
         for st in styles {
             var c = URLComponents(string: history)!
             let extra = extraParams(st.params, unlimited: unlimited)
-            c.queryItems = [URLQueryItem(name: "spanStartDate", value: iso.string(from: a)),
-                            URLQueryItem(name: "spanEndDate", value: iso.string(from: b))] + extra
+            c.queryItems = [URLQueryItem(name: "spanStartDate", value: ISODate.fractionalString(a)),
+                            URLQueryItem(name: "spanEndDate", value: ISODate.fractionalString(b))] + extra
             guard let url = c.url?.absoluteString else { continue }
             var headers = authHeaders(st.auth, token: token, access: access)
             headers["Accept"] = "application/json"
@@ -157,7 +155,7 @@ enum Playtime {
     /// for the local API's /playtime: the TV's system log relay drops these lines.
     static func note(_ line: String) {
         traceLock.lock()
-        traceLines.append("\(ISO8601DateFormatter().string(from: Date())) \(line)")
+        traceLines.append("\(ISODate.string(Date())) \(line)")
         if traceLines.count > 120 { traceLines.removeFirst(traceLines.count - 120) }
         traceLock.unlock()
     }
@@ -279,17 +277,12 @@ enum Playtime {
 
     private static func date(_ v: Any?) -> Date? {
         if let n = v as? NSNumber { let t = n.doubleValue; return Date(timeIntervalSince1970: t > 1e11 ? t / 1000 : t) }
-        guard let s = v as? String else { return nil }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
+        return (v as? String).flatMap(ISODate.parse)
     }
 
     // MARK: Kept on this Apple TV
 
-    private static let storeKey = "playtimeHistory"
+    static let storeKey = "playtimeHistory"
 
     /// Every session seen, kept so totals keep growing past whatever the service returns.
     /// Newest first.
@@ -307,6 +300,43 @@ enum Playtime {
         guard let data = UserDefaults.standard.data(forKey: storeKey),
               let list = try? JSONDecoder().decode([PlayedSession].self, from: data) else { return [] }
         return list
+    }
+
+    /// The history and everything worked out from it. Reading, saving and adding up a year of
+    /// sessions takes a while, so all of it is done at once, off the main thread.
+    struct Kept {
+        let sessions: [PlayedSession]
+        let seconds: [String: Int]
+        let last: [String: Date]
+        let games: [GameTotal]
+
+        init(_ sessions: [PlayedSession]) {
+            self.sessions = sessions
+            seconds = Playtime.totals(sessions)
+            last = Playtime.lastPlayed(sessions)
+            games = Playtime.byGame(sessions)
+        }
+    }
+
+    /// One game's time across all its sessions.
+    struct GameTotal: Hashable {
+        /// The simplified title.
+        let key: String
+        let title: String
+        var seconds: Int
+        var count: Int
+    }
+
+    /// The games by hours, most first. Games with the same time go by title, so they don't
+    /// trade places from one look to the next.
+    static func byGame(_ list: [PlayedSession]) -> [GameTotal] {
+        var by: [String: GameTotal] = [:]
+        for s in list {
+            let k = key(s.title)
+            by[k, default: GameTotal(key: k, title: s.title, seconds: 0, count: 0)].seconds += s.seconds
+            by[k]?.count += 1
+        }
+        return by.values.sorted { ($1.seconds, $0.title, $0.key) < ($0.seconds, $1.title, $1.key) }
     }
 
     /// Seconds per game, by a simplified title.
