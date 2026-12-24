@@ -73,6 +73,9 @@ enum ModeLadder {
     ) async throws -> (T, ModeRequest, Int) {
         var last: Error?
         for (i, mode) in ladder.enumerated() {
+            // Before anyone is told about the next rung: the launch may have been called off
+            // while the last one was refused.
+            try Task.checkCancellation()
             if i > 0 { onRung(mode, i) }
             for place in 0..<max(places, 1) {
                 try Task.checkCancellation()

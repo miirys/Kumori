@@ -12,8 +12,11 @@ final class NativeEngine {
     var onProgress: (String) -> Void = { _ in }
     var onStats: (StreamStats) -> Void = { _ in }
     var onFailed: (String) -> Void = { _ in }
-    /// The rig ended the stream itself, with what it said.
-    var onTerminated: (String) -> Void = { _ in }
+    /// The rig ended the stream itself, with what to say. `paused` when the session is still
+    /// there to go back to.
+    var onTerminated: (_ message: String, _ paused: Bool) -> Void = { _, _ in }
+    /// The rig said how many seconds the session has left.
+    var onTimeLeft: (Int) -> Void = { _ in }
     /// The game's rumble for a player slot: heavy and light motor 0...1, held for seconds.
     var onRumble: (_ slot: Int, _ low: Double, _ high: Double, _ seconds: Double) -> Void = { _, _, _, _ in }
     /// The rig takes input now: what the controllers hold should be sent.
@@ -75,7 +78,8 @@ final class NativeEngine {
             onProgress: { [weak self] stage in Task { @MainActor in self?.progressed(stage) } },
             onDiagnostic: { line in Self.logger.notice("nvst: \(Self.redact(line), privacy: .public)") },
             onRumble: { [weak self] events in Task { @MainActor in self?.rumbled(events) } },
-            onInputReady: { [weak self] in Task { @MainActor in self?.inputReady() } })
+            onInputReady: { [weak self] in Task { @MainActor in self?.inputReady() } },
+            onTimeLeft: { [weak self] seconds in Task { @MainActor in self?.timeLeft(seconds) } })
         self.stream = stream
         let (queue, orders) = AsyncStream.makeStream(of: Order.self)
         self.orders = orders
@@ -205,9 +209,9 @@ final class NativeEngine {
         stats.codec = Self.codecName(options.codec)
         stats.codecDetail = s.bitstream == "pending" ? nil : Self.formatName(s.bitstream)
         stats.hardwareDecode = s.hardware
-        // The decoder's count, or the frames received whole if it hasn't reported yet: either
-        // one means a picture is coming.
-        stats.framesDecoded = Int(clamping: max(s.decoded, s.received > 0 && s.decoded == 0 ? 1 : 0))
+        // Only what the decoder really made. Counting a received frame as one took the stream
+        // live with a black screen, and switched off the fallback for one that never decodes.
+        stats.framesDecoded = Int(clamping: s.decoded)
         stats.framesReceived = Int(clamping: s.received)
         stats.packetsReceived = Int(clamping: s.packets)
         stats.packetsLost = Int(clamping: s.lost)
@@ -257,7 +261,17 @@ final class NativeEngine {
         guard !closed else { return }
         let line = "native ended by the rig: \(String(describing: event))"
         Self.logger.notice("\(line, privacy: .public)")
-        onTerminated("The rig ended the stream.")
+        if event.isSessionPause {
+            onTerminated("The rig paused the stream. Your game is still open, so try again to go back to it.", true)
+        } else {
+            onTerminated("The rig ended the stream.", false)
+        }
+    }
+
+    private func timeLeft(_ seconds: Int) {
+        guard !closed else { return }
+        Self.logger.notice("native session limit: \(seconds, privacy: .public) s left")
+        onTimeLeft(seconds)
     }
 
     // MARK: Words

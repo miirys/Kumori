@@ -107,5 +107,7 @@ Lessons on the tvOS side:
 - tvOS does not restart its screen saver countdown for relayed input, so each Link input holds the screen awake for 30 seconds (`Awake.swift`). It also does not play the focus tick, so `FocusClick` plays one. Its audio engine rests 10 seconds after the last sound.
 - HELLO goes out only once the connection is ready, and a connection that hears nothing for 8 seconds is replaced. The status changes only on what is heard, so replacing it doesn't flicker.
 - When the lead controller leaves, the next one takes over the screens with whatever it holds counted as already pressed.
+- The game owns a relayed controller from the first picture, not from the moment the rig plays. Until then the waiting screen's Cancel needs it.
+- When the game lets go of input, count what was held before the newest report as already pressed. A button that is new in that report is a real press.
 - A relayed controller that finds all four players taken waits, and joins when one leaves.
 - An alert sits over the screen that asked for it. B cancels the alert, not the screen underneath.
