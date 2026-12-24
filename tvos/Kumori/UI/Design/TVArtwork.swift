@@ -218,10 +218,13 @@ final class TVPicture: ObservableObject {
     @Published private(set) var image: UIImage?
     /// The address `image` came from.
     private(set) var url: URL?
+    /// It had to be loaded, so it fades up. One that was in memory is there at once.
+    private(set) var late = false
 
     init(_ url: URL) { recall(url) }
 
-    func show(_ image: UIImage?, from url: URL) {
+    func show(_ image: UIImage?, from url: URL, late: Bool = false) {
+        self.late = late
         self.image = image
         self.url = url
     }
@@ -273,13 +276,14 @@ final class TVRestingPictures {
 /// A catalogue picture: from memory at once when it's there, otherwise faded in once loaded.
 private struct TVRemoteImage: View {
     let url: URL
+    let fades: Bool
     /// Told true once the picture covers its frame, and false when it has to load again.
     let arrived: (Bool) -> Void
-    @Environment(\.tvReduceMotion) private var reduced
     @StateObject private var picture: TVPicture
 
-    init(url: URL, arrived: @escaping (Bool) -> Void) {
+    init(url: URL, fades: Bool, arrived: @escaping (Bool) -> Void) {
         self.url = url
+        self.fades = fades
         self.arrived = arrived
         _picture = StateObject(wrappedValue: TVPicture(url))
     }
@@ -287,9 +291,10 @@ private struct TVRemoteImage: View {
     var body: some View {
         ZStack {
             if let image = picture.image {
-                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
             }
         }
+        .modifier(ArtArrival(shown: picture.image != nil, fades: fades && picture.late))
         .onAppear {
             TVRestingPictures.shared.back(picture)
             picture.recall(url)
@@ -307,12 +312,27 @@ private struct TVRemoteImage: View {
             picture.show(nil, from: url)
             let got = await TVImageCache.shared.load(url)
             if Task.isCancelled { return }
-            withAnimation(TVMotion.artFade(reduced: reduced)) { picture.show(got, from: url) }
+            picture.show(got, from: url, late: true)
             if got != nil {
                 // After the fade, so the panel underneath goes only once it is covered.
                 try? await Task.sleep(for: .milliseconds(200))
                 if !Task.isCancelled { arrived(true) }
             }
+        }
+    }
+}
+
+/// Art fading up once it is there. Only the opacity moves. Loaded inside `withAnimation`, the
+/// art's size went along with the fade, and a picture that arrived while a game's page was
+/// growing trailed behind the page, with a black band beside and under it.
+private struct ArtArrival: ViewModifier {
+    let shown: Bool
+    let fades: Bool
+    @Environment(\.tvReduceMotion) private var reduced
+
+    func body(content: Content) -> some View {
+        content.animation(shown && fades ? TVMotion.artFade(reduced: reduced) : nil) {
+            $0.opacity(shown ? 1 : 0)
         }
     }
 }
@@ -334,6 +354,8 @@ struct TVArtwork: View {
     /// Show the neutral panel while the art loads. Off for the blurred background, which
     /// keeps the art it has until the new one is ready.
     var placeholder = true
+    /// Fade the art up when it has had to load. Off where something else covers it until then.
+    var fades = true
 
     @Environment(\.tvReduceMotion) private var reduced
     @State private var generatedReady = false
@@ -363,15 +385,18 @@ struct TVArtwork: View {
             if placeholder { placeholderPanel.opacity(artReady ? 0 : 1) }
             switch source {
             case .remote(let url):
-                TVRemoteImage(url: url) { arrived = $0 }
+                TVRemoteImage(url: url, fades: fades) { arrived = $0 }
             case .generated(let seed, let delay):
                 // With no delay it is "already downloaded": there from the first frame.
-                if generatedReady || delay == 0 {
-                    GeneratedArt(seed: seed, title: title).transition(.opacity)
+                let ready = generatedReady || delay == 0
+                ZStack {
+                    if ready { GeneratedArt(seed: seed, title: title) }
                 }
-                Color.clear.task(id: seed) {
-                    if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-                    withAnimation(TVMotion.artFade(reduced: reduced)) { generatedReady = true }
+                .modifier(ArtArrival(shown: ready, fades: fades))
+                .task(id: seed) {
+                    guard delay > 0 else { return }
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    if !Task.isCancelled { generatedReady = true }
                 }
             case .missing:
                 EmptyView()

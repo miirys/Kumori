@@ -6,6 +6,7 @@ import SwiftUI
 struct StreamKeyboard: View {
     let close: () -> Void
     @EnvironmentObject private var player: Player
+    @Environment(\.tvReduceMotion) private var reduced
     @State private var text = ""
     @State private var sentNote: String?
     @FocusState private var focus: String?
@@ -84,7 +85,7 @@ struct StreamKeyboard: View {
                     .font(TVType.caption)
                     .foregroundStyle(TVColor.tertiary)
                     .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.25), value: sentNote)
+                    .animation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.25), value: sentNote)
                     .padding(.top, 24)
             }
             .padding(56)

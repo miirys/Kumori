@@ -151,6 +151,9 @@ struct GamePageStageView: View {
                 .opacity(stage.origin == nil ? min(presence, g * 1.5) : presence * motion.cover)
             }
             .opacity(motion.artVisible ? motion.sinkOpacity : 0)
+            // The springs place every frame. An animation started elsewhere in the same frame
+            // (a card, the background, focus) must not carry the picture along at its own pace.
+            .transaction { $0.animation = nil }
         }
         .ignoresSafeArea()
         .background { GamePageMotionPulse(motion: stage.motion) }
@@ -218,6 +221,9 @@ struct DetailView: View {
                                     .id("top")
                                 details(width: geo.size.width, running: running)
                                     .modifier(ChainRide(motion: motion, piece: .lower, blurs: false))
+                                    .modifier(InsidePicture(
+                                        motion: motion,
+                                        bottom: active.screen.maxY - pageOrigin.y - max(600, geo.size.height - Self.peek)))
                                     .id("details")
                             }
                             // Where the page is scrolled to, for the words' scroll links and
@@ -234,11 +240,14 @@ struct DetailView: View {
                             // Nil is focus leaving the page (a dialog over it, or the page
                             // closing), not focus going below: keep things as they were.
                             guard let now else { return }
+                            let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
                             motion.setFocusSection(section(for: now))
                             // Back on the buttons: the whole first screen again, not just
-                            // enough of it to show the focused one.
-                            guard Self.topFocus.contains(now) else { return }
+                            // enough of it to show the focused one. Only from further down:
+                            // Play taking focus as the page opens has nowhere to scroll to, and
+                            // an animation started then would run into the page's own.
+                            guard Self.topFocus.contains(now), away else { return }
                             withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.55, dampingFraction: 0.95)) {
                                 proxy.scrollTo("top", anchor: .top)
                             }
@@ -698,13 +707,41 @@ private struct PageCarrier: ViewModifier {
         let bx = f.rect.minX - s * screen.minX
         let by = f.rect.maxY - s * screen.maxY
         let presence = clamp01(stage.motion.presence.x)
-        return content
-            .scaleEffect(s, anchor: .topLeading)
-            .offset(x: bx - origin.x * (1 - s), y: by - origin.y * (1 - s))
-            .opacity(presence * stage.motion.sinkWordsOpacity * max(0.02, stage.motion.cover))
-            // Leaving in place, the words sink back a touch as they fade. The picture only
-            // fades: shrunk with them, it showed the screen underneath around its edges.
-            .scaleEffect(reduced ? 1 : 1 - 0.035 * (1 - presence))
+        let opacity = presence * stage.motion.sinkWordsOpacity * max(0.02, stage.motion.cover)
+        // Placed by the springs alone, whatever else is animating in the same frame.
+        return content.animation(nil) {
+            $0.scaleEffect(s, anchor: .topLeading)
+                .offset(x: bx - origin.x * (1 - s), y: by - origin.y * (1 - s))
+                .opacity(opacity)
+                // Leaving in place, the words sink back a touch as they fade. The picture only
+                // fades: shrunk with them, it showed the screen underneath around its edges.
+                .scaleEffect(reduced ? 1 : 1 - 0.035 * (1 - presence))
+        }
+    }
+}
+
+/// Cuts the lower sections off at the picture's bottom edge while the page is smaller than
+/// the screen. They start just below the first screen, so on the way in and out they hung
+/// under the picture, over the tiles.
+private struct InsidePicture: ViewModifier {
+    let motion: GamePageMotion
+    /// How far below the sections' top the first screen ends, before any scrolling.
+    let bottom: CGFloat
+
+    func body(content: Content) -> some View {
+        // Nothing is cut once the page fills the screen, and the scroll isn't watched then.
+        let edge = motion.art.x < 1 ? bottom + motion.scroll : Self.far
+        content.clipShape(Above(edge: edge))
+    }
+
+    private static let far: CGFloat = 10_000
+
+    private struct Above: Shape {
+        let edge: CGFloat
+        func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: -InsidePicture.far, y: -InsidePicture.far,
+                        width: 2 * InsidePicture.far, height: max(0, InsidePicture.far + edge)))
+        }
     }
 }
 

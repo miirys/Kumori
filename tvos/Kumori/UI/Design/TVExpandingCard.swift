@@ -309,9 +309,9 @@ private struct CardMorph<Shade: View, Info: View>: View, Animatable {
         // skips), so no picture is ever reloaded mid-morph and flashes.
         ZStack(alignment: .leading) {
             if showsWide {
-                TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
-                    // Arrives whole, behind the poster. Fading in while the poster faded out
-                    // over it let the black card through.
+                // Arrives whole, behind the poster. Fading in while the poster faded out over
+                // it let the black card through.
+                TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: false, fades: false)
                     .transaction { $0.animation = nil }
                     .frame(width: max(1, w), height: height)
                     .clipped()
