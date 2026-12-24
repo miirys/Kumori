@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 import SwiftUI
@@ -13,27 +14,50 @@ final class AppModel: ObservableObject {
     @Published private(set) var membershipAt: Date?
     /// Every GeForce NOW session on the account, across every device, newest first. Kept on
     /// this Apple TV, so it grows past what the service returns.
-    @Published private(set) var playSessions: [PlayedSession] = Playtime.remembered() {
-        didSet { recount() }
+    @Published private(set) var playSessions: [PlayedSession] = [] {
+        didSet {
+            guard playSessions.isEmpty else { return }
+            playtime = [:]
+            playedAt = [:]
+            gameTotals = []
+        }
     }
     /// Seconds played per game, keyed by `Playtime.key(title)`.
     private(set) var playtime: [String: Int] = [:]
     /// When each game was last played, keyed by `Playtime.key(title)`.
     private(set) var playedAt: [String: Date] = [:]
+    /// The games in the play history by hours, most first.
+    private(set) var gameTotals: [Playtime.GameTotal] = []
     /// The play history has been asked for at least once since launch.
     @Published private(set) var playHistoryChecked = false
 
-    private func recount() {
-        playtime = Playtime.totals(playSessions)
-        playedAt = Playtime.lastPlayed(playSessions)
+    private func take(_ kept: Playtime.Kept) {
+        if playSessions != kept.sessions { playSessions = kept.sessions }
+        playtime = kept.seconds
+        playedAt = kept.last
+        gameTotals = kept.games
     }
     @Published private(set) var library: [Game] = [] {
-        didSet { libraryAToZ = library.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+        didSet {
+            libraryAToZ = library.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            recent = library.filter { $0.lastPlayed != nil }
+                .sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
+            featuredGame = Self.featured(library, records: StreamHistory.shared.records)
+            byTitle = nil
+        }
     }
     /// The library A to Z, sorted once when it changes. Library sorted it on every redraw,
     /// and it redraws whenever anything here changes (a session poll, the play history).
     private(set) var libraryAToZ: [Game] = []
-    @Published private(set) var shelves: [Shelf] = []
+    /// Games played most recently first, for the top of Home.
+    private(set) var recent: [Game] = []
+    /// The game at the top of Home when nothing is running (`featured`).
+    private(set) var featuredGame: Game?
+    @Published private(set) var shelves: [Shelf] = [] {
+        didSet { byTitle = nil }
+    }
+    /// Every game known, by `Playtime.key(title)`. Made when first asked for.
+    private var byTitle: [String: Game]?
     @Published private(set) var sessions: [ActiveSession] = []
     @Published private(set) var regions: [Region] = []
     @Published private(set) var problem: String?
@@ -59,6 +83,12 @@ final class AppModel: ObservableObject {
     private var renewedAt = Date.distantPast
     /// When the library was last asked for on its own. The first load counts from launch.
     private var libraryAt = Date()
+    /// The load that is running, so asking again (Try Again, pressed twice) waits for it
+    /// instead of starting another beside it.
+    private var loadRunning: (epoch: Int, task: Task<Void, Never>)?
+    private var historyWatch: AnyCancellable?
+    /// Reads the kept play history at launch. Called off when it turns out to be another account's.
+    private var readingHistory: Task<Void, Never>?
     #if DEBUG
     /// Set by the fixture harness: no network, no keychain, answers come from fixtures.
     private(set) var fixtureMode = false
@@ -71,6 +101,41 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(id, forKey: "deviceId")
         return id
     }()
+
+    init() {
+        // The play history kept from last time, read off the main thread: it can hold
+        // thousands of sessions, and this runs before the first frame.
+        readingHistory = Task { [weak self] in
+            let kept = await Task.detached(priority: .userInitiated) { Playtime.Kept(Playtime.remembered()) }.value
+            guard let self, !Task.isCancelled, self.playSessions.isEmpty, !kept.sessions.isEmpty else { return }
+            self.take(kept)
+        }
+        // A finished stream can change which game was streamed the most.
+        historyWatch = StreamHistory.shared.$records.dropFirst().sink { [weak self] records in
+            guard let self else { return }
+            let now = Self.featured(self.library, records: records)
+            guard now != self.featuredGame else { return }
+            self.objectWillChange.send()
+            self.featuredGame = now
+        }
+    }
+
+    /// The game at the top of Home when nothing is running: the player's own games only, never the
+    /// catalogue's promotions. The one streamed the most on this Apple TV, then the last
+    /// played, then the first in the library.
+    static func featured(_ library: [Game], records: [StreamRecord]) -> Game? {
+        var seconds: [String: Int] = [:]
+        for r in records {
+            if let id = r.gameId { seconds[id, default: 0] += r.seconds }
+        }
+        if !seconds.isEmpty {
+            func total(_ g: Game) -> Int { ([g.id] + g.variants.map(\.id)).reduce(0) { $0 + (seconds[$1] ?? 0) } }
+            let played = library.map { ($0, total($0)) }.filter { $0.1 > 0 }
+            if let top = played.max(by: { $0.1 < $1.1 }) { return top.0 }
+        }
+        return library.filter { $0.lastPlayed != nil }.max { ($0.lastPlayed ?? .distantPast) < ($1.lastPlayed ?? .distantPast) }
+            ?? library.first
+    }
 
     func start() async {
         // The root view can appear more than once in one run. The sign-in is read only once.
@@ -192,6 +257,7 @@ final class AppModel: ObservableObject {
         let last = UserDefaults.standard.string(forKey: key)
         if last == owner { return }
         if last != nil {
+            readingHistory?.cancel()
             Playtime.forget()
             StreamHistory.shared.forget()
             playSessions = []
@@ -328,12 +394,25 @@ final class AppModel: ObservableObject {
         #if DEBUG
         if fixtureMode { return }
         #endif
-        problem = nil
+        // The same account's load: one from before a sign-out isn't this one.
+        if let running = loadRunning, running.epoch == epoch { return await running.task.value }
         let mine = epoch
+        let task = Task { await reload(epoch: mine) }
+        loadRunning = (mine, task)
+        await task.value
+        if loadRunning?.task == task { loadRunning = nil }
+    }
+
+    private func reload(epoch mine: Int) async {
+        guard mine == epoch else { return }
+        if problem != nil { problem = nil }
         do {
-            if let p = try? await Nvidia.defaultProvider(), mine == epoch { streamingBase = p.streamingUrl }
+            // Side by side: neither needs the other's answer.
+            async let provider = try? await Nvidia.defaultProvider()
+            let token = try await serviceToken()
+            if let p = await provider, mine == epoch { streamingBase = p.streamingUrl }
             do {
-                try await loadAll(token: try await serviceToken(), epoch: mine)
+                try await loadAll(token: token, epoch: mine)
                 if mine == epoch { loaded = true }
             } catch let e as APIError where e.code == 401 || e.code == 403 {
                 // A service turned the token down before its time. Renew it and try once more.
@@ -342,7 +421,8 @@ final class AppModel: ObservableObject {
                 if mine == epoch { loaded = true }
             }
         } catch {
-            if signedIn && mine == epoch && !(error is CancellationError) { problem = error.localizedDescription }
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            if signedIn && mine == epoch { problem = error.localizedDescription }
         }
     }
 
@@ -350,26 +430,42 @@ final class AppModel: ObservableObject {
         let info = try await Nvidia.serverInfo(streamingBase: streamingBase, token: token)
         guard mine == epoch else { return }
         vpcId = info.vpcId
-        regions = info.regions
+        if regions != info.regions { regions = info.regions }
+        let user = profile?.userId
+        // All at once. One after another, each added its own wait to the splash screen.
         async let lib = Nvidia.library(token: token, vpcId: info.vpcId)
-        async let rails = Nvidia.shelves(token: token, vpcId: info.vpcId)
+        async let rails = try? await Nvidia.shelves(token: token, vpcId: info.vpcId)
+        async let plan = Self.membership(token: token, userId: user, vpcId: info.vpcId)
+        async let running: Void = refreshSessions()
         let games = try await lib
-        let railsNow = (try? await rails) ?? []
+        let railsNow = await rails
         guard mine == epoch else { return }
-        library = games
-        shelves = railsNow
-        // The cards' pictures, before anyone scrolls to them: the start of every shelf first,
-        // then the library.
-        var art: [URL] = []
-        for shelf in railsNow { for g in shelf.games.prefix(10) { art += [g.tvPoster.remoteURL, g.tvHeroCard.remoteURL].compactMap { $0 } } }
-        for g in games.prefix(40) { art += [g.tvPoster.remoteURL, g.tvHeroCard.remoteURL].compactMap { $0 } }
-        TVImageCache.shared.prefetch(art)
-        if profile?.userId == nil { Playtime.note("not asked: no user id in the sign-in") }
-        if let id = profile?.userId {
-            let m = try? await Nvidia.membership(token: token, userId: id, vpcId: info.vpcId)
-            guard mine == epoch else { return }
-            membership = m
-            membershipAt = m == nil ? nil : Date()
+        // Only what changed: every screen of games watches this model. What couldn't be
+        // fetched this time stays as it was, rather than emptying the screen.
+        if library != games { library = games }
+        if let railsNow, shelves != railsNow { shelves = railsNow }
+        // The cards' pictures, before anyone scrolls to them. The ones Home opens on are
+        // made ready to draw; the rest only go to the disk, since a screen of them decoded is
+        // tens of megabytes and most are never looked at.
+        let onScreen: [Game] = Array(recent.prefix(8)) + Array((shelves.first?.games ?? []).prefix(8))
+        let opening: [URL] = onScreen.compactMap { $0.tvPoster.remoteURL }
+        TVImageCache.shared.prefetch(opening)
+        let further: [Game] = shelves.flatMap { Array($0.games.prefix(10)) } + Array(games.prefix(40))
+        var later: [URL] = []
+        for g in further {
+            later += [g.tvPoster.remoteURL, g.tvHeroCard.remoteURL].compactMap { $0 }
+        }
+        var seen = Set(opening)
+        TVImageCache.shared.warm(later.filter { seen.insert($0).inserted })
+        let m = await plan
+        await running
+        guard mine == epoch else { return }
+        if let m {
+            if membership != m { membership = m }
+            membershipAt = Date()
+        }
+        if user == nil { Playtime.note("not asked: no user id in the sign-in") }
+        if user != nil {
             if tokens?.access == nil { Playtime.note("not asked: no access token") }
             if let access = tokens?.access {
                 Playtime.note("asking: \(m == nil ? "membership unknown" : (m?.unlimited == true ? "unlimited" : "time capped"))")
@@ -378,24 +474,41 @@ final class AppModel: ObservableObject {
                     let list = (try? await Playtime.sessions(token: token, access: access, unlimited: unlimited)) ?? []
                     Playtime.note("done: \(list.count) sessions")
                     guard let self, mine == self.epoch else { return }
-                    if !list.isEmpty { self.playSessions = Playtime.remember(list) }
+                    if !list.isEmpty {
+                        let kept = await Task.detached(priority: .utility) { Playtime.Kept(Playtime.remember(list)) }.value
+                        // Signed out while it was being saved: what was kept waits for the same
+                        // account, and `claimHistory` clears it when another one signs in.
+                        guard mine == self.epoch else { return }
+                        self.take(kept)
+                    }
                     self.playHistoryChecked = true
                 }
             }
         }
-        await refreshSessions()
+    }
+
+    private nonisolated static func membership(token: String, userId: String?, vpcId: String?) async -> Membership? {
+        guard let userId else { return nil }
+        return try? await Nvidia.membership(token: token, userId: userId, vpcId: vpcId)
     }
 
     /// Seconds played on GeForce NOW across every device, when the account's history has it.
     func secondsPlayed(_ g: Game) -> Int? {
-        if playtime.isEmpty, !playSessions.isEmpty { recount() }
-        return playtime[Playtime.key(g.title)]
+        playtime[Playtime.key(g.title)]
+    }
+
+    /// The game a session in the play history was of, going by its title.
+    func game(titled title: String) -> Game? {
+        if byTitle == nil {
+            byTitle = Dictionary((library + shelves.flatMap(\.games)).map { (Playtime.key($0.title), $0) },
+                                 uniquingKeysWith: { first, _ in first })
+        }
+        return byTitle?[Playtime.key(title)]
     }
 
     /// The last time a game was played on GeForce NOW, from the library or the play history.
     func lastPlayed(_ g: Game) -> Date? {
-        if playedAt.isEmpty, !playSessions.isEmpty { recount() }
-        return [g.lastPlayed, playedAt[Playtime.key(g.title)]].compactMap { $0 }.max()
+        [g.lastPlayed, playedAt[Playtime.key(g.title)]].compactMap { $0 }.max()
     }
 
     /// Asks NVIDIA again how much play time is left. Called when a stream starts, so the
@@ -535,11 +648,6 @@ final class AppModel: ObservableObject {
 
     func session(for g: Game) -> ActiveSession? {
         sessions.first { s in !s.appId.isEmpty && (g.id == s.appId || g.variants.contains { $0.id == s.appId }) }
-    }
-
-    /// Games played most recently first, for the top of Home.
-    var recent: [Game] {
-        library.filter { $0.lastPlayed != nil }.sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
     }
 }
 

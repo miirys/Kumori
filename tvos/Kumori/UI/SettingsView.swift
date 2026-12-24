@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // Settings (U07–U09), laid out for the whole screen the way the best TV apps do it: the
@@ -44,7 +45,9 @@ struct SettingsView: View {
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var controllers: ControllerCenter
-    @ObservedObject private var link = KumoriLink.shared
+    /// Controllers relayed by a connected Kumori Link box. Just the count, not the link itself:
+    /// it reports its round trip every second, and each report redrew all of Settings.
+    @State private var linkPads = 0
 
     @State private var signingOut = false
 
@@ -96,6 +99,7 @@ struct SettingsView: View {
         } message: {
             Text("Games still running in the cloud keep running.")
         }
+        .onReceive(Self.linkPadCount) { linkPads = $0 }
         .onChange(of: focus) { _, now in
             guard case .rail(let route)? = now, route != category, !settling else { return }
             show(category: route)
@@ -175,8 +179,12 @@ struct SettingsView: View {
         settings.mode.label
     }
 
+    private static let linkPadCount = KumoriLink.shared.$status
+        .combineLatest(KumoriLink.shared.$controllers) { $0 == .connected ? $1 : 0 }
+        .removeDuplicates()
+
     private var controllerSummary: String {
-        let names = (link.status == .connected ? Array(repeating: "Kumori Link", count: link.controllers) : [])
+        let names = Array(repeating: "Kumori Link", count: linkPads)
             + controllers.pads.filter { !$0.isRemote }.map(\.name)
         switch names.count {
         case 0: return "None connected"

@@ -13,14 +13,16 @@ enum LogReport {
         let bytes: Int
     }
 
-    private static var folder: URL? {
+    nonisolated private static var folder: URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let url = caches.appendingPathComponent("Reports", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
 
-    static func build(_ r: APIReport, withLog: Bool = true) -> String {
+    /// Everything but the log itself, which takes long enough to read that it is read off the
+    /// main thread (`logLines`) and added with `logSection`.
+    static func build(_ r: APIReport) -> String {
         var out: [String] = []
         func section(_ title: String, _ object: Any) {
             out.append("== \(title)")
@@ -48,7 +50,6 @@ enum LogReport {
         }
         section("Past streams", r.history)
         section("This stream, per second", r.statsHistory)
-        if withLog { out.append(logSection(logLines())) }
         return out.joined(separator: "\n")
     }
 
@@ -77,11 +78,15 @@ enum LogReport {
         return Array(lines.suffix(4000))
     }
 
-    /// Builds a report and saves it. Returns its name.
-    @discardableResult
-    static func save(_ r: APIReport) -> Saved? {
+    /// Builds a report and saves it, reading the log and writing the file off the main
+    /// thread: on it, the page stood still for as long as that took.
+    static func save(_ r: APIReport) async -> Saved? {
+        let top = build(r)
+        return await Task.detached(priority: .userInitiated) { write(top + "\n" + logSection(logLines())) }.value
+    }
+
+    nonisolated private static func write(_ text: String) -> Saved? {
         guard let folder else { return nil }
-        let text = build(r)
         let f = DateFormatter()
         // The device's own locale can write another calendar's year or other digits, and the
         // name is part of the address the report is opened at.
@@ -96,7 +101,7 @@ enum LogReport {
     }
 
     /// Saved reports, newest first.
-    static func saved() -> [Saved] {
+    nonisolated static func saved() -> [Saved] {
         guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
         return names.filter { $0.hasPrefix("kumori-") && $0.hasSuffix(".txt") }.compactMap { name in
             let attrs = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)

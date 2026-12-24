@@ -24,7 +24,7 @@ struct Tokens: Codable {
     var canRenew: Bool { !(client ?? "").isEmpty || !(refresh ?? "").isEmpty }
 }
 
-struct Profile {
+struct Profile: Equatable {
     let userId: String
     let name: String
     let email: String?
@@ -59,7 +59,7 @@ struct AllowedMode: Hashable {
     let fps: Int
 }
 
-struct Membership {
+struct Membership: Equatable {
     let tier: String?
     let modes: [AllowedMode]
     let hoursLeft: Double?
@@ -72,7 +72,7 @@ struct Region: Identifiable, Hashable {
     var id: String { url }
 }
 
-struct Shelf: Identifiable {
+struct Shelf: Identifiable, Equatable {
     let id: String
     let title: String
     let games: [Game]

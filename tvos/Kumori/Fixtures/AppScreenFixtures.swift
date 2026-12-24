@@ -35,6 +35,7 @@ struct AppScreenFixture: View {
             .environmentObject(app)
             .environmentObject(player)
             .environmentObject(controllers)
+            .environment(\.player, player)
     }
 
     @ViewBuilder private var screen: some View {
