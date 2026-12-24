@@ -125,6 +125,8 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     var onStats: (StreamStats) -> Void = { _ in }
     var onTimeWarning: (Int) -> Void = { _ in }
     var onFailed: (String) -> Void = { _ in }
+    /// The game's rumble for a player slot: heavy and light motor 0...1, held for seconds.
+    var onRumble: (_ slot: Int, _ low: Double, _ high: Double, _ seconds: Double) -> Void = { _, _, _, _ in }
     /// The rig's offer arrived. From here the picture has its own deadline.
     var onOffered: () -> Void = {}
     /// Where this stream's steps are written down. Set before `start()`.
@@ -144,6 +146,8 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     private var pending: [LKRTCIceCandidate] = []
     private var remoteSet = false
     private var offerSeen = false
+    /// Our answer went out, so the media can come up without the signaling socket.
+    private var answerSent = false
     private var signIns = 0
     private let policy = SignalingPolicy.standard
     /// When the first sign-in began, on the system's uptime clock.
@@ -154,6 +158,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     private var timers: [DispatchSourceTimer] = []
     private var lastBytes = 0.0
     private var lastStatsAt = 0.0
+    private var lastCounts: (got: Double, lost: Double, decoded: Double, decodeTime: Double)?
     private var lastKeyframeAt = 0.0
     private(set) var inputReady = false
     private var stats = InputStats()
@@ -290,9 +295,9 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
                 guard let self, attempt == self.signIns, !self.closed, !self.inputReady else { return }
                 // The reason is fixed words (peerRemoved, BYE…), never the server's text.
                 self.trace?.record(.signalingClosed, TraceFields(n: attempt, note: reason.note))
-                // Before the offer, sign in again. After it, the media connection carries on
-                // without signaling.
-                if !self.remoteSet { self.retrySignIn(reason.text) }
+                // Before the offer, sign in again. Once our answer is out, the media connection
+                // carries on without signaling. In between there is nobody left to answer.
+                if !self.answerSent { self.retrySignIn(reason.text) }
             }
         }
         signaling = s
@@ -308,7 +313,8 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     private func retrySignIn(_ reason: String) {
         guard !closed, !inputReady else { return }
         let elapsed = ProcessInfo.processInfo.systemUptime - streamStartedAt
-        switch policy.next(afterSignIns: signIns, elapsed: elapsed) {
+        // The rig offers once, so a socket lost after the offer can't be made up for.
+        switch offerSeen ? SignalingPolicy.Decision.giveUp : policy.next(afterSignIns: signIns, elapsed: elapsed) {
         case .giveUp:
             trace?.record(.failed, TraceFields(n: signIns, note: "no offer from the rig"))
             fail(offerSeen ? "The rig closed the connection (\(reason))." : "The rig didn't start the stream (\(reason)).")
@@ -336,7 +342,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     }
 
     private func answer(_ offerSdp: String) async {
-        guard let pc else { return }
+        guard let pc, !closed else { return }
         do {
             onProgress("Negotiating the stream")
             let serverIp = session.media?.ip ?? session.serverIp ?? ""
@@ -381,6 +387,11 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
                 bitDepth: negotiated == "H264" ? 8 : config.bitDepth, partialReliableMs: threshold, ice: SDP.ice(final),
                 av1: negotiated == "AV1"
             )
+            let wanted = queue.sync {
+                answerSent = !closed
+                return answerSent
+            }
+            guard wanted else { return }
             signaling?.sendAnswer(sdp: final, nvst: nvst)
             trace?.record(.answerSent, TraceFields(width: config.width, height: config.height, fps: config.fps, codec: negotiated))
 
@@ -394,6 +405,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
             onProgress("Starting the video")
             every(1) { [weak self] in self?.pollStats() }
         } catch {
+            guard !closed else { return }
             trace?.record(.failed, TraceFields(status: (error as NSError).code, note: "negotiation failed"))
             fail("The stream couldn't be negotiated: \(error.localizedDescription)")
         }
@@ -421,6 +433,8 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
                     }
                 }
                 self.gathered = finish
+                // They can all have been found before this ran, and then nothing more comes.
+                if self.pc?.iceGatheringState == .complete { finish(); return }
                 self.queue.asyncAfter(deadline: .now() + 5, execute: finish)
             }
         }
@@ -510,8 +524,16 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     /// The server opens input with its protocol version. From then on we may send.
     private func handshake(_ b: [UInt8]) {
         if inputReady {
-            // What the server sends on input after the handshake is not known yet (rumble is
-            // likely among it). The first few are logged so it can be learned from a log.
+            if let events = RumbleMessage.parse(b) {
+                if !rumbleSeen {
+                    rumbleSeen = true
+                    Self.inputLog.notice("rumble from the game on the input channel, first: \(String(describing: events.first), privacy: .public)")
+                }
+                for e in events { onRumble(e.slot, e.low, e.high, e.seconds) }
+                return
+            }
+            // What else the server sends on input after the handshake is not known yet. The
+            // first few are logged so it can be learned from a log.
             if unknownInputLogged < 6 {
                 unknownInputLogged += 1
                 let head = b.prefix(24).map { String(format: "%02x", $0) }.joined(separator: " ")
@@ -529,9 +551,13 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
             guard let self else { return }
             self.send(self.encoder.heartbeat(), on: self.input)
         }
+        // The server sends the game's rumble only to a client that asks for it.
+        let asked = send(encoder.haptics(enabled: true), on: input)
+        Self.inputLog.notice("input ready, version \(version), rumble \(asked ? "asked for" : "not asked for", privacy: .public)")
         onInputReady()
     }
 
+    private var rumbleSeen = false
     private var unknownInputLogged = 0
     private static let inputLog = Logger(subsystem: "app.kumori.tv", category: "input")
 
@@ -644,13 +670,15 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
         t.schedule(deadline: .now() + seconds, repeating: seconds)
         t.setEventHandler(handler: work)
         t.resume()
-        queue.async { self.timers.append(t) }
+        // A timer made while the stream was being closed missed the round that cancels them.
+        queue.async { if self.closed { t.cancel() } else { self.timers.append(t) } }
     }
 
     private func pollStats() {
         pc?.statistics { [weak self] report in
             guard let self else { return }
             var s = StreamStats()
+            s.transport = "WebRTC"
             var codecId: String?
             for (_, stat) in report.statistics {
                 let v = stat.values
@@ -666,10 +694,16 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
                     if let lost = number("packetsLost") { s.packetsLost = max(0, Int(lost)) }
                     if let jitter = number("jitter") { s.jitterMs = jitter * 1000 }
                     if let dropped = number("framesDropped") { s.framesDropped = Int(dropped) }
-                    if let lost = number("packetsLost"), let got = number("packetsReceived"), lost + got > 0 {
-                        s.lossPct = max(0, lost) / (lost + got) * 100
-                    }
-                    if let total = number("totalDecodeTime"), s.framesDecoded > 0 { s.decodeMs = total / Double(s.framesDecoded) * 1000 }
+                    // Loss and decode time over the last second, as on the native route. Over the
+                    // whole stream, one rough patch at the start coloured them for the session.
+                    let counts = (got: number("packetsReceived") ?? 0, lost: max(0, number("packetsLost") ?? 0),
+                                  decoded: number("framesDecoded") ?? 0, decodeTime: number("totalDecodeTime") ?? 0)
+                    let last = self.lastCounts ?? (got: 0, lost: 0, decoded: 0, decodeTime: 0)
+                    let got = max(0, counts.got - last.got), lost = max(0, counts.lost - last.lost)
+                    if got + lost > 0 { s.lossPct = lost / (got + lost) * 100 }
+                    let decoded = counts.decoded - last.decoded
+                    if decoded > 0 { s.decodeMs = max(0, counts.decodeTime - last.decodeTime) / decoded * 1000 }
+                    self.lastCounts = counts
                     if let bytes = number("bytesReceived") {
                         let now = CACurrentMediaTime()
                         if self.lastStatsAt > 0, now > self.lastStatsAt {

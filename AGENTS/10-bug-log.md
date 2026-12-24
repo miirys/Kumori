@@ -98,6 +98,16 @@ Entry shape:
 - Fix: read the ads flag and say plainly that this membership's queue shows ads this app cannot play.
 - Avoid: read every flag the official client reads before a session goes live.
 
+### Reconnecting on a dead network hung for 20 seconds
+- Symptom: switching the resolution or trying again after the network dropped sat on "Switching to" or "Reconnecting".
+- Cause: the wait for the old stream's TEARDOWN raced it against a sleep in a task group, which returns only when every child has finished. The teardown itself waited out the full request timeout.
+- Fix: `BoundedWait`, and the teardown gives up after 2 seconds. A new game started later no longer waits at all.
+- Avoid: do not use a task group as a timeout around something that ignores cancellation.
+
+### The launch hung for 30 seconds when signaling dropped after the offer
+- Cause: the retry only covered a socket that closed before the offer, and the media only carries on by itself once the answer has gone out. In between, nothing happened until the picture's deadline.
+- Fix: `StreamEngine` ends the attempt at once if the socket closes before the answer was sent.
+
 ## Picture and display
 
 ### Black screen while video was decoding
@@ -154,6 +164,23 @@ Entry shape:
 - Fix: switch back only after the stream screen has gone, then refocus.
 - Avoid: never change display modes during a transition.
 
+### One socket leaked for every native stream
+- Cause: the video receiver's read source closed the socket in its cancel handler through a weak reference, and the receiver was usually gone by then. The sockets reserved for a second RTSP endpoint were dropped without closing as well.
+- Fix: the handler closes the descriptor itself when the receiver is gone, and a reservation closes its socket when it is released.
+- Avoid: a dispatch source's cancel handler must own what it closes.
+
+### The first frames of a new stream belonged to the old one
+- Cause: a decoder hands over a frame or two after its stream was closed. One of those restarted the frame pacer with nobody left to stop it, or counted as the next stream's first picture.
+- Fix: `PictureFeed` gives each stream a number and drops frames from any other.
+
+### A mute was lost after a reconnect
+- Cause: the native audio device is made only after the DTLS handshake, and a mute set before that went nowhere.
+- Fix: `NvstNativeBundle` keeps the mute and applies it when the device is made.
+
+### Loss after a keyframe left the picture broken
+- Cause: keyframe requests are limited to one each 0.25 seconds, and the rest were dropped, even for a loss that came after the keyframe the first one brought.
+- Fix: a request for a newer loss is put off to the end of that time instead (`NativeStreamKeyframeThrottle`).
+
 ### Audio clipped
 - Symptom: loud, distorted game audio.
 - Cause: WebRTC's audio source volume was set to 10 (a gain), about 20 dB too loud.
@@ -173,6 +200,17 @@ Entry shape:
 - Cause: report sequence numbers restarted at 1, so the rig dropped them as older than its last one.
 - Fix: sequence numbers keep counting across reconnects, on both routes.
 - Avoid: never reset a counter the server compares against.
+
+### Native input never opened
+- Symptom: found by reading the code. A native stream could play while the controller did nothing in the game.
+- Cause: input needs both the rig's input version and an open control channel, and was only tried when the version arrived. Arriving first, it was never tried again.
+- Fix: it is tried again when the control channel opens.
+- Avoid: when something waits for two events, try it on both.
+
+### Playing with the sticks alone counted as idle
+- Symptom: the idle timer could end a session someone was playing.
+- Cause: each report was compared with the one before it, and a stick pushed slowly moves less than the margin between two reports.
+- Fix: `ActivityGate` compares with where the controller last counted as used.
 
 ### Holding Menu also paused the game
 - Symptom: opening Kumori's menu opened the game's pause menu too.

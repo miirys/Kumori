@@ -62,7 +62,12 @@ With no game controller, the Siri Remote acts as a simple pad: clickpad edges ar
 
 ## Rumble
 
-Rumble works on native streams only (the routes above 1080p60). The WebRTC route does not deliver rumble events. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
+The game's rumble comes back on both routes, and the rig only sends it after being asked, with input type 13:
+
+- Native streams ask for it when input opens and get control command 0x010b (`NvstHapticEvent`).
+- The WebRTC route asks on the ordered input channel and expects the same records there (`RumbleMessage` in `PadLogic.swift`). The message has not been seen on a real stream yet, so it is only taken when every length in it adds up. The log says "rumble asked for" when input opens and "rumble from the game on the input channel" when the first one arrives. Any other message is logged as hex, up to six a stream. If a rumbling game at 1080p60 shows only hex lines, the format is in them.
+
+`PadRumble` works the motors on a queue of its own, because starting a haptic engine waits for the controller. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
 
 ## Controllers tvOS refuses
 

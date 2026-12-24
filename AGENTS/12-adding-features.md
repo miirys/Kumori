@@ -46,7 +46,7 @@
 
 ## Adding a stream feature
 
-- Decide which routes it works on. Some features exist on one route only (rumble is native only). Say so in the interface rather than offering something that silently does nothing.
+- Decide which routes it works on. Some features exist on one route only (surround sound is native only). Say so in the interface rather than offering something that silently does nothing.
 - Check both engines, WebRTC and native, and both pickup paths, new session and resume.
 - Make sure the end of the stream cleans up: motors stop, the screen saver is released, the HDMI mode is restored, controllers return to the interface.
 
