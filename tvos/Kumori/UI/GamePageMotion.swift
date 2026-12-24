@@ -102,6 +102,9 @@ final class GamePageMotion {
     /// banner's Details), not from a tile. Going back it sinks into that background, fading
     /// as it shrinks, rather than landing on top of it as a card and waiting to be caught.
     private(set) var sinks = false
+    /// The page fills the screen and has come to rest, so nothing under it can be seen. The
+    /// moving backgrounds stop while this is on.
+    private(set) var covers = false
     @ObservationIgnored private var landed = false
     @ObservationIgnored private var scrollDown = true
     @ObservationIgnored private var focusSection = -1
@@ -218,6 +221,7 @@ final class GamePageMotion {
 
     /// The page comes up: out of `origin` when there is one, in place otherwise.
     func open(source: String?, origin: CGRect?, sections counts: [Int], reduced: Bool) {
+        uncover()
         sourceID = source
         originFrame = origin
         sinks = source?.hasPrefix("hero|") ?? false
@@ -254,6 +258,7 @@ final class GamePageMotion {
 
     /// Back: the page shrinks into the tile it came from, carrying its words.
     func close(then done: @escaping () -> Void) {
+        uncover()
         finished = done
         mode = .close
         // Sinking runs slower and without any overshoot. On the faster spring the page was
@@ -268,6 +273,7 @@ final class GamePageMotion {
     /// Turned around while leaving: the page grows back out from wherever it has got to,
     /// on the opening springs, as if it had never left.
     func reopen() {
+        uncover()
         finished = nil
         landed = false
         mode = .open
@@ -281,11 +287,18 @@ final class GamePageMotion {
 
     /// Back with no tile to go to (or Reduce Motion): the page fades and sinks in place.
     func fadeOut(reduced: Bool, then done: @escaping () -> Void) {
+        uncover()
         finished = done
         mode = .fade
         presence.set(reduced ? 0.12 : 0.46, 1)
         presence.target = 0
         kick()
+    }
+
+    /// Before the page starts to move, so the background is moving again by the first frame
+    /// that shows any of it.
+    private func uncover() {
+        if covers { covers = false }
     }
 
     func setScroll(_ y: CGFloat) {
@@ -407,6 +420,9 @@ final class GamePageMotion {
             below.snap(0)
             presence.snap(1)
         }
+
+        let covering = mode == .open && art.x == 1 && presence.x == 1
+        if covers != covering { covers = covering }
 
         // Only what changed, so views watching a spring at rest aren't redrawn.
         if self.art != art { self.art = art }

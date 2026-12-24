@@ -37,13 +37,23 @@ final class TVImageCache: @unchecked Sendable {
     static let shared = TVImageCache()
     private let images = NSCache<NSURL, UIImage>()
     private let lock = NSLock()
-    /// Downloads on their way, so two views asking for the same picture share one request.
-    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+
+    /// A picture on its way, and who is waiting for it. Views asking for the same picture
+    /// share one download, and it stops when the last of them has gone.
+    private struct Flight {
+        let task: Task<UIImage?, Never>
+        var waiting: Set<UUID>
+    }
+    private var inFlight: [URL: Flight] = [:]
+    /// Pictures being put on disk ahead of time, so a card that asks for one meanwhile waits
+    /// for that download instead of starting a second.
+    private var warming: [URL: Task<Data?, Never>] = [:]
     /// Its own session, with room on disk, so art seen once comes from the disk next time
-    /// instead of the network, and more pictures download side by side.
+    /// instead of the network, and more pictures download side by side. Little is kept in
+    /// memory here: the decoded pictures above are what gets drawn.
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
-        c.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 400 * 1024 * 1024)
+        c.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 400 * 1024 * 1024)
         c.requestCachePolicy = .returnCacheDataElseLoad
         c.httpMaximumConnectionsPerHost = 10
         c.timeoutIntervalForRequest = 20
@@ -55,50 +65,129 @@ final class TVImageCache: @unchecked Sendable {
     private static let maxPixels: CGFloat = 3840
 
     private init() {
-        // Room for a dozen 4K backdrops (33 MB each decoded) next to the shelves' art.
-        images.totalCostLimit = 480 * 1024 * 1024
-        images.countLimit = 160
+        images.totalCostLimit = Self.budget(physical: ProcessInfo.processInfo.physicalMemory)
+        // Pictures on screen are held by their views, so nothing visible goes away.
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+                                               object: nil, queue: nil) { [images] _ in images.removeAllObjects() }
+    }
+
+    /// Bytes of decoded pictures to keep: an eighth of the device's memory, and never more
+    /// than a dozen 4K backdrops (33 MB each) next to the shelves' art.
+    static func budget(physical: UInt64) -> Int {
+        Int(min(physical / 8, 480 * 1024 * 1024))
     }
 
     func image(_ url: URL) -> UIImage? { images.object(forKey: url as NSURL) }
 
+    /// Lets go of every decoded picture that isn't on screen. They come back from the disk.
+    func trim() { images.removeAllObjects() }
+
     func load(_ url: URL) async -> UIImage? {
         if let hit = image(url) { return hit }
-        let session = session
+        let me = UUID()
         let task: Task<UIImage?, Never> = lock.withLock {
-            if let running = inFlight[url] { return running }
-            let t = Task.detached(priority: .userInitiated) { () -> UIImage? in
-                guard let (data, _) = try? await session.data(from: url) else { return nil }
-                return TVImageCache.decode(data)
+            if let running = inFlight[url] {
+                inFlight[url]?.waiting.insert(me)
+                return running.task
             }
-            inFlight[url] = t
+            let t = Task.detached(priority: .userInitiated) { [self] () -> UIImage? in
+                guard let data = await fetch(url), !Task.isCancelled else { return nil }
+                guard let ready = TVImageCache.decode(data) else {
+                    // Not a picture. Don't let the disk answer with it for ever.
+                    forget(url)
+                    return nil
+                }
+                // Kept before anyone hears about it, so there is no moment when the picture
+                // is neither on its way nor here, and a second download can't start.
+                images.setObject(ready, forKey: url as NSURL, cost: TVImageCache.cost(ready))
+                return ready
+            }
+            inFlight[url] = Flight(task: t, waiting: [me])
             return t
         }
-        let ready = await task.value
-        lock.withLock { inFlight[url] = nil }
-        if let ready {
-            let cost = Int(ready.size.width * ready.size.height * ready.scale * ready.scale * 4)
-            images.setObject(ready, forKey: url as NSURL, cost: cost)
+        return await withTaskCancellationHandler {
+            let ready = await task.value
+            leave(url, me)
+            return ready
+        } onCancel: {
+            leave(url, me)
         }
-        return ready
     }
 
-    /// Fetches pictures before anything shows them, a few at a time, quietly.
+    /// One waiter is done with a picture, or gave up on it. The last one out stops it.
+    private func leave(_ url: URL, _ who: UUID) {
+        let abandoned: Flight? = lock.withLock {
+            guard inFlight[url]?.waiting.remove(who) != nil, inFlight[url]?.waiting.isEmpty == true else { return nil }
+            return inFlight.removeValue(forKey: url)
+        }
+        // Does nothing to a download that has finished.
+        abandoned?.task.cancel()
+    }
+
+    /// A picture's bytes, from the disk or the network. Only a good answer counts: the disk
+    /// cache keeps whatever the server said, and a kept error page would be served as this
+    /// picture every time from then on.
+    private func fetch(_ url: URL) async -> Data? {
+        if let ahead = lock.withLock({ warming[url] }), let data = await ahead.value { return data }
+        return await download(url)
+    }
+
+    private func download(_ url: URL) async -> Data? {
+        guard let (data, response) = try? await session.data(from: url) else { return nil }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            forget(url)
+            return nil
+        }
+        return data
+    }
+
+    private func forget(_ url: URL) {
+        session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: url))
+    }
+
+    /// Fetches and decodes pictures that are about to be shown, a few at a time, quietly.
     func prefetch(_ urls: [URL]) {
-        let wanted = urls.filter { image($0) == nil }
-        guard !wanted.isEmpty else { return }
+        quietly(urls.filter { image($0) == nil }) { _ = await TVImageCache.shared.load($0) }
+    }
+
+    /// Puts pictures on disk without decoding them, so they arrive at once when their card
+    /// does. A decoded picture takes megabytes, and most of a library is never scrolled to.
+    func warm(_ urls: [URL]) {
+        quietly(urls.filter { image($0) == nil }) { await TVImageCache.shared.keep($0) }
+    }
+
+    private func keep(_ url: URL) async {
+        let task: Task<Data?, Never>? = lock.withLock {
+            guard inFlight[url] == nil, warming[url] == nil else { return nil }
+            let t = Task.detached(priority: .utility) { [self] in await download(url) }
+            warming[url] = t
+            return t
+        }
+        guard let task else { return }
+        _ = await task.value
+        lock.withLock { warming[url] = nil }
+    }
+
+    private func quietly(_ urls: [URL], _ work: @escaping @Sendable (URL) async -> Void) {
+        guard !urls.isEmpty else { return }
         Task.detached(priority: .utility) {
             await withTaskGroup(of: Void.self) { group in
-                var it = wanted.makeIterator()
+                var it = urls.makeIterator()
                 for _ in 0..<6 {
                     guard let u = it.next() else { break }
-                    group.addTask { _ = await TVImageCache.shared.load(u) }
+                    group.addTask { await work(u) }
                 }
                 while await group.next() != nil {
-                    if let u = it.next() { group.addTask { _ = await TVImageCache.shared.load(u) } }
+                    if let u = it.next() { group.addTask { await work(u) } }
                 }
             }
         }
+    }
+
+    /// What a decoded picture takes in memory.
+    static func cost(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return Int(image.size.width * image.size.height * image.scale * image.scale * 4) }
+        return cg.bytesPerRow * cg.height
     }
 
     /// Decoded here, off the main thread and at most `maxPixels` on a side, not on the
@@ -129,11 +218,15 @@ private struct TVRemoteImage: View {
     var loaded: () -> Void = {}
     @Environment(\.tvReduceMotion) private var reduced
     @State private var image: UIImage?
+    /// The address `image` came from.
+    @State private var showing: URL?
 
     init(url: URL, loaded: @escaping () -> Void = {}) {
         self.url = url
         self.loaded = loaded
-        _image = State(initialValue: TVImageCache.shared.image(url))
+        let hit = TVImageCache.shared.image(url)
+        _image = State(initialValue: hit)
+        _showing = State(initialValue: hit == nil ? nil : url)
     }
 
     var body: some View {
@@ -143,14 +236,23 @@ private struct TVRemoteImage: View {
             }
         }
         .task(id: url) {
+            // This runs again each time the picture comes back on screen (from another tab,
+            // from a stream). It is still here then, even if the cache has let go of it:
+            // loading it again blanked it and faded it back in.
+            if image != nil, showing == url {
+                loaded()
+                return
+            }
             if let hit = TVImageCache.shared.image(url) {
                 image = hit
+                showing = url
                 loaded()
                 return
             }
             image = nil
             let got = await TVImageCache.shared.load(url)
             if Task.isCancelled { return }
+            showing = url
             withAnimation(TVMotion.artFade(reduced: reduced)) { image = got }
             if got != nil {
                 // After the fade, so the panel underneath goes only once it is covered.

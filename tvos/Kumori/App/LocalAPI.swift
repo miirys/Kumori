@@ -212,7 +212,7 @@ final class LocalAPI: ObservableObject {
         case "/log":
             // Reading the system log can take a while: off the main thread, so a request
             // during a stream doesn't stall the interface.
-            let top = LogReport.build(r, withLog: false)
+            let top = LogReport.build(r)
             let lines = await Task.detached(priority: .utility) { LogReport.logLines() }.value
             return text(top + "\n" + LogReport.logSection(lines))
         case "/logs": return json(["reports": LogReport.saved().map { ["name": $0.name, "bytes": $0.bytes, "savedAt": APIReport.iso($0.date), "path": "/logs/\($0.name)"] as [String: Any] }])

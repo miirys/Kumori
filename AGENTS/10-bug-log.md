@@ -276,3 +276,33 @@ Entry shape:
 ### Play history lines never reached the device log
 - Cause: they were logged below notice level.
 - Fix: every history request is kept and served at `/playtime`.
+
+### Send Log froze the page
+- Symptom: after pressing Send Log, nothing moved until the report was saved.
+- Cause: the system log was read and the file written on the main thread.
+- Fix: both happen off it (`LogReport.save`).
+
+## Memory and speed
+
+### Launch decoded hundreds of pictures nobody saw
+- Symptom: high memory use after launch, and pictures that had to load again when scrolled to.
+- Cause: the launch prefetch decoded about 280 posters and wide pictures into a cache with room for 160, so most were thrown away again before use.
+- Fix: decode only what Home opens on, and only download the rest (`TVImageCache.prefetch`, `TVImageCache.warm`).
+- Avoid: a prefetch must fit in the cache it fills.
+
+### Pictures blanked and faded in again when a screen came back
+- Symptom: tiles went empty for a moment after a stream or a tab change.
+- Cause: a view's `.task` runs again each time it comes back on screen, and it cleared the picture it was showing when the cache no longer held it.
+- Fix: the view remembers which address its picture came from and keeps it.
+- Avoid: work in `.task` must allow for the view already being set up.
+
+### A stream redrew the screens behind it
+- Symptom: none visible, but main thread work several times a second during a stream.
+- Cause: the app root, Home and the game page watched the player only to call it, and every stat it published worked them out again.
+- Fix: `StreamWatcher` watches it alone. The others take it unwatched from the environment.
+- Avoid: see "Watching models" in 09.
+
+### A failed reload emptied the screen
+- Symptom: shelves and the membership disappeared after a reload with a bad connection.
+- Cause: a request that failed was stored as an empty answer.
+- Fix: what could not be fetched stays as it was (`AppModel.loadAll`).

@@ -109,7 +109,6 @@ The WebRTC stream and input.
 - `GamePage.swift`, `GamePageMotion.swift`: a game's page and its spring driven open and close (see 08).
 - `SettingsView.swift`, `KumoriLinkSection.swift`, `PlaytimePage.swift`, `DebugPage.swift`, `DebugTools.swift`, `ControllerStatusView.swift`.
 - `StreamView.swift`, `StreamKeyboard.swift`, `EndSessionConfirmation.swift`: the in stream screens.
-- `Theme.swift`.
 - `Design/`: the design system pieces. `TVTokens` (sizes and spacing), `TVMotion` (named animations), `TVArtwork`, `TVLockups`, `TVExpandingCard` (Home cards), `TVAmbient` (blurred game art background), `TVGlowBackdrop` (Settings light), `TVPanels`, `TVPowerGlyph`, `TVStatus`, `BrowseMemory`, `GeneratedArt`.
 
 ### tvos/Kumori/Fixtures

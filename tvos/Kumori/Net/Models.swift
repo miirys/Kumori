@@ -1,5 +1,22 @@
 import Foundation
 
+/// Dates as NVIDIA writes them, with or without fractions of a second. The readers are made
+/// once: making one takes far longer than reading a date with it, and a library asked for two
+/// a game.
+enum ISODate {
+    static func parse(_ s: String) -> Date? { whole.date(from: s) ?? fractional.date(from: s) }
+    static func string(_ d: Date) -> String { whole.string(from: d) }
+    static func fractionalString(_ d: Date) -> String { fractional.string(from: d) }
+
+    // Both are safe from any thread.
+    nonisolated(unsafe) private static let whole = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+}
+
 struct Variant: Hashable {
     let id: String
     let store: String
@@ -47,9 +64,6 @@ struct Game: Identifiable, Hashable {
             }
             return nil
         }
-        let iso = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         self.id = id
         self.title = title
         publisher = j["publisherName"].string ?? j["developerName"].string
@@ -63,7 +77,7 @@ struct Game: Identifiable, Hashable {
         }.prefix(8).map { $0 }
         variants = j["variants"].array.map { v in
             let lib = v["gfn"]["library"]
-            let played = lib["lastPlayedDate"].string.flatMap { iso.date(from: $0) ?? fractional.date(from: $0) }
+            let played = lib["lastPlayedDate"].string.flatMap(ISODate.parse)
             return Variant(
                 id: v["id"].string ?? "",
                 store: v["appStore"].string ?? "",

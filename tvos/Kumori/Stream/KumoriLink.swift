@@ -33,7 +33,9 @@ final class KumoriLink: ObservableObject {
     @Published private(set) var status = Status.off
     @Published private(set) var roundTripMs: Double?
     @Published private(set) var controllers = 0
-    @Published private(set) var received = 0
+    /// Packets heard since launch. Not published: it changes with every one of them, and each
+    /// screen that watches the link was redrawn for it twice a second.
+    private(set) var received = 0
     @Published private(set) var lastSender: String?
     @Published private(set) var boxModel: String?
     @Published private(set) var boxVersion: String?
@@ -64,7 +66,6 @@ final class KumoriLink: ObservableObject {
     private var fresh = LinkFreshness()
     private var pingId: UInt32 = 0
     private var pings: [UInt32: UInt64] = [:]
-    private var receivedTotal = 0
 
     private init() {
         if let name = UserDefaults.standard.string(forKey: Self.saved) {
@@ -212,8 +213,7 @@ final class KumoriLink: ObservableObject {
 
     private func publishCounters() {
         checkQuiet()
-        received = receivedTotal
-        controllers = reports.count
+        if controllers != reports.count { controllers = reports.count }
     }
 
     /// A relayed controller whose packets stopped coming is let go at once, and dropped after
@@ -270,7 +270,7 @@ final class KumoriLink: ObservableObject {
         // A stray datagram shorter than the header must not be read past its end.
         guard b.count >= 4, b[0] == 0x4B, b[1] == 0x4C else { return }
         lastHeard = Date()
-        receivedTotal += 1
+        received += 1
         if status != .connected {
             status = .connected
             if case let .hostPort(host, _)? = c.currentPath?.remoteEndpoint { lastSender = "\(host)" }
@@ -280,8 +280,9 @@ final class KumoriLink: ObservableObject {
         switch b[3] {
         case 2: // INFO
             _ = r.u32(); _ = r.u8(); _ = r.u16()
-            boxModel = r.string()
-            boxVersion = r.string()
+            let model = r.string(), version = r.string()
+            if boxModel != model { boxModel = model }
+            if boxVersion != version { boxVersion = version }
         case 3: // STATE
             guard b.count >= 32 else { return }
             let seq = r.u32()
