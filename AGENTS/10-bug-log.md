@@ -306,6 +306,24 @@ Entry shape:
 - Fix: Home only dims. One display link clock with a SwiftUI backstop (see 08).
 - Avoid: never scale the screen behind a page. This came back twice.
 
+### A dropped frame threw the game page's words off the screen
+- Symptom: scrolling a game page, its words sometimes jumped far away and back for a frame.
+- Cause: the scroll links are very stiff (0.018 s). Stepped twelve times a frame they are only stable up to a frame of about 29 ms, and one dropped frame at 60 Hz is 33 ms. In a test, one dropped frame put the words more than 500 pt out.
+- Fix: `MotionSpring.step` solves the spring exactly for any frame length (`GamePageMotionTests`).
+- Avoid: never step a stiff spring by adding up small steps. Test springs with a 1/30 s frame.
+
+### Lower sections stayed dim after a quick up and down
+- Symptom: on a game page, a screenshot or a column stayed grey and dim under focus.
+- Cause: moves waiting in the reveal's queue were kept when focus turned around, and an old "tuck away" fired after the new "reveal".
+- Fix: `setFocusSection` drops what is still waiting for a section before queueing its new move.
+- Avoid: anything delayed must be cancelled by whatever reverses it.
+
+### The background blinked darker while moving quickly along a shelf
+- Symptom: moving steadily across games, the blurred background dimmed for a moment.
+- Cause: with more than three pictures fading in, the oldest was taken away, and it was the only one fully drawn.
+- Fix: the next picture waits until there is room (`TVAmbientBackdrop`).
+- Avoid: never remove a layer before what covers it is opaque.
+
 ### Ghost title through fades
 - Cause: a fallback text title sat under loaded art.
 - Fix: placeholders hide their name and panel once the picture is in memory.

@@ -33,6 +33,7 @@ struct SettingsView: View {
     /// While a page slides in or out, focus briefly lands wherever the engine puts it; that
     /// mustn't count as choosing a category.
     @State private var settling = false
+    @State private var landing: Task<Void, Never>?
     @State private var startInPane: Bool
     @FocusState private var focus: SettingsFocus?
     @Namespace private var pane
@@ -250,12 +251,20 @@ struct SettingsView: View {
     /// the new page is there.
     private func settle(_ land: @escaping () -> Void) {
         settling = true
-        Task { @MainActor in
+        // Only the latest slide lands. Two quick presses ran two of these at once, and the
+        // first one pulled focus back to its own row and let categories change mid-slide.
+        landing?.cancel()
+        landing = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
+            if Task.isCancelled { return }
             land()
             try? await Task.sleep(for: .milliseconds(140))
-            land()
+            if Task.isCancelled { return }
+            // Again only if it didn't take. Someone already moving down the page from there
+            // was pulled back to the row they came from.
+            if case .row? = focus {} else { land() }
             try? await Task.sleep(for: .milliseconds(400))
+            if Task.isCancelled { return }
             settling = false
             // A move along the categories made while the page slid was held off: catch up, so
             // the page on show is always the category focus is on.
@@ -388,6 +397,7 @@ private struct SettingsRailItem: View {
     let title: String
     let icon: String
     let value: String?
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         HStack(spacing: 20) {
@@ -407,7 +417,7 @@ private struct SettingsRailItem: View {
                         .contentTransition(.interpolate)
                 }
             }
-            .animation(.smooth(duration: 0.35), value: value)
+            .animation(reduced ? nil : .smooth(duration: 0.35), value: value)
         }
     }
 }
@@ -682,6 +692,7 @@ struct SettingsRow: View {
     var detail: String?
     /// For a row that opens another page.
     var chevron = false
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         HStack(spacing: TVTokens.group) {
@@ -699,7 +710,7 @@ struct SettingsRow: View {
             if let value {
                 Text(value).foregroundStyle(.secondary).lineLimit(1)
                     .contentTransition(.interpolate)
-                    .animation(.smooth(duration: 0.3), value: value)
+                    .animation(reduced ? nil : .smooth(duration: 0.3), value: value)
             }
             if chevron {
                 Image(systemName: "chevron.forward")
