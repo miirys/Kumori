@@ -195,12 +195,14 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     // A stick that has gone still sends no more events, so the correction for its resting
-    // point would never go out. Look again a few times a second and send it if it changed.
+    // point would never go out. Look again a few times a second and send it if it changed, until
+    // every stick has been still for long enough that nothing more can.
     private val lastSent = HashMap<Int, Snapshot>()
     private var checking = false
+    private var checkUntil = 0L
     private val recheck = object : Runnable {
         override fun run() {
-            checking = pads.all.isNotEmpty()
+            checking = pads.all.isNotEmpty() && SystemClock.uptimeMillis() < checkUntil
             for (p in pads.all.values) if (lastSent[p.deviceId] != snapshot(p)) changed(p)
             if (checking) main.postDelayed(this, 250)
         }
@@ -213,6 +215,7 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         lastSent[p.deviceId] = s
         Link.update(this, s)
         screen.show(p, focused)
+        checkUntil = SystemClock.uptimeMillis() + 2 * Pad.Rest.SETTLE
         if (!checking) { checking = true; main.postDelayed(recheck, 250) }
     }
 

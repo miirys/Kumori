@@ -79,7 +79,9 @@ public final class NvstCoreAudioDevice: @unchecked Sendable {
     deinit {
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
-        stop()
+        // Never through the queue: the last reference can be dropped by a block running on it, and
+        // waiting for it there would hang.
+        stopIfRunning()
     }
 
     public func start() {
@@ -90,17 +92,22 @@ public final class NvstCoreAudioDevice: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync {
-            wantsRunning = false
-            stopLocked()
-            let session = AVAudioSession.sharedInstance()
-            // The next stream starts from the preference a stereo stream expects.
-            if raisedPreferredChannels {
-                try? session.setPreferredOutputNumberOfChannels(2)
-                raisedPreferredChannels = false
-            }
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        queue.sync { stopIfRunning() }
+    }
+
+    /// Once per start. The audio session is shared, so a device let go of late would otherwise
+    /// switch it off again under the stream that came after it.
+    private func stopIfRunning() {
+        guard wantsRunning else { return }
+        wantsRunning = false
+        stopLocked()
+        let session = AVAudioSession.sharedInstance()
+        // The next stream starts from the preference a stereo stream expects.
+        if raisedPreferredChannels {
+            try? session.setPreferredOutputNumberOfChannels(2)
+            raisedPreferredChannels = false
         }
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     public func setPreferredInputDevice(uid: String?) {

@@ -5,6 +5,9 @@ import Foundation
 /// The decisive question on a silent NVST socket is not "did SRTP authenticate" but "did anything
 /// arrive at all, and was it STUN or media". Counting by class separates NAT traversal failure
 /// (nothing, or only our own retransmits) from a seat that answers STUN but never starts media.
+///
+/// Changed for Kumori: datagrams are no longer listed per second of the session, a list that grew
+/// for as long as the stream ran.
 public struct NvstInboundCounters: Equatable, Sendable {
     public var stunRequests = 0
     public var stunSuccessResponses = 0
@@ -26,9 +29,6 @@ public struct NvstInboundCounters: Equatable, Sendable {
     /// mean the socket always has a backlog and this reader, not the sender, is setting the packet
     /// rate — which is how a 22 ms-per-packet receive path went unnoticed as "a slow seat".
     public var datagramsPerWakeUp: [Int: UInt64] = [:]
-    /// Datagrams accepted in each whole second, so a run reports the highest rate it actually
-    /// sustained rather than only its average. Gameplay is far burstier than a menu.
-    public var datagramsPerSecond: [Int] = []
     /// Nanoseconds spent inside the drain loop, and inside the per-datagram pipeline within it.
     /// If the loop owns most of the wall clock, the packet rate is ours to set, not the seat's.
     public var drainNanoseconds: UInt64 = 0
@@ -54,7 +54,7 @@ public struct NvstInboundCounters: Equatable, Sendable {
     }
 
     public var summary: String {
-        "in=\(total) stunReq=\(stunRequests) stunOk=\(stunSuccessResponses) stunErr=\(stunErrorResponses) dtls=\(dtls) rtp=\(rtp) other=\(other) bytes=\(bytes) punchesOut=\(punchesSent) pongsOut=\(responsesSent) rrOut=\(receiverReportsSent) rrArmed=\(receiverReportTimerArmed) rrPolls=\(receiverReportPolls) maxDatagram=\(largestDatagram) over1400=\(datagramsOver1400) peakPktPerSec=\(datagramsPerSecond.max() ?? 0) drainMs=\(drainNanoseconds / 1_000_000) processMs=\(processNanoseconds / 1_000_000) handlerMs=\(handlerNanoseconds / 1_000_000) perWake=\(datagramsPerWakeUp.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")) sendFailed=\(sendFailures)\(firstSendError == 0 ? "" : " firstErrno=\(firstSendError)") peers=\(datagramsByPeer.sorted { $0.value > $1.value }.map { "\($0.key)x\($0.value)" }.joined(separator: ","))"
+        "in=\(total) stunReq=\(stunRequests) stunOk=\(stunSuccessResponses) stunErr=\(stunErrorResponses) dtls=\(dtls) rtp=\(rtp) other=\(other) bytes=\(bytes) punchesOut=\(punchesSent) pongsOut=\(responsesSent) rrOut=\(receiverReportsSent) rrArmed=\(receiverReportTimerArmed) rrPolls=\(receiverReportPolls) maxDatagram=\(largestDatagram) over1400=\(datagramsOver1400) drainMs=\(drainNanoseconds / 1_000_000) processMs=\(processNanoseconds / 1_000_000) handlerMs=\(handlerNanoseconds / 1_000_000) perWake=\(datagramsPerWakeUp.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")) sendFailed=\(sendFailures)\(firstSendError == 0 ? "" : " firstErrno=\(firstSendError)") peers=\(datagramsByPeer.sorted { $0.value > $1.value }.map { "\($0.key)x\($0.value)" }.joined(separator: ","))"
     }
 
     /// Classifies one datagram. STUN message classes come from the two bits above the method
@@ -65,13 +65,7 @@ public struct NvstInboundCounters: Equatable, Sendable {
         }
     }
 
-    public mutating func record(datagram: Data, at second: Int = -1) {
-        if second >= 0, second < 3600 {
-            if datagramsPerSecond.count <= second {
-                datagramsPerSecond.append(contentsOf: Array(repeating: 0, count: second + 1 - datagramsPerSecond.count))
-            }
-            datagramsPerSecond[second] += 1
-        }
+    public mutating func record(datagram: Data) {
         bytes += datagram.count
         largestDatagram = max(largestDatagram, datagram.count)
         if datagram.count > 1400 { datagramsOver1400 += 1 }

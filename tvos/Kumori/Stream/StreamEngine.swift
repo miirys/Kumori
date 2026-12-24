@@ -137,15 +137,16 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     private let queue = DispatchQueue(label: "kumori.stream")
     private let encoder = InputEncoder()
 
-    private var pc: LKRTCPeerConnection?
-    private var signaling: Signaling?
-    private var input: LKRTCDataChannel?
-    private var partial: LKRTCDataChannel?
-    private var control: LKRTCDataChannel?
-    private var audio: LKRTCAudioTrack?
+    // The guarded ones are used from `queue`, WebRTC's own threads and the main thread.
+    @Guarded private var pc: LKRTCPeerConnection?
+    @Guarded private var signaling: Signaling?
+    @Guarded private var input: LKRTCDataChannel?
+    @Guarded private var partial: LKRTCDataChannel?
+    @Guarded private var control: LKRTCDataChannel?
+    @Guarded private var audio: LKRTCAudioTrack?
     private var pending: [LKRTCIceCandidate] = []
     private var remoteSet = false
-    private var offerSeen = false
+    @Guarded private var offerSeen = false
     /// Our answer went out, so the media can come up without the signaling socket.
     private var answerSent = false
     private var signIns = 0
@@ -153,20 +154,20 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     /// When the first sign-in began, on the system's uptime clock.
     private var streamStartedAt = 0.0
     private var audioObserver: NSObjectProtocol?
-    private var closed = false
+    @Guarded private var closed = false
     private var gathered: (() -> Void)?
     private var timers: [DispatchSourceTimer] = []
     private var lastBytes = 0.0
     private var lastStatsAt = 0.0
     private var lastCounts: (got: Double, lost: Double, decoded: Double, decodeTime: Double)?
     private var lastKeyframeAt = 0.0
-    private(set) var inputReady = false
+    @Guarded private(set) var inputReady = false
     private var stats = InputStats()
     /// Which pads the server has been told about. Guarded by `wireLock`.
     private var wire = PadWire()
     private let wireLock = NSLock()
     private let statsLock = NSLock()
-    private(set) var codec: String?
+    @Guarded private(set) var codec: String?
 
     /// Whether the rig sent its offer, which tells a missing picture from a rig that never started.
     var offered: Bool { offerSeen }
@@ -183,6 +184,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     }
 
     private func open() {
+        guard !closed else { return }
         onProgress("Connecting to the rig")
         activateAudio()
 
@@ -433,8 +435,9 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
                     }
                 }
                 self.gathered = finish
-                // They can all have been found before this ran, and then nothing more comes.
-                if self.pc?.iceGatheringState == .complete { finish(); return }
+                // They can all have been found, or the stream closed, before this ran, and then
+                // nothing more comes.
+                if self.closed || self.pc?.iceGatheringState == .complete { finish(); return }
                 self.queue.asyncAfter(deadline: .now() + 5, execute: finish)
             }
         }
@@ -727,15 +730,18 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     // MARK: Ending
 
     private func fail(_ message: String) {
-        guard !closed else { return }
-        close()
-        onFailed(message)
+        if end() { onFailed(message) }
     }
 
-    func close() {
-        guard !closed else { return }
-        closed = true
+    func close() { end() }
+
+    /// Whether this call was the one that ended it: the player and WebRTC can both ask at once.
+    @discardableResult
+    private func end() -> Bool {
+        guard !_closed.exchange(true) else { return false }
         queue.async {
+            // A negotiation still waiting for candidates holds this engine until it is told.
+            self.gathered?()
             for t in self.timers { t.cancel() }
             self.timers.removeAll()
             self.signaling?.close()
@@ -743,5 +749,6 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
             self.pc = nil
             self.releaseAudio()
         }
+        return true
     }
 }

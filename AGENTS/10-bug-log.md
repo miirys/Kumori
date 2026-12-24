@@ -588,3 +588,21 @@ Entry shape:
 - Symptom: shelves and the membership disappeared after a reload with a bad connection.
 - Cause: a request that failed was stored as an empty answer.
 - Fix: what could not be fetched stays as it was (`AppModel.loadAll`).
+
+### Backing out of a launch left the native receiver running
+- Symptom: (found by reading the code) none on screen. A socket and a thread stayed busy, sending to the rig's address many times a second, until Kumori was closed.
+- Cause: `NvstNativeBundle.prepare` runs on another thread than `close()`. A close that landed in the middle found no transport to stop, marked the bundle closed, and `prepare` then started one that nothing would ever stop.
+- Fix: the transport is handed over under the same lock that `close()` takes. If the bundle is already closed, `prepare` closes the transport and throws. `Signaling.connect` had the same gap and runs on its own queue now.
+- Avoid: when making something takes time, check that it is still wanted at the moment it is stored, under the lock that the close uses. `LifetimeTests` closes streams at different moments and checks that they are freed.
+
+### The display test ran on after its page was left
+- Symptom: (found by reading the code) after leaving Debug during the 120 Hz test, the app was woken for every refresh from then on.
+- Cause: the run loop keeps a `CADisplayLink`, and the link only knew the probe weakly. With the probe gone nobody was left to stop it.
+- Fix: the link's target stops the link when the probe is gone (`DisplayProbe`).
+- Avoid: a weak target needs its own way to stop the thing that calls it.
+
+### Every video packet searched its whole block
+- Symptom: (measured in a test program) with error correction in use, each packet cost about 2.4 microseconds at 80 packets a frame, and more the larger the frame.
+- Cause: `NvstFecRecovery` looked up every packet of the block each time one arrived, to see if any was missing. The stats also kept lists that grew by three numbers a second, and were copied again each time something read them.
+- Fix: packets are counted as they arrive, which brought it to about 0.9 microseconds, and the lists are gone.
+- Avoid: nothing on the receive path may take longer the larger the frame or the longer the stream.
