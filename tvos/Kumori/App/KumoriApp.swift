@@ -38,6 +38,7 @@ struct KumoriApp: App {
         // running in the cloud and shows up on Home to resume.
         .onChange(of: scenePhase) { _, now in
             if now == .background, player.active { player.background() }
+            if now == .active { Task { await app.cameBack() } }
         }
     }
 

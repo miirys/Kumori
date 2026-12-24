@@ -30,7 +30,10 @@ struct DebugPage: View {
             deviceSection
             buildSection
         }
-        .onAppear { display.measure() }
+        .onAppear {
+            display.measure()
+            settings.expireFailedRoutes()
+        }
         .onDisappear { display.stop(); ping.stop() }
     }
 

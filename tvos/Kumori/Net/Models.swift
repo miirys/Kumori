@@ -31,8 +31,17 @@ struct Game: Identifiable, Hashable {
     /// must not be empty: an empty string reads as missing, and the parse would fail.
     static let placeholder = Game(J(["id": "placeholder", "title": "Kumori"]))!
 
-    /// The variant a launch uses: the one picked on the account, else the first.
-    var launchVariant: Variant? { variants.first(where: \.selected) ?? variants.first }
+    /// The variant a launch uses: the one picked on the account, else one the player owns,
+    /// else the first. (Taking the first outright started a game owned on Epic on Steam.)
+    var launchVariant: Variant? { variants.first(where: \.selected) ?? variants.first(where: \.owned) ?? variants.first }
+
+    // Made once: a library parses hundreds of games, and these are slow to make.
+    nonisolated(unsafe) private static let iso = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 
     var store: String? { launchVariant.map { Stores.label($0.store, publisher: publisher) } }
 
@@ -47,9 +56,6 @@ struct Game: Identifiable, Hashable {
             }
             return nil
         }
-        let iso = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         self.id = id
         self.title = title
         publisher = j["publisherName"].string ?? j["developerName"].string
@@ -61,11 +67,13 @@ struct Game: Identifiable, Hashable {
             guard let url = s.string?.trimmingCharacters(in: .whitespaces), !url.isEmpty else { return nil }
             return url.contains("img.nvidiagrid.net") ? "\(url);f=jpg;w=1280" : url
         }.prefix(8).map { $0 }
-        variants = j["variants"].array.map { v in
+        variants = j["variants"].array.compactMap { v -> Variant? in
+            // Without an id there is nothing to launch.
+            guard let variantId = v["id"].string else { return nil }
             let lib = v["gfn"]["library"]
-            let played = lib["lastPlayedDate"].string.flatMap { iso.date(from: $0) ?? fractional.date(from: $0) }
+            let played = lib["lastPlayedDate"].string.flatMap { Self.iso.date(from: $0) ?? Self.isoFractional.date(from: $0) }
             return Variant(
-                id: v["id"].string ?? "",
+                id: variantId,
                 store: v["appStore"].string ?? "",
                 lastPlayed: played,
                 selected: lib["selected"].bool == true,

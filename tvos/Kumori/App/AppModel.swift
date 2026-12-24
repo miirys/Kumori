@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -49,10 +50,15 @@ final class AppModel: ObservableObject {
     private var tokens: Tokens?
     private var renewing: Task<Tokens, Error>?
     private var loginTask: Task<Void, Never>?
+    /// `signInNote` says something about the sign-in itself, not about the network.
+    private var noteExplains = false
     /// Goes up at every sign-out. Work that started before then checks it and lets go of
     /// its answer, so a load or renewal still in flight can't bring the old account back.
     private var epoch = 0
     private var clientCheckedAt = Date.distantPast
+    private var renewedAt = Date.distantPast
+    /// When the library was last asked for on its own. The first load counts from launch.
+    private var libraryAt = Date()
     #if DEBUG
     /// Set by the fixture harness: no network, no keychain, answers come from fixtures.
     private(set) var fixtureMode = false
@@ -67,13 +73,23 @@ final class AppModel: ObservableObject {
     }()
 
     func start() async {
+        // The root view can appear more than once in one run. The sign-in is read only once.
+        guard tokens == nil, !signedIn else { return }
         if let d = Keychain.load(), let t = try? JSONDecoder().decode(Tokens.self, from: d) {
             tokens = t
-            profile = Nvidia.profile(from: t.id ?? t.access)
+            profile = Self.profile(of: t)
             signedIn = true
+            if let id = profile?.userId { claimHistory(for: id) }
             await load()
         }
         loading = false
+    }
+
+    /// Who a saved sign-in belongs to: the ID token says, then the access token, and when
+    /// neither can be read, the account it was signed in as.
+    private static func profile(of t: Tokens) -> Profile? {
+        t.id.flatMap(Nvidia.profile) ?? Nvidia.profile(from: t.access)
+            ?? t.user.map { Profile(userId: $0, name: "Player", email: nil, tier: nil) }
     }
 
     /// A token the services accept, renewed first when it is about to run out, or when
@@ -89,53 +105,98 @@ final class AppModel: ObservableObject {
         if t.staleAt > Date().addingTimeInterval(60), Date().timeIntervalSince(clientCheckedAt) > recheck {
             clientCheckedAt = Date()
             if let fresh = try? await Nvidia.withClientToken(t) {
-                guard mine == epoch else { throw CancellationError() }
-                store(fresh)
-                t = fresh
+                try sameSignIn(mine)
+                // A renewal that finished meanwhile holds newer tokens than these.
+                if tokens?.access == t.access { store(fresh) }
             }
+            try sameSignIn(mine)
+            t = tokens ?? t
         }
         let expired = t.staleAt <= Date()
         if !force && t.staleAt > Date().addingTimeInterval(300) { return t.service }
+        // Renewed a moment ago: several requests refused together each ask for a renewal, and
+        // one answers them all. A clock that is days off makes every new token look expired,
+        // and would otherwise renew before every request.
+        if Date().timeIntervalSince(renewedAt) < 30 { return t.service }
         let over = APIError(message: "Your sign-in has expired.", code: 401)
         guard t.canRenew else {
             // Nothing to renew with. While the token still works, use it; after that the
             // only way forward is to sign in again.
             if !expired && !force { return t.service }
-            signOut(note: "Your sign-in has expired. Sign in again to continue.")
+            signOut(note: Self.expiredNote)
             throw over
         }
-        if let renewing { return try await renewing.value.service }
-        let userId = profile?.userId
-        let task = Task { try await Nvidia.renew(t, userId: userId) }
-        renewing = task
-        defer { if mine == epoch { renewing = nil } }
+        // Everyone who needs a renewal waits for the same one, and reads its outcome below
+        // the same way: a refusal used to reach the ones waiting as a bare server error, even
+        // while their token still worked.
+        let job = renewing ?? renewal(of: t, epoch: mine)
         do {
-            let fresh = try await task.value
-            guard mine == epoch else { throw CancellationError() }
-            store(fresh)
-            clientCheckedAt = Date()
-            if let full = try? await Nvidia.withClientToken(fresh), mine == epoch {
-                store(full)
-                return full.service
-            }
-            return fresh.service
+            let got = try await job.value
+            try sameSignIn(mine)
+            return got.service
         } catch let e as APIError where (400...403).contains(e.code) {
-            guard mine == epoch else { throw CancellationError() }
+            // Another request that waited for the same renewal has already signed out.
+            guard mine == epoch else { throw over }
             // NVIDIA said no. If the token had not run out yet, keep using it for now.
             if !expired && !force { return t.service }
-            signOut(note: "Your sign-in has expired. Sign in again to continue.")
+            signOut(note: Self.expiredNote)
             throw over
         } catch {
+            try sameSignIn(mine)
             // Offline, or NVIDIA is having trouble (a 5xx or 429): the saved tokens may still work.
-            if error is CancellationError || expired || force { throw error }
+            if expired || force { throw error }
             return t.service
         }
     }
 
-    private func store(_ t: Tokens) {
+    /// Starts the one renewal that runs at a time. It saves what it gets by itself, so the
+    /// new sign-in is kept even when the request that asked for it was called off.
+    private func renewal(of t: Tokens, epoch mine: Int) -> Task<Tokens, Error> {
+        let userId = profile?.userId ?? t.user
+        let job = Task { [self] () async throws -> Tokens in
+            defer { if mine == epoch { renewing = nil } }
+            let fresh = try await Nvidia.renew(t, userId: userId)
+            try sameSignIn(mine)
+            store(fresh)
+            renewedAt = Date()
+            clientCheckedAt = Date()
+            guard let full = try? await Nvidia.withClientToken(fresh) else { return fresh }
+            try sameSignIn(mine)
+            store(full)
+            return full
+        }
+        renewing = job
+        return job
+    }
+
+    /// Stops work that began before a sign-out. Not a CancellationError: a launch takes that
+    /// as the player backing out, and stayed on its loading screen without a word.
+    private func sameSignIn(_ mine: Int) throws {
+        if mine != epoch { throw APIError(message: "Sign in first.", code: 401) }
+    }
+
+    private func store(_ new: Tokens) {
+        var t = new
+        if let p = t.id.flatMap(Nvidia.profile) ?? (profile == nil ? Self.profile(of: t) : nil) { profile = p }
+        t.user = profile?.userId ?? t.user
         tokens = t
         Keychain.save(try? JSONEncoder().encode(t))
-        if let p = Nvidia.profile(from: t.id ?? t.access) { profile = p }
+    }
+
+    /// The play history kept on this Apple TV belongs to one account. When another one signs
+    /// in, it starts empty instead of showing what the last person played. The account is
+    /// remembered as a hash, not by its id.
+    private func claimHistory(for userId: String) {
+        let owner = SHA256.hash(data: Data(userId.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let key = "historyOwner"
+        let last = UserDefaults.standard.string(forKey: key)
+        if last == owner { return }
+        if last != nil {
+            Playtime.forget()
+            StreamHistory.shared.forget()
+            playSessions = []
+        }
+        UserDefaults.standard.set(owner, forKey: key)
     }
 
     // MARK: Sign-in
@@ -149,14 +210,19 @@ final class AppModel: ObservableObject {
         loginTask = Task {
             // A note that explains the code on screen (why the sign-in ended, or that the
             // last code was declined) stays up with the next code. A network note doesn't.
-            var keepNote = signInNote != nil && signInNote != Self.offlineNote
+            var keepNote = noteExplains
+            var failures = 0
             while !Task.isCancelled && !signedIn {
                 do {
                     let provider = try await Nvidia.defaultProvider()
                     streamingBase = provider.streamingUrl
                     let c = try await Nvidia.startDeviceLogin(provider, deviceId: deviceId)
                     challenge = c
-                    if !keepNote { signInNote = nil }
+                    failures = 0
+                    if !keepNote {
+                        signInNote = nil
+                        noteExplains = false
+                    }
                     keepNote = false
                     var wait = c.interval
                     var blips = 0
@@ -181,6 +247,7 @@ final class AppModel: ObservableObject {
                         case .denied:
                             signInNote = "The sign-in was declined. Here is a new code."
                             keepNote = true
+                            noteExplains = true
                             break waiting
                         case .done(let t):
                             let full = (try? await Nvidia.withClientToken(t)) ?? t
@@ -189,6 +256,7 @@ final class AppModel: ObservableObject {
                             // must not save its account.
                             if Task.isCancelled { return }
                             store(full)
+                            if let id = profile?.userId { claimHistory(for: id) }
                             // The same way in as a cold start: the wordmark while the library
                             // loads, then Home with its games, so Play has focus from the
                             // first frame instead of the tab bar (K-51).
@@ -205,16 +273,23 @@ final class AppModel: ObservableObject {
                     return
                 } catch {
                     if Task.isCancelled { return }
-                    signInNote = Self.offlineNote
+                    // A refusal keeps its number on screen: it is the only thing that tells
+                    // it from a network that is down.
+                    let code = (error as? APIError)?.code ?? 0
+                    signInNote = code > 0 ? "NVIDIA answered with error \(code). Trying again." : Self.offlineNote
+                    noteExplains = false
                     keepNote = false
                     // A code that has run out can't be used, so don't leave it up.
                     if let c = challenge, c.expiresAt <= Date() { challenge = nil }
-                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    // 4, 8, 16, then every 30 seconds, so an outage isn't hammered all night.
+                    failures += 1
+                    try? await Task.sleep(for: .seconds(min(30, 2 << min(failures, 4))))
                 }
             }
         }
     }
 
+    private static let expiredNote = "Your sign-in has expired. Sign in again to continue."
     private static let offlineNote = "Couldn\u{2019}t reach NVIDIA. Trying again."
 
     /// `note` says why, when it wasn't the person's own choice. It shows on the sign-in screen.
@@ -224,7 +299,9 @@ final class AppModel: ObservableObject {
         renewing?.cancel()
         renewing = nil
         clientCheckedAt = .distantPast
+        renewedAt = .distantPast
         signInNote = note
+        noteExplains = note != nil
         problem = nil
         vpcId = nil
         tokens = nil
@@ -235,10 +312,12 @@ final class AppModel: ObservableObject {
         membershipAt = nil
         library = []
         shelves = []
+        playHistoryChecked = false
         sessions = []
         regions = []
         listed = []
         ending = []
+        ended = []
         challenge = nil
         loaded = false
     }
@@ -332,21 +411,60 @@ final class AppModel: ObservableObject {
         membershipAt = Date()
     }
 
+    /// Asks for the library again after a stream, so the game just played moves to the front
+    /// of Recently played. It used to stay where it was until Kumori was opened again.
+    func refreshLibrary() async {
+        #if DEBUG
+        if fixtureMode { return }
+        #endif
+        let mine = epoch
+        guard loaded, let vpcId, let token = try? await serviceToken(),
+              let games = try? await Nvidia.library(token: token, vpcId: vpcId), mine == epoch else { return }
+        // Only a change is published: every screen of games redraws for it.
+        if !games.isEmpty, games != library { library = games }
+        libraryAt = Date()
+    }
+
+    /// Kumori is on screen again. tvOS keeps an app suspended for days, and the running games,
+    /// the time left and the library were still the ones from before.
+    func cameBack() async {
+        #if DEBUG
+        if fixtureMode { return }
+        #endif
+        guard signedIn, !loading else { return }
+        // Nothing loaded last time (the network was down, say): try the whole of it again.
+        guard loaded else { return await load() }
+        await refreshSessions()
+        if (membershipAt ?? .distantPast).timeIntervalSinceNow < -600 { await refreshMembership() }
+        if libraryAt.timeIntervalSinceNow < -1800 { await refreshLibrary() }
+    }
+
     func refreshSessions() async {
+        #if DEBUG
+        if fixtureMode { return }
+        #endif
         let mine = epoch
         guard let token = try? await serviceToken() else { return }
         if let list = try? await Nvidia.activeSessions(streamingBase: streamingBase, token: token, deviceId: deviceId), mine == epoch {
             listed = list
-            // Only when it changed: every screen of games watches this model, and a list
-            // handed over unchanged redrew every tile on screen each time it was asked for.
-            let now = list.filter { !ending.contains($0.sessionId) }
-            if now != sessions { sessions = now }
+            // Once the server stops listing a session that was ended, there is nothing to hide.
+            ended.formIntersection(list.map(\.sessionId))
+            showSessions()
         }
+    }
+
+    /// Only when it changed: every screen of games watches this model, and a list handed over
+    /// unchanged redrew every tile on screen each time it was asked for.
+    private func showSessions() {
+        let now = listed.filter { !ending.contains($0.sessionId) && !ended.contains($0.sessionId) }
+        if now != sessions { sessions = now }
     }
 
     /// Sessions being ended right now. They are left off `sessions` at once, so the resume
     /// tile goes away the moment End is pressed instead of after the server catches up.
     private var ending: Set<String> = []
+    /// Sessions the server has agreed to end and still lists while it winds them down.
+    private var ended: Set<String> = []
     /// The last list the server gave, sessions being ended included.
     private var listed: [ActiveSession] = []
 
@@ -355,13 +473,32 @@ final class AppModel: ObservableObject {
 
     func hideWhileEnding(_ id: String) {
         ending.insert(id)
-        sessions.removeAll { $0.sessionId == id }
+        showSessions()
     }
 
     /// The end is over, one way or the other. If the server still lists it, it shows again.
     func doneEnding(_ id: String) {
         ending.remove(id)
-        sessions = listed.filter { !ending.contains($0.sessionId) }
+        showSessions()
+    }
+
+    /// The server took the end and is still winding the session down. It stays off Home, and
+    /// a new launch waits for it, until the list no longer has it or a little while has
+    /// passed. Left in `ending` for good, it made every later launch wait 30 seconds.
+    func windingDown(_ id: String) {
+        ended.insert(id)
+        let mine = epoch
+        Task {
+            for seconds in [3, 5, 10] {
+                try? await Task.sleep(for: .seconds(seconds))
+                guard mine == epoch else { return }
+                await refreshSessions()
+                if !ended.contains(id) { break }
+            }
+            guard mine == epoch else { return }
+            ending.remove(id)
+            showSessions()
+        }
     }
 
     /// The session as the server last listed it, even while it is being ended.
@@ -375,17 +512,29 @@ final class AppModel: ObservableObject {
             return library.filter { $0.title.localizedCaseInsensitiveContains(text) }
         }
         #endif
-        guard let vpcId, let token = try? await serviceToken() else { return nil }
+        guard let token = try? await serviceToken() else { return nil }
+        // The region comes with the first load. When that failed, Search asks for it itself:
+        // its Try Again could never work before, whatever the network did since.
+        if vpcId == nil {
+            let mine = epoch
+            guard let info = try? await Nvidia.serverInfo(streamingBase: streamingBase, token: token), mine == epoch else { return nil }
+            vpcId = info.vpcId
+            if regions.isEmpty { regions = info.regions }
+        }
+        guard let vpcId else { return nil }
         return try? await Nvidia.search(token: token, vpcId: vpcId, text: text)
     }
 
     /// The game a running session belongs to, when it is one we know.
     func game(for s: ActiveSession) -> Game? {
-        (library + shelves.flatMap(\.games)).first { g in g.id == s.appId || g.variants.contains { $0.id == s.appId } }
+        // A session can come without a game id. That matches nothing, rather than the first
+        // game with a missing id of its own.
+        guard !s.appId.isEmpty else { return nil }
+        return (library + shelves.flatMap(\.games)).first { g in g.id == s.appId || g.variants.contains { $0.id == s.appId } }
     }
 
     func session(for g: Game) -> ActiveSession? {
-        sessions.first { s in g.id == s.appId || g.variants.contains { $0.id == s.appId } }
+        sessions.first { s in !s.appId.isEmpty && (g.id == s.appId || g.variants.contains { $0.id == s.appId }) }
     }
 
     /// Games played most recently first, for the top of Home.
@@ -412,11 +561,13 @@ extension AppModel {
         var challenge: DeviceChallenge?
         var signInNote: String?
         var searchFails = false
+        var tokens: Tokens?
     }
 
     func applyFixture(_ s: FixtureState) {
         fixtureMode = true
         fixtureSearchFails = s.searchFails
+        tokens = s.tokens
         signedIn = s.signedIn
         loading = s.loading
         loaded = s.loaded

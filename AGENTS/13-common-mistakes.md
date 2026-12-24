@@ -20,6 +20,8 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Remembering a route failure across launches.
 - Adding a re sign in timer to signaling.
 - Treating a 5xx as a reason to sign out.
+- Reading an answer without the expected list as an empty list.
+- Sending a request that starts or ends a session through the retry meant for reads.
 - Hiding the service's error code from the error screen.
 
 ## Display

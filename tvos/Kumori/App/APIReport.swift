@@ -163,7 +163,7 @@ struct APIReport {
             if let q = s.queuePosition { c["queuePosition"] = q }
             d["cloud"] = c
         }
-        d["requested"] = ["resolution": settings.mode.resolution.label, "fps": settings.mode.fps, "codec": settings.codec.label, "bitrateMbps": settings.bitrateMbps]
+        d["requested"] = ["resolution": settings.mode.resolution.label, "fps": settings.mode.fps, "codec": settings.codec.label, "bitrate": Settings.bitrateLabel(settings.bitrateChoice)]
         if let m = player.playing { d["playing"] = ["resolution": m.resolution.label, "fps": m.fps] }
         if let t = player.playingFor { d["playingForSeconds"] = Int(t) }
         return d
@@ -233,12 +233,15 @@ struct APIReport {
             "width": settings.mode.width, "height": settings.mode.height,
             "fps": settings.mode.fps,
             "codec": settings.codec.label,
-            "bitrateMbps": settings.bitrateMbps,
+            "bitrate": Settings.bitrateLabel(settings.bitrateChoice),
             "region": settings.region.isEmpty ? "Automatic" : settings.region,
             "stats": settings.statsLabel,
             "idleEndMinutes": settings.idleMinutes,
             "audioLayout": settings.audioLayout.label,
             "mouseSensitivity": settings.mouseSensitivity,
+            "kumoriLink": KumoriLink.shared.box == nil ? "Off" : "On",
+            // The store picked on a game's page, by game id.
+            "storeChoice": settings.storeChoice,
             "dlss": [
                 "model": settings.dlssModel.label, "quality": settings.dlssQuality.label,
                 "rayReconstruction": settings.dlssRays, "frameGeneration": settings.dlssFrames.label,
@@ -250,7 +253,8 @@ struct APIReport {
 
     var account: [String: Any] {
         var d: [String: Any] = ["signedIn": app.signedIn]
-        if let p = app.profile { d["name"] = p.name }
+        // Without a name of its own, the account goes by the start of its email address.
+        if let p = app.profile, !p.nameFromEmail { d["name"] = p.name }
         if let m = app.membership {
             if let t = m.tier { d["plan"] = t }
             d["unlimited"] = m.unlimited
@@ -274,7 +278,6 @@ struct APIReport {
             "av1Hardware": HardwareDecoders.av1Hardware,
             "audioChannels": AVAudioSession.sharedInstance().maximumOutputNumberOfChannels,
         ]
-        if let ip = LocalAddress.ipv4() { d["address"] = ip }
         let chain = DisplayChain.read()
         d["chain"] = chain.dictionary
         return d
