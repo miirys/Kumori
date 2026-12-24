@@ -17,7 +17,7 @@
           buildInputs = with pkgs; [
             qt6.qtbase qt6.qtdeclarative qt6.qtsvg qt6.qtwebsockets qt6.qtwayland qt6Packages.qtkeychain qt6Packages.qcoro
             ffmpeg.dev sdl3 (webrtc pkgs) usrsctp srtp openssl libopus qrencode vulkan-headers
-            wayland wayland-protocols libxkbcommon libva libdrm libGL libx11 libxi libxfixes libxcb nv-codec-headers-12
+            wayland wayland-protocols libxkbcommon libva libdrm libGL libx11 libxi libxcursor libxfixes libxcb nv-codec-headers-12
           ];
         };
       });

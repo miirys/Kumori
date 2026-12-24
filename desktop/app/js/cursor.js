@@ -8,7 +8,7 @@
 
 /** Windows' standard cursors in the rig's numbering, as CSS cursors. 0 is "hidden". */
 export const SYSTEM = ['none', 'default', 'text', 'wait', 'crosshair', 'progress', 'nwse-resize', 'nesw-resize',
-  'ew-resize', 'ns-resize', 'move', 'pointer', 'help'];
+  'ew-resize', 'ns-resize', 'move', 'default', 'pointer', 'help'];
 
 /**
  * Reads one cursor message:
