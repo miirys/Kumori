@@ -70,7 +70,7 @@ enum MediaCheckpoint: Equatable {
         case .decodedNotShown:
             return "Video arrived but never reached the screen. Try again."
         case .shown:
-            return "The stream stopped."
+            return "The connection to the rig was lost."
         }
     }
 }

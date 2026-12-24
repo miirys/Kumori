@@ -159,6 +159,8 @@ enum Stores {
     static func short(_ code: String, publisher: String? = nil) -> String {
         let full = label(code, publisher: publisher)
         if let s = shortNames[full] { return s }
+        // A known one-word name is already short, and keeps its own capitals ("GOG").
+        if names.values.contains(full), !full.contains(" ") { return full }
         // Unknown stores: drop the words that only say it's a store, including ones run
         // together ("KUROGAMESLAUNCHER"), and keep the name in front of them.
         var words = full.replacingOccurrences(of: "_", with: " ").split(separator: " ").map(String.init)
