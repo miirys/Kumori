@@ -31,6 +31,22 @@ final class CatalogTests: XCTestCase {
         }
     }
 
+    func testDescriptionsArePlainWords() {
+        XCTAssertEqual(Game.plain("<b>Tom &amp; Kit&#39;s</b> &ldquo;big&rdquo; day&hellip;"), "Tom & Kit\u{2019}s \u{201C}big\u{201D} day\u{2026}")
+        XCTAssertEqual(Game.plain("Caf&#xE9;&nbsp;Racer&trade;"), "Caf\u{e9} Racer\u{2122}")
+        XCTAssertEqual(Game.plain("R&D &amp;quot; &unknown; &"), "R&D &quot; &unknown; &", "read once, and only what it knows")
+    }
+
+    func testARepeatedScreenshotIsShownOnce() {
+        let g = Game(J(["id": "g", "title": "Game", "images": ["SCREENSHOTS": ["https://a.example/1", "https://a.example/2", "https://a.example/1"]]]))
+        XCTAssertEqual(g?.screenshots, ["https://a.example/1", "https://a.example/2"])
+    }
+
+    func testShortStoreNames() {
+        let names = ["GOG", "EA_APP", "EPIC", "STEAM", "GFN", "KUROGAMESLAUNCHER", "PLAYCO"].map { Stores.short($0) }
+        XCTAssertEqual(names, ["GOG", "EA", "Epic", "Steam", "GeForce NOW", "Kuro", "Playco"])
+    }
+
     private func page(_ ids: [String], next: String?) -> String {
         let items = ids.map { #"{"id":"\#($0)","title":"\#($0)"}"# }.joined(separator: ",")
         return #"{"data":{"apps":{"items":[\#(items)],"pageInfo":{"hasNextPage":\#(next != nil),"endCursor":"\#(next ?? "")"}}}}"#
@@ -118,5 +134,29 @@ final class SettingsTests: XCTestCase {
         s.bitrateChoice = 0
         XCTAssertFalse(Settings().bitrateChosen)
         XCTAssertEqual(Settings().bitrateMbps, 50)
+    }
+}
+
+/// Which screen B on a Kumori Link controller goes back from.
+@MainActor
+final class LinkBackTests: XCTestCase {
+    func testThePageOnTopGoesBackFirst() {
+        let back = LinkBack()
+        var ran: [String] = []
+        func screen(_ name: String, _ frame: CGRect) -> LinkBack.Entry {
+            let e = LinkBack.Entry()
+            e.frame = frame
+            e.action = { ran.append(name) }
+            back.add(e)
+            return e
+        }
+        let pane = screen("pane", CGRect(x: 580, y: 200, width: 1260, height: 820))
+        let page = screen("page", CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let button = CGRect(x: 700, y: 800, width: 200, height: 80)
+        back.action(around: button)?()
+        back.remove(page)
+        back.action(around: button)?()
+        XCTAssertNil(back.action(around: CGRect(x: 100, y: 300, width: 200, height: 80)), "the categories have no Back of their own")
+        withExtendedLifetime(pane) { XCTAssertEqual(ran, ["page", "pane"]) }
     }
 }

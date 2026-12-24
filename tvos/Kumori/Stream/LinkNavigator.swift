@@ -540,7 +540,7 @@ final class LinkNavigator: ObservableObject {
             }
             return
         }
-        // Screens register what Menu does on them (`onBack`); the innermost one under focus wins.
+        // Screens register what Menu does on them (`onBack`); the newest one under focus wins.
         if let action = LinkBack.shared.action(around: Self.frame(of: item, in: window)) {
             action()
             note("back: screen handler")

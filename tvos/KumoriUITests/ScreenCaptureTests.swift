@@ -211,7 +211,7 @@ final class ScreenCaptureTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         FixtureHarness.capture("edge-2-library-next-row-end", in: self)
         app.terminate()
-        for (name, fixture, rows) in [("about", "app-settings-about", 11), ("playtime", "app-settings-playtime", 8),
+        for (name, fixture, rows) in [("about", "app-settings-about", 10), ("playtime", "app-settings-playtime", 8),
                                       ("controllers", "app-settings-controllers", 8)] {
             app = FixtureHarness.launch(fixture)
             // The fixture moves focus into the page a moment after it shows.

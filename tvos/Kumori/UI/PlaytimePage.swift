@@ -28,7 +28,7 @@ struct PlaytimePage: View {
             Section {
                 HStack(spacing: 18) {
                     tab("Sessions", on: !byGame) { byGame = false }
-                        .settingsFocus(.item(0))
+                        .settingsFocus(.item(.playtime, 0))
                     tab("By Game", on: byGame) { byGame = true }
                 }
                 .focusSection()
@@ -78,7 +78,7 @@ struct PlaytimePage: View {
             let slice = Array(sessions.dropFirst(current * Self.perPage).prefix(Self.perPage))
             ForEach(slice) { s in
                 Button {
-                    withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.42, dampingFraction: 0.86)) {
+                    withAnimation(motion) {
                         expanded = expanded == s.id ? nil : s.id
                     }
                 } label: {
@@ -88,7 +88,7 @@ struct PlaytimePage: View {
                     Button { openGame(g) } label: {
                         SettingsRow(title: "Open \(g.title)", icon: "arrow.up.forward.app", chevron: true)
                     }
-                    .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .transition(Self.unfold(reduced))
                 }
             }
             if pages > 1 { pager(current, of: pages, turning: $page) }
@@ -125,9 +125,16 @@ struct PlaytimePage: View {
         .focusSection()
     }
 
+    private var motion: Animation { reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9) }
+
+    /// How a session's details come out from under its row.
+    fileprivate static func unfold(_ reduced: Bool) -> AnyTransition {
+        reduced ? .opacity : .opacity.combined(with: .move(edge: .top))
+    }
+
     private func turn(_ page: Binding<Int>, to p: Int, of pages: Int) {
         guard (0..<pages).contains(p) else { return }
-        withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9)) {
+        withAnimation(motion) {
             page.wrappedValue = p
             expanded = nil
         }
@@ -163,7 +170,7 @@ struct PlaytimePage: View {
 
     private func tab(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9)) {
+            withAnimation(motion) {
                 action()
                 expanded = nil
             }
@@ -284,12 +291,14 @@ private struct UsageBar: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            let fill = max(18, w * min(1, max(0, fraction)) * (grown ? 1 : 0.0001))
+            let fill = max(16, w * min(1, max(0, fraction)) * (grown ? 1 : 0.0001))
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.1))
                 Capsule()
                     .fill(Color(white: 0.92))
                     .frame(width: fill)
+                    // Nothing used, nothing drawn: the shortest bar still reads as some.
+                    .opacity(fraction > 0 ? 1 : 0)
             }
         }
         .frame(height: 16)
@@ -342,7 +351,7 @@ private struct SessionRow: View {
                     }
                 }
                 .padding(.leading, 118)
-                .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                .transition(PlaytimePage.unfold(reduced))
             }
         }
     }

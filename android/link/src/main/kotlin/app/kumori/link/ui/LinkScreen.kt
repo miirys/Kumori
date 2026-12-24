@@ -473,7 +473,6 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
     private var dropL = 0f; private var dropR = 0f
     private var anim: ValueAnimator? = null
     private val drop = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dropEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val r = RectF()
 
     init {
@@ -558,9 +557,6 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
             val rad = r.height() / 2
             drop.color = 0x26FFFFFF
             c.drawRoundRect(r, rad, rad, drop)
-            dropEdge.color = 0x40FFFFFF
-            dropEdge.strokeWidth = dp(1f)
-            c.drawRoundRect(r, rad, rad, dropEdge)
         }
         super.dispatchDraw(c)
     }

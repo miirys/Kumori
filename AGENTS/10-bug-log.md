@@ -358,6 +358,12 @@ Entry shape:
 - Fix: `KumoriLink.navigate` adopts what was held before that report, then handles the report.
 - Avoid: adopt the old state, never the new one.
 
+### Link's B went back on the screen underneath
+- Symptom: on a game's page opened from Playtime, B on a Kumori Link controller moved Settings behind it and left the page open.
+- Cause: `LinkBack` took the smallest screen around the focused item, and the Settings pane is smaller than the page over it.
+- Fix: the newest screen whose frame holds the focus wins (`LinkBack.action(around:)`, checked by `LinkBackTests`).
+- Avoid: a covered screen stays registered. What is on top is what appeared last, not what is smallest.
+
 ## Interface
 
 ### Home jumped and the game page ended up shrunken with black borders
@@ -471,6 +477,24 @@ Entry shape:
 - Fix: it is a row like the others.
 - Avoid: nothing goes under the last focusable row of a page.
 
+### A focused card turned black when its wide picture was missing
+- Symptom: a card opened under focus and its poster faded out over nothing.
+- Cause: the wide picture counted as ready once its download had ended, also when it had failed or there was no address for it.
+- Fix: the poster stays unless the wide picture really came. One that failed is asked for again the next time the card opens (`TVExpandingCard`).
+- Avoid: "finished" is not "arrived". Check what a load returned.
+
+### Back from a choice page jumped into it again
+- Symptom: Back right after opening Resolution or another choice page sometimes put focus back on the page that was leaving.
+- Cause: the page asks for focus up to four times while it slides in, and kept asking on its way out.
+- Fix: it stops once Settings shows another page (`SettingsNav.page`).
+- Avoid: a view that is animating out still runs its tasks. Check that it is still the one on show.
+
+### Playtime moved with Reduce Motion on
+- Symptom: details slid out from under a session, and the page number rolled.
+- Cause: the page used its own springs and `.move` transitions without reading `tvReduceMotion`.
+- Fix: one animation for the page and one transition, both of which follow the setting (`PlaytimePage.motion`, `unfold`).
+- Avoid: a new `withAnimation`, `.transition` or `.contentTransition` needs its Reduce Motion version in the same change.
+
 ## Account, library and settings
 
 ### Signed out after a restart although the sign in was still good
@@ -502,6 +526,12 @@ Entry shape:
 - Cause: the Apple TV puts out 4K at 60 Hz at most, so the launch lowered it without a word.
 - Fix: `Capabilities.check` blocks more than 60 fps at 4K and says "Up to 1440p". A saved 4K at 120 loads as 4K at 60.
 - Avoid: do not offer a setting that no launch can honour.
+
+### No server location was ticked
+- Symptom: the row said Automatic, but its page showed no choice as the one in use.
+- Cause: the saved location was no longer offered, and only the row allowed for that.
+- Fix: the list treats a location that is gone as Automatic too.
+- Avoid: a row and the page it opens must read the setting the same way.
 
 ## Local API and diagnostics
 
