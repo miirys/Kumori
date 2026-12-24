@@ -149,6 +149,72 @@ final class InputRouteTests: XCTestCase {
     }
 }
 
+final class ActivityGateTests: XCTestCase {
+    func testTheFirstReportIsWhereItRests() {
+        var g = ActivityGate()
+        XCTAssertFalse(g.moved(PadReport(lx: 30_000)))
+        XCTAssertFalse(g.moved(PadReport(lx: 30_000)))
+    }
+
+    /// Each step is under the margin, as a stick pushed over slowly reports them.
+    func testASlowPushCounts() {
+        var g = ActivityGate()
+        _ = g.moved(PadReport())
+        let steps = stride(from: 1000, through: 20_000, by: 1000).map { g.moved(PadReport(lx: $0)) }
+        XCTAssertEqual(steps.filter { $0 }.count, 4)
+        var t = ActivityGate()
+        _ = t.moved(PadReport())
+        XCTAssertTrue(stride(from: 10, through: 250, by: 10).map { t.moved(PadReport(rt: $0)) }.contains(true))
+    }
+
+    func testDriftDoesNot() {
+        var g = ActivityGate()
+        _ = g.moved(PadReport())
+        for i in 0..<200 { XCTAssertFalse(g.moved(PadReport(lx: i % 2 == 0 ? 1500 : -1500, ry: 900))) }
+    }
+
+    func testAnyButtonCounts() {
+        var g = ActivityGate()
+        _ = g.moved(PadReport())
+        XCTAssertTrue(g.moved(PadReport(buttons: InputEncoder.a)))
+        XCTAssertFalse(g.moved(PadReport(buttons: InputEncoder.a)))
+        XCTAssertTrue(g.moved(PadReport()))
+    }
+}
+
+final class RumbleMessageTests: XCTestCase {
+    private let state: [UInt8] = [0x01, 0x00, 0x06, 0x00, 0x01, 0x00, 0xff, 0xff, 0x00, 0x00]
+
+    func testAStateLastsASecond() {
+        let want = [PadRumbleEvent(slot: 1, low: 1, high: 0, seconds: 1)]
+        XCTAssertEqual(RumbleMessage.parse([0x0b, 0x01] + state), want)
+        // The same with the length of the rest after the command, as the native route has it.
+        XCTAssertEqual(RumbleMessage.parse([0x0b, 0x01, 0x0a, 0x00] + state), want)
+    }
+
+    func testAPulseCarriesItsLength() {
+        let two: [UInt8] = [0x02, 0x00, 0x10, 0x00,
+                            0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xf4, 0x01,
+                            0x02, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00]
+        XCTAssertEqual(RumbleMessage.parse([0x0b, 0x01] + two), [
+            PadRumbleEvent(slot: 0, low: 0, high: 1, seconds: 0.5),
+            PadRumbleEvent(slot: 2, low: 1, high: 0, seconds: 1),
+        ])
+    }
+
+    /// The format hasn't been seen on this route, so anything that doesn't add up is left alone.
+    func testAnythingElseIsNotRumble() {
+        XCTAssertNil(RumbleMessage.parse([]))
+        XCTAssertNil(RumbleMessage.parse([0x0b, 0x01]))
+        XCTAssertNil(RumbleMessage.parse([0x0e, 0x02, 0x03, 0x00, 0x00, 0x00]))
+        XCTAssertNil(RumbleMessage.parse([0x0b, 0x01] + state.dropLast()))
+        XCTAssertNil(RumbleMessage.parse([0x0b, 0x01] + state + [0]))
+        XCTAssertNil(RumbleMessage.parse([0x0b, 0x01, 0x03, 0x00] + state.dropFirst(2)))
+        // A pad that can't exist is left out.
+        XCTAssertEqual(RumbleMessage.parse([0x0b, 0x01, 0x01, 0x00, 0x06, 0x00, 0x04, 0x00, 1, 0, 1, 0]), [])
+    }
+}
+
 final class OwnershipTests: XCTestCase {
     /// Two whole sessions: waiting, playing, menu, playing, leaving. Each step has exactly one
     /// owner, and the game only has the buttons while playing with the menu closed.

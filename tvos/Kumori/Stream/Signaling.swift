@@ -29,7 +29,7 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
     private var closed = false
     private var task: URLSessionWebSocketTask?
     private var session: URLSession?
-    private var beat: Timer?
+    private var beat: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "kumori.signaling")
 
     init(url: String, sessionId: String, resolution: String, peerName: String, extraQuery: String = "", extraProtocols: [String] = [], attempt: Int = 1) {
@@ -64,13 +64,13 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        // Closed while it was still opening: nothing here may start again.
+        guard !closed else { return }
         // The server must echo the session subprotocol; "none" here means it didn't take it.
         SignalingLog.note(attempt, "open, subprotocol \(`protocol`.map { $0.hasPrefix("x-nv-sessionid.") ? "x-nv-sessionid.…" : String($0.prefix(40)) } ?? "none")")
         // The rig only sends its offer once it has our peer information.
         sendPeerInfo("open")
-        DispatchQueue.main.async { [weak self] in
-            self?.beat = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self?.queue.async { self?.send(["hb": 1]) } }
-        }
+        startBeat()
         onOpen()
     }
 
@@ -184,11 +184,20 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// The heartbeat starts and stops on this object's own queue, like everything else that
+    /// looks at `closed`, so it can't be started after the end.
+    private func startBeat() {
+        guard !closed, beat == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 5, repeating: 5)
+        t.setEventHandler { [weak self] in self?.send(["hb": 1]) }
+        t.resume()
+        beat = t
+    }
+
     private func stopBeat() {
-        DispatchQueue.main.async { [weak self] in
-            self?.beat?.invalidate()
-            self?.beat = nil
-        }
+        beat?.cancel()
+        beat = nil
     }
 
     private func finish(_ reason: SignalingClose) {

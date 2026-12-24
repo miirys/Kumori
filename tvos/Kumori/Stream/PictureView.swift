@@ -83,15 +83,38 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     private let paceLock = NSLock()
     private var waiting: [CVPixelBuffer] = []
     private var ticker: Thread?
+    /// The stream whose frames are welcome now, or nil between streams. A decoder still hands
+    /// over a frame or two after its stream was closed; without this one of those started the
+    /// beat again with nobody left to stop it, and could pass for the next stream's first
+    /// picture.
+    private var run: UInt64?
+    private var runs: UInt64 = 0
     /// One refresh, in nanoseconds, for the stream's rate. The beat itself is the display's,
     /// but the display link is asked for this rate: a link left at the system's default rate
     /// is free to tick slower than the HDMI mode, and every tick it skips is a frame dropped
     /// from the two-deep queue below (a 120 fps stream shown at 60-100).
     var refreshNanos: UInt64 = 16_666_667
 
-    /// Shows a native frame on the next refresh (see the note above).
-    func showPaced(_ pixels: CVPixelBuffer) {
+    /// Opens the feed for one native stream. Its frames come with the number returned here,
+    /// until `stopPacing()` or the next stream.
+    func startPacing() -> UInt64 {
         paceLock.lock()
+        defer { paceLock.unlock() }
+        runs &+= 1
+        run = runs
+        return runs
+    }
+
+    private func welcomes(_ stream: UInt64) -> Bool {
+        paceLock.lock()
+        defer { paceLock.unlock() }
+        return run == stream
+    }
+
+    /// Shows a native frame on the next refresh (see the note above).
+    func showPaced(_ pixels: CVPixelBuffer, from stream: UInt64) {
+        paceLock.lock()
+        guard run == stream else { paceLock.unlock(); return }
         waiting.append(pixels)
         if waiting.count > 2 {
             count(dropped: UInt64(waiting.count - 2))
@@ -131,13 +154,15 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
                 next = waiting.removeFirst()
             }
         }
+        let stream = run
         paceLock.unlock()
-        if let next { show(next) }
+        if let next, let stream { show(next, from: stream) }
     }
 
     /// Stops the beat and forgets the frames held back.
     func stopPacing() {
         paceLock.lock()
+        run = nil
         ticker?.cancel()
         ticker = nil
         waiting.removeAll()
@@ -208,11 +233,11 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
         }
     }
 
-    /// A frame the native NVST receiver decoded. Called on its decode queue.
-    func show(_ pixels: CVPixelBuffer) {
+    /// A frame the native NVST receiver decoded. Called on the ticker thread.
+    private func show(_ pixels: CVPixelBuffer, from stream: UInt64) {
         lock.lock()
         defer { lock.unlock() }
-        guard let r = screen, let sample = sampleBuffer(pixels) else { return }
+        guard welcomes(stream), let r = screen, let sample = sampleBuffer(pixels) else { return }
         if r.status == .failed || r.requiresFlushToResumeDecoding {
             if r.status == .failed, !reportedFailure {
                 reportedFailure = true
@@ -228,8 +253,10 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
             shown = true
             let fmt = CVPixelBufferGetPixelFormatType(pixels)
             Self.logger.notice("picture first frame \(CVPixelBufferGetWidth(pixels), privacy: .public)x\(CVPixelBufferGetHeight(pixels), privacy: .public) format \(Self.fourCC(fmt), privacy: .public) from native")
-            let first = onFirst
-            DispatchQueue.main.async { first?() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.welcomes(stream) else { return }
+                self.onFirst?()
+            }
         }
     }
 

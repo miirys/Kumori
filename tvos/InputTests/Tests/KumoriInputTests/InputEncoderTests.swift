@@ -54,6 +54,13 @@ final class InputEncoderTests: XCTestCase {
         XCTAssertEqual(hex(third[11..<13]), "0003")
     }
 
+    /// Rumble is asked for with input type 13, framed like any lone event.
+    func testAskingForRumble() {
+        XCTAssertEqual(hex(encoder(3).haptics(enabled: true)), "23" + "0102030405060708" + "22" + "0d000000" + "0001")
+        XCTAssertEqual(hex(encoder(3).haptics(enabled: false)), "23" + "0102030405060708" + "22" + "0d000000" + "0000")
+        XCTAssertEqual(hex(encoder(2).haptics(enabled: true)), "0d000000" + "0001")
+    }
+
     func testSequenceWrapsAfter65535() {
         let e = encoder(3)
         var last = Data()

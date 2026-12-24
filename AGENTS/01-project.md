@@ -70,6 +70,7 @@ Pure logic with Foundation only, so it can be unit tested on Linux without a sim
 - `SignalingPolicy.swift`: the timers for waiting on the rig's offer and the first picture.
 - `StreamSafety.swift`: the low frame rate judgement and the idle timer.
 - `LaunchTrace.swift`: a safe record of each launch's steps, for the error screen, About and the API.
+- `BoundedWait.swift`: waits for a task that may never end, but only so long.
 - `BuildInfo.swift`, `KeyText.swift`, `SignIn.swift`, `SignalingEnvelope.swift`.
 
 Tests are in `tvos/Tests/KumoriLaunchTests`, run by `tvos/Package.swift`.

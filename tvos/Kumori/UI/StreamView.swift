@@ -539,8 +539,9 @@ private struct StreamStatsLine: View {
         }
         .onChange(of: player.belowTarget) { _, now in
             guard let now, flash == nil else { return }
-            if let t = flashedAt, Date().timeIntervalSince(t) < 60 { return }
+            if let t = player.lowCardAt, Date().timeIntervalSince(t) < 60 { return }
             flashedAt = Date()
+            player.lowCardAt = flashedAt
             withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.5, dampingFraction: 0.78)) { flash = now }
         }
         .task(id: flashedAt) {
