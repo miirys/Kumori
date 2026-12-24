@@ -556,11 +556,13 @@ struct ChainRide: ViewModifier {
     func body(content: Content) -> some View {
         let m = ChainMetrics(motion: motion, piece: piece, reduced: reduced)
         let opacity = piece == .lower ? clamp01((m.q - 0.3) / 0.5) : m.opacity
-        return content.animation(nil) {
-            $0.scaleEffect(x: m.scaleX, y: m.scaleY, anchor: .topLeading)
+        let blur: CGFloat = blurs && m.blur > 0.15 ? m.blur : 0
+        let shown = Double(max(floor, opacity))
+        return content.animation(nil) { view in
+            view.scaleEffect(x: m.scaleX, y: m.scaleY, anchor: .topLeading)
                 .offset(y: m.dy)
-                .blur(radius: blurs && m.blur > 0.15 ? m.blur : 0)
-                .opacity(max(floor, opacity))
+                .blur(radius: blur)
+                .opacity(shown)
         }
     }
 }
@@ -604,13 +606,21 @@ struct SectionReveal: ViewModifier {
     func body(content: Content) -> some View {
         let p = reduced ? 1 : (item.map { motion.reveal(section: section, item: $0) } ?? motion.revealHead(section: section))
         let c = clamp01(p)
-        return content.animation(nil) {
-            $0.saturation(item == nil ? 1 : c)
-                .brightness(item == nil ? 0 : -0.3 * (1 - c))
-                .blur(radius: item == nil ? 0 : 8 * pow(1 - c, 1.3))
-                .scaleEffect(item == nil ? 1 : lerp(0.96, 1, p))
-                .offset(y: (1 - p) * (item == nil ? 70 : 110))
-                .opacity(lerp(0.28, 1, c))
+        // Each worked out on its own line: in one expression the compiler gives up on it.
+        let heading = item == nil
+        let saturation: Double = heading ? 1 : Double(c)
+        let brightness: Double = heading ? 0 : -0.3 * Double(1 - c)
+        let blur: CGFloat = heading ? 0 : 8 * pow(1 - c, 1.3)
+        let scale: CGFloat = heading ? 1 : lerp(0.96, 1, p)
+        let drop: CGFloat = (1 - p) * (heading ? 70 : 110)
+        let opacity = Double(lerp(0.28, 1, c))
+        return content.animation(nil) { view in
+            view.saturation(saturation)
+                .brightness(brightness)
+                .blur(radius: blur)
+                .scaleEffect(scale)
+                .offset(y: drop)
+                .opacity(opacity)
         }
     }
 }
@@ -652,11 +662,13 @@ struct StagePush: ViewModifier {
                 dx = (right ? 1 : -1) * 70 * clamp01(motion.g) * clamp01(motion.presence.x) / max(1, d * 0.7)
             }
         }
-        return content.animation(nil) {
-            $0.offset(x: dx)
+        let shown: Double = hidden ? 0 : 1
+        let placed = TileRide(g: ride, tile: tile).ignoredByLayout()
+        return content.animation(nil) { [dx, scale] view in
+            view.offset(x: dx)
                 .scaleEffect(scale)
-                .modifier(TileRide(g: ride, tile: tile).ignoredByLayout())
-                .opacity(hidden ? 0 : 1)
+                .modifier(placed)
+                .opacity(shown)
         }
     }
 }

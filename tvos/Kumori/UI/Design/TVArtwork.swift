@@ -331,8 +331,9 @@ private struct ArtArrival: ViewModifier {
     @Environment(\.tvReduceMotion) private var reduced
 
     func body(content: Content) -> some View {
-        content.animation(shown && fades ? TVMotion.artFade(reduced: reduced) : nil) {
-            $0.opacity(shown ? 1 : 0)
+        let fade: Animation? = shown && fades ? TVMotion.artFade(reduced: reduced) : nil
+        content.animation(fade) { view in
+            view.opacity(shown ? 1.0 : 0.0)
         }
     }
 }
