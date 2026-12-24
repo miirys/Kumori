@@ -3,6 +3,7 @@
 #include <QtGlobal>
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -18,8 +19,10 @@ struct FreeFrame {
 };
 using FramePtr = std::unique_ptr<AVFrame, FreeFrame>;
 
-// Hands decoded pictures from the decoder to the window. It holds one: a picture that is not
-// drawn before the next arrives is out of date, so the newest replaces it and nothing queues up.
+// Hands decoded pictures from the decoder to the window. When the display refreshes about as often
+// as the stream, two pictures that land in one refresh are shown one after the other, because
+// dropping the first makes the game stutter. That can hold a picture back by one refresh, and only
+// for as long as pictures keep coming in pairs. In every other case the newest one wins.
 class PictureFeed {
 public:
     // Called from any thread when there is a picture to draw.
@@ -34,19 +37,42 @@ public:
         std::scoped_lock hold(m_lock);
         m_first = std::move(first);
     }
+    void setPace(double streamFps, double displayHz)
+    {
+        std::scoped_lock hold(m_lock);
+        m_deep = displayHz > streamFps * 0.97 && displayHz < streamFps * 1.5 ? 2 : 1;
+        m_patience = int(displayHz / 3);
+    }
 
     void offer(FramePtr frame)
     {
         std::scoped_lock hold(m_lock);
-        if (m_next) ++m_dropped;
-        m_next = std::move(frame);
+        m_waiting.push_back(std::move(frame));
+        while (int(m_waiting.size()) > m_deep) {
+            m_waiting.pop_front();
+            ++m_dropped;
+        }
         if (m_wake) m_wake();
     }
 
-    FramePtr take()
+    // The picture for this refresh. `more` says another is ready for the next.
+    FramePtr take(bool& more)
     {
         std::scoped_lock hold(m_lock);
-        return std::move(m_next);
+        more = false;
+        if (m_waiting.empty()) return {};
+        FramePtr next = std::move(m_waiting.front());
+        m_waiting.pop_front();
+        // One that is always left over is a standing delay, not a pair. Skip ahead once.
+        if (m_waiting.empty()) m_left = 0;
+        else if (++m_left >= m_patience) {
+            m_left = 0;
+            ++m_dropped;
+            next = std::move(m_waiting.front());
+            m_waiting.pop_front();
+        }
+        more = !m_waiting.empty();
+        return next;
     }
 
     void shown()
@@ -67,7 +93,8 @@ public:
     void reset()
     {
         std::scoped_lock hold(m_lock);
-        m_next.reset();
+        m_waiting.clear();
+        m_left = 0;
         m_presented = m_dropped = 0;
         ++m_generation;
         if (m_wake) m_wake();
@@ -80,7 +107,8 @@ public:
 
 private:
     mutable std::mutex m_lock;
-    FramePtr m_next;
+    std::deque<FramePtr> m_waiting;
+    int m_deep = 1, m_patience = 20, m_left = 0;
     std::function<void()> m_wake, m_first;
     std::atomic<qint64> m_presented{0}, m_dropped{0};
     std::atomic<int> m_generation{0}, m_refused{0};
