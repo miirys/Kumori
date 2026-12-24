@@ -9,18 +9,18 @@ final class LinkNavigationTests: XCTestCase {
     }
 
     func testDirectionsMoveFocus() {
-        let app = FixtureHarness.launch("app-home-running", ["-linkScript", "right,right,left,stick-right", "-linkDelay", "8"])
+        let app = FixtureHarness.launch("app-home-running", ["-linkScript", "right,right,left,stick-right", "-linkWait", "1"])
         XCTAssertTrue(pressUntil(app, .down, times: 2) { $0 == "hero-play" }, "Couldn't start on Resume (on \(focused(app)))")
+        startScript()
         let seen = watch(app, from: "hero-play")
         XCTAssertEqual(seen, ["hero-play", "hero-details", "hero-end", "hero-details", "hero-end"],
                        "Link presses: \(trace(app))")
     }
 
     func testSettingsRowsGoStraightDownAndBack() {
-        // 8 s, like the library test: on a slow simulator the remote presses below could still
-        // be going at 5 s, and the scripted presses then ran first and moved focus off Stream.
-        let app = FixtureHarness.launch("app-settings", ["-linkScript", "down,down,up", "-linkDelay", "8"])
+        let app = FixtureHarness.launch("app-settings", ["-linkScript", "down,down,up", "-linkWait", "1"])
         XCTAssertTrue(pressUntil(app, .down, times: 2) { $0 == "settings-stream" }, "Couldn't start on Stream (on \(focused(app)))")
+        startScript()
         let seen = watch(app, from: "settings-stream")
         XCTAssertEqual(seen.count, 4, "Saw \(seen). Link: \(trace(app))")
         if seen.count == 4 {
@@ -31,9 +31,11 @@ final class LinkNavigationTests: XCTestCase {
     }
 
     func testLibraryGridMovesInAllFourDirections() {
-        let app = FixtureHarness.launch("app-library", ["-linkScript", "right,down,up,left", "-linkDelay", "8"])
+        let app = FixtureHarness.launch("app-library", ["-linkScript", "right,down,up,left", "-linkWait", "1"])
         XCTAssertTrue(pressUntil(app, .down, times: 2) { $0.hasPrefix("lockup-") }, "Couldn't reach the grid (on \(focused(app)))")
-        let seen = watch(app)
+        let start = focused(app)
+        startScript()
+        let seen = watch(app, from: start)
         XCTAssertEqual(seen.count, 5, "Saw \(seen). Link: \(trace(app))")
         if seen.count == 5 {
             XCTAssertEqual(seen[1], seen[3], "Up didn't undo down. Saw \(seen). Link: \(trace(app))")
@@ -56,9 +58,10 @@ final class LinkNavigationTests: XCTestCase {
     }
 
     func testSelectAndBack() {
-        let app = FixtureHarness.launch("app-settings", ["-linkScript", "a,down,b", "-linkDelay", "8"])
+        let app = FixtureHarness.launch("app-settings", ["-linkScript", "a,down,b", "-linkWait", "1"])
         XCTAssertTrue(pressUntil(app, .down, times: 2) { $0 == "settings-stream" }, "Couldn't start on Stream (on \(focused(app)))")
-        let seen = watch(app)
+        startScript()
+        let seen = watch(app, from: "settings-stream")
         XCTAssertTrue(seen.contains("settings-mode"), "A didn't open the Stream page. Saw \(seen). Link: \(trace(app))")
         XCTAssertEqual(seen.last, "settings-stream", "B didn't come back. Saw \(seen). Link: \(trace(app))")
     }
@@ -70,6 +73,13 @@ final class LinkNavigationTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Tells the app that the remote presses are done, so its Link script may start
+    /// (`-linkWait`, `LinkScriptGate`).
+    private func startScript() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("kumori.fixture.link-start" as CFString), nil, nil, true)
+    }
 
     /// Every distinct focus, in order, until the script finishes. `start` is where the test
     /// already saw focus land: on a slow simulator the first scripted press can come before the
