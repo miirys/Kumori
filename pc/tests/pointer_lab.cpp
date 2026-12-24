@@ -3,7 +3,8 @@
 // What the rig would hear is printed as hex, one record a line. Lines on standard input play the
 // game: "shape 0" hides the pointer, "shape 1 50 50" brings the arrow back at half the width and
 // height, "image FILE X Y" shows a picture with its hotspot, "menu 1" and "menu 0" open and close
-// the menu, "full 1" and "full 0" switch full screen, "grab 1" takes the desktop's shortcuts.
+// the menu, "full 1" and "full 0" switch full screen, "grab 1" takes the desktop's shortcuts,
+// "stall 500" holds the interface up for half a second.
 
 #include "input/StreamInput.h"
 
@@ -12,6 +13,7 @@
 #include <QKeyEvent>
 #include <QQuickWindow>
 #include <QSocketNotifier>
+#include <QThread>
 #include <QTimer>
 
 #include <chrono>
@@ -135,6 +137,8 @@ int main(int argc, char** argv)
                 input.setMenuOpen(words[1] == "1");
             } else if (words[0] == "grab" && words.size() > 1) {
                 input.setKeyboardGrab(words[1] == "1");
+            } else if (words[0] == "stall" && words.size() > 1) {
+                QThread::msleep(words[1].toULong());
             } else if (words[0] == "full" && words.size() > 1) {
                 window.setVisibility(words[1] == "1" ? QWindow::FullScreen : QWindow::Windowed);
             }
