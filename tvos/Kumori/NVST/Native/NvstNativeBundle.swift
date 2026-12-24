@@ -16,6 +16,10 @@ import Foundation
 ///   stops asking the bundle.
 /// `controlChannelStats` is not one of them: the per-command `0x313` records are kept here, because
 /// only the caller that sends a command knows its code.
+///
+/// Changed for Kumori: the parts below are kept behind a lock, because `close()` takes them away
+/// while the transport's queue and the render thread are using them, and a mute set before the
+/// audio device exists is remembered for it.
 public final class NvstNativeBundle: @unchecked Sendable {
     public struct MicrophoneSetup: Equatable, Sendable {
         public let volume: Double
@@ -119,7 +123,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
 
     /// The channel count asked for until the seat's layout is known, then the count being decoded.
     public private(set) var audioChannelCount: Int
-    public private(set) var inputProtocolVersion: UInt16?
+    public private(set) var inputProtocolVersion: UInt16? {
+        get { partsLock.withLock { parts.inputProtocolVersion } }
+        set { partsLock.withLock { parts.inputProtocolVersion = newValue } }
+    }
     public private(set) var microphoneSenderSsrc: UInt32?
 
     public var audioOutputLatencySeconds: Double? { audioDevice?.outputPathLatencySeconds }
@@ -139,11 +146,42 @@ public final class NvstNativeBundle: @unchecked Sendable {
     private let logger: (@Sendable (String) -> Void)?
     private var microphoneSetup: MicrophoneSetup?
     private var reservation: NvstUdpPortReservation?
-    private var transport: NvstDtlsTransport?
-    private var association: NvstSctpAssociation?
-    private var receivePipeline: NvstAudioReceivePipeline?
-    private var sendPipeline: NvstAudioSendPipeline?
-    private var audioDevice: NvstCoreAudioDevice?
+    /// What `close()` takes apart. Only read or replaced under `partsLock`; anything slower than
+    /// that, a stop or a close, happens outside it.
+    private struct Parts {
+        var transport: NvstDtlsTransport?
+        var association: NvstSctpAssociation?
+        var receivePipeline: NvstAudioReceivePipeline?
+        var sendPipeline: NvstAudioSendPipeline?
+        var audioDevice: NvstCoreAudioDevice?
+        var inputProtocolVersion: UInt16?
+        var isRemoteAudioMuted = false
+        var isClosed = false
+    }
+    private let partsLock = NSLock()
+    private var parts = Parts()
+    private var transport: NvstDtlsTransport? {
+        get { partsLock.withLock { parts.transport } }
+        set { partsLock.withLock { parts.transport = newValue } }
+    }
+    private var association: NvstSctpAssociation? {
+        get { partsLock.withLock { parts.association } }
+        set { partsLock.withLock { parts.association = newValue } }
+    }
+    private var receivePipeline: NvstAudioReceivePipeline? {
+        get { partsLock.withLock { parts.receivePipeline } }
+        set { partsLock.withLock { parts.receivePipeline = newValue } }
+    }
+    private var sendPipeline: NvstAudioSendPipeline? {
+        get { partsLock.withLock { parts.sendPipeline } }
+        set { partsLock.withLock { parts.sendPipeline = newValue } }
+    }
+    private var audioDevice: NvstCoreAudioDevice? {
+        get { partsLock.withLock { parts.audioDevice } }
+        set { partsLock.withLock { parts.audioDevice = newValue } }
+    }
+    private var isRemoteAudioMuted: Bool { partsLock.withLock { parts.isRemoteAudioMuted } }
+    private var isClosed: Bool { partsLock.withLock { parts.isClosed } }
     /// What ANNOUNCE asked the seat for.
     private var requestedAudioChannelCount = 2
     /// The seat's DESCRIBE layout for the requested surround count, which it sends from the first
@@ -157,7 +195,6 @@ public final class NvstNativeBundle: @unchecked Sendable {
     #if DEBUG
     private var channelMeter = NvstAudioChannelMeter()
     #endif
-    private var isClosed = false
     private var lastChannelOpenError: String?
     private var hasLoggedChannelOpens = false
     private struct ControlStat { var sent: UInt32 = 0; var failed: UInt32 = 0; var bytes: UInt64 = 0 }
@@ -254,11 +291,14 @@ public final class NvstNativeBundle: @unchecked Sendable {
     /// `prepare`.
     private func beginPostHandshake() {
         guard !isClosed else { return }
+        // A close that landed while these were being made found nothing to stop.
+        defer { if isClosed { takeApart() } }
         do {
             try startAssociation()
             try startAudio(microphone: microphoneSetup)
             logger?("NVST native bundle DTLS established on port \(reservation?.port ?? 0)")
         } catch {
+            guard !isClosed else { return }
             logger?("NVST native bundle bring-up failed after DTLS: \(error.localizedDescription)")
             onFailure?("Native NVST audio/control setup failed: \(error.localizedDescription)")
         }
@@ -356,18 +396,30 @@ public final class NvstNativeBundle: @unchecked Sendable {
     }
 
     public func close() {
-        guard !isClosed else { return }
-        isClosed = true
-        audioDevice?.stop()
-        audioDevice = nil
-        association?.close()
-        association = nil
-        receivePipeline = nil
-        sendPipeline = nil
-        transport?.close()
-        transport = nil
+        let wasClosed = partsLock.withLock {
+            defer { parts.isClosed = true }
+            return parts.isClosed
+        }
+        guard !wasClosed else { return }
+        takeApart()
         reservation?.release()
         reservation = nil
+    }
+
+    private func takeApart() {
+        let last = partsLock.withLock {
+            let last = parts
+            parts.audioDevice = nil
+            parts.association = nil
+            parts.receivePipeline = nil
+            parts.sendPipeline = nil
+            return last
+        }
+        last.audioDevice?.stop()
+        // The association says goodbye through the transport, so that one goes last.
+        last.association?.close()
+        transport = nil
+        last.transport?.close()
     }
 
     // MARK: - Wiring
@@ -380,7 +432,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
             // client values and receive with the server's. Duplicating the mapping here would let a
             // future edit swap it without touching the test that pins it.
             let directions = NvstAudioSrtpDirection.directions(from: keys)
-            receivePipeline = try NvstAudioReceivePipeline(
+            let receive = try NvstAudioReceivePipeline(
                 srtp: try NvstAudioSrtp(masterKey: directions.inbound.key, masterSalt: directions.inbound.salt, profile: profile),
                 framesPerPacket: Self.decodedAudioFramesPerPacket,
                 // A surround request decodes the layout the seat's DESCRIBE listed for it; without
@@ -392,10 +444,11 @@ public final class NvstNativeBundle: @unchecked Sendable {
                     "decoding the seat's described \($0.label) from the first packet (streams=\($0.streams) coupled=\($0.coupledStreams) mapping=\($0.mapping.map(String.init).joined(separator: ",")))"
                 } ?? "the seat's DESCRIBE lists no layout for \(requestedAudioChannelCount) channels; waiting for its surround info")
             }
-            receivePipeline?.onPacketDiagnostic = { [weak self] note in self?.onAudioDiagnostic?(note) }
-            receivePipeline?.onPendingTimeout = { [weak self] in
+            receive.onPacketDiagnostic = { [weak self] note in self?.onAudioDiagnostic?(note) }
+            receive.onPendingTimeout = { [weak self] in
                 self?.audioLayoutSettled("the seat sent no surround info within 2 s; decoding stereo")
             }
+            receivePipeline = receive
             sendPipeline = nil
             if let microphone {
                 let send = try NvstAudioSendPipeline(
@@ -467,6 +520,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         device.onInputDeviceListChange = { [weak self] in self?.onMicrophoneDeviceListChange?() }
         device.isMicrophoneCaptureEnabled = { [weak self] in self?.sendPipeline?.isMuted == false }
+        device.isPlayoutMuted = isRemoteAudioMuted
         if startsAudioDevice {
             device.start()
             if !device.isPlayoutRunning {
@@ -474,6 +528,8 @@ public final class NvstNativeBundle: @unchecked Sendable {
             }
         }
         audioDevice = device
+        // Again, for a mute that came while the device was starting.
+        device.isPlayoutMuted = isRemoteAudioMuted
         refreshAudioPlacement()
         logger?("NVST native audio device playout=\(device.isPlayoutRunning) capture=\(device.isCaptureRunning)"
                 + " outRate=\(Int(device.outputSampleRate)) outChannels=\(device.outputChannels)"
@@ -731,18 +787,23 @@ extension NvstNativeBundle {
     /// Silences this Mac's speakers only. Applied in the device after the tee, so a recording and a
     /// Co-Op guest keep hearing the game.
     public func setRemoteAudioMuted(_ muted: Bool) {
-        audioDevice?.isPlayoutMuted = muted
+        let device = partsLock.withLock {
+            parts.isRemoteAudioMuted = muted
+            return parts.audioDevice
+        }
+        device?.isPlayoutMuted = muted
     }
 
     /// Flips the microphone gate. Muting stops packets rather than sending silence, which is what the
     /// seat's jitter buffer conceals most cheaply and what makes "mic off" visible in the counters.
     public func setMicrophoneCaptureEnabled(_ enabled: Bool) {
-        guard sendPipeline != nil else { return }
-        sendPipeline?.isMuted = !enabled
+        guard let sendPipeline else { return }
+        sendPipeline.isMuted = !enabled
     }
 
     public func setMicrophoneVolume(_ volume: Double) {
-        sendPipeline?.gain = Float(min(max(volume.isFinite ? volume : 1, 0), 1))
+        guard let sendPipeline else { return }
+        sendPipeline.gain = Float(min(max(volume.isFinite ? volume : 1, 0), 1))
     }
 
     public func setMicrophoneDevice(uid: String?) {

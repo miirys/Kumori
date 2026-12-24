@@ -36,19 +36,11 @@ final class Gamepads {
     /// Called when someone really uses a controller: a button, a trigger or a stick moved
     /// past a small margin. Also while Kumori's menu is open. Drives the idle timer.
     var onActivity: (() -> Void)?
-    private var lastSeen: [ObjectIdentifier: PadReport] = [:]
+    private var activity: [ObjectIdentifier: ActivityGate] = [:]
 
     private func noteActivity(_ id: ObjectIdentifier, _ r: PadReport?) {
         guard let r else { return }
-        defer { lastSeen[id] = r }
-        guard let before = lastSeen[id] else { return }
-        // Sticks rest a little off centre and drift; a deliberate push moves them far more.
-        let margin = 4000
-        let moved = r.buttons != before.buttons
-            || abs(r.lt - before.lt) > 20 || abs(r.rt - before.rt) > 20
-            || abs(r.lx - before.lx) > margin || abs(r.ly - before.ly) > margin
-            || abs(r.rx - before.rx) > margin || abs(r.ry - before.ry) > margin
-        if moved { onActivity?() }
+        if activity[id, default: ActivityGate()].moved(r) { onActivity?() }
     }
 
     /// While Kumori's own menu is open the game sees every controller at rest. When the game
@@ -150,7 +142,7 @@ final class Gamepads {
         remotes = [:]
         remoteReports = [:]
         remoteMenuDown = [:]
-        lastSeen = [:]
+        activity = [:]
         slots.removeAll()
         paused = false
     }
@@ -334,6 +326,7 @@ final class Gamepads {
         holdTimers.removeValue(forKey: id)?.invalidate()
         pulseTimers.removeValue(forKey: id)?.invalidate()
         gestures[id] = nil
+        activity[id] = nil
     }
 
     private func holdBackHeldButtons() {
