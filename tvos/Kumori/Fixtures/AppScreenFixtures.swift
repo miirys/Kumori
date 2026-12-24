@@ -193,7 +193,7 @@ struct AppScreenFixture: View {
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
         case "app-stream-ended":
-            player.applyFixture(phase: .ended("Ended after 30 minutes without input", error: false), game: game)
+            player.applyFixture(phase: .ended("No input for 30 minutes", error: false), game: game)
         case "app-stream-error":
             player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game)
         case "app-stream-error-running":
@@ -203,7 +203,7 @@ struct AppScreenFixture: View {
         case "app-stream-idle":
             player.applyFixture(phase: .live, game: game, liveFor: 5_400, idleLeft: 104)
         case "app-stream-notice":
-            player.applyFixture(phase: .live, game: game, notice: "Controller connected.", liveFor: 60)
+            player.applyFixture(phase: .live, game: game, notice: "Xbox Wireless Controller connected as player 1", liveFor: 60)
         case "app-settings-debug":
             var last = StreamStats()
             last.width = 2560

@@ -396,7 +396,7 @@ enum Nvidia {
             let a = try await query(token, q, vars)["apps"]
             // A failed lookup answers `apps: null` beside its error. Read as no games, it
             // told people with full libraries that they had nothing to play.
-            guard a.isObject else { throw APIError(message: "GeForce NOW sent an empty answer.") }
+            guard a.isObject else { throw APIError(message: "GeForce NOW sent an empty answer. Try again.") }
             // A list that changes between two pages can hand the same game over twice.
             games += a["items"].array.compactMap(Game.init).filter { seen.insert($0.id).inserted }
             guard a["pageInfo"]["hasNextPage"].bool == true, let next = a["pageInfo"]["endCursor"].string, next != cursor else { break }
@@ -431,7 +431,7 @@ enum Nvidia {
         }
         """
         let data = try await query(token, q, ["vpcId": vpcId, "locale": "en_US", "panelNames": ["MAIN"]])
-        guard data["panels"].raw is [Any] else { throw APIError(message: "GeForce NOW sent an empty answer.") }
+        guard data["panels"].raw is [Any] else { throw APIError(message: "GeForce NOW sent an empty answer. Try again.") }
         var out: [Shelf] = []
         for panel in data["panels"].array {
             for (i, s) in panel["sections"].array.enumerated() {

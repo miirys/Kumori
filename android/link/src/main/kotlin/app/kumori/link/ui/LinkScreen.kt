@@ -283,7 +283,7 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
     private fun refreshHint() = hint.say(when {
         SystemClock.uptimeMillis() < infoUntil -> "Kumori Link ${BuildConfig.VERSION_NAME}" + (ip?.let { ". Logs at http://$it:${LogServer.PORT}" } ?: "")
         ip == null -> "Connect this box to the same network as your Apple TV."
-        !connected -> "On Apple TV, open Controllers in Kumori’s Settings and choose “${announced ?: Link.name}”."
+        !connected -> "On Apple TV, open Kumori, go to Settings, then Controllers, and choose “${announced ?: Link.name}”."
         else -> ""
     })
 

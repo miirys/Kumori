@@ -81,7 +81,7 @@ final class Player: ObservableObject {
     /// What the current (or last) launch did, step by step. Kept after it ends for About and
     /// the error screen.
     @Published private(set) var trace: LaunchTrace?
-    /// Set by "Try 1080p60 H.264": this launch asks for the mode every membership and route
+    /// Set by "Try 1080p at 60 fps": this launch asks for the mode every membership and route
     /// accepts, with the codec every Apple TV decodes. Settings are left as they are.
     @Published private(set) var safeAttempt = false
     /// Video frames handed to the on-screen renderer in this attempt.
@@ -227,7 +227,7 @@ final class Player: ObservableObject {
         }
         session = nil
         lastResume = nil
-        phase = .ended("Ended after \(IdleClock.label(minutes)) without input", error: false)
+        phase = .ended("No input for \(IdleClock.label(minutes))", error: false)
     }
 
     /// Writes the stream that just stopped to the history, once.
