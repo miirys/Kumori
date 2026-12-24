@@ -256,6 +256,16 @@ final class Gamepads {
                 if let c { self?.menu(ObjectIdentifier(c), pressed) { [weak self, weak c] in if let c { self?.report(c) } } }
             }
         }
+        // Relayed controllers, the ones that found all four slots taken included: one of those
+        // plays as soon as somebody leaves.
+        for (boxSlot, pad) in remotes.sorted(by: { $0.key < $1.key }) where slots.slot(for: ObjectIdentifier(pad)) == nil {
+            guard let slot = slots.assign(ObjectIdentifier(pad)) else {
+                Self.log.notice("no free slot for Kumori Link pad \(boxSlot)")
+                continue
+            }
+            Self.log.notice("slot \(slot): Kumori Link pad \(boxSlot)")
+            onChange?(PadNotice.connected("Kumori Link", slot: slot))
+        }
         for c in all where c.extendedGamepad == nil {
             guard let micro = c.microGamepad else { continue }
             let id = ObjectIdentifier(c)
@@ -381,19 +391,14 @@ final class Gamepads {
         } else {
             pad = RemotePad()
             remotes[boxSlot] = pad
-            let id = ObjectIdentifier(pad)
-            remoteReports[id] = report
+            remoteReports[ObjectIdentifier(pad)] = report
             // The Siri Remote gives up its slot first, so the relayed pad is player 1.
             refresh(announce: false)
-            guard let slot = slots.assign(id) else {
-                Self.log.notice("no free slot for Kumori Link pad \(boxSlot)")
-                return
-            }
-            Self.log.notice("slot \(slot): Kumori Link pad \(boxSlot)")
-            onChange?(PadNotice.connected("Kumori Link", slot: slot))
         }
         let id = ObjectIdentifier(pad)
         remoteReports[id] = report
+        // All four players are taken. It waits for one to leave.
+        guard slots.slot(for: id) != nil else { return }
         let menuDown = report.buttons & InputEncoder.start != 0
         if menuDown != (remoteMenuDown[id] ?? false) {
             remoteMenuDown[id] = menuDown

@@ -184,7 +184,6 @@ final class LinkNavigator: ObservableObject {
             note("nothing focused, now \(Self.name(system.focusedItem))")
             return
         }
-        dumpFocusSelectorsOnce()
         // The remote's arrow press, sent to the window itself. A press sent to the focused SwiftUI
         // view stops in its hosting view, but the window's focus recognizer acts on it the same way
         // it does for the remote, so focus sections, defaults and scrolling all apply.
@@ -260,35 +259,6 @@ final class LinkNavigator: ObservableObject {
             }
             self.attempt(ways.dropFirst(), d, from: current, in: window, system: system, generation: generation)
         }
-    }
-
-    private var dumped = false
-
-    /// Which focus movement calls this tvOS has, once, for the log.
-    private func dumpFocusSelectorsOnce() {
-        guard !dumped else { return }
-        dumped = true
-        var names: [String] = []
-        var classes: [AnyClass] = [UIFocusSystem.self, UIApplication.self, UIWindow.self, UIWindowScene.self]
-        for n in ["_UIFocusEngine", "_UIFocusMovementInfo", "_UIFocusSystemSceneComponent", "UIFocusSystemSceneComponent",
-                  "_UIFocusMovementRequest", "_UIFocusEnvironmentContainerTuple", "_UIFocusEngineJoystickGestureRecognizer",
-                  "_UIFocusEngineRemoteGestureRecognizer", "_UIFocusPressGestureRecognizer", "_UIFocusFastScrollingController"] {
-            if let c = NSClassFromString(n) { classes.append(c) }
-        }
-        for cls in classes {
-            var count: UInt32 = 0
-            guard let list = class_copyMethodList(cls, &count) else { continue }
-            for i in 0..<Int(count) {
-                let n = NSStringFromSelector(method_getName(list[i]))
-                let l = n.lowercased()
-                if l.contains("heading") || l.contains("move") || l.contains("direction") {
-                    names.append("\(cls).\(n)")
-                }
-            }
-            free(list)
-        }
-        Self.log.notice("link nav: selectors \(names.joined(separator: " "), privacy: .public)")
-        Self.log.notice("link nav: focus selectors: \(names.joined(separator: " "), privacy: .public)")
     }
 
     @discardableResult
@@ -558,6 +528,16 @@ final class LinkNavigator: ObservableObject {
     private func back() {
         guard let window, let item = UIFocusSystem.focusSystem(for: window)?.focusedItem else {
             note("back: nothing focused")
+            return
+        }
+        // An alert is over everything, the screen that asked included. Its own Cancel closes it.
+        if let alert = Self.top(window) as? UIAlertController {
+            if alert.view.accessibilityPerformEscape() {
+                note("back: alert cancelled")
+            } else {
+                alert.dismiss(animated: true)
+                note("back: alert dismissed")
+            }
             return
         }
         // Screens register what Menu does on them (`onBack`); the innermost one under focus wins.

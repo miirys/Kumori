@@ -55,6 +55,9 @@ final class FocusClick {
     private var tick: AVAudioPCMBuffer?
     private var click: AVAudioPCMBuffer?
     private var ready = false
+    private var rest: Timer?
+    /// How long after the last sound the audio engine rests. It costs power while it runs.
+    private static let idle: TimeInterval = 10
     private var lastMove = Date.distantPast
 
     func move() {
@@ -78,6 +81,20 @@ final class FocusClick {
         }
         node.scheduleBuffer(buffer, at: nil, options: .interrupts)
         if !node.isPlaying { node.play() }
+        if let rest, rest.isValid {
+            rest.fireDate = Date(timeIntervalSinceNow: Self.idle)
+        } else {
+            rest = Timer.scheduledTimer(withTimeInterval: Self.idle, repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.pause() }
+            }
+        }
+    }
+
+    private func pause() {
+        // A sound that came just as the timer fired has started a new one.
+        guard rest?.isValid != true else { return }
+        node.stop()
+        engine.pause()
     }
 
     private func prepare() {
@@ -89,12 +106,8 @@ final class FocusClick {
         click = Self.sound(format, seconds: 0.055, pitch: 540, level: 0.20, decay: 115)
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
-        do {
-            try engine.start()
-            ready = true
-        } catch {
-            ready = false
-        }
+        // Once only: a node can't be attached twice. `play` starts the engine.
+        ready = true
     }
 
     /// A short decaying tone with a soft attack, like a remote's click.
