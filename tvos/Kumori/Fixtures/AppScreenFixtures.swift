@@ -193,7 +193,7 @@ struct AppScreenFixture: View {
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
         case "app-stream-ended":
-            player.applyFixture(phase: .ended("Ended after 30 minutes without input", error: false), game: game)
+            player.applyFixture(phase: .ended("No input for 30 minutes", error: false), game: game)
         case "app-stream-error":
             player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game)
         case "app-stream-error-running":
