@@ -242,12 +242,13 @@ public final class NvstNativeBundle: @unchecked Sendable {
         microphoneSenderSsrc = microphone == nil ? nil : NvstAudioSendPipeline.microphoneSSRC
         let reservation = try NvstUdpPortReservation.bindEphemeral()
         self.reservation = reservation
-        let descriptor = reservation.takeDescriptor()
-        guard descriptor >= 0 else { throw BundleError.socketUnavailable("the socket was already taken") }
-
+        // Before the socket is taken: until then the reservation closes it if this fails.
         let handshake = try NvstDtlsHandshake(role: .client,
                                               identity: identity,
                                               expectedPeerFingerprint: handoff.iceCredentials?.remoteDTLSFingerprint)
+        let descriptor = reservation.takeDescriptor()
+        guard descriptor >= 0 else { throw BundleError.socketUnavailable("the socket was already taken") }
+
         let localAddress = NvstRoutedIPv4.discover()
         let transport = try NvstDtlsTransport(handshake: handshake,
                                               descriptor: descriptor,
