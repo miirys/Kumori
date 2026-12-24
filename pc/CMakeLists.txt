@@ -12,7 +12,10 @@ if(CCACHE)
     set(CMAKE_CXX_COMPILER_LAUNCHER ${CCACHE})
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network Qml Quick Svg WebSockets ShaderTools)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network Qml Quick Svg WebSockets ShaderTools Concurrent)
+find_package(QCoro6 REQUIRED COMPONENTS Core Network)
+find_package(Qt6Keychain REQUIRED)
+qcoro_enable_coroutines()
 find_package(PkgConfig REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -24,8 +27,13 @@ add_library(kumori_input STATIC ${INPUT_SOURCES} src/stream/InputLink.h)
 target_include_directories(kumori_input PUBLIC src)
 target_link_libraries(kumori_input PUBLIC Qt6::Core Qt6::Gui Qt6::Quick)
 
-qt_add_executable(kumori src/main.cpp)
+# The account, the library, settings and the player's state.
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/gfn/*.cpp src/gfn/*.h src/app/*.cpp src/app/*.h)
+
+qt_add_executable(kumori src/main.cpp ${CORE_SOURCES})
+target_include_directories(kumori PRIVATE src src/app src/core src/gfn src/stream src/pads src/ui)
 qt_add_qml_module(kumori URI Kumori VERSION 1.0 RESOURCE_PREFIX /qt/qml NO_PLUGIN QML_FILES qml/Main.qml)
-target_link_libraries(kumori PRIVATE kumori_input Qt6::Quick Qt6::Qml)
+target_link_libraries(kumori PRIVATE kumori_input Qt6::Quick Qt6::Qml Qt6::Network Qt6::Concurrent
+    QCoro::Core QCoro::Network qt6keychain)
 
 install(TARGETS kumori RUNTIME DESTINATION bin)

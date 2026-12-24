@@ -10,7 +10,7 @@
         default = pkgs.mkShell {
           nativeBuildInputs = with pkgs; [ cmake ninja pkg-config qt6.wrapQtAppsHook qt6.qtshadertools wayland-scanner ccache ];
           buildInputs = with pkgs; [
-            qt6.qtbase qt6.qtdeclarative qt6.qtsvg qt6.qtwebsockets qt6.qtwayland qt6Packages.qtkeychain
+            qt6.qtbase qt6.qtdeclarative qt6.qtsvg qt6.qtwebsockets qt6.qtwayland qt6Packages.qtkeychain qt6Packages.qcoro
             ffmpeg.dev sdl3 libdatachannel usrsctp srtp openssl libopus qrencode vulkan-headers
             wayland wayland-protocols libxkbcommon libva libdrm libGL libx11 libxi libxfixes libxcb nv-codec-headers-12
           ];
