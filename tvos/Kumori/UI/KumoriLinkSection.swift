@@ -24,7 +24,7 @@ struct KumoriLinkSection: View {
                     .accessibilityIdentifier("link-forget")
             } else {
                 if link.found.isEmpty {
-                    Button {} label: { SettingsRow(title: link.searching ? "Searching\u{2026}" : "None Found") }
+                    Button {} label: { SettingsRow(title: link.searching ? "Searching\u{2026}" : "None found") }
                         .focused($focused, equals: "search")
                 } else {
                     ForEach(link.found) { b in
@@ -56,7 +56,7 @@ struct KumoriLinkSection: View {
         case .off: return "Off"
         case .connecting: return "Connecting\u{2026}"
         case .connected: return "Connected"
-        case .lost: return "Not Found"
+        case .lost: return "Not found"
         }
     }
 }

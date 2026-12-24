@@ -197,7 +197,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
         rtc.continualGatheringPolicy = .gatherOnce
         let constraints = LKRTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let pc = RTC.factory.peerConnection(with: rtc, constraints: constraints, delegate: self) else {
-            fail("Couldn't set up the stream.")
+            fail("Couldn\u{2019}t set up the stream. Try again.")
             return
         }
         self.pc = pc
@@ -251,7 +251,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     private func signIn() {
         guard let url = session.signalingUrl else {
             trace?.record(.failed, TraceFields(note: "no signaling address"))
-            fail("The rig didn't say where to connect.")
+            fail("The rig didn\u{2019}t say where to connect. Try again.")
             return
         }
         signaling?.close()
@@ -301,7 +301,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
         queue.asyncAfter(deadline: .now() + wait) { [weak self] in
             guard let self, !self.closed, !self.offerSeen, attempt == self.signIns else { return }
             SignalingLog.note(attempt, "no offer after \(Int(wait)) s")
-            self.retrySignIn("no offer after \(Int(wait)) s")
+            self.retrySignIn("no answer after \(Int(wait)) s")
         }
     }
 
@@ -311,7 +311,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
         switch policy.next(afterSignIns: signIns, elapsed: elapsed) {
         case .giveUp:
             trace?.record(.failed, TraceFields(n: signIns, note: "no offer from the rig"))
-            fail(offerSeen ? "The rig closed the connection (\(reason))." : "The rig didn't start the stream (\(reason)).")
+            fail(offerSeen ? "The rig closed the connection (\(reason))." : "The rig didn\u{2019}t start the stream (\(reason)).")
         case .signInAgain(let pause):
             trace?.record(.signalingRetry, TraceFields(n: signIns + 1))
             onProgress("Reconnecting to the rig")
@@ -338,7 +338,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
     private func answer(_ offerSdp: String) async {
         guard let pc else { return }
         do {
-            onProgress("Negotiating the stream")
+            onProgress("Setting up the stream")
             let serverIp = session.media?.ip ?? session.serverIp ?? ""
             var offer = serverIp.isEmpty ? offerSdp : SDP.fixServerIp(offerSdp, server: serverIp)
             let serverUfrag = SDP.value(offer, "a=ice-ufrag:") ?? ""
@@ -395,7 +395,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
             every(1) { [weak self] in self?.pollStats() }
         } catch {
             trace?.record(.failed, TraceFields(status: (error as NSError).code, note: "negotiation failed"))
-            fail("The stream couldn't be negotiated: \(error.localizedDescription)")
+            fail("Couldn\u{2019}t set up the stream. Try again.")
         }
     }
 
@@ -466,7 +466,7 @@ final class StreamEngine: NSObject, LKRTCPeerConnectionDelegate, LKRTCDataChanne
         case .failed:
             trace?.record(.peer, TraceFields(note: "failed"))
             fail(offerSeen && !(trace?.has(.firstPackets) ?? true)
-                ? "Couldn't reach the rig's video. Your network may be blocking the stream."
+                ? "No video arrived from the rig. Your network may be blocking the stream."
                 : "The connection to the rig was lost.")
         case .disconnected:
             trace?.record(.peer, TraceFields(note: "disconnected"))

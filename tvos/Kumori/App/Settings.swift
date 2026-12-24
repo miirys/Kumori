@@ -43,6 +43,15 @@ struct StreamMode: Hashable, Identifiable {
 enum CodecChoice: String, CaseIterable {
     case auto = "AUTO", av1 = "AV1", hevc = "H265", h264 = "H264"
 
+    /// The name for the codec a stream reports ("H265", "HEVC", "AV1").
+    static func name(_ raw: String) -> String {
+        switch raw.uppercased() {
+        case "H265", "HEVC": return CodecChoice.hevc.label
+        case "H264", "AVC", "H.264": return CodecChoice.h264.label
+        default: return raw
+        }
+    }
+
     var label: String {
         switch self {
         case .auto: return "Automatic"
@@ -120,8 +129,8 @@ enum DlssFrames: String, CaseIterable {
     var multiplier: Int { self == .x3 ? 3 : self == .x4 ? 4 : 0 }
 }
 
-/// Which surround layout to ask the rig for. GeForce NOW offers stereo, 5.1 and 7.1 — there is
-/// no separate 5.1.2 (Atmos height) layout on the wire — so a player who doesn't want 7.1 can
+/// Which surround layout to ask the rig for. GeForce NOW offers stereo, 5.1 and 7.1, with
+/// no separate 5.1.2 (Atmos height) layout, so a player who doesn't want 7.1 can
 /// pin it to 5.1 or stereo here. Automatic takes the most the HDMI audio route reports.
 enum AudioLayout: String, CaseIterable {
     case auto, stereo, surround51, surround71

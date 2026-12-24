@@ -27,7 +27,7 @@ final class LocalAPI: ObservableObject {
         ("/games/{id}", "One game"),
         ("/settings", "Every Kumori setting"),
         ("/account", "Plan, play time left, streaming modes"),
-        ("/playtime", "The play history requests and what NVIDIA answered (status and shape only)"),
+        ("/playtime", "The play history requests and how NVIDIA answered them"),
         ("/device", "This Apple TV, its display and the HDMI chain check"),
         ("/launch", "The last launch, step by step"),
         ("/input", "Controllers, Kumori Link and input counters"),
@@ -87,7 +87,7 @@ final class LocalAPI: ObservableObject {
             l.start(queue: queue)
             listener = l
         } catch {
-            problem = "Couldn't open port \(Self.port): \(error.localizedDescription)"
+            problem = "Couldn\u{2019}t open port \(Self.port): \(error.localizedDescription)"
             Self.log.error("api: \(self.problem ?? "", privacy: .public)")
         }
     }
@@ -100,7 +100,8 @@ final class LocalAPI: ObservableObject {
             Self.log.notice("api: listening on port \(Self.port, privacy: .public)")
         case .failed(let e):
             running = false
-            problem = "Stopped: \(e.localizedDescription)"
+            problem = "Stopped, trying again"
+            Self.log.error("api: stopped: \(e.localizedDescription, privacy: .public)")
             listener?.cancel()
             listener = nil
             // Usually the network went away for a moment. Try again shortly.

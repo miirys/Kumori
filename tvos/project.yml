@@ -54,7 +54,7 @@ targets:
           - ProfileName: MicroGamepad
         ITSAppUsesNonExemptEncryption: false
         # Kumori Link: controllers relayed from an Android box on the home network.
-        NSLocalNetworkUsageDescription: Kumori finds Kumori Link on your network to use its controllers.
+        NSLocalNetworkUsageDescription: Kumori uses your network to find controllers connected through Kumori Link.
         NSBonjourServices:
           - _kumorilink._udp
         # The commit this build came from, shown in About. CI passes KUMORI_COMMIT.

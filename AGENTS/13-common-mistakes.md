@@ -48,6 +48,8 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Showing a fallback title behind loaded art.
 - Scaling Home behind a page.
 - Adding an outline, a pill, a dot, a glow, a thin font or a hairline.
+- Showing a raw error (`localizedDescription` from the receiver, an RTSP status line) on the TV.
+- Counting without handling one ("1 games").
 - Writing helper sentences, fun facts, em dashes, middle dots or marketing words in the interface.
 - Adding a row without checking that the column still fits at the largest text size.
 - Using hand made glass instead of the system's.

@@ -18,6 +18,6 @@ struct BuildInfo: Equatable {
 
     static let current = BuildInfo(info: Bundle.main.infoDictionary)
 
-    /// "1.3.1 (10301) · 1a2b3c4"
-    var display: String { "\(version) (\(build)) · \(commit)" }
+    /// "1.3.1 (10301), commit 1a2b3c4"
+    var display: String { "\(version) (\(build)), commit \(commit)" }
 }

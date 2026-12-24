@@ -11,7 +11,16 @@ private struct FindingMark: View {
             .font(.system(size: 30, weight: .semibold))
             .foregroundStyle(color)
             .frame(width: 44)
-            .accessibilityLabel(level.rawValue)
+            .accessibilityLabel(words)
+    }
+
+    private var words: String {
+        switch level {
+        case .ok: return "OK"
+        case .warning: return "Warning"
+        case .blocked: return "Problem"
+        case .unknown: return "Unknown"
+        }
     }
 
     private var symbol: String {
@@ -123,16 +132,17 @@ struct DisplayChainPage: View {
             chain = DisplayChain.read()
             guard let mode else {
                 resultLevel = .blocked
-                result = "No 120 Hz mode offered"
+                result = "Your TV doesn\u{2019}t offer 120 Hz"
                 return
             }
             let hz = probe.measuredHz
             if let hz, hz > 100 {
                 resultLevel = .ok
-                result = "Sent \(mode.width) \u{00D7} \(mode.height) at \(FrameHealth.hz(hz))"
+                result = "\(FrameHealth.hz(hz)) works at \(mode.width) \u{00D7} \(mode.height)"
             } else {
                 resultLevel = .warning
-                result = "Asked for \(mode.width) \u{00D7} \(mode.height) at 120 Hz, timed at \(hz.map { FrameHealth.hz($0) } ?? "unknown")"
+                result = hz.map { "Your TV was asked for 120 Hz but stayed at \(FrameHealth.hz($0))" }
+                    ?? "Your TV was asked for 120 Hz, but the rate couldn\u{2019}t be measured"
             }
             probe.measure()
         }
