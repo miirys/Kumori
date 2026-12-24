@@ -102,7 +102,9 @@ enum SDP {
                 out.append(ordered.isEmpty ? l : (Array(parts.prefix(3)) + ordered).joined(separator: " "))
                 continue
             }
-            if video, l.hasPrefix("a=rtpmap:") || l.hasPrefix("a=fmtp:") || l.hasPrefix("a=rtcp-fb:"), !allowed.contains(payload(l)) { continue }
+            // Feedback for "*" applies to every codec, the one we keep included.
+            if video, l.hasPrefix("a=rtpmap:") || l.hasPrefix("a=fmtp:") || l.hasPrefix("a=rtcp-fb:"),
+               !allowed.contains(payload(l)), !l.hasPrefix("a=rtcp-fb:* ") { continue }
             out.append(l)
         }
         return out.joined(separator: eol(sdp))
