@@ -49,6 +49,7 @@ Closing:
 - The chain reverses. The lower sections lead out, each piece follows the one after it, and the art shrinks into the tile after the title, carrying the text inside it.
 - When the art is within 3 percent of the tile, the tile's focus spring gets a small velocity kick (minus 3.2) so it catches the picture with a small dip and bounce. Then the stage hides and the real tile shows.
 - The real tile is already there by then. As the picture lands it dissolves into the tile (`GamePageMotion.cover`), so the card's own title and shade come up through it. The dissolve follows the page's title home, so the title is never on screen twice. Before this the words popped on in one frame at the very end.
+- While they dissolve, the tile is drawn at the picture's size and place (`TileRide`). The picture is still about 25 pt wider than the tile halfway through, and everything in it showed double. `TileRide` is outside layout on purpose: the picture flies to where the tile is laid out, so moving the layout would have the two chase each other.
 
 Scrolling:
 
@@ -64,6 +65,8 @@ Scrolling:
 - The tile morph. A resting tile is a tall poster that morphs into a wider shape under focus. On select, the page grows from that focused shape. The art must scale with the frame in both directions; when it did not, the picture flashed un-animated for a moment. The poster image fades only over the last part of the spring.
 - Anything scheduled for later (the section reveal) must be dropped when the person turns around. Left in the queue, an item fired after its own reversal and stayed dim under focus.
 - Tiles are only pushed aside for a page that grew from a tile. The banner's frame is the whole screen, so every tile counted as its neighbour and the first shelf split down the middle.
+- The page's springs place every frame, so SwiftUI must not animate those views as well. A `withAnimation` anywhere else in the same frame carries their size and position along at its own pace: a picture that finished loading while the page grew trailed behind it, with a black band beside and under it. The stage drops animations with `.transaction`, and everything else the springs place uses the scoped `.animation(nil) { ... }`. Fade art in with a scoped opacity too, never by loading it inside `withAnimation`.
+- The lower sections are cut off at the picture's bottom edge while the page is smaller than the screen (`InsidePicture`). They start just below the first screen, so they hung under the picture, over the tiles.
 - A page that fades in place only fades its picture. Shrinking the picture with the words showed the screen underneath around its edges.
 - Keep the focused element faintly present (not fully transparent) during the open, so the focus engine always has something to land on.
 

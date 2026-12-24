@@ -386,7 +386,7 @@ private struct StreamWaiting: View {
                     Text(position == 1 ? "You\u{2019}re next in the queue" : "Number \(position.formatted()) in the queue")
                         .font(TVType.shelf)
                         .foregroundStyle(TVColor.primary)
-                        .contentTransition(.numericText())
+                        .contentTransition(reduced ? .opacity : .numericText())
                         .accessibilityIdentifier("stream-queue-position")
                 }
                 HStack(spacing: TVTokens.medium) {

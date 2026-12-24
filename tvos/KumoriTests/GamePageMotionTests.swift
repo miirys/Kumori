@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Kumori
 
@@ -122,5 +123,22 @@ final class GamePageMotionTests: XCTestCase {
         motion.fadeOut(reduced: true) { finished = true }
         run(motion, 0.12) { XCTAssertTrue($0.art.x == 1 || finished) }
         XCTAssertTrue(finished)
+    }
+
+    /// As the picture dissolves into its tile, the tile is drawn exactly where the picture is.
+    func testTheTileIsDrawnWhereThePictureIsWhileTheyDissolve() {
+        // A card 567 by 320, drawn 4% larger from the middle of its leading edge.
+        let box = CGRect(x: 80, y: 620, width: 567, height: 320)
+        let drawn = CGRect(x: 80, y: 613.6, width: 589.68, height: 332.8)
+        let screen = TVTokens.stage
+        for g in [0, 0.01, 0.045] as [CGFloat] {
+            let ride = TileRide(g: g, tile: drawn).effectValue(size: box.size)
+            let a = CGPoint(x: drawn.minX - box.minX, y: drawn.minY - box.minY).applying(ride)
+            let b = CGPoint(x: drawn.maxX - box.minX, y: drawn.maxY - box.minY).applying(ride)
+            XCTAssertEqual(a.x + box.minX, lerp(drawn.minX, 0, g), accuracy: 0.1)
+            XCTAssertEqual(a.y + box.minY, lerp(drawn.minY, 0, g), accuracy: 0.1)
+            XCTAssertEqual(b.x + box.minX, lerp(drawn.maxX, screen.width, g), accuracy: 0.1)
+            XCTAssertEqual(b.y + box.minY, lerp(drawn.maxY, screen.height, g), accuracy: 0.1)
+        }
     }
 }

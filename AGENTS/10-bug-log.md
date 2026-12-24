@@ -324,6 +324,12 @@ Entry shape:
 - Fix: `MotionSpring.step` solves the spring exactly for any frame length (`GamePageMotionTests`).
 - Avoid: never step a stiff spring by adding up small steps. Test springs with a 1/30 s frame.
 
+### The game page's picture trailed behind the page as it opened
+- Symptom: a black band beside and under the picture while the page grew.
+- Cause: the picture faded in inside `withAnimation`, which animated its size along with its opacity while the page's springs were resizing it every frame.
+- Fix: art fades with an animation scoped to its opacity (`ArtArrival`), and nothing the springs place takes an animation from outside.
+- Avoid: see "Things learned the hard way" in 08.
+
 ### Lower sections stayed dim after a quick up and down
 - Symptom: on a game page, a screenshot or a column stayed grey and dim under focus.
 - Cause: moves waiting in the reveal's queue were kept when focus turned around, and an old "tuck away" fired after the new "reveal".

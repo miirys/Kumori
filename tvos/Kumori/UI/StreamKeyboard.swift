@@ -6,6 +6,7 @@ import SwiftUI
 struct StreamKeyboard: View {
     let close: () -> Void
     @EnvironmentObject private var player: Player
+    @Environment(\.tvReduceMotion) private var reduced
     @State private var text = ""
     @State private var sentNote: String?
     @FocusState private var focus: String?
@@ -24,7 +25,7 @@ struct StreamKeyboard: View {
                 // the bottom, which left the panel with an empty strip under the keys.
                 Text(sentNote ?? "Hold the mic button to dictate")
                     .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.25), value: sentNote)
+                    .animation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.25), value: sentNote)
                     .font(TVType.callout)
                     .foregroundStyle(TVColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)

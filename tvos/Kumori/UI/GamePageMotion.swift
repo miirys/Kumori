@@ -556,11 +556,12 @@ struct ChainRide: ViewModifier {
     func body(content: Content) -> some View {
         let m = ChainMetrics(motion: motion, piece: piece, reduced: reduced)
         let opacity = piece == .lower ? clamp01((m.q - 0.3) / 0.5) : m.opacity
-        return content
-            .scaleEffect(x: m.scaleX, y: m.scaleY, anchor: .topLeading)
-            .offset(y: m.dy)
-            .blur(radius: blurs && m.blur > 0.15 ? m.blur : 0)
-            .opacity(max(floor, opacity))
+        return content.animation(nil) {
+            $0.scaleEffect(x: m.scaleX, y: m.scaleY, anchor: .topLeading)
+                .offset(y: m.dy)
+                .blur(radius: blurs && m.blur > 0.15 ? m.blur : 0)
+                .opacity(max(floor, opacity))
+        }
     }
 }
 
@@ -603,13 +604,14 @@ struct SectionReveal: ViewModifier {
     func body(content: Content) -> some View {
         let p = reduced ? 1 : (item.map { motion.reveal(section: section, item: $0) } ?? motion.revealHead(section: section))
         let c = clamp01(p)
-        return content
-            .saturation(item == nil ? 1 : c)
-            .brightness(item == nil ? 0 : -0.3 * (1 - c))
-            .blur(radius: item == nil ? 0 : 8 * pow(1 - c, 1.3))
-            .scaleEffect(item == nil ? 1 : lerp(0.96, 1, p))
-            .offset(y: (1 - p) * (item == nil ? 70 : 110))
-            .opacity(lerp(0.28, 1, c))
+        return content.animation(nil) {
+            $0.saturation(item == nil ? 1 : c)
+                .brightness(item == nil ? 0 : -0.3 * (1 - c))
+                .blur(radius: item == nil ? 0 : 8 * pow(1 - c, 1.3))
+                .scaleEffect(item == nil ? 1 : lerp(0.96, 1, p))
+                .offset(y: (1 - p) * (item == nil ? 70 : 110))
+                .opacity(lerp(0.28, 1, c))
+        }
     }
 }
 
@@ -629,10 +631,16 @@ struct StagePush: ViewModifier {
         var dx: CGFloat = 0
         var scale: CGFloat = 1
         var hidden = false
+        var ride: CGFloat = 0
+        var tile = CGRect.zero
         if let motion, !reduced {
             if source == motion.sourceID {
                 hidden = motion.hidesTile
                 scale = 1 + 0.1 * motion.tileCatch.x
+                if motion.artVisible, !motion.sinks, motion.cover < 1, let f = sources?.sources[source]?.frame {
+                    ride = motion.g
+                    tile = f
+                }
             } else if motion.artVisible, !motion.sinks, let o = motion.originFrame, let f = sources?.sources[source]?.frame,
                       abs(f.midY - o.midY) < o.height / 2 {
                 // How many tiles away, in the same row.
@@ -644,10 +652,33 @@ struct StagePush: ViewModifier {
                 dx = (right ? 1 : -1) * 70 * clamp01(motion.g) * clamp01(motion.presence.x) / max(1, d * 0.7)
             }
         }
-        return content
-            .offset(x: dx)
-            .scaleEffect(scale)
-            .opacity(hidden ? 0 : 1)
+        return content.animation(nil) {
+            $0.offset(x: dx)
+                .scaleEffect(scale)
+                .modifier(TileRide(g: ride, tile: tile).ignoredByLayout())
+                .opacity(hidden ? 0 : 1)
+        }
+    }
+}
+
+/// While the picture dissolves into its tile it is still a little larger than the tile, so
+/// the tile is drawn at the picture's size and place. Left at its own size, everything in the
+/// two showed double, 25 points apart halfway through the dissolve. Outside layout, because
+/// the picture is going to wherever the tile is laid out.
+struct TileRide: GeometryEffect {
+    /// How far the picture is from the tile (0) to the full screen (1).
+    var g: CGFloat
+    /// The tile as drawn, in the window. It sits against its layout box's leading edge.
+    var tile: CGRect
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard g != 0, tile.width > 0 else { return ProjectionTransform() }
+        let screen = TVTokens.stage
+        let k = 1 + g * (screen.width / tile.width - 1)
+        let cx = tile.width / 2, cy = size.height / 2
+        let dx = g * (screen.width / 2 - tile.midX), dy = g * (screen.height / 2 - tile.midY)
+        return ProjectionTransform(CGAffineTransform(translationX: cx + dx, y: cy + dy)
+            .scaledBy(x: k, y: k).translatedBy(x: -cx, y: -cy))
     }
 }
 
