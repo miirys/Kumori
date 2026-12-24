@@ -62,6 +62,7 @@ enum LogReport {
     nonisolated static func logLines() -> [String] {
         guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else { return ["(the system log can't be read here)"] }
         let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm:ss.SSS"
         var lines: [String] = []
         do {
@@ -82,6 +83,9 @@ enum LogReport {
         guard let folder else { return nil }
         let text = build(r)
         let f = DateFormatter()
+        // The device's own locale can write another calendar's year or other digits, and the
+        // name is part of the address the report is opened at.
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd-HHmmss"
         let name = "kumori-\(f.string(from: Date())).txt"
         let url = folder.appendingPathComponent(name)

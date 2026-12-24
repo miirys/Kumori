@@ -1218,7 +1218,11 @@ final class Player: ObservableObject {
             }
             // The server took the end and only lists it as winding down: keep it off Home.
             // Still queued, ready or streaming: show it again, so it can be ended once more.
-            if accepted, ![1, 2, 3].contains(app.listedSession(id)?.status ?? 0) { return }
+            // One it no longer lists at all is simply over.
+            if accepted, let left = app.listedSession(id), ![1, 2, 3].contains(left.status) {
+                app.windingDown(id)
+                return
+            }
             app.doneEnding(id)
         }
     }
@@ -1276,6 +1280,7 @@ final class Player: ObservableObject {
             Task { [app] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 await app.refreshMembership()
+                await app.refreshLibrary()
             }
         }
         stopSafetyTimer()

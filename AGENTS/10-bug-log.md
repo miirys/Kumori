@@ -98,6 +98,12 @@ Entry shape:
 - Fix: read the ads flag and say plainly that this membership's queue shows ads this app cannot play.
 - Avoid: read every flag the official client reads before a session goes live.
 
+### Every launch after End Game waited 30 seconds
+- Symptom: (found by reading the code) end a game, start another, and "Finishing your last session" stayed for half a minute, every time until the app was closed.
+- Cause: an ended session was only taken off `AppModel.ending` when ending it failed. After a normal end it stayed there.
+- Fix: `Player.endForSure` always finishes with `doneEnding` or `windingDown`. A session the server still lists stays off Home through a separate set.
+- Avoid: a set that holds something back needs a way out on every path, success included.
+
 ## Picture and display
 
 ### Black screen while video was decoding
@@ -263,6 +269,38 @@ Entry shape:
 - Cause: the idle timer was released only when the stream screen disappeared.
 - Fix: release it when the stream ends.
 
+## Account, library and settings
+
+### Signed out after a restart although the sign in was still good
+- Symptom: (found by reading the code) the sign in ended about a day after it was made, or was gone after the app was closed at a bad moment.
+- Cause: two things. The user id needed for a renewal was read from the ID token, and a renewed answer does not always have one. The keychain entry was deleted before the new one was added, so an interruption between the two lost it.
+- Fix: `Tokens.user` keeps the id, and `Keychain.save` updates the entry in place.
+- Avoid: save what the next renewal needs, not only what this answer happened to contain.
+
+### A failed lookup looked like an empty library
+- Symptom: (found by reading the code) "No games" on an account full of games.
+- Cause: GraphQL answered 200 with an error and no `apps`, which was read as an empty list.
+- Fix: `Nvidia.apps` throws when the list itself is missing.
+- Avoid: tell "nothing there" from "no answer" where the answer is parsed.
+
+### Another account saw the last one's play history
+- Symptom: (found by reading the code) after signing out and in as someone else, Playtime still counted the first account's games.
+- Cause: the play history and the stream history are stored on the device, not per account.
+- Fix: `AppModel.claimHistory` clears both when a different account signs in. The same account signing in again keeps them.
+- Avoid: anything stored about an account needs to know whose it is.
+
+### Settings said 50 Mbps while 38 was used
+- Symptom: the bitrate row showed 50 Mbps on a new install, and 1440p at 120 fps asked for 38.
+- Cause: "nothing picked" was shown as the default number, while each mode used its own balanced rate.
+- Fix: the list starts with Automatic (`Settings.bitrateChoice`, 0).
+- Avoid: when the app decides for the player, the row says Automatic.
+
+### 4K at 120 fps was offered and streamed at 60
+- Symptom: Settings accepted 4K with 120 fps, and every launch came up at 60.
+- Cause: the Apple TV puts out 4K at 60 Hz at most, so the launch lowered it without a word.
+- Fix: `Capabilities.check` blocks more than 60 fps at 4K and says "Up to 1440p". A saved 4K at 120 loads as 4K at 60.
+- Avoid: do not offer a setting that no launch can honour.
+
 ## Local API and diagnostics
 
 ### The local API held connections and stalled the interface
@@ -276,3 +314,9 @@ Entry shape:
 ### Play history lines never reached the device log
 - Cause: they were logged below notice level.
 - Fix: every history request is kept and served at `/playtime`.
+
+### The local API stopped answering after the TV slept
+- Symptom: (found by reading the code) Settings showed the API running, and nothing answered on its address.
+- Cause: tvOS took the port from the suspended app without telling the listener.
+- Fix: `LocalAPI` closes when the app goes to the background and opens when it returns.
+- Avoid: open sockets again on return instead of trusting their last state.

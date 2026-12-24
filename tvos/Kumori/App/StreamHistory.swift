@@ -38,7 +38,7 @@ struct StatsSample: Codable, Equatable {
     var dropped: Int?
 }
 
-/// The last 50 streams, kept in user defaults (the only storage tvOS doesn't purge), and
+/// The last 300 streams, kept in user defaults (the only storage tvOS doesn't purge), and
 /// the current stream's last ten minutes of samples, in memory.
 @MainActor
 final class StreamHistory: ObservableObject {
@@ -56,8 +56,17 @@ final class StreamHistory: ObservableObject {
     }
 
     func add(_ r: StreamRecord) {
-        records = Array((records + [r]).suffix(50))
+        // The hours played on a game's page and the game at the top of Home are added up from
+        // these. With 50 kept, a game's hours went down again after a few weeks of playing.
+        records = Array((records + [r]).suffix(300))
         if let data = try? JSONEncoder().encode(records) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    /// Drops everything, when another account signs in.
+    func forget() {
+        records = []
+        samples = []
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     func sample(_ s: StatsSample) {
