@@ -233,7 +233,7 @@ struct SignInView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, TVTokens.safeX)
-        .animation(reduced ? nil : TVMotion.artFade, value: app.challenge?.userCode)
+        .animation(TVMotion.artFade(reduced: reduced), value: app.challenge?.userCode)
         .onAppear { app.beginSignIn() }
     }
 

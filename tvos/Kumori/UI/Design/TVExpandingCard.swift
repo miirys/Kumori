@@ -125,6 +125,12 @@ struct TVExpandingCard: View {
     @State private var wideReady = false
     /// This card on screen, for Link's select: a game can be on two shelves at once.
     @State private var token = UUID().uuidString
+    /// Focus has come back to this card from its game's page, so from here on it opens and
+    /// closes with focus alone. Held open any longer, it stayed wide beside the next card and
+    /// the row jumped when it let go.
+    @State private var returned = false
+
+    private var wantsOpen: Bool { focused || (held && !returned) }
 
     /// Seven posters across the safe width at default text size, fewer at larger sizes.
     static func posterWidth(in layout: TVLayout, at size: DynamicTypeSize) -> CGFloat {
@@ -160,10 +166,12 @@ struct TVExpandingCard: View {
         .onDisappear { LinkNavigator.shared.cardUnfocused(token) }
         // A card rebuilt while its game's page is open over it (a lazy row recreating it)
         // starts open, so the page still shrinks back into an open card.
-        .onAppear { if (focused || held) && !open { open = true; warm = true } }
+        .onAppear { if wantsOpen && !open { open = true; warm = true } }
+        .onChange(of: focused) { _, now in if now && held { returned = true } }
+        .onChange(of: held) { _, _ in returned = false }
         // Open while focused, and while this card's game page is open over it, so the page
         // shrinks back into the same open card it grew out of.
-        .onChange(of: focused || held) { _, now in
+        .onChange(of: wantsOpen) { _, now in
             if now { warm = true }
             // In one transaction, so the cards beside this one move with it.
             withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) {
@@ -269,6 +277,9 @@ private struct CardMorph<Shade: View, Info: View>: View, Animatable {
         ZStack(alignment: .leading) {
             if showsWide {
                 TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
+                    // Arrives whole, behind the poster. Fading in while the poster faded out
+                    // over it let the black card through.
+                    .transaction { $0.animation = nil }
                     .frame(width: max(1, w), height: height)
                     .clipped()
                     .opacity(p > 0.001 ? 1 : 0)
@@ -317,8 +328,17 @@ private struct RowFocus: ViewModifier {
 /// No system focus treatment: the card draws its own.
 private struct TVPlainCardStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
+        Pressed(configuration: configuration)
+    }
+
+    private struct Pressed: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.tvReduceMotion) private var reduced
+
+        var body: some View {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.86 : 1)
+                .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
+        }
     }
 }

@@ -90,6 +90,7 @@ private struct SinkDissolve: ViewModifier {
 /// Draws a `GamePageStage`.
 struct GamePageStageView: View {
     @ObservedObject var stage: GamePageStage
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         let motion = stage.motion
@@ -99,7 +100,9 @@ struct GamePageStageView: View {
             let rect = f.rect.offsetBy(dx: -me.minX, dy: -me.minY)
             let g = clamp01(motion.g)
             let presence = clamp01(motion.presence.x)
-            let scroll = max(0, motion.scroll)
+            // With Reduce Motion the picture stays where it is: no lean and no parallax.
+            let scroll = reduced ? 0 : max(0, motion.scroll)
+            let zoom = reduced ? 0 : motion.sinkZoom
             let shape = RoundedRectangle(cornerRadius: f.radius, style: .continuous)
             ZStack {
                 // The screen behind goes dark as the picture grows over it, edge to edge
@@ -118,8 +121,8 @@ struct GamePageStageView: View {
                     }
                     // From the banner, the picture pushes in and rises as the page opens, and
                     // settles back the same way on Back, ending exactly where the banner draws it.
-                    .scaleEffect(1 + 0.12 * motion.sinkZoom, anchor: UnitPoint(x: 0.5, y: 0.3))
-                    .offset(y: -32 * motion.sinkZoom)
+                    .scaleEffect(1 + 0.12 * zoom, anchor: UnitPoint(x: 0.5, y: 0.3))
+                    .offset(y: -32 * zoom)
                     // The deepest layer: it drifts up at a fraction of the scroll and leans in.
                     .offset(y: -0.22 * scroll * g)
                     .scaleEffect(1 + 0.06 * clamp01(scroll / 900))
@@ -145,10 +148,8 @@ struct GamePageStageView: View {
                 }
                 .position(x: rect.midX, y: rect.midY)
                 // A page without a tile fades up with the grow instead.
-                .opacity(stage.origin == nil ? min(presence, g * 1.5) : presence)
+                .opacity(stage.origin == nil ? min(presence, g * 1.5) : presence * motion.cover)
             }
-            // Leaving in place, it sinks back a touch as it fades.
-            .scaleEffect(1 - 0.035 * (1 - presence))
             .opacity(motion.artVisible ? motion.sinkOpacity : 0)
         }
         .ignoresSafeArea()
@@ -272,7 +273,8 @@ struct DetailView: View {
             }
         )
         .fullScreenCover(isPresented: $tuning, onDismiss: { focus = "tune" }) {
-            GameStreamSettings { tuning = false }
+            // It draws its own way in and out, so the system adds none of its own on top.
+            GameStreamSettings { withTransaction(\.disablesAnimations, true) { tuning = false } }
                 .presentationBackground(.clear)
         }
         .fullScreenCover(item: Binding(get: { viewing.map(Shot.init) }, set: { viewing = $0?.url }),
@@ -348,7 +350,7 @@ struct DetailView: View {
                     play: { if leaving { turnBack() } else { player.launch(game, session: nil) } },
                     end: { if leaving { turnBack() } else { confirming = true } },
                     cycleStore: { if leaving { turnBack() } else { settings.cycleStore(for: game) } },
-                    tune: { if leaving { turnBack() } else { tuning = true } }
+                    tune: { if leaving { turnBack() } else { withTransaction(\.disablesAnimations, true) { tuning = true } } }
                 )
                 // Glass is never blurred, and it keeps a faint presence while away so the
                 // focus engine always has Play to land on.
@@ -672,6 +674,7 @@ private final class OneShot {
 private struct PageCarrier: ViewModifier {
     @ObservedObject var stage: GamePageStage
     let origin: CGPoint
+    @Environment(\.tvReduceMotion) private var reduced
 
     func body(content: Content) -> some View {
         let f = stage.artFrame()
@@ -684,8 +687,10 @@ private struct PageCarrier: ViewModifier {
         return content
             .scaleEffect(s, anchor: .topLeading)
             .offset(x: bx - origin.x * (1 - s), y: by - origin.y * (1 - s))
-            .opacity(presence * stage.motion.sinkWordsOpacity)
-            .scaleEffect(1 - 0.035 * (1 - presence))
+            .opacity(presence * stage.motion.sinkWordsOpacity * max(0.02, stage.motion.cover))
+            // Leaving in place, the words sink back a touch as they fade. The picture only
+            // fades: shrunk with them, it showed the screen underneath around its edges.
+            .scaleEffect(reduced ? 1 : 1 - 0.035 * (1 - presence))
     }
 }
 
@@ -1009,6 +1014,7 @@ private struct ScreenshotViewer: View {
     let moved: (String) -> Void
     let close: () -> Void
     @State private var index: Int?
+    @Environment(\.tvReduceMotion) private var reduced
 
     private var current: String { urls.indices.contains(index ?? -1) ? urls[index!] : start }
 
@@ -1028,7 +1034,7 @@ private struct ScreenshotViewer: View {
             TVArtwork(source: TVArtworkSource(Self.full(current)), title: "", titleOnPlaceholder: false, fill: false, placeholder: false)
         }
         .id(current)
-        .transition(.opacity)
+        .transition(.tvCover(0.25))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .tvBackdropEntrance()
@@ -1042,7 +1048,7 @@ private struct ScreenshotViewer: View {
             default: return
             }
             guard urls.indices.contains(next) else { return }
-            withAnimation(.easeInOut(duration: 0.25)) { index = next }
+            withAnimation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25)) { index = next }
             moved(urls[next])
             prefetchNeighbours(of: next)
         }
@@ -1059,6 +1065,7 @@ private struct GameStreamSettings: View {
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.tvReduceTransparency) private var opaque
     @State private var shown = false
     @State private var closing = false
     /// The sheet opens on the resolution in use. With no Done button there is nothing the
@@ -1067,8 +1074,15 @@ private struct GameStreamSettings: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
-                .opacity(shown ? 1 : 0)
+            Group {
+                if opaque {
+                    Color.black.opacity(0.86)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                }
+            }
+            .ignoresSafeArea()
+            .opacity(shown ? 1 : 0)
             VStack(alignment: .leading, spacing: 34) {
                 Text("Stream Settings")
                     .font(TVType.title.weight(.bold))
@@ -1123,11 +1137,8 @@ private struct GameStreamSettings: View {
     private func dismiss() {
         guard !closing else { return }
         closing = true
-        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassOut) { shown = false }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(240))
-            close()
-        }
+        // Gone once the glass has, not after a set time that cut its last frames off.
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassOut) { shown = false } completion: { close() }
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {

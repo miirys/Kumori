@@ -184,11 +184,12 @@ enum EndGlassInk {
 /// "End Game", coral on the tinted glass at rest, deep red on the focused platter.
 private struct EndGameLabel: View {
     @Environment(\.isFocused) private var focused
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         Text("End Game")
             .foregroundStyle(focused ? EndGlassInk.focused : EndGlassInk.rest)
-            .animation(.easeOut(duration: 0.18), value: focused)
+            .animation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.18), value: focused)
     }
 }
 

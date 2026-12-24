@@ -97,6 +97,8 @@ struct TVAmbientBackdrop: View {
     @Environment(\.tvReduceMotion) private var reduced
     @Environment(\.tvReduceTransparency) private var opaque
     @State private var layers: [AmbientLayer] = []
+    /// The latest picture asked for while three were still on their way.
+    @State private var waiting: AmbientLayer?
 
     var body: some View {
         ZStack {
@@ -132,15 +134,32 @@ struct TVAmbientBackdrop: View {
     static let fade: Double = 1.1
 
     private func add(_ source: TVArtworkSource) {
-        guard source != .missing, layers.last?.source != source else { return }
+        guard source != .missing else { return }
+        guard layers.last?.source != source else {
+            waiting = nil
+            return
+        }
+        // At most three at once while focus is moving quickly, so nothing piles up. The next
+        // one waits for room: taking the oldest away early, while the ones over it were still
+        // half faded in, blinked the whole background darker.
         let layer = AmbientLayer(source: source, image: ambient.image)
+        guard layers.count < 3 else {
+            waiting = layer
+            return
+        }
+        cover(with: layer)
+    }
+
+    private func cover(with layer: AmbientLayer) {
         layers.append(layer)
-        // Older pictures go once the new one covers them. Keep at most three while focus
-        // is moving quickly, so nothing piles up.
-        if layers.count > 3 { layers.removeFirst(layers.count - 3) }
+        // Older pictures go once the new one covers them.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.fade + 0.1) {
             guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
             layers.removeFirst(index)
+            if let next = waiting {
+                waiting = nil
+                cover(with: next)
+            }
         }
     }
 }

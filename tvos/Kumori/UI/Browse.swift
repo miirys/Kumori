@@ -288,13 +288,18 @@ private struct HomeHeroArt: View {
         @ObservedObject var ambient: TVAmbient
         let zoom: String
         @Environment(\.tvReduceMotion) private var reduced
+        /// The banner's last picture, while the background still shows it: the banner has just
+        /// become another game, and its art changes in place instead of leaving and returning.
+        @State private var last: TVArtworkSource?
 
         var body: some View {
-            let mine = ambient.source == source || ambient.source == .missing
+            let mine = ambient.source == source || ambient.source == .missing || ambient.source == last
             TVBackdrop(source: source)
                 .tvZoomSource(zoom, art: source, radius: 0)
                 .opacity(mine ? 1 : 0)
                 .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.9), value: mine)
+                .onChange(of: source) { old, _ in last = old }
+                .onChange(of: ambient.source) { _, now in if now != last { last = nil } }
         }
     }
 }
