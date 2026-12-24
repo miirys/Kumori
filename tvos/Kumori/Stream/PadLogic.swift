@@ -368,18 +368,18 @@ enum PadSummary: Equatable {
         case .noController: return "No game controller"
         case .ready(1): return "Controller ready"
         case .ready(let n): return "\(n) controllers ready"
-        case .limited(let name): return "\(name) isn't a full controller here"
+        case .limited(let name): return "\(name) isn\u{2019}t a full controller on Apple TV"
         }
     }
 
     var detail: String {
         switch self {
         case .noController:
-            return "The Siri Remote can play simple games. For everything else, pair a controller in Settings › Remotes and Devices › Bluetooth."
+            return "The Siri Remote can play simple games. For everything else, pair a controller in the Apple TV\u{2019}s Settings, under Remotes and Devices."
         case .ready:
-            return "Hold Menu (☰) during a game to open Kumori's menu. A short tap is the game's Start button."
+            return "Hold Menu during a game to open the Kumori menu. A short press is the game\u{2019}s Start button."
         case .limited:
-            return "tvOS didn't give it sticks and triggers, so games will only see a few buttons. Try an Xbox or PlayStation controller, or a model on 8BitDo's Apple list."
+            return "Games only see a few of its buttons. Try an Xbox or PlayStation controller, or another one made for Apple devices."
         }
     }
 }
@@ -388,16 +388,16 @@ enum PadSummary: Equatable {
 enum PadNotice {
     static func atStart(_ summary: PadSummary) -> String? {
         switch summary {
-        case .noController: return "No controller found. The Siri Remote works for simple games."
-        case .limited(let name): return "\(name) is connected without sticks and triggers. Games may not respond to it."
+        case .noController: return "No controller found, but the Siri Remote works for simple games"
+        case .limited(let name): return "\(name) has no sticks or triggers on Apple TV, so games may not respond to it"
         case .ready: return nil
         }
     }
 
     static func connected(_ name: String, slot: Int) -> String { "\(name) connected as player \(slot + 1)" }
     static func disconnected(_ name: String) -> String { "\(name) disconnected" }
-    static let pointerOn = "Mouse mode on. Left stick moves, right stick scrolls, A clicks, B right-clicks. Click both sticks to go back."
-    static let pointerOff = "Mouse mode off"
+    static let pointerOn = "Mouse mode is on: move with the left stick, click with A, and click both sticks to go back"
+    static let pointerOff = "Mouse mode is off"
 }
 
 /// What goes on the wire for one controller report, and on which channel.

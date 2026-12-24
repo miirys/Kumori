@@ -462,7 +462,7 @@ struct DetailView: View {
                                 }
                                 .buttonStyle(.card)
                                 .focused($focus, equals: "shot|" + url)
-                                .accessibilityLabel("Screenshot")
+                                .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
                                 .modifier(SectionReveal(motion: motion, section: 0, item: i))
                             }
                         }
@@ -487,13 +487,13 @@ struct DetailView: View {
                 }
                 infoColumn(column, "Information", [
                     ("Publisher", game.publisher),
-                    ("Genres", game.genres.isEmpty ? nil : game.genres.map(Game.genreLabel).joined(separator: ", ")),
+                    ("Genres", game.genres.isEmpty ? nil : game.genres.joined(separator: ", ")),
                 ])
                 .modifier(SectionReveal(motion: motion, section: info, item: 1))
                 infoColumn(column, "On GeForce NOW", [
                     ("Launches from", storeLine),
                     ("Your stream", stream),
-                    ("Last played", app.lastPlayed(game) == nil ? nil : lastPlayed),
+                    ("Last played", app.lastPlayed(game).map { Self.ago($0, sentence: true) }),
                 ])
                 .modifier(SectionReveal(motion: motion, section: info, item: 2))
             }
@@ -527,7 +527,7 @@ struct DetailView: View {
             sectionTitle(title)
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(row.name.uppercased())
+                    Text(row.name)
                         .font(TVType.detail.weight(.semibold))
                         .tracking(1.2)
                         .foregroundStyle(TVColor.tertiary)
@@ -571,12 +571,20 @@ struct DetailView: View {
 
     /// "Action, Adventure, RPG". The store is on the caption by the buttons instead.
     private var facts: [String] {
-        game.genres.prefix(3).map(Game.genreLabel)
+        Array(game.genres.prefix(3))
     }
 
     private var lastPlayed: String {
         guard let date = app.lastPlayed(game) else { return "Not played yet" }
-        return "Played " + date.formatted(.relative(presentation: .named, unitsStyle: .wide))
+        return "Played " + Self.ago(date, sentence: false)
+    }
+
+    /// "yesterday", "3 weeks ago". The last minute, and a clock a little behind NVIDIA's,
+    /// read "just now", never "in 20 seconds".
+    private static func ago(_ date: Date, sentence: Bool) -> String {
+        let words = Date().timeIntervalSince(date) < 60
+            ? "just now" : date.formatted(.relative(presentation: .named, unitsStyle: .wide))
+        return sentence ? words.prefix(1).uppercased() + words.dropFirst() : words
     }
 
     /// "142 hours on Steam": time played on GeForce NOW, on the store
@@ -596,9 +604,12 @@ struct DetailView: View {
         let on = !fromHistory && seconds >= 60 ? " on this Apple TV" : (store.isEmpty ? "" : " on \(store)")
         if seconds >= 3600 {
             let h = seconds / 3600
-            return "\(h) \(h == 1 ? "hour" : "hours")\(on)"
+            return "\(h.formatted()) \(h == 1 ? "hour" : "hours")\(on)"
         }
-        if seconds >= 60 { return "\(seconds / 60) min\(on)" }
+        if seconds >= 60 {
+            let m = seconds / 60
+            return "\(m) \(m == 1 ? "minute" : "minutes")\(on)"
+        }
         return store.isEmpty ? nil : "On \(store)"
     }
 
@@ -1143,7 +1154,7 @@ private struct GameStreamSettings: View {
 
     private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title.uppercased())
+            Text(title)
                 .font(TVType.detail.weight(.semibold))
                 .tracking(1.6)
                 .foregroundStyle(TVColor.tertiary)

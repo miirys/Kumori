@@ -76,7 +76,7 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         SignalingLog.note(attempt, "closed by server, code \(closeCode.rawValue), reason \(reason.flatMap { String(data: $0, encoding: .utf8) }?.prefix(60) ?? "none"), after \(received) messages")
-        finish(.socket(reason.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 } ?? "closed (\(closeCode.rawValue))"))
+        finish(.socket(reason.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 } ?? "code \(closeCode.rawValue)"))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

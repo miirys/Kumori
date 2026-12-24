@@ -334,7 +334,7 @@ enum Nvidia {
     static func serverInfo(streamingBase: String, token: String) async throws -> (vpcId: String, regions: [Region]) {
         let j = try await HTTP.read(HTTP.request(streamingBase + "v2/serverInfo", headers: lcars(token)))
         guard let vpc = j["requestStatus"]["serverId"].string else {
-            throw APIError(message: "The server did not say which region you are in.")
+            throw APIError(message: "GeForce NOW didn\u{2019}t say which region you\u{2019}re in. Try again.")
         }
         var seen = Set<String>()
         var regions: [Region] = []
@@ -367,7 +367,7 @@ enum Nvidia {
         func run(_ q: String) async throws -> J {
             let j = try await HTTP.read(HTTP.request(graphql, method: "POST", headers: headers, body: jsonData(["query": q, "variables": variables])))
             if !j["data"].isObject, let m = j["errors"][0]["message"].string { throw APIError(message: m, code: 400) }
-            guard j["data"].isObject else { throw APIError(message: "GeForce NOW sent an empty answer.") }
+            guard j["data"].isObject else { throw APIError(message: "GeForce NOW sent an empty answer. Try again.") }
             return j["data"]
         }
         do {

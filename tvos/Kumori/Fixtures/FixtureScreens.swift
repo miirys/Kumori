@@ -67,7 +67,7 @@ struct FixtureHome: View {
                     TVStatusView(kind: .loading, title: "Loading your games")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .error:
-                    TVStatusView(kind: .error, title: "Couldn't reach GeForce NOW",
+                    TVStatusView(kind: .error, title: "Couldn\u{2019}t reach GeForce NOW",
                                  message: "Check that your Apple TV is online, then try again. Your games will be here when it connects.") {
                         Button { } label: { Label("Try Again", systemImage: "arrow.clockwise") }
                             .focused($focus, equals: "retry")
@@ -152,7 +152,7 @@ struct FixtureLibrary: View {
         TVPage {
             if empty {
                 TVStatusView(kind: .empty, title: "Your library is empty",
-                             message: "Games you own on Steam, Epic and other stores show up here once they're linked in GeForce NOW.") {
+                             message: "Games you own on Steam, Epic and other stores show up here once they\u{2019}re linked in GeForce NOW.") {
                     Button { } label: { Label("Search Games", systemImage: "magnifyingglass") }
                         .focused($focus, equals: "search")
                     Button { } label: { Label("Reload", systemImage: "arrow.clockwise") }

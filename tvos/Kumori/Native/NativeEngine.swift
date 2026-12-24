@@ -285,7 +285,7 @@ final class NativeEngine {
         case .upgrading, .options: return "Opening the stream"
         case .describe, .setup: return "Setting up the stream"
         case .preparingVideo, .preparingBundle: return "Preparing video and sound"
-        case .announce: return "Asking for the picture"
+        case .announce: return "Starting the picture"
         case .play: return "Starting the picture"
         }
     }

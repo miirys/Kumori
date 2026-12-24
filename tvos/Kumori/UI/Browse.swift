@@ -19,13 +19,7 @@ extension Game {
 
     /// "Action, Adventure"
     var metadataLine: String {
-        genres.prefix(2).map(Self.genreLabel).joined(separator: ", ")
-    }
-
-    /// The catalogue sends some genres as "ROLE_PLAYING". Show them as "Role Playing".
-    static func genreLabel(_ raw: String) -> String {
-        let spaced = raw.replacingOccurrences(of: "_", with: " ")
-        return spaced == spaced.uppercased() ? spaced.capitalized : spaced
+        genres.prefix(2).joined(separator: ", ")
     }
 }
 
@@ -137,7 +131,7 @@ struct HomeView: View {
 
     private var hasContent: Bool { !app.library.isEmpty || !app.shelves.isEmpty || !app.sessions.isEmpty }
 
-    /// What the top of Home is about: a game running in the cloud first, then her featured
+    /// What the top of Home is about: a game running in the cloud first, then the featured
     /// game (`AppModel.featuredGame`).
     private var hero: (game: Game?, session: ActiveSession?)? {
         if let s = app.sessions.first { return (app.game(for: s), s) }
@@ -323,7 +317,7 @@ struct LibraryView: View {
                         }
                     } else if app.loaded {
                         TVStatusView(kind: .empty, title: "Your library is empty",
-                                     message: "Link your stores in GeForce NOW.") {
+                                     message: "Connect your game stores in GeForce NOW and your games will show up here.") {
                             Button(action: browse) { Label("Search Games", systemImage: "magnifyingglass") }
                             Button { Task { await app.load() } } label: { Label("Reload", systemImage: "arrow.clockwise") }
                         }
@@ -338,7 +332,7 @@ struct LibraryView: View {
                         HStack(alignment: .firstTextBaseline, spacing: TVTokens.medium) {
                             Text("Library").font(TVType.section).foregroundStyle(TVColor.primary)
                                 .accessibilityAddTraits(.isHeader)
-                            Text("\(app.library.count) games").font(TVType.callout).foregroundStyle(TVColor.tertiary)
+                            Text(app.library.count == 1 ? "1 game" : "\(app.library.count.formatted()) games").font(TVType.callout).foregroundStyle(TVColor.tertiary)
                         }
                         .padding(.horizontal, TVTokens.safeX)
                         GameRows(games: sorted, place: "library", open: open)
@@ -445,7 +439,7 @@ struct SearchView: View {
 }
 
 extension AppModel {
-    /// The game at the top of Home when nothing is running: her own games only, never the
+    /// The game at the top of Home when nothing is running: the player's own games only, never the
     /// catalogue's promotions. The one streamed the most on this Apple TV, then the last
     /// played, then the first in the library. The root's first background should use this
     /// too, so the two agree.

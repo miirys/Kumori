@@ -141,7 +141,7 @@ struct AppScreenFixture: View {
         case "app-signin-declined":
             s.signedIn = false
             s.challenge = challenge
-            s.signInNote = "The sign-in was declined. Here is a new code."
+            s.signInNote = "The sign-in was declined, so here\u{2019}s a new code"
         case "app-home-running", "app-detail-running", "app-library":
             s.sessions = [session("fx-tidebreaker")]
         case "app-home-loading":
@@ -168,11 +168,11 @@ struct AppScreenFixture: View {
         let game = CatalogueFixtures.game(id: "fx-lanternfall")
         switch name {
         case "app-stream-starting":
-            player.applyFixture(phase: .starting("Asking GeForce NOW for a rig"), game: game)
+            player.applyFixture(phase: .starting("Requesting a rig"), game: game)
         case "app-stream-queued":
             player.applyFixture(phase: .queued(7), game: game)
         case "app-stream-connecting":
-            player.applyFixture(phase: .connecting("Waiting for the first picture"), game: game)
+            player.applyFixture(phase: .connecting("Waiting for video"), game: game)
         case "app-stream-live", "app-stream-live-compact":
             var stats = StreamStats()
             stats.width = 2560
@@ -188,16 +188,16 @@ struct AppScreenFixture: View {
             stats.framesDecoded = 93_412
             stats.framesDropped = 4
             player.applyFixture(phase: .live, game: game, stats: stats,
-                                notice: "Playing at 1440p at 60 fps, the most your Performance membership includes.", liveFor: 1_560)
+                                notice: "Your Performance membership goes up to 1440p at 60 fps", liveFor: 1_560)
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
         case "app-stream-ended":
-            player.applyFixture(phase: .ended("You played for 45 minutes. Lanternfall is closed on GeForce NOW.", error: false), game: game)
+            player.applyFixture(phase: .ended("Ended after 30 minutes without input", error: false), game: game)
         case "app-stream-error":
-            player.applyFixture(phase: .ended("The connection to the rig dropped and didn\u{2019}t come back. Your game may still be running in the cloud.", error: true), game: game)
+            player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game)
         case "app-stream-error-running":
             // All four buttons: the game may still be running, and a safer mode is on offer.
-            player.applyFixture(phase: .ended("The connection to the rig dropped and didn\u{2019}t come back. Your game may still be running in the cloud.", error: true), game: game,
+            player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game,
                                 resumed: session("fx-lanternfall"))
         case "app-stream-idle":
             player.applyFixture(phase: .live, game: game, liveFor: 5_400, idleLeft: 104)

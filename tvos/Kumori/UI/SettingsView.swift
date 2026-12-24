@@ -907,7 +907,7 @@ private struct SettingsDestination: View {
             )
         case .audio:
             ChoiceList(
-                symbol: "hifispeaker", title: "Sound",
+                symbol: "hifispeaker", title: "Surround Sound",
                 options: AudioLayout.allCases, label: \.label,
                 // Only the native stream carries surround. 1080p at 60 fps and below come
                 // from the TV client's, in stereo.
@@ -950,7 +950,7 @@ private struct SettingsDestination: View {
                     .accessibilityIdentifier("settings-show-stats")
             }
             Section("Sound") {
-                link(.audio, "Surround", value: settings.audioLayout.label)
+                link(.audio, "Surround Sound", value: settings.audioLayout.label)
             }
             Section {
                 link(.idle, "End Idle Sessions", value: settings.idleMinutes > 0 ? "After \(IdleClock.label(settings.idleMinutes))" : "Off")
@@ -992,7 +992,7 @@ private struct SettingsDestination: View {
                 }
             }
             Section("Library") {
-                ValueRow(title: "Games", value: "\(app.library.count)")
+                ValueRow(title: "Games", value: app.library.count.formatted())
                 Button { Task { await app.load() } } label: { SettingsRow(title: "Reload Library", icon: "arrow.clockwise") }
                     .accessibilityIdentifier("settings-reload")
             }
@@ -1008,8 +1008,7 @@ private struct SettingsDestination: View {
         guard let m = app.membership else { return "Unavailable" }
         if m.unlimited { return "Unlimited" }
         guard let h = m.hoursLeft else { return "Unavailable" }
-        // "12 h", "1 h 30 min", "20 min": the same words as the Playtime page. The old
-        // "%.0f hours" said "1 hours", and "0 hours" with twenty minutes still left.
+        // The same words as the Playtime page, the game page and the in-game menu.
         return PlaytimeFormat.left(hours: h)
     }
 
@@ -1033,7 +1032,7 @@ private struct SettingsDestination: View {
             }
             Section("Service") {
                 ValueRow(title: "Streams From", value: "GeForce NOW")
-                ValueRow(title: "Server", value: settings.regionLabel(app.regions))
+                ValueRow(title: "Server Location", value: settings.regionLabel(app.regions))
             }
             Section("Legal") {
                 // A row, so the remote can reach it: as plain text under the last row it could
