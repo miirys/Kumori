@@ -497,7 +497,8 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
             seg.addView(Label(context, 15f, Look.secondary).apply { text = short(p.name); maxWidth = (textSize * 9.5f).toInt() })
             row.addView(seg, LinearLayout.LayoutParams(-2, -1))
         }
-        post { place(false) }
+        // The names move, so the drop goes straight to its place once they are laid out.
+        anim?.cancel()
         requestLayout()
     }
 
@@ -522,6 +523,8 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
             (seg.getChildAt(0) as TextView).setTextColor(if (k == i) Look.primary else Look.tertiary)
         }
         val seg = row.getChildAt(i) ?: return
+        // Not laid out yet: [onLayout] places the drop.
+        if (animate && isLayoutRequested) return
         val toL = row.left + seg.left.toFloat(); val toR = row.left + seg.right.toFloat()
         anim?.cancel()
         if (!animate || !Look.motion || dropR <= dropL) { dropL = toL; dropR = toR; invalidate(); return }

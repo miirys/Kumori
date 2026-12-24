@@ -61,14 +61,14 @@ STATE body:
    newest packet's slot mask is trusted: a controller missing from it has left, even if its
    "left" packets were lost. A slot not heard for 1.2 s is treated as let go (all
    zero), and one not heard for 3.5 s as gone. BYE clears everything, sequences included.
-4. The box pings once a second; the Apple TV answers with PONG. The round trip shows on the
-   box and in its log.
+4. The box pings once a second; the Apple TV answers with PONG. The Apple TV pings too, and the
+   box answers only the one in use. The round trip shows on the box and in its log.
 5. A box that hears nothing for 5 s stops sending and stops the motors. With nobody listening
    it sends nothing and lets Wi-Fi sleep.
 6. Only one Apple TV gets input at a time. A HELLO with a new session takes the box over. The
-   session it replaced can't take it back until the new one says BYE or goes quiet, or two
-   Apple TVs that are both on would swap the box every second. Choosing the box again in
-   Settings starts a new session.
+   one it replaced gets BYE, and its session can't take the box back until the new one says
+   BYE or goes quiet, or two Apple TVs that are both on would swap the box every second.
+   Choosing the box again in Settings starts a new session.
 7. An Apple TV that hears nothing for 3 s lets every controller go, and after 8 s opens a new
    connection by the box's name, with the same session.
 8. RUMBLE is taken only from the Apple TV in use. The newest one for a slot wins. Its motors

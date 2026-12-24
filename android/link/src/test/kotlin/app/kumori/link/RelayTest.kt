@@ -115,7 +115,10 @@ class RelayTest {
         val first = tv(1); val second = tv(2)
         first.hello(); assertNotNull(first.next(Relay.INFO))
         second.hello(); assertNotNull(second.next(Relay.INFO))
+        assertNotNull("the first isn't told", first.next(Relay.BYE))
         first.hello(); assertNull(first.next(Relay.INFO, 200))
+        first.send(Relay.PING, ByteArray(12)); assertNull(first.next(Relay.PONG, 200))
+        second.send(Relay.PING, ByteArray(12)); assertNotNull(second.next(Relay.PONG))
         // Once the second is done with it, the first gets it back.
         second.send(Relay.BYE); Thread.sleep(50)
         first.hello(); assertNotNull(first.next(Relay.INFO))
