@@ -162,22 +162,26 @@ final class LaunchTrace {
     var events: [TraceEvent] { lock.withLock { list } }
 
     func record(_ stage: LaunchStage, _ fields: TraceFields = TraceFields()) {
+        add(stage, fields, again: true)
+    }
+
+    /// Records a stage only the first time it happens in this attempt.
+    @discardableResult
+    func once(_ stage: LaunchStage, _ fields: TraceFields = TraceFields()) -> Bool {
+        add(stage, fields, again: false)
+    }
+
+    @discardableResult
+    private func add(_ stage: LaunchStage, _ fields: TraceFields, again: Bool) -> Bool {
         let e = lock.withLock { () -> TraceEvent? in
-            guard list.count < Self.limit else { return nil }
+            guard list.count < Self.limit, again || !seen.contains(stage) else { return nil }
             let e = TraceEvent(at: max(0, clock() - started), stage: stage, fields: fields)
             list.append(e)
             seen.insert(stage)
             return e
         }
         if let e { Self.log(id, e) }
-    }
-
-    /// Records a stage only the first time it happens in this attempt.
-    @discardableResult
-    func once(_ stage: LaunchStage, _ fields: TraceFields = TraceFields()) -> Bool {
-        let fresh = lock.withLock { !seen.contains(stage) }
-        if fresh { record(stage, fields) }
-        return fresh
+        return e != nil
     }
 
     func has(_ stage: LaunchStage) -> Bool { lock.withLock { seen.contains(stage) } }
