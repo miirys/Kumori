@@ -206,17 +206,19 @@ final class StreamController: GCEventViewController {
         controllerUserInteractionEnabled = true
         // Only covered: the picture, the TV's mode and the screen saver stay as they are. Taking
         // them down here left the game black, or at another refresh rate, once it was back.
-        if !covered { letGo() }
+        guard !covered else { return }
+        letGo()
+        HDMIMode.streamScreenClosed()
     }
 
-    /// Hands back the picture, the TV's mode and the screen saver. Safe to do twice.
+    /// Hands back the picture, the display criteria and the screen saver. Safe to do twice.
+    /// The 120 Hz mode goes back by itself: changed during a dismissal, it stalled the screen.
     func letGo() {
         show(nil)
         if player.screen === videoView.feed { player.screen = nil }
         heldDisplayManager?.preferredDisplayCriteria = nil
         matchedFps = nil
         Awake.shared.stream(false)
-        HDMIMode.streamScreenClosed()
     }
 
     private func show(_ t: LKRTCVideoTrack?) {
