@@ -1,0 +1,98 @@
+#pragma once
+
+#include "gfn/Launch.h"
+#include "gfn/Models.h"
+
+#include <QObject>
+#include <QSettings>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+namespace kumori {
+
+// What the player chose, kept between launches.
+class Settings : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("One per app")
+
+    Q_PROPERTY(int lines READ lines WRITE setLines NOTIFY modeChanged)
+    Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY modeChanged)
+    Q_PROPERTY(int bitrate READ bitrate WRITE setBitrate NOTIFY changed)
+    Q_PROPERTY(QString codec READ codec WRITE setCodec NOTIFY changed)
+    Q_PROPERTY(QString region READ region WRITE setRegion NOTIFY changed)
+    Q_PROPERTY(QString stats READ stats WRITE setStats NOTIFY changed)
+    Q_PROPERTY(int idleMinutes READ idleMinutes WRITE setIdleMinutes NOTIFY changed)
+    Q_PROPERTY(QString audioLayout READ audioLayout WRITE setAudioLayout NOTIFY changed)
+    Q_PROPERTY(double mouseSpeed READ mouseSpeed WRITE setMouseSpeed NOTIFY changed)
+    Q_PROPERTY(QString dlssModel READ dlssModel WRITE setDlssModel NOTIFY changed)
+    Q_PROPERTY(QString dlssQuality READ dlssQuality WRITE setDlssQuality NOTIFY changed)
+    Q_PROPERTY(bool dlssRays READ dlssRays WRITE setDlssRays NOTIFY changed)
+    Q_PROPERTY(QString dlssFrames READ dlssFrames WRITE setDlssFrames NOTIFY changed)
+    Q_PROPERTY(bool fullscreen READ fullscreen WRITE setFullscreen NOTIFY changed)
+    Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
+
+public:
+    explicit Settings(QObject* parent = nullptr);
+
+    int lines() const { return value("lines", 1440).toInt(); }
+    int fps() const { return value("fps", 60).toInt(); }
+    int bitrate() const { return value("bitrate", 0).toInt(); }
+    QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
+    QString region() const { return value("region").toString(); }
+    QString stats() const { return value("stats", QStringLiteral("off")).toString(); }
+    int idleMinutes() const { return value("idleMinutes", 30).toInt(); }
+    QString audioLayout() const { return value("audioLayout", QStringLiteral("auto")).toString(); }
+    double mouseSpeed() const { return value("mouseSpeed", 1.0).toDouble(); }
+    QString dlssModel() const { return value("dlssModel", QStringLiteral("game")).toString(); }
+    QString dlssQuality() const { return value("dlssQuality", QStringLiteral("game")).toString(); }
+    bool dlssRays() const { return value("dlssRays", false).toBool(); }
+    QString dlssFrames() const { return value("dlssFrames", QStringLiteral("game")).toString(); }
+    bool fullscreen() const { return value("fullscreen", true).toBool(); }
+    bool reduceMotion() const { return value("reduceMotion", false).toBool(); }
+
+    void setLines(int v) { set("lines", v, true); }
+    void setFps(int v) { set("fps", v, true); }
+    void setBitrate(int v) { set("bitrate", v); }
+    void setCodec(const QString& v) { set("codec", v); }
+    void setRegion(const QString& v) { set("region", v); }
+    void setStats(const QString& v) { set("stats", v); }
+    void setIdleMinutes(int v) { set("idleMinutes", v); }
+    void setAudioLayout(const QString& v) { set("audioLayout", v); }
+    void setMouseSpeed(double v) { set("mouseSpeed", v); }
+    void setDlssModel(const QString& v) { set("dlssModel", v); }
+    void setDlssQuality(const QString& v) { set("dlssQuality", v); }
+    void setDlssRays(bool v) { set("dlssRays", v); }
+    void setDlssFrames(const QString& v) { set("dlssFrames", v); }
+    void setFullscreen(bool v) { set("fullscreen", v); }
+    void setReduceMotion(bool v) { set("reduceMotion", v); }
+
+    // Off, compact, detailed, and round again.
+    Q_INVOKABLE void cycleStats();
+
+    // The store a game launches from: the one picked on its page, else the account's.
+    const Variant* variantFor(const Game& g) const;
+    Q_INVOKABLE QString storeName(const kumori::Game& g) const;
+    Q_INVOKABLE QString storeShortName(const kumori::Game& g) const;
+    Q_INVOKABLE void cycleStore(const kumori::Game& g);
+
+    DlssOverrides dlss() const;
+    int audioChannels(int carried) const;
+
+    // The same ids for every request this computer makes, so a session, the list and the request
+    // that ends it all name the same device.
+    QString stableId(const char* key);
+
+    QVariant value(const char* key, const QVariant& fallback = {}) const { return m_store.value(QLatin1String(key), fallback); }
+    void keep(const char* key, const QVariant& v) { m_store.setValue(QLatin1String(key), v); }
+
+signals:
+    void changed();
+    void modeChanged();
+
+private:
+    void set(const char* key, const QVariant& v, bool mode = false);
+    QSettings m_store;
+};
+
+} // namespace kumori
