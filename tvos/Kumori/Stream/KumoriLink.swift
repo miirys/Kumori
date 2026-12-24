@@ -287,7 +287,7 @@ final class KumoriLink: ObservableObject {
             Self.log.notice("controller \(slot) went quiet, let go")
             reports[slot] = .neutral
             onReport?(slot, .neutral)
-            navigate(slot, .neutral)
+            navigate(slot, .neutral, before: .neutral)
         }
     }
 
@@ -383,9 +383,13 @@ final class KumoriLink: ObservableObject {
                 lx: left.x, ly: left.y, rx: right.x, ry: right.y
             )
             if reports[slot] == report { return }
+            // What was held before this report. When this very report opened the menu, all of
+            // it belongs to that press.
+            let owned = gameOwnsInput()
+            let before = owned ? report : reports[slot] ?? report
             reports[slot] = report
             onReport?(slot, report)
-            navigate(slot, report)
+            navigate(slot, report, before: before)
         case 4: // PING: echo it
             var p = Self.packet(5)
             p.append(contentsOf: b[4...])
@@ -406,7 +410,7 @@ final class KumoriLink: ObservableObject {
     }
 
     /// The lowest relayed controller moves around Kumori's screens when no game has it.
-    private func navigate(_ slot: Int, _ report: PadReport?) {
+    private func navigate(_ slot: Int, _ report: PadReport, before: PadReport) {
         if gameOwnsInput() {
             LinkNavigator.shared.reset()
             gameHadInput = true
@@ -414,11 +418,11 @@ final class KumoriLink: ObservableObject {
         }
         guard slot == (reports.keys.min() ?? slot) else { return }
         // The game just let go (the menu opened): the buttons still held from the menu combo
-        // must not select or go back the moment the menu is up.
+        // must not select or go back the moment the menu is up. A button pressed since then
+        // counts: the first press after a stream ended used to do nothing.
         if gameHadInput {
             gameHadInput = false
-            LinkNavigator.shared.adopt(report)
-            return
+            LinkNavigator.shared.adopt(before)
         }
         LinkNavigator.shared.handle(report)
     }

@@ -30,6 +30,18 @@ final class StreamSafetyTests: XCTestCase {
         XCTAssertNil(h.lowSince)
     }
 
+    func testTheSessionLimitIsSaidOnceAtEachMark() {
+        XCTAssertNil(SessionEnd.mark(seconds: 0))
+        XCTAssertNil(SessionEnd.mark(seconds: 2 * 3600))
+        XCTAssertEqual(SessionEnd.mark(seconds: 3600), 60)
+        XCTAssertEqual(SessionEnd.mark(seconds: 14 * 60), 15)
+        XCTAssertEqual(SessionEnd.mark(seconds: 11 * 60), 15)
+        XCTAssertEqual(SessionEnd.mark(seconds: 10 * 60), 10)
+        XCTAssertEqual(SessionEnd.mark(seconds: 20), 1)
+        XCTAssertEqual(SessionEnd.words(seconds: 20), "Your session ends in 1 minute")
+        XCTAssertEqual(SessionEnd.words(seconds: 601), "Your session ends in 11 minutes")
+    }
+
     func testIdleClockWarnsThenEnds() {
         var c = IdleClock(minutes: 30, now: 0)
         XCTAssertFalse(c.warning(at: 60))

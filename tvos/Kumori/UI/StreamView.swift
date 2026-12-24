@@ -14,6 +14,9 @@ enum StreamPresenter {
     /// The stream screen is up, or on its way up.
     static var isShowing: Bool { shown != nil }
 
+    /// `c` is the stream screen, and hasn't been sent away.
+    static func isCurrent(_ c: StreamController) -> Bool { shown === c }
+
     static func show(player: Player, settings: Settings, app: AppModel, tries: Int = 0) {
         guard shown == nil, player.active else { return }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -58,6 +61,8 @@ enum StreamPresenter {
         // above takes the screen down once it has arrived.
         if c.isBeingPresented { return }
         shown = nil
+        // Already off screen under the keyboard, it won't be told again that it left.
+        if c.viewIfLoaded?.window == nil { c.letGo() }
         // Ask the screen underneath. Asked of the stream itself while it had the keyboard or
         // the End Game question up, UIKit took down only that, and left the stream on screen
         // with nothing in it.
@@ -180,7 +185,13 @@ final class StreamController: GCEventViewController {
         var over = false
         if case .some(.ended) = player.phase { over = true }
         matchDisplay(player.phase != nil && !over)
+        // Back from under the keyboard: the controller goes to whoever had it.
+        let own = InputOwner.forStream(live: player.phase == .live, menuOpen: player.menuOpen) == .interface
+        if controllerUserInteractionEnabled != own { controllerUserInteractionEnabled = own }
     }
+
+    /// Something full screen, like tvOS's keyboard, is over the stream, which goes on under it.
+    private var covered: Bool { StreamPresenter.isCurrent(self) && presentedViewController != nil }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -193,7 +204,15 @@ final class StreamController: GCEventViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         controllerUserInteractionEnabled = true
+        // Only covered: the picture, the TV's mode and the screen saver stay as they are. Taking
+        // them down here left the game black, or at another refresh rate, once it was back.
+        if !covered { letGo() }
+    }
+
+    /// Hands back the picture, the TV's mode and the screen saver. Safe to do twice.
+    func letGo() {
         show(nil)
+        if player.screen === videoView.feed { player.screen = nil }
         heldDisplayManager?.preferredDisplayCriteria = nil
         matchedFps = nil
         Awake.shared.stream(false)
