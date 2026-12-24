@@ -25,6 +25,7 @@ if(UNIX AND NOT APPLE)
     pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET libva libva-drm libdrm egl gl ffnvcodec)
 endif()
 qt_standard_project_setup(REQUIRES 6.8)
+include(CTest)
 
 add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
 
@@ -33,6 +34,33 @@ file(GLOB INPUT_SOURCES CONFIGURE_DEPENDS src/input/*.cpp src/input/*.h)
 add_library(kumori_input STATIC ${INPUT_SOURCES} src/stream/InputLink.h)
 target_include_directories(kumori_input PUBLIC src)
 target_link_libraries(kumori_input PUBLIC Qt6::Core Qt6::Gui Qt6::Quick)
+if(UNIX AND NOT APPLE)
+    pkg_check_modules(INPUT_LIBS REQUIRED IMPORTED_TARGET wayland-client wayland-cursor xkbcommon x11 xi xcursor)
+    target_link_libraries(kumori_input PRIVATE PkgConfig::INPUT_LIBS)
+    enable_language(C)
+    find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+    pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
+    # cursor-shape names the tablet protocol, so that one has to be built in as well.
+    foreach(protocol
+            stable/tablet/tablet-v2
+            stable/viewporter/viewporter
+            staging/cursor-shape/cursor-shape-v1
+            staging/pointer-warp/pointer-warp-v1
+            unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1
+            unstable/pointer-constraints/pointer-constraints-unstable-v1
+            unstable/relative-pointer/relative-pointer-unstable-v1)
+        get_filename_component(name ${protocol} NAME)
+        set(xml ${WAYLAND_PROTOCOLS}/${protocol}.xml)
+        set(out ${CMAKE_CURRENT_BINARY_DIR}/wayland/${name})
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/wayland)
+        add_custom_command(OUTPUT ${out}-client-protocol.h
+            COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${out}-client-protocol.h DEPENDS ${xml} VERBATIM)
+        add_custom_command(OUTPUT ${out}-protocol.c
+            COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${out}-protocol.c DEPENDS ${xml} VERBATIM)
+        target_sources(kumori_input PRIVATE ${out}-client-protocol.h ${out}-protocol.c)
+    endforeach()
+    target_include_directories(kumori_input PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wayland)
+endif()
 
 # The account, the library, settings and the player's state.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/gfn/*.cpp src/gfn/*.h src/app/*.cpp src/app/*.h
@@ -49,3 +77,12 @@ if(TARGET PkgConfig::LINUX_MEDIA)
 endif()
 
 install(TARGETS kumori RUNTIME DESTINATION bin)
+
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(input_test tests/input_test.cpp)
+    target_link_libraries(input_test PRIVATE kumori_input Qt6::Test)
+    add_test(NAME input COMMAND input_test)
+    add_executable(pointer_lab EXCLUDE_FROM_ALL tests/pointer_lab.cpp)
+    target_link_libraries(pointer_lab PRIVATE kumori_input Qt6::Quick)
+endif()
