@@ -40,7 +40,6 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
     /// Feedback runs on its own queue. Sharing the receive queue meant the drain loop starved it:
     /// a 1 s repeating timer fired once in 30 s, so the sender never heard a receiver report and
     /// backed its bitrate off.
-    private let startedAtNanoseconds = DispatchTime.now().uptimeNanoseconds
     private let feedbackQueue = DispatchQueue(label: "com.opennow.nvst.mjolnir.feedback")
     private let callbackLock = NSLock()
     private var socketDescriptor: Int32 = -1
@@ -319,7 +318,7 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
             readThisWakeUp += 1
             let datagram = Data(drainBuffer[0..<received])
             counterLock.lock()
-            counters.record(datagram: datagram, at: Int(DispatchTime.now().uptimeNanoseconds &- startedAtNanoseconds) / 1_000_000_000)
+            counters.record(datagram: datagram)
             counters.recordPeer(name(of: peer))
             counterLock.unlock()
             // Any inbound datagram means the mapping is established: the official client drops
