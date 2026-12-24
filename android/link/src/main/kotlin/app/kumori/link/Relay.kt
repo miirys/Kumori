@@ -394,7 +394,8 @@ class Relay(private val context: Context) {
                 } else null
                 hello(id, name?.filterNot { it.isISOControl() }?.trim()?.take(40)?.ifEmpty { null }, from)
             }
-            PING -> {
+            // Only for the Apple TV in use: an answer would tell a replaced one it still has the box.
+            PING -> if (from == subscriber) {
                 // Echo the body as is.
                 packet(PONG)
                 out.put(body, 0, minOf(body.size, 32))
@@ -438,6 +439,8 @@ class Relay(private val context: Context) {
         if (takesOver && id in replaced) return
         if (takesOver) {
             replaced.add(session)
+            // The old one lets every controller go at once instead of waiting for silence.
+            packet(BYE); flush(current!!)
             for (slot in 0..3) onRumble?.invoke(slot, 0, 0, 0)
         }
         val now = SystemClock.uptimeMillis()
