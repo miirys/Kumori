@@ -23,7 +23,7 @@ Facts about the project:
 | Apple TV | `tvos.yml` | PRs touching `tvos/`, pushes to main | Launch logic tests on Linux (`swift test` on `tvos/Package.swift`), then Build IPA on macOS: an unsigned Release build packaged as `Kumori-<version>-tvos-unsigned.ipa`, uploaded as the `kumori-tvos` artifact |
 | Apple TV Simulator | `tvos-simulator.yml` | PRs touching `tvos/` | Unit and UI tests on a tvOS simulator, fixture screenshots as the `kumori-tvos-captures` artifact. Takes around 25 minutes |
 | Apple TV input tests | `tvos-input.yml` | Changes to the input files | `swift test --package-path tvos/InputTests` |
-| Android | `android.yml` | Android changes | Rust library, Android APK, Kumori Link APK |
+| Android | `android.yml` | Android changes | Rust library, Android APK, Kumori Link tests, lint and APK |
 | Desktop | `desktop.yml` | Desktop changes | Linux and Windows builds with an end to end test |
 | Release | `release.yml` | Manual dispatch only | Checks versions, builds the chosen apps, creates the GitHub release |
 

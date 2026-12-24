@@ -261,6 +261,43 @@ Entry shape:
 - Cause: controllers were not handed back to the interface when the stream screen went.
 - Fix: hand them back when the screen closes.
 
+### Kumori Link never found the box again
+- Symptom: after the box restarted, or its app was closed and opened, Settings kept saying the box wasn't found until Kumori was restarted.
+- Cause: a receive error ended the receive loop and nothing started it again, and a connection kept the address the box had at first.
+- Fix: a connection that failed or heard nothing for 8 seconds is replaced (`KumoriLink.tick`). Not yet seen on a device.
+- Avoid: never assume a UDP connection heals by itself.
+
+### Two Apple TVs swapped the Link box every second
+- Cause: every HELLO from another session took the box, and both sent one a second.
+- Fix: a session that was replaced can't take it back until the new one is done (`Relay.hello`, with a test).
+
+### Link's B did nothing on a tab shown for the second time
+- Cause: the action was registered only when the screen's frame changed, and it was the one from the first draw.
+- Fix: it is registered on appearing, and every update brings the newest action (`LinkBack.swift`).
+
+### Kumori Link crashed at start on Android 7
+- Cause: `Resources.getFont` and `ValueAnimator.areAnimatorsEnabled` need Android 8.
+- Fix: fonts come from assets and the animation setting is read directly. Not run on an Android 7 device.
+- Avoid: run `:link:lintDebug`. CI does now.
+
+### Link stopped relaying after being opened twice
+- Cause: the old screen was destroyed after the new one started, and stopped the relay they share.
+- Fix: the relay has an owner, and only the owner stops it (`Link` in `LinkActivity.kt`, with a test).
+
+### A Link controller stuck after leaving the app
+- Symptom: a button or stick held while opening another app stayed held on return.
+- Cause: Android sends no release to a window that lost focus.
+- Fix: every controller is let go when focus is lost.
+
+### Wrong title or missing hint in Kumori Link
+- Symptom: with a controller connected the hint never appeared, or the title stayed on the state before.
+- Cause: a label changed again during its fade compared against the text on screen instead of the one it was fading to.
+- Fix: `Label.say` keeps the text it wants (`LinkScreen.kt`, with a test).
+
+### Rumble kept running, or stopped too early, on a Link controller
+- Cause: packets were put at the front of the queue, so two that arrived together were handled in reverse.
+- Fix: packets are handled in order, and motors stop when the Apple TV leaves. Tested without a device only.
+
 ## Interface
 
 ### Home jumped and the game page ended up shrunken with black borders
