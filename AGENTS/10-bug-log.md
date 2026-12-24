@@ -265,6 +265,11 @@ Entry shape:
 - Fix: `TimeLeft.label` writes every time left, and `PlaytimeFormat.duration` says "None" for zero.
 - Avoid: do not write another duration formatter.
 
+### The stats said "2,560 × 1,440"
+- Cause: `Text("\(width)")` is a localized string, and SwiftUI groups the digits of a number inside one.
+- Fix: `Text(verbatim:)`, or build a `String` first.
+- Avoid: never put a bare number that can pass 999 inside a `Text` literal.
+
 ### Genres read "Rpg" and "Free To Play"
 - Cause: the catalogue's upper case names went through `capitalized`, which knows no initials.
 - Fix: `Game.genreLabel` in `Net/Models.swift`, run once when the catalogue is read.
