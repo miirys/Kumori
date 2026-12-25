@@ -150,8 +150,10 @@ struct ActiveSession: Identifiable, Hashable {
     let appId: String
     let status: Int
     let streamingBase: String
-    /// The rig or regional host that owns the session. Claims go there.
+    /// The rig or regional host that owns the session. Claims go there first.
     let serverHost: String?
+    /// Other hosts that may know the session, for when that one no longer does.
+    var hosts: [String] = []
 
     var id: String { sessionId }
 
@@ -162,7 +164,9 @@ struct ActiveSession: Identifiable, Hashable {
         appId = j["sessionRequestData"]["appId"].string ?? ""
         streamingBase = base
         let signal = j["connectionInfo"].array.first { $0["usage"].int == 14 }
-        serverHost = signal?["ip"].firstString ?? j["sessionControlInfo"]["ip"].firstString
+        let control = j["sessionControlInfo"]["ip"].firstString
+        serverHost = signal?["ip"].firstString ?? control
+        if let control, control != serverHost { hosts = [control] }
     }
 
     init(sessionId: String, appId: String, base: String, host: String?) {

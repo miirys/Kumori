@@ -44,6 +44,9 @@ enum SessionLog {
         logger.notice("\(line, privacy: .public)")
     }
 
+    /// One answer while a session is being picked up. No ids or addresses.
+    static func note(_ line: String) { logger.notice("\(line, privacy: .public)") }
+
     static func polled(_ s: CloudSession, direct: Bool = false) {
         describe(direct ? "poll on rig" : "poll", s)
     }
