@@ -673,13 +673,16 @@ void WaylandBackend::setWindow(std::uintptr_t handle)
         w.surface = surface;
         if (surface) {
             // The compositor says who has the pointer and the keyboard only once, and that may be
-            // over already. Asking for them anew makes it say so again.
+            // over already. Asking for them anew makes it say so again. A seat with neither, such
+            // as a couch PC with only a controller, must not be asked: that ends the connection.
+            const bool hadPointer = static_cast<bool>(w.pointer);
+            const bool hadKeyboard = static_cast<bool>(w.keyboard);
             w.dropPointer();
             w.dropKeyboard();
-            if (w.seat) {
+            if (hadPointer)
                 w.addPointer();
+            if (hadKeyboard)
                 w.addKeyboard();
-            }
         }
         wl_display_flush(w.display);
     });

@@ -2,6 +2,9 @@
 #include "ui/Images.h"
 #include "ui/Shell.h"
 #include "ui/StreamPicture.h"
+#ifdef Q_OS_LINUX
+#include "ui/OneWindow.h"
+#endif
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -26,6 +29,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #endif
 
 using namespace Qt::StringLiterals;
@@ -75,9 +79,12 @@ static bool alreadyOpen()
 static FILE* logFile = nullptr;
 static void keepLog(QtMsgType type, const QMessageLogContext& context, const QString& text)
 {
+    // What was found out about the computer's hardware is nobody's to read by accident.
+    static constexpr const char* unkept[] = {"kumori.hardware", "kumori.picture", "kumori.decode"};
+    const bool keep = !context.category || std::ranges::none_of(unkept, [&](const char* c) { return std::string_view(context.category).starts_with(c); });
     const QByteArray line = QTime::currentTime().toString(u"HH:mm:ss.zzz "_s).toLatin1() + qFormatLogMessage(type, context, text).toUtf8() + '\n';
     for (FILE* to : {logFile, stderr}) {
-        if (!to) continue;
+        if (!to || (to == logFile && !keep)) continue;
         std::fwrite(line.constData(), 1, std::size_t(line.size()), to);
         std::fflush(to);
     }
@@ -158,6 +165,11 @@ int main(int argc, char** argv)
     options.addOptions({fixtures, page, windowed});
     options.process(app);
 
+#ifdef Q_OS_LINUX
+    kumori::OneWindow one;
+    if (!options.isSet(fixtures) && one.handOver()) return 0;
+#endif
+
     auto* shell = kumori::Shell::instance();
     shell->setStartPage(options.value(page));
     shell->setWindowed(options.value(windowed));
@@ -170,12 +182,15 @@ int main(int argc, char** argv)
     QQmlApplicationEngine engine;
     kumori::installImages(&engine);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app, [shell](QObject* made) {
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app, [&](QObject* made) {
         auto* window = qobject_cast<QQuickWindow*>(made);
         if (!window) return;
         shell->attach(window);
 #ifdef Q_OS_WIN
         dress(window);
+#endif
+#ifdef Q_OS_LINUX
+        one.setWindow(window);
 #endif
         QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
             const auto g = kumori::StreamPicture::describe(window);

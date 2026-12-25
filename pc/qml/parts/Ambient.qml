@@ -60,12 +60,13 @@ Item {
     Slot { id: second }
     Slot { id: third }
 
-    // One slow breath across half a minute, there and back. It holds still when nobody is here.
+    // One slow breath across half a minute, there and back. It holds still when nobody is here, and
+    // on a graphics chip that has enough to do.
     property real clock: 0
     Timer {
         interval: 50
         repeat: true
-        running: ambient.visible && !ambient.covered && App.awake && !App.reduced && ambient.busy > 0
+        running: App.rich && ambient.visible && !ambient.covered && App.awake && !App.reduced && ambient.busy > 0
         onTriggered: ambient.clock = (ambient.clock + 0.05) % 56
     }
     readonly property real breath: { const t = clock < 28 ? clock / 28 : 2 - clock / 28; return 0.5 - 0.5 * Math.cos(Math.PI * t); }
