@@ -19,6 +19,7 @@ class Settings : public QObject {
     Q_PROPERTY(int lines READ lines WRITE setLines NOTIFY modeChanged)
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY modeChanged)
     Q_PROPERTY(int bitrate READ bitrate WRITE setBitrate NOTIFY changed)
+    Q_PROPERTY(bool reflex READ reflex WRITE setReflex NOTIFY changed)
     Q_PROPERTY(QString codec READ codec WRITE setCodec NOTIFY changed)
     Q_PROPERTY(QString region READ region WRITE setRegion NOTIFY changed)
     Q_PROPERTY(QString stats READ stats WRITE setStats NOTIFY changed)
@@ -41,6 +42,7 @@ public:
     int lines() const { return value("lines", 1440).toInt(); }
     int fps() const { return value("fps", 60).toInt(); }
     int bitrate() const { return value("bitrate", 0).toInt(); }
+    bool reflex() const { return value("reflex", true).toBool(); }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
     QString region() const { return value("region").toString(); }
     QString stats() const { return value("stats", QStringLiteral("off")).toString(); }
@@ -60,6 +62,7 @@ public:
     void setLines(int v) { set("lines", v, true); }
     void setFps(int v) { set("fps", v, true); }
     void setBitrate(int v) { set("bitrate", v); }
+    void setReflex(bool v) { set("reflex", v); }
     void setCodec(const QString& v) { set("codec", v); }
     void setRegion(const QString& v) { set("region", v); }
     void setStats(const QString& v) { set("stats", v); }

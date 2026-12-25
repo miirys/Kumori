@@ -47,6 +47,8 @@ enum class Refusal {
     Other,
 };
 Refusal classify(int statusCode, int http, const QString& detail);
+// The region is full or in trouble, so another one is worth asking for the same picture.
+inline bool elsewhere(Refusal r, int statusCode) { return r == Refusal::Server || statusCode == 51 || statusCode == 54 || statusCode == 55 || (statusCode >= 58 && statusCode <= 60); }
 inline bool stepsDown(Refusal r) { return r == Refusal::Mode || r == Refusal::Server; }
 
 namespace ladder {
@@ -75,6 +77,7 @@ struct LaunchRequest {
     Route route = Route::Web;
     DlssOverrides dlss;
     int audioChannels = 2;
+    bool reflex = true;
     bool hdr = false;
     bool tenBit = false;
     // The player is holding a controller: launchers open their controller view. Without one the

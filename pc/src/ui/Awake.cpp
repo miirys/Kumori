@@ -16,6 +16,7 @@
 #endif
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <timeapi.h>
 #endif
 
 namespace kumori {
@@ -105,6 +106,15 @@ void Awake::asked(bool on)
 {
 #ifdef Q_OS_WIN
     SetThreadExecutionState(on ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : ES_CONTINUOUS);
+    // Sleeps are cut into slices of 15 ms unless someone asks for better, and a controller is read
+    // every millisecond while a game has it. Windows 11 stops listening to that, and saves power on
+    // the program as a whole, when it thinks nobody is watching; a stream always counts.
+    if (on) timeBeginPeriod(1);
+    else timeEndPeriod(1);
+    PROCESS_POWER_THROTTLING_STATE power{};
+    power.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    power.ControlMask = on ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION : 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &power, sizeof power);
 #endif
 }
 

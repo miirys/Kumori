@@ -77,8 +77,8 @@ private:
     std::vector<AccessUnit> m_ready; // handed on outside the lock
 
     // Arrival times for the rig's own bandwidth estimate.
-    std::map<std::int64_t, Clock::time_point> m_arrivals;
-    std::optional<std::int64_t> m_arrivalHighest;
+    std::map<std::int64_t, Clock::time_point> m_arrivals; // the last half second, reported or not
+    std::optional<std::int64_t> m_arrivalHighest, m_arrivalNext;
     std::uint8_t m_arrivalCount = 0;
     Clock::time_point m_epoch = Clock::now();
 
@@ -87,6 +87,7 @@ private:
     std::uint32_t m_senderReport = 0;
     Clock::time_point m_senderReportAt{};
     double m_jitter = 0;
+    double m_resendMs = -1; // how long the rig takes to send a packet again
     std::optional<double> m_transit;
     std::int64_t m_expectedBefore = 0, m_receivedBefore = 0;
     Counters m_counters;

@@ -64,7 +64,7 @@ With no game controller, the Siri Remote acts as a simple pad: clickpad edges ar
 
 The pointer on screen is always the system's own. The rig only decides what it looks like and when it is locked for mouse-look, so it moves at the mouse's rate and never waits for a frame.
 
-- `StreamInput` is what the stream page talks to. `InputCore` holds every decision and knows no windowing system. `WaylandInput` and `X11Input` read the devices. `CursorProtocol` reads the rig's pointer messages, `InputRecords` writes what the rig hears.
+- `StreamInput` is what the stream page talks to. `InputCore` holds every decision and knows no windowing system. `WaylandInput`, `X11Input` and `WindowsInput` read the devices. `CursorProtocol` reads the rig's pointer messages, `InputRecords` writes what the rig hears.
 - All of it runs on one thread of its own (`InputThread`). Do not call the interface from it, and do not make it wait for the interface.
 - Lock the pointer the moment the game hides it, also while a button is held. Waiting for the button to come up breaks turning the camera with the right button, which is how many games do it.
 - In mouse-look, send the mouse's own counts, before the desktop's acceleration. Otherwise the desktop and the game both accelerate.
@@ -73,6 +73,10 @@ The pointer on screen is always the system's own. The rig only decides what it l
 - Wayland: this reads on its own event queue beside Qt's, over Qt's connection. A pointer that comes back at a new place needs `wp_pointer_warp_v1`, or a position hint that only counts from the window's next frame.
 - Wayland pointer images have whole sizes in interface pixels. At 125 or 150 percent the image gets an empty border that makes its size and hotspot come out even. Without it the compositor blurs it.
 - X11: movement comes from XInput raw events. A pointer inside XWayland is only locked when it is hidden and then moved by the program.
+- Windows: movement, buttons and keys come from raw input, on a hidden window of the input thread's own. The app's window answers for the pointer's picture (`WM_SETCURSOR`), the wheel and the lock keys. Raw input is read in blocks (`GetRawInputBuffer`), so nothing else may take `WM_INPUT` out of the queue.
+- Windows: the pointer is locked by holding it to one dot in the middle of the picture. Alt+Tab, the Windows key and the like are only kept from the desktop when the player asked for it, by a keyboard hook that is there for no longer than that.
+- Windows: Alt+F4 closes a window by itself. While the game has the keyboard that is held back, or ending a game would close the app as well.
+- Windows: keys are told apart by their place, as Linux numbers them (`PlaceCodes.h`), so that one table in `Keys.cpp` serves every system.
 - Qt sends nothing when it believes its arrow is already up. Put the arrow back first, then hand over to Qt, or the game's pointer stays over the menu.
 - Qt hears each key too. `StreamInput` holds back every key that went to the game or was a shortcut, so the G of Ctrl+G does not also press something in the menu it opened.
 
@@ -80,7 +84,7 @@ The pointer on screen is always the system's own. The rig only decides what it l
 
 To try it without a stream, build and run the `pointer_lab` target. It opens a window with a pretend rig and takes commands on standard input; the top of `pc/tests/pointer_lab.cpp` lists them. `input_test` holds the byte sequences and the rules above.
 
-Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 and 200 percent. Not yet checked against a real rig, on GNOME's compositor, or with a physical mouse.
+Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 and 200 percent. The Windows input has been checked the same way in Wine only. Not yet checked against a real rig, on GNOME's compositor, or with a physical mouse.
 
 ## Rumble
 

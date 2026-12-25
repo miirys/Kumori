@@ -31,6 +31,6 @@ PanePage {
     Group {
         title: "Keyboard"
         order: 7
-        Entry { title: "Send System Keys to the Game"; detail: "Alt+Tab, Super"; value: App.settings.keyboardGrab ? "On" : "Off"; order: 8; onClicked: App.settings.keyboardGrab = !App.settings.keyboardGrab }
+        Entry { title: "Send System Keys to the Game"; detail: Qt.platform.os === "windows" ? "Alt+Tab, Windows Key" : "Alt+Tab, Super"; value: App.settings.keyboardGrab ? "On" : "Off"; order: 8; onClicked: App.settings.keyboardGrab = !App.settings.keyboardGrab }
     }
 }
