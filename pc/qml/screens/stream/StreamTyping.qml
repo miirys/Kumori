@@ -44,7 +44,11 @@ FocusScope {
                 Icon { name: "keyboard"; size: 42; anchors.verticalCenter: parent.verticalCenter }
                 Words { text: "Type in the Game"; size: Theme.shelf; weight: Font.DemiBold }
             }
-            Words { topPadding: 8; height: 48; text: panel.sent; size: Theme.callout - 3; color: Theme.secondary }
+            Item {
+                width: 1 // a column leaves out what has no width
+                height: 48
+                Words { y: 8; text: panel.sent; size: Theme.callout - 3; color: Theme.secondary }
+            }
             Rectangle {
                 width: parent.width
                 height: 88

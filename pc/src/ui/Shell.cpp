@@ -305,15 +305,15 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
 
 // ---- Moving focus ----
 
-static void collect(QQuickItem* from, std::vector<QQuickItem*>& out)
+static void collect(QQuickItem* from, std::vector<QQuickItem*>& out, bool faded = false)
 {
     for (QQuickItem* child : from->childItems()) {
-        if (!child->isVisible() || !child->isEnabled() || child->opacity() < 0.01) continue;
+        if (!child->isVisible() || !child->isEnabled() || (!faded && child->opacity() < 0.01)) continue;
         if (child->activeFocusOnTab()) {
             out.push_back(child);
             continue; // a row that takes focus as a whole looks after what is in it
         }
-        collect(child, out);
+        collect(child, out, faded);
     }
 }
 
@@ -335,6 +335,8 @@ bool Shell::enter(QQuickItem* scope)
     if (!scope) return false;
     std::vector<QQuickItem*> all;
     collect(scope, all);
+    // A panel that is about to fade in is still clear.
+    if (all.empty()) collect(scope, all, true);
     if (all.empty()) return false;
     for (auto* i : all) {
         if (!i->property("landing").toBool()) continue;
