@@ -193,6 +193,7 @@ private:
     // On the window's thread.
     static LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR self);
     std::optional<LRESULT> windowMessage(HWND window, UINT message, WPARAM w, LPARAM l);
+    void putUp(HWND window);
     void focus(bool on);
 
     Hooks m_hooks;
@@ -206,6 +207,7 @@ private:
     bool m_stale = false;
     std::optional<InputCore::Clock::time_point> m_lookAgain;
     bool m_locked = false;
+    std::optional<POINT> m_place; // in the window, where the pointer was last seen before it was locked
     InputCore::Clock::time_point m_heldAt{};
     std::map<HANDLE, POINT> m_places; // for devices that report a place instead of movement
     std::vector<std::uint64_t> m_buffer;
@@ -395,8 +397,10 @@ void WindowsInput::settle()
         return;
     m_stale = false;
     POINT at;
-    if (m_window && GetCursorPos(&at) && ScreenToClient(m_window, &at))
+    if (m_window && GetCursorPos(&at) && ScreenToClient(m_window, &at)) {
+        m_place = at;
         m_core.pointerAt(QPointF(at.x, at.y) / m_ratio);
+    }
 }
 
 std::optional<RECT> WindowsInput::middle() const
@@ -438,10 +442,13 @@ void WindowsInput::unlock(std::optional<QPointF> at)
     // Another program may have set a limit of its own by now.
     const auto ours = middle();
     RECT is;
-    if (GetForegroundWindow() == m_window || (ours && GetClipCursor(&is) && EqualRect(&is, &*ours)))
+    const bool front = GetForegroundWindow() == m_window;
+    if (front || (ours && GetClipCursor(&is) && EqualRect(&is, &*ours)))
         ClipCursor(nullptr);
-    if (at && m_window) {
-        POINT place{std::lround(at->x() * m_ratio), std::lround(at->y() * m_ratio)};
+    if (at)
+        m_place = POINT{std::lround(at->x() * m_ratio), std::lround(at->y() * m_ratio)};
+    if (m_window && m_place && (at || front)) {
+        POINT place = *m_place;
         ClientToScreen(m_window, &place);
         SetCursorPos(place.x, place.y);
     }
@@ -488,9 +495,24 @@ void WindowsInput::release()
 
 void WindowsInput::toolkitTookPointer()
 {
-    // The toolkit set its picture just now, on this thread.
-    if (m_watched)
-        PostMessageW(m_watched, pointerMessage(), 0, 0);
+    // The toolkit set its picture just now, on this thread, or is about to. The first is put right
+    // at once, before anyone sees it, and the second right after.
+    if (!m_watched)
+        return;
+    if (m_look.ours)
+        putUp(m_watched);
+    PostMessageW(m_watched, pointerMessage(), 0, 0);
+}
+
+void WindowsInput::putUp(HWND window)
+{
+    POINT at;
+    RECT inside;
+    if (!GetCursorPos(&at) || WindowFromPoint(at) != window || !GetClientRect(window, &inside))
+        return;
+    ScreenToClient(window, &at);
+    if (PtInRect(&inside, at))
+        SetCursor(m_look.ours ? m_look.cursor : LoadCursorW(nullptr, IDC_ARROW));
 }
 
 // ---------- Keyboard ----------
@@ -636,13 +658,8 @@ std::optional<LRESULT> WindowsInput::windowMessage(HWND window, UINT message, WP
         Look old;
         if (next)
             old = std::exchange(m_look, std::move(*next));
-        POINT at;
-        RECT inside;
-        if ((m_look.ours || had) && GetCursorPos(&at) && WindowFromPoint(at) == window && GetClientRect(window, &inside)) {
-            ScreenToClient(window, &at);
-            if (PtInRect(&inside, at))
-                SetCursor(m_look.ours ? m_look.cursor : LoadCursorW(nullptr, IDC_ARROW));
-        }
+        if (m_look.ours || had)
+            putUp(window);
         return 0; // the old picture goes now that it is no longer up
     }
     switch (message) {

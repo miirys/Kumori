@@ -77,6 +77,7 @@ The pointer on screen is always the system's own. The rig only decides what it l
 - X11: movement comes from XInput raw events. A pointer inside XWayland is only locked when it is hidden and then moved by the program.
 - Windows: movement, buttons and keys come from raw input, on a hidden window of the input thread's own. The app's window answers for the pointer's picture (`WM_SETCURSOR`), the wheel and the lock keys. Raw input is read in blocks (`GetRawInputBuffer`), so nothing else may take `WM_INPUT` out of the queue.
 - Windows: the pointer is locked by holding it to one dot in the middle of the picture. Alt+Tab, the Windows key and the like are only kept from the desktop when the player asked for it, by a keyboard hook that is there for no longer than that.
+- Windows: Qt puts up its own pointer the moment it is told to, so ours is set again right behind it on the same thread, before anything is drawn. The rig may send pointers as Windows icons, which Qt only reads with its `qico` plugin; the installer has to carry it.
 - Windows: Alt+F4 closes a window by itself. While the game has the keyboard that is held back, or ending a game would close the app as well.
 - Windows: keys are told apart by their place, as Linux numbers them (`PlaceCodes.h`), so that one table in `Keys.cpp` serves every system.
 - Qt sends nothing when it believes its arrow is already up. Put the arrow back first, then hand over to Qt, or the game's pointer stays over the menu.
