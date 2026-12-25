@@ -1,0 +1,320 @@
+#include "ui/Shell.h"
+
+#include "stream/media/Hardware.h"
+#include "ui/Spring.h"
+
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QHash>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QQmlEngine>
+#include <QScreen>
+#include <QSysInfo>
+
+namespace kumori {
+
+using namespace Qt::StringLiterals;
+
+namespace {
+struct Glyph {
+    char16_t code;
+    bool bold;
+};
+const QHash<QString, Glyph>& glyphs()
+{
+    static const QHash<QString, Glyph> all{
+        {u"arrow-clockwise"_s, {0xe036, true}},
+        {u"arrow-elbow-down-left"_s, {0xe044, true}},
+        {u"arrow-fat-up"_s, {0xe52e, true}},
+        {u"arrow-left"_s, {0xe058, true}},
+        {u"arrow-square-out"_s, {0xe5de, true}},
+        {u"arrows-clockwise"_s, {0xe094, true}},
+        {u"arrows-out"_s, {0xe0a2, true}},
+        {u"arrows-out-simple"_s, {0xe0a6, true}},
+        {u"backspace"_s, {0xe0ae, true}},
+        {u"bag"_s, {0xe0b0, false}},
+        {u"bell"_s, {0xe0ce, false}},
+        {u"bug"_s, {0xe5f4, false}},
+        {u"caret-down"_s, {0xe136, true}},
+        {u"caret-left"_s, {0xe138, true}},
+        {u"caret-right"_s, {0xe13a, true}},
+        {u"caret-up"_s, {0xe13c, true}},
+        {u"caret-up-down"_s, {0xe140, true}},
+        {u"check"_s, {0xe182, true}},
+        {u"clock"_s, {0xe19a, false}},
+        {u"copy"_s, {0xe1ca, true}},
+        {u"cpu"_s, {0xe610, false}},
+        {u"file-text"_s, {0xe23a, false}},
+        {u"film-strip"_s, {0xe792, false}},
+        {u"frame-corners"_s, {0xe626, true}},
+        {u"game-controller"_s, {0xe26e, false}},
+        {u"gauge"_s, {0xe628, false}},
+        {u"globe"_s, {0xe288, false}},
+        {u"hourglass"_s, {0xe2b2, false}},
+        {u"info"_s, {0xe2ce, false}},
+        {u"keyboard"_s, {0xe2d8, false}},
+        {u"lightning"_s, {0xe2de, false}},
+        {u"list"_s, {0xe2f0, true}},
+        {u"magnifying-glass"_s, {0xe30c, true}},
+        {u"microphone"_s, {0xe326, false}},
+        {u"microphone-slash"_s, {0xe328, false}},
+        {u"minus"_s, {0xe32a, true}},
+        {u"monitor"_s, {0xe32e, false}},
+        {u"mouse"_s, {0xe33a, false}},
+        {u"play"_s, {0xe3d0, false}},
+        {u"plugs"_s, {0xeb56, false}},
+        {u"plus"_s, {0xe3d4, true}},
+        {u"power"_s, {0xe3da, false}},
+        {u"sign-out"_s, {0xe42a, false}},
+        {u"sign-out-bold"_s, {0xe42a, true}},
+        {u"sliders"_s, {0xe432, false}},
+        {u"sliders-horizontal"_s, {0xe434, true}},
+        {u"sparkle"_s, {0xe6a2, false}},
+        {u"speaker-high"_s, {0xe44a, false}},
+        {u"speaker-slash"_s, {0xe45a, false}},
+        {u"stack"_s, {0xe466, false}},
+        {u"stop"_s, {0xe46c, false}},
+        {u"sun"_s, {0xe472, false}},
+        {u"television"_s, {0xe754, false}},
+        {u"text-aa"_s, {0xe6ee, true}},
+        {u"upload-simple"_s, {0xe4c0, true}},
+        {u"user-circle"_s, {0xe4c4, false}},
+        {u"warning"_s, {0xe4e0, false}},
+        {u"wifi-x"_s, {0xe4f4, false}},
+        {u"x"_s, {0xe4f6, true}},
+    };
+    return all;
+}
+} // namespace
+
+Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
+{
+    m_player.setInput(&m_input);
+    m_idle.setSingleShot(true);
+    m_idle.setInterval(60000);
+    connect(&m_idle, &QTimer::timeout, this, &Shell::sleepIfIdle);
+    m_idle.start();
+    connect(&m_settings, &Settings::changed, this, [this] {
+        if (Frames::reduced == reduced()) return;
+        Frames::reduced = reduced();
+        emit reducedChanged();
+    });
+    Frames::reduced = reduced();
+    connect(&m_pads, &Pads::navigate, this, [this](int key, bool down, bool repeat) {
+        if (!m_window) return;
+        setMode(Mode::Pad);
+        nudge();
+        m_fromPad = true;
+        QKeyEvent e(down ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::NoModifier, QString(), repeat);
+        QCoreApplication::sendEvent(m_window, &e);
+        m_fromPad = false;
+    });
+    connect(&m_pads, &Pads::scrolled, this, [this](double dy) {
+        setMode(Mode::Pad);
+        nudge();
+        emit scrolled(dy);
+    });
+}
+
+Shell* Shell::instance()
+{
+    static QPointer<Shell> shell = [] {
+        auto* s = new Shell;
+        s->setParent(QCoreApplication::instance());
+        return s;
+    }();
+    return shell;
+}
+
+Shell* Shell::create(QQmlEngine*, QJSEngine*)
+{
+    QJSEngine::setObjectOwnership(instance(), QJSEngine::CppOwnership);
+    for (QObject* o : std::initializer_list<QObject*>{instance()->model(), instance()->settings(), instance()->player(), instance()->pads()}) QJSEngine::setObjectOwnership(o, QJSEngine::CppOwnership);
+    return instance();
+}
+
+QString Shell::version() const { return QCoreApplication::applicationVersion(); }
+QString Shell::commit() const { return QStringLiteral(KUMORI_COMMIT); }
+QString Shell::system() const { return QSysInfo::prettyProductName(); }
+
+void Shell::attach(QQuickWindow* window)
+{
+    m_window = window;
+    window->installEventFilter(this);
+    m_input.attach(window);
+    const auto screen = [this] {
+        if (!m_window || !m_window->screen()) return;
+        const auto* s = m_window->screen();
+        Frames::shared().setRefresh(std::max(24.0, s->refreshRate()));
+        m_player.setDisplay((QSizeF(s->size()) * s->devicePixelRatio()).toSize(), s->refreshRate());
+    };
+    connect(window, &QWindow::screenChanged, this, screen);
+    screen();
+    connect(window, &QWindow::activeChanged, this, [this] {
+        if (m_window && m_window->isActive()) {
+            nudge();
+            m_model.cameBack();
+        } else {
+            sleepIfIdle();
+        }
+    });
+}
+
+void Shell::setMode(Mode m)
+{
+    if (m == m_mode) return;
+    m_mode = m;
+    m_pads.setLeading(m == Mode::Pad);
+    emit modeChanged();
+}
+
+void Shell::nudge()
+{
+    m_idle.start();
+    if (!m_awake && m_window && m_window->isActive()) {
+        m_awake = true;
+        emit awakeChanged();
+    }
+}
+
+void Shell::sleepIfIdle()
+{
+    if (!m_awake) return;
+    m_awake = false;
+    emit awakeChanged();
+}
+
+bool Shell::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != m_window) return QObject::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::MouseMove: {
+        // A pointer that lies still gets moves too, when something slides under it.
+        const QPointF at = static_cast<QMouseEvent*>(event)->globalPosition();
+        if ((at - m_lastMouse).manhattanLength() >= 2) {
+            m_lastMouse = at;
+            setMode(Mode::Mouse);
+            nudge();
+        }
+        break;
+    }
+    case QEvent::MouseButtonPress:
+    case QEvent::Wheel:
+        setMode(Mode::Mouse);
+        nudge();
+        break;
+    case QEvent::KeyPress:
+        if (!m_fromPad) {
+            const int key = static_cast<QKeyEvent*>(event)->key();
+            const bool steers = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Tab || key == Qt::Key_Backtab;
+            if (steers) setMode(Mode::Keys);
+            nudge();
+        }
+        break;
+    default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+// ---- Moving focus ----
+
+static void collect(QQuickItem* from, std::vector<QQuickItem*>& out)
+{
+    for (QQuickItem* child : from->childItems()) {
+        if (!child->isVisible() || !child->isEnabled() || child->opacity() < 0.01) continue;
+        if (child->activeFocusOnTab()) {
+            out.push_back(child);
+            continue; // a row that takes focus as a whole looks after what is in it
+        }
+        collect(child, out);
+    }
+}
+
+static QRectF onScreen(const QQuickItem* i) { return i->mapRectToScene(QRectF(0, 0, i->width(), i->height())); }
+
+static void land(QQuickItem* item, const QRectF& from, int key)
+{
+    QVariant taken;
+    // A row picks its own tile, the one nearest to where focus came from.
+    if (item->metaObject()->indexOfMethod("landFrom(QVariant,QVariant)") >= 0) {
+        QMetaObject::invokeMethod(item, "landFrom", Q_RETURN_ARG(QVariant, taken), Q_ARG(QVariant, from.left()), Q_ARG(QVariant, key));
+        if (taken.toBool()) return;
+    }
+    item->forceActiveFocus(Qt::OtherFocusReason);
+}
+
+bool Shell::enter(QQuickItem* scope)
+{
+    if (!scope) return false;
+    std::vector<QQuickItem*> all;
+    collect(scope, all);
+    if (all.empty()) return false;
+    for (auto* i : all) {
+        if (!i->property("landing").toBool()) continue;
+        land(i, {}, Qt::Key_Down);
+        return true;
+    }
+    land(all.front(), {}, Qt::Key_Down);
+    return true;
+}
+
+bool Shell::move(QQuickItem* scope, int key)
+{
+    if (!scope || !scope->window()) return false;
+    QQuickItem* now = scope->window()->activeFocusItem();
+    std::vector<QQuickItem*> all;
+    collect(scope, all);
+    // Whatever the focused thing sits in counts as where focus is.
+    QQuickItem* holder = now;
+    while (holder && std::find(all.begin(), all.end(), holder) == all.end()) holder = holder->parentItem();
+    if (!holder) return enter(scope);
+    const QRectF from = onScreen(now && now != scope ? now : holder);
+    const QRectF row = onScreen(holder);
+    const bool across = key == Qt::Key_Left || key == Qt::Key_Right;
+    QQuickItem* best = nullptr;
+    double least = 1e18;
+    for (auto* i : all) {
+        if (i == holder) continue;
+        const QRectF r = onScreen(i);
+        double ahead = 0, aside = 0;
+        switch (key) {
+        case Qt::Key_Left: ahead = from.left() - r.right(); break;
+        case Qt::Key_Right: ahead = r.left() - from.right(); break;
+        case Qt::Key_Up: ahead = row.top() - r.bottom(); break;
+        case Qt::Key_Down: ahead = r.top() - row.bottom(); break;
+        default: return false;
+        }
+        // Lifted things reach a little over their neighbours.
+        const double slack = 0.5 * std::min(across ? r.width() : r.height(), across ? from.width() : row.height());
+        if (ahead < -slack) continue;
+        if (across) aside = std::max({0.0, r.top() - from.bottom(), from.top() - r.bottom()});
+        else aside = std::max({0.0, r.left() - from.right(), from.left() - r.right()});
+        // Sideways, only what is level with it.
+        if (across && aside > from.height() * 0.5) continue;
+        const double centre = across ? std::abs(r.center().y() - from.center().y()) : std::abs(r.left() - from.left());
+        const double cost = std::max(0.0, ahead) + aside * 2 + centre * 0.05;
+        if (cost < least) least = cost, best = i;
+    }
+    if (!best) return false;
+    // Entering a group from outside lands on the part of it that is in use.
+    if (!across) {
+        for (auto* i : all) {
+            if (i == best || !i->property("landing").toBool() || holder->parentItem() == best->parentItem()) continue;
+            if (i->parentItem() == best->parentItem() && std::abs(onScreen(i).center().y() - onScreen(best).center().y()) < 4) best = i;
+        }
+    }
+    land(best, from, key);
+    return true;
+}
+
+void Shell::openLink(const QUrl& url) { QDesktopServices::openUrl(url); }
+void Shell::copy(const QString& text) { QGuiApplication::clipboard()->setText(text); }
+
+QString Shell::icon(const QString& name) const { return QString(QChar(glyphs().value(name, {u' ', false}).code)); }
+QString Shell::iconFont(const QString& name) const { return glyphs().value(name, {u' ', false}).bold ? u"Kumori Icons Bold"_s : u"Kumori Icons Fill"_s; }
+
+} // namespace kumori
