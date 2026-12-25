@@ -37,6 +37,25 @@ Get the files from the [latest release](https://github.com/miirys/Kumori/release
 
 **Linux:** `chmod +x Kumori-*.AppImage` and run it, or unpack the tar.gz and run `kumori`. The AppImage needs FUSE 2 (`libfuse2`).
 
+### The new Linux app
+
+A new app for Linux is being built in [`pc/`](pc), and will take the place of the one above. It is the Apple TV app remade for a computer, with a native mouse pointer, hardware decoding, and streams up to 4K. It is new and has had little use yet. Windows follows.
+
+**NixOS:** add the flake and turn it on. This also sets up graphics acceleration and controllers.
+
+```nix
+{
+  inputs.kumori.url = "github:miirys/Kumori?dir=pc";
+  # in your system's modules:
+  #   inputs.kumori.nixosModules.default
+  #   { programs.kumori.enable = true; }
+}
+```
+
+With Home Manager, use `homeModules.default` instead. To try it once: `nix run "github:miirys/Kumori?dir=pc"`.
+
+**Other distributions:** download `kumori-flatpak` from the latest [PC build](https://github.com/miirys/Kumori/actions/workflows/pc.yml), unpack it, and run `flatpak install --user Kumori.flatpak`.
+
 ## Build
 
 Android needs JDK 17, the Android SDK with NDK 27.2.12479018 and CMake 3.22.1, and Rust.
@@ -58,7 +77,16 @@ xcodegen
 open Kumori.xcodeproj
 ```
 
-Linux and Windows need Node 22.
+The new Linux app needs [Nix](https://nixos.org), or the libraries that `pc/CMakeLists.txt` looks for.
+
+```
+cd pc
+nix develop
+cmake -S . -B build -G Ninja && ninja -C build
+build/kumori
+```
+
+The older Linux and Windows app needs Node 22.
 
 ```
 cd desktop
