@@ -239,6 +239,7 @@ int main(int argc, char** argv)
         if (rig.sender.joinable()) rig.sender.join();
         e->close().then(&app, [&] {
             fprintf(stderr, "player: closed\n");
+            mouse.stop(); // it speaks to the engine
             delete e;
             rig.pc->close();
             app.quit();
