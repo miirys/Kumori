@@ -296,9 +296,14 @@ struct DetailView: View {
             var waited = 0
             while held < 3 {
                 try? await Task.sleep(for: .milliseconds(50))
+                if Task.isCancelled || leaving { return }
                 // A dialog, a sheet or a stream opened this early takes focus off the page too:
-                // asking then would go for a button underneath it, for as long as it is up.
-                if Task.isCancelled || leaving || tuning || confirming || viewing != nil || player?.active == true { return }
+                // asking then would go for a button underneath it, for as long as it is up. The
+                // hold goes as well, or it would have focus afterwards with nothing to end it.
+                if tuning || confirming || viewing != nil || player?.active == true {
+                    holding = false
+                    return
+                }
                 waited += 1
                 if holding {
                     // Not sooner: a double Select on a tile would start the game. The wait is a
