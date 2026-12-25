@@ -11,6 +11,9 @@ namespace kumori {
 // has no place on a Windows keyboard.
 std::uint16_t keyFromLinux(std::uint32_t code);
 
+// The Linux key code for a scan code as Windows reports it, or 0. `extended` is its E0 flag.
+std::uint32_t linuxFromScan(std::uint8_t scan, bool extended);
+
 // The modifier bit a key code holds down, or 0.
 std::uint16_t modifierOf(std::uint16_t vk);
 

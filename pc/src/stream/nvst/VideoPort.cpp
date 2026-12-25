@@ -1,11 +1,8 @@
 #include "stream/nvst/VideoPort.h"
 
+#include "core/Thread.h"
 #include "stream/nvst/Srtp.h"
 #include "stream/nvst/Stun.h"
-
-#ifdef __linux__
-#include <pthread.h>
-#endif
 
 namespace kumori {
 
@@ -49,9 +46,7 @@ Pictures::Counters VideoPort::counters() const
 
 void VideoPort::run()
 {
-#ifdef __linux__
-    pthread_setname_np(pthread_self(), "kumori-video");
-#endif
+    nameStreamThread("kumori-video");
     using Clock = Pictures::Clock;
     const std::string user = m_deal.videoUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 2048> buffer;

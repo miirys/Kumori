@@ -14,6 +14,14 @@
 #include <QSurfaceFormat>
 #include <QTimer>
 
+#ifdef Q_OS_WIN
+#include <QStyleHints>
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <shobjidl.h>
+#endif
+
 using namespace Qt::StringLiterals;
 
 // A made-up stream in one of its states.
@@ -39,8 +47,30 @@ static void showStream(kumori::Shell* shell, const QString& state)
     }
 }
 
+#ifdef Q_OS_WIN
+// A title bar that belongs to the app: as dark as what is under it. Windows 10 knows only dark.
+static void darken(QWindow* window)
+{
+    const HWND w = reinterpret_cast<HWND>(window->winId());
+    const COLORREF behind = RGB(8, 8, 8);
+    DwmSetWindowAttribute(w, 35 /* DWMWA_CAPTION_COLOR */, &behind, sizeof behind);
+    DwmSetWindowAttribute(w, 34 /* DWMWA_BORDER_COLOR */, &behind, sizeof behind);
+}
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef Q_OS_WIN
+    // Run from a terminal, answers go there.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (!GetStdHandle(STD_OUTPUT_HANDLE)) std::freopen("CONOUT$", "w", stdout);
+        if (!GetStdHandle(STD_ERROR_HANDLE)) std::freopen("CONOUT$", "w", stderr);
+    }
+    SetCurrentProcessExplicitAppUserModelID(L"app.kumori.Kumori");
+    // One frame waiting at most, as below for OpenGL.
+    if (!qEnvironmentVariableIsSet("QT_D3D_MAX_FRAME_LATENCY")) qputenv("QT_D3D_MAX_FRAME_LATENCY", "1");
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#endif
 #ifdef Q_OS_LINUX
     // Decoded pictures are imported through EGL, so X11 needs it as well. Wayland always has it.
     qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
@@ -58,6 +88,9 @@ int main(int argc, char** argv)
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
     QGuiApplication::setWindowIcon(QIcon(u":/assets/icon.png"_s));
     for (const QString& f : QDir(u":/assets/fonts"_s).entryList({u"*.ttf"_s})) QFontDatabase::addApplicationFont(u":/assets/fonts/"_s + f);
     QFont font(u"Kumori Text"_s);
@@ -89,6 +122,9 @@ int main(int argc, char** argv)
         auto* window = qobject_cast<QQuickWindow*>(made);
         if (!window) return;
         shell->attach(window);
+#ifdef Q_OS_WIN
+        darken(window);
+#endif
         QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
             const auto g = kumori::StreamPicture::describe(window);
             kumori::hardware::look();

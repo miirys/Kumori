@@ -14,7 +14,10 @@ endif()
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Network Qml Quick Svg WebSockets ShaderTools Concurrent)
 find_package(QCoro6 REQUIRED COMPONENTS Core Network)
-find_package(Qt6Keychain REQUIRED)
+if(NOT WIN32) # Windows encrypts for the account by itself
+    find_package(Qt6Keychain REQUIRED)
+    set(KEYCHAIN qt6keychain)
+endif()
 qcoro_enable_coroutines()
 find_package(PkgConfig REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)
@@ -24,7 +27,11 @@ pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil opus)
 pkg_check_modules(SRTP REQUIRED IMPORTED_TARGET libsrtp2)
 # Its pkg-config file names a folder that is not there.
 find_path(USRSCTP_INCLUDE usrsctp.h REQUIRED)
-find_library(USRSCTP_LIBRARY NAMES libusrsctp.a usrsctp REQUIRED)
+if(WIN32) # a DLL keeps its names to itself, so either kind will do
+    find_library(USRSCTP_LIBRARY NAMES usrsctp REQUIRED)
+else()
+    find_library(USRSCTP_LIBRARY NAMES libusrsctp.a usrsctp REQUIRED)
+endif()
 pkg_check_modules(QR REQUIRED IMPORTED_TARGET libqrencode)
 if(UNIX AND NOT APPLE)
     pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET libva libva-drm libdrm egl gl ffnvcodec)
@@ -32,13 +39,25 @@ endif()
 qt_standard_project_setup(REQUIRES 6.8)
 include(CTest)
 
+if(WIN32)
+    add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 WINVER=0x0A00 NTDDI_VERSION=0x0A00000C
+        "SCTP_STDINT_INCLUDE=<stdint.h>") # or usrsctp.h defines the integer types over again, as macros
+endif()
 add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
 
 # Mouse, cursor, keyboard and shortcuts for a running stream.
 file(GLOB INPUT_SOURCES CONFIGURE_DEPENDS src/input/*.cpp src/input/*.h)
+if(WIN32)
+    list(FILTER INPUT_SOURCES EXCLUDE REGEX "/(Wayland|X11|Pointer)[A-Za-z0-9]*\\.cpp$")
+else()
+    list(FILTER INPUT_SOURCES EXCLUDE REGEX "/Windows[A-Za-z0-9]*\\.cpp$")
+endif()
 add_library(kumori_input STATIC ${INPUT_SOURCES} src/stream/InputLink.h)
 target_include_directories(kumori_input PUBLIC src)
 target_link_libraries(kumori_input PUBLIC Qt6::Core Qt6::Gui Qt6::Quick)
+if(WIN32)
+    target_link_libraries(kumori_input PRIVATE comctl32)
+endif()
 if(UNIX AND NOT APPLE)
     pkg_check_modules(INPUT_LIBS REQUIRED IMPORTED_TARGET wayland-client wayland-cursor xkbcommon xkbregistry x11 xi xcursor)
     target_link_libraries(kumori_input PRIVATE PkgConfig::INPUT_LIBS)
@@ -90,13 +109,22 @@ qt_add_resources(kumori assets PREFIX / FILES ${ASSETS})
 qt_add_shaders(kumori shaders PREFIX / BATCHABLE PRECOMPILE OPTIMIZED FILES ${SHADERS})
 # Before libdatachannel, which exports the same names from the copy it carries.
 set(KUMORI_LIBRARIES ${USRSCTP_LIBRARY} kumori_input Qt6::Quick Qt6::Qml Qt6::Svg Qt6::Network Qt6::Concurrent
-    Qt6::WebSockets QCoro::Core QCoro::Network qt6keychain
+    Qt6::WebSockets QCoro::Core QCoro::Network ${KEYCHAIN}
     SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::SSL OpenSSL::Crypto PkgConfig::SRTP PkgConfig::MEDIA PkgConfig::QR)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 REQUIRED COMPONENTS DBus)
     list(APPEND KUMORI_LIBRARIES PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus
         # That library keeps its state in globals, so the two copies must not find each other.
         -Wl,--exclude-libs,libusrsctp.a)
+endif()
+if(WIN32)
+    # The window draws with textures the decoder made, which goes through Qt's own graphics layer.
+    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+    list(APPEND KUMORI_LIBRARIES Qt6::GuiPrivate d3d11 dxgi dwmapi winmm crypt32 ws2_32)
+    enable_language(RC)
+    configure_file(packaging/windows/kumori.rc.in kumori.rc @ONLY)
+    target_sources(kumori PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/kumori.rc)
+    set_target_properties(kumori PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 target_link_libraries(kumori PRIVATE ${KUMORI_LIBRARIES})
 
