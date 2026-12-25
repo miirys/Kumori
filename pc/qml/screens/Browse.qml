@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Kumori
 
 // Everything there is when signed in: the four tabs, what is behind them, and an open game's page.
