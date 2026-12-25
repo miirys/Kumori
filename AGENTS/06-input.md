@@ -67,9 +67,11 @@ The pointer on screen is always the system's own. The rig only decides what it l
 - `StreamInput` is what the stream page talks to. `InputCore` holds every decision and knows no windowing system. `WaylandInput` and `X11Input` read the devices. `CursorProtocol` reads the rig's pointer messages, `InputRecords` writes what the rig hears.
 - All of it runs on one thread of its own (`InputThread`). Do not call the interface from it, and do not make it wait for the interface.
 - Lock the pointer the moment the game hides it, also while a button is held. Waiting for the button to come up breaks turning the camera with the right button, which is how many games do it.
+- The one exception is a drop. When the rig hides its pointer within a second of the player letting go of something dragged, the pointer stays up for a second at most and its movement goes out as mouse-look. A gap is then never seen, and real mouse-look still works. A key or another button ends the exception.
+- The rig sends each pointer image once and names only its number later. The first ones come before the first picture, so both routes keep them in a `CursorInbox` until somebody listens. An image that cannot be read, or a number never heard of, becomes the arrow and is written to the log. Never leave the pointer before it up.
 - In mouse-look, send the mouse's own counts, before the desktop's acceleration. Otherwise the desktop and the game both accelerate.
 - Positions are sent in the stream's own pixels, so the tip of the pointer is exactly where the game sees it.
-- A click carries its position first, on the ordered channel.
+- A click carries its position first, on the ordered channel. A native rig also gets the last position again there once the mouse rests, because the lane for movement may lose it.
 - Wayland: this reads on its own event queue beside Qt's, over Qt's connection. A pointer that comes back at a new place needs `wp_pointer_warp_v1`, or a position hint that only counts from the window's next frame.
 - Wayland pointer images have whole sizes in interface pixels. At 125 or 150 percent the image gets an empty border that makes its size and hotspot come out even. Without it the compositor blurs it.
 - X11: movement comes from XInput raw events. A pointer inside XWayland is only locked when it is hidden and then moved by the program.
@@ -80,7 +82,7 @@ The pointer on screen is always the system's own. The rig only decides what it l
 
 To try it without a stream, build and run the `pointer_lab` target. It opens a window with a pretend rig and takes commands on standard input; the top of `pc/tests/pointer_lab.cpp` lists them. `input_test` holds the byte sequences and the rules above.
 
-Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 and 200 percent. Not yet checked against a real rig, on GNOME's compositor, or with a physical mouse.
+Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 and 200 percent. A first session on a real rig found the two pointer bugs in 10; the fixes have not been back to one. Not yet checked on GNOME's compositor, or with a physical mouse.
 
 ## Rumble
 

@@ -113,6 +113,7 @@ private:
     bool m_stale = false; // the pointer moved since it was last asked for
 
     bool m_locked = false;
+    std::optional<QPoint> m_place; // where the pointer was last seen before it was locked
     bool m_pointerGrabbed = false;
     bool m_keyboardGrabbed = false;
     InputCore::Clock::time_point m_heldAt{};
@@ -291,8 +292,10 @@ void X11Input::settle()
     Window root, child;
     int rootX, rootY, atX, atY;
     unsigned buttons;
-    if (XQueryPointer(x(), m_window, &root, &child, &rootX, &rootY, &atX, &atY, &buttons))
-        m_core.pointerAt(QPointF(atX, atY) / m_ratio);
+    if (XQueryPointer(x(), m_window, &root, &child, &rootX, &rootY, &atX, &atY, &buttons)) {
+        m_place = QPoint(atX, atY);
+        m_core.pointerAt(QPointF(*m_place) / m_ratio);
+    }
 }
 
 // Keeps the hidden pointer in the middle of the window. It must not reach another window, where a
@@ -322,8 +325,10 @@ void X11Input::lock()
 void X11Input::unlock(std::optional<QPointF> at)
 {
     m_locked = false;
-    if (at && m_window) {
-        XWarpPointer(x(), 0, m_window, 0, 0, 0, 0, int(std::lround(at->x() * m_ratio)), int(std::lround(at->y() * m_ratio)));
+    if (at)
+        m_place = (*at * m_ratio).toPoint();
+    if (m_window && m_place) {
+        XWarpPointer(x(), 0, m_window, 0, 0, 0, 0, m_place->x(), m_place->y());
         m_stale = true;
     }
     if (std::exchange(m_pointerGrabbed, false))

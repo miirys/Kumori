@@ -1,12 +1,15 @@
 #include "input/CursorProtocol.h"
 
 #include <QByteArray>
+#include <QLoggingCategory>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 namespace kumori {
+
+Q_LOGGING_CATEGORY(lcPointer, "kumori.input.pointer")
 
 namespace {
 
@@ -29,6 +32,16 @@ QImage decode(const QByteArray& file)
     if (image.isNull() || image.width() > kLargestPointer || image.height() > kLargestPointer)
         return {};
     return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+bool isBlank(const QImage& image)
+{
+    for (int y = 0; y < image.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        if (std::any_of(row, row + image.width(), [](QRgb p) { return qAlpha(p) != 0; }))
+            return false;
+    }
+    return !image.isNull();
 }
 
 } // namespace
@@ -154,46 +167,36 @@ std::optional<CursorMessage> readBitmapCursor(Bytes b)
     return found;
 }
 
-CursorModel::Result CursorModel::apply(const CursorMessage& m)
+void CursorModel::apply(const CursorMessage& m)
 {
     const bool wasRelative = relative();
-    if (m.custom && wasRelative && !m.endsMouseLook) {
-        if (m.image && !m.image->pixels.isNull())
-            m_images.insert_or_assign(m.id, *m.image);
-        return Result::Applied;
+    if (m.custom && m.image) {
+        // Ids are the rig's own handles and may be reused, so the newest image wins. One that does
+        // not decode is kept as well: later messages only name its id.
+        if (m_images.size() >= kMostImages && !m_images.contains(m.id))
+            m_images.erase(std::ranges::find_if(m_images, [this](const auto& e) { return &e.second != m_image; }));
+        auto& kept = m_images[m.id];
+        kept = *m.image;
+        kept.blank = isBlank(kept.pixels);
+        if (kept.pixels.isNull())
+            qCWarning(lcPointer) << "pointer" << m.id << "came as an image that could not be read";
     }
+    if (m.custom && wasRelative && !m.endsMouseLook)
+        return;
+    m_image = nullptr;
+    m_shape = PointerShape::Arrow;
     if (m.custom) {
-        if (m.image && !m.image->pixels.isNull()) {
-            // Ids are the rig's own handles and may be reused, so the newest image wins.
-            if (m_images.size() >= kMostImages && !m_images.contains(m.id)) {
-                const auto oldest = std::find_if(m_images.begin(), m_images.end(),
-                                                 [this](const auto& e) { return &e.second != m_image; });
-                m_images.erase(oldest);
-            }
-            auto& kept = m_images[m.id];
-            kept = *m.image;
-            m_image = &kept;
-        } else if (const auto known = m_images.find(m.id); known != m_images.end() && !m.image) {
+        const auto known = m_images.find(m.id);
+        if (known == m_images.end())
+            qCWarning(lcPointer) << "pointer" << m.id << "was named but never sent";
+        else if (!known->second.pixels.isNull())
             m_image = &known->second;
-        } else if (m.image) {
-            // An image that does not decode still says the game shows a pointer.
-            m_image = nullptr;
-            m_shape = PointerShape::Arrow;
-        } else {
-            return Result::Ignored;
-        }
-        if (m_image)
-            m_shape = PointerShape::Arrow;
-    } else {
-        if (m.id >= kPointerShapeCount)
-            return Result::Ignored;
-        m_image = nullptr;
+    } else if (m.id < kPointerShapeCount) {
         m_shape = PointerShape(m.id);
     }
     m_reappearance.reset();
     if (wasRelative && !relative() && m.position)
         m_reappearance = QPointF(m.position->first / 65535.0, m.position->second / 65535.0);
-    return Result::Applied;
 }
 
 PointerImage fitToScreen(const PointerImage& image, double devicePixelRatio)
@@ -203,7 +206,7 @@ PointerImage fitToScreen(const PointerImage& image, double devicePixelRatio)
     if (times == 1)
         return image;
     return {image.pixels.scaled(image.pixels.size() * times, Qt::IgnoreAspectRatio, Qt::FastTransformation),
-            image.hotspot * times, image.scale};
+            image.hotspot * times, image.scale, image.blank};
 }
 
 } // namespace kumori
