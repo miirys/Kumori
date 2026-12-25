@@ -53,11 +53,23 @@ final class CatalogTests: XCTestCase {
     }
 
     func testALibraryIsReadToItsEndWithoutRepeats() async throws {
-        let pages = [page(["a", "b"], next: "1"), page(["b", "c"], next: "2"), page(["d"], next: nil)]
-        let turn = Counter()
-        StubProtocol.install { _ in (200, pages[min(turn.next(), 2)]) }
+        // By the page asked for, not by turn: a request still running from another test would take one.
+        let pages = ["": page(["a", "b"], next: "1"), "1": page(["b", "c"], next: "2"), "2": page(["d"], next: nil)]
+        StubProtocol.install { r in Self.cursor(r).flatMap { pages[$0] }.map { (200, $0) } }
         let games = try await Nvidia.library(token: "t", vpcId: "v")
         XCTAssertEqual(games.map(\.id), ["a", "b", "c", "d"])
+    }
+
+    /// The page a catalog request asks for, or nil for any other request.
+    private static func cursor(_ r: URLRequest) -> String? {
+        guard let stream = r.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var body = Data()
+        var part = [UInt8](repeating: 0, count: 4096)
+        while case let n = stream.read(&part, maxLength: part.count), n > 0 { body.append(contentsOf: part[..<n]) }
+        let j = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        return (j?["variables"] as? [String: Any])?["cursor"] as? String
     }
 
     func testAFailedLookupIsNotAnEmptyLibrary() async {
@@ -70,7 +82,10 @@ final class CatalogTests: XCTestCase {
 
     func testAServerThatStumblesOnceIsAskedAgain() async throws {
         let turn = Counter()
-        StubProtocol.install { [page = page(["a"], next: nil)] _ in turn.next() == 0 ? (502, "") : (200, page) }
+        StubProtocol.install { [page = page(["a"], next: nil)] r in
+            guard Self.cursor(r) != nil else { return nil }
+            return turn.next() == 0 ? (502, "") : (200, page)
+        }
         let games = try await Nvidia.library(token: "t", vpcId: "v")
         XCTAssertEqual(games.map(\.id), ["a"])
     }
