@@ -130,6 +130,9 @@ int main(int argc, char** argv)
 #ifdef Q_OS_LINUX
     // Decoded pictures are imported through EGL, so X11 needs it as well. Wayland always has it.
     qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
+    // On X11 Qt lets 5 ms pass before each redraw it is asked for, which every new picture would
+    // wait out. The screen's own pace holds drawing back enough.
+    if (!qEnvironmentVariableIsSet("QT_QPA_UPDATE_IDLE_TIME")) qputenv("QT_QPA_UPDATE_IDLE_TIME", "0");
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #endif
     QGuiApplication::setApplicationName(u"kumori"_s);
