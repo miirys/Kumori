@@ -5,15 +5,16 @@
 
 #include <QQuickItem>
 
-#include <atomic>
 #include <memory>
 
 namespace kumori {
 
 class PictureFeed;
+struct PictureLine;
 
 // Draws the stream. The newest decoded picture goes on screen straight from the decoder's memory
-// where the graphics driver allows it, and is copied up where it does not.
+// where the graphics driver allows it, and is copied up where it does not. The decoder wakes the
+// render thread itself, so whatever the interface is busy with never holds a picture up.
 class StreamPicture : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
@@ -41,16 +42,18 @@ signals:
 protected:
     QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;
     void geometryChange(const QRectF& now, const QRectF& before) override;
+    void itemChange(ItemChange change, const ItemChangeData& data) override;
 
 private:
     void fit();
 
     Player* m_player = nullptr;
     std::shared_ptr<PictureFeed> m_feed;
-    std::shared_ptr<std::atomic<bool>> m_asked = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<PictureLine> m_line;
     QRectF m_picture;
     QSize m_streamSize;
-    int m_generation = -1, m_failures = 0;
+    int m_failures = 0;
+    bool m_hidden = false; // has been out of sight since it was last drawn
 };
 
 } // namespace kumori
