@@ -68,7 +68,14 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/gfn/*.c
 
 qt_add_executable(kumori src/main.cpp ${CORE_SOURCES})
 target_include_directories(kumori PRIVATE src src/app src/core src/gfn src/stream src/stream/media src/pads src/ui)
-qt_add_qml_module(kumori URI Kumori VERSION 1.0 RESOURCE_PREFIX /qt/qml NO_PLUGIN QML_FILES qml/Main.qml)
+file(GLOB_RECURSE QML_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} qml/*.qml)
+foreach(file ${QML_SOURCES})
+    get_filename_component(name ${file} NAME)
+    set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
+endforeach()
+qt_add_qml_module(kumori URI Kumori VERSION 1.0 RESOURCE_PREFIX /qt/qml NO_PLUGIN QML_FILES ${QML_SOURCES})
+file(GLOB SHADERS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} shaders/*.vert shaders/*.frag)
+qt_add_shaders(kumori shaders PREFIX / BATCHABLE PRECOMPILE OPTIMIZED FILES ${SHADERS})
 target_link_libraries(kumori PRIVATE kumori_input Qt6::Quick Qt6::Qml Qt6::Network Qt6::Concurrent
     Qt6::WebSockets QCoro::Core QCoro::Network qt6keychain
     SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::Crypto PkgConfig::MEDIA)
