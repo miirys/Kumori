@@ -16,6 +16,9 @@ using namespace Qt::StringLiterals;
 
 Q_LOGGING_CATEGORY(cloudLog, "kumori.sessions")
 
+// The service's status for a claim on a session that is still being played.
+static constexpr int NotPaused = 34;
+
 static const QString unreadable = u"GeForce NOW sent an answer Kumori couldn\u2019t read. Try again."_s;
 static const QString hasEnded = u"That session has ended."_s;
 
@@ -157,7 +160,8 @@ static QStringList basesOf(const ActiveSession& a)
     QStringList out;
     for (const QString& host : QStringList{a.serverHost} + a.hosts + QStringList{Cloudmatch::hostOf(a.streamingBase)}) {
         const QString base = u"https://"_s + host;
-        if (!host.isEmpty() && !out.contains(base)) out << base;
+        // One that starts with a dot is a stand-in for a rig that was not chosen yet.
+        if (!host.isEmpty() && !host.startsWith(u'.') && !out.contains(base)) out << base;
     }
     return out;
 }
@@ -187,7 +191,7 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
         bases.move(i, 0);
         // A region names the rig, and the rig is the one to talk to when it answers.
         const QString rig = u"https://"_s + current->serverHost;
-        if (!isZoneHost(hostOf(base)) || current->serverHost.isEmpty() || bases.contains(rig)) continue;
+        if (!isZoneHost(hostOf(base)) || current->serverHost.isEmpty() || current->serverHost.startsWith(u'.') || bases.contains(rig)) continue;
         try {
             current = co_await get(rig, active.sessionId);
             bases.prepend(rig);
@@ -219,6 +223,7 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
     const QByteArray ask = QJsonDocument(QJsonObject{{u"action"_s, 2}, {u"data"_s, u"RESUME"_s}, {u"sessionRequestData"_s, sessionBody(r, m_deviceId, true)}, {u"metaData"_s, QJsonArray()}})
                                .toJson(QJsonDocument::Compact);
     QString base;
+    std::optional<SessionError> refused;
     for (const QString& to : std::as_const(bases)) {
         auto req = request(to + u"/v2/session/"_s + active.sessionId + u"?keyboardLayout="_s + keyboardLayout() + u"&languageCode=en_US"_s, "PUT", co_await m_token(false), m_route, true);
         req.body = ask;
@@ -226,26 +231,32 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
             co_await send(std::move(req));
             base = to;
         } catch (const SessionError& e) {
-            tell("resume, claimed", to, e.code());
-            // A place that doesn't know the session, or is broken, says nothing about the others.
-            if (e.code() != 404 && (e.code() < 500 || to == bases.last())) throw;
+            tell("resume, claimed", to, e.statusCode() ? e.statusCode() : e.code());
+            // Nobody has left the session, as after a crash. It can be picked up as it is.
+            if (e.statusCode() == NotPaused || e.detail().contains(u"NOT_PAUSED"_s)) base = to;
+            // What is wrong with the account is wrong everywhere. Anything else one place says
+            // nothing about the others.
+            else if (e.refusal() == Refusal::Account) throw;
+            else if (e.code() != 404) refused = e;
         } catch (const ApiError& e) {
             // Nobody there. A rig that has been given back no longer answers at all.
             tell("resume, claimed", to, e.code());
-            if (to == bases.last()) throw;
+            if (to == bases.last() && !refused) throw;
         }
         if (m_cancelled) throw Cancelled();
         if (!base.isEmpty()) break;
     }
-    if (base.isEmpty()) throw SessionError(hasEnded, 0, 404);
-    tell("resume, claimed", base, 200);
+    if (base.isEmpty()) throw refused ? *refused : SessionError(hasEnded, 0, 404);
+    tell("resume, taken", base, 200);
     misses = 0;
+    int unlisted = 0;
     for (int attempt = 0; attempt < 90; ++attempt) {
         if (attempt > 0) co_await pause(1000);
         try {
             auto s = co_await get(base, active.sessionId);
             misses = 0;
-            if (s.ready()) co_return s;
+            // A native one can be ready a little before it says where to connect.
+            if (s.ready() && (r.route != Route::Native || !s.nativeEndpoints.isEmpty() || ++unlisted > 20)) co_return s;
             // 4 to 6 is a session its player has left. It stays that until the claim has gone through.
             if (s.status < 1 || s.status > 6) throw SessionError(hasEnded, SessionError::Over);
         } catch (const SessionError& e) {
@@ -359,6 +370,11 @@ CloudSession Cloudmatch::parse(const J& j, const QString& base)
     if (!out.serverHost.isEmpty()) out.signalingUrl = signalingAddress(path(signal), out.serverHost);
     out.signalingQuery = signal["queryParameters"].string();
     out.signalingProtocols = headerTokens(signal["headers"]);
+
+    // Where the native route's second socket goes, for a rig that names no place for the pictures.
+    for (int u : {17, 2}) {
+        for (const auto& c : conns) if (out.bundlePort <= 0 && usage(c) == u) out.bundlePort = int(c["port"].integer().value_or(0));
+    }
 
     // The media address, for a rig that leaves it out of its candidates.
     const auto port = [&](const J& c) {

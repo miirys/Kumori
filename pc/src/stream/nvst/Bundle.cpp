@@ -206,7 +206,7 @@ static std::string fingerprintOf(const X509* certificate)
 
 bool Bundle::open()
 {
-    if (!m_socket.open(1 << 20)) return false;
+    if (!m_socket.open(8 << 20)) return false;
     m_context = SSL_CTX_new(DTLS_client_method());
     EVP_PKEY* const key = EVP_EC_gen("P-256");
     X509* const certificate = X509_new();
@@ -524,9 +524,24 @@ void Bundle::setMuted(bool muted)
 
 void Bundle::sound(std::span<std::uint8_t> packet)
 {
-    if (!m_srtp || packet.size() < 12 || (packet[1] >= 192 && packet[1] <= 223)) return;
+    if (packet.size() < 12 || (packet[1] >= 192 && packet[1] <= 223)) return;
+    // Some rigs send the pictures here too, locked with their own key. Until a sender has proven
+    // to be one or the other, both keys are tried.
+    Reader head(packet);
+    head.skip(8);
+    const auto sender = head.be<std::uint32_t>();
+    if (m_otherFrom == sender) {
+        if (onOther) onOther(packet);
+        return;
+    }
+    Bytes before;
+    if (m_soundFrom != sender) before.assign(packet.begin(), packet.end());
     int size = int(packet.size());
-    if (srtp_unprotect(m_srtp, packet.data(), &size) != srtp_err_status_ok) return;
+    if (!m_srtp || srtp_unprotect(m_srtp, packet.data(), &size) != srtp_err_status_ok) {
+        if (!before.empty() && onOther && onOther(before)) m_otherFrom = sender;
+        return;
+    }
+    m_soundFrom = sender;
     ++m_sounds;
     if (!m_layout) {
         // The rig was asked for more than two channels and has not said how it sends them.

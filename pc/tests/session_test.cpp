@@ -1,0 +1,180 @@
+// Going back to a running game and ending one, against pretend session services on this computer.
+// Each service is one address: the rig, the control address from the list, or the region. It shows
+// which of them Kumori asks and what it makes of the answers, and nothing about NVIDIA's own.
+
+#include "gfn/Cloudmatch.h"
+#include "pretend.h"
+
+#include <QCoroTask>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSslKey>
+#include <QSslServer>
+#include <QSslSocket>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace kumori;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+struct Reply {
+    int http = 200;
+    QByteArray body;
+};
+
+const Reply Unknown{404, "{}"};
+
+Reply session(int status, bool native = false)
+{
+    QJsonArray places;
+    if (native) places << QJsonObject{{u"usage"_s, 16}, {u"port"_s, 322}, {u"ip"_s, u"127.0.0.1"_s}};
+    return {200, QJsonDocument(QJsonObject{{u"requestStatus"_s, QJsonObject{{u"statusCode"_s, 1}}},
+                                           {u"session"_s, QJsonObject{{u"sessionId"_s, u"s1"_s}, {u"status"_s, status}, {u"connectionInfo"_s, places}}}}).toJson(QJsonDocument::Compact)};
+}
+
+Reply refusal(int http, int status, const char* words)
+{
+    return {http, QByteArray("{\"requestStatus\":{\"statusCode\":") + QByteArray::number(status) + ",\"statusDescription\":\"" + words + "\"}}"};
+}
+
+struct Service {
+    QSslServer server;
+    QByteArrayList asked; // the methods, in order
+    std::function<Reply(const QByteArray& method, int nth)> answer;
+
+    explicit Service(const QString& folder)
+    {
+        QFile c(folder + u"/cert.pem"_s), k(folder + u"/key.pem"_s);
+        if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return;
+        auto tls = QSslConfiguration::defaultConfiguration();
+        tls.setLocalCertificate(QSslCertificate(&c));
+        tls.setPrivateKey(QSslKey(&k, QSsl::Ec));
+        tls.setPeerVerifyMode(QSslSocket::VerifyNone);
+        server.setSslConfiguration(tls);
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [this] {
+            auto* s = server.nextPendingConnection();
+            QObject::connect(s, &QTcpSocket::readyRead, s, [this, s, buffer = QByteArray()]() mutable {
+                buffer += s->readAll();
+                const auto head = buffer.indexOf("\r\n\r\n");
+                if (head < 0) return;
+                qsizetype length = 0;
+                for (const auto& line : buffer.first(head).split('\n')) if (line.toLower().startsWith("content-length:")) length = line.sliced(15).trimmed().toLongLong();
+                if (buffer.size() < head + 4 + length) return;
+                const QByteArray method = buffer.first(buffer.indexOf(' '));
+                buffer.clear();
+                const int nth = int(asked.count(method));
+                asked << method;
+                const Reply r = answer ? answer(method, nth) : Unknown;
+                s->write("HTTP/1.1 " + QByteArray::number(r.http) + " X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(r.body.size()) + "\r\n\r\n" + r.body);
+            });
+        });
+    }
+    QString host() const { return u"127.0.0.1:%1"_s.arg(server.serverPort()); }
+};
+
+class SessionTest : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    std::unique_ptr<Service> rig, control, region;
+
+    std::shared_ptr<Cloudmatch> cloud()
+    {
+        return std::make_shared<Cloudmatch>([](bool) -> QCoro::Task<QString> { co_return u"token"_s; }, u"client"_s, u"device"_s);
+    }
+    ActiveSession active() const { return {u"s1"_s, u"100"_s, 3, u"https://"_s + region->host() + u"/"_s, rig->host(), {control->host()}}; }
+    CloudSession claim(Route way = Route::Web)
+    {
+        LaunchRequest r;
+        r.mode = {1920, 1080, 60};
+        r.route = way;
+        return QCoro::waitFor(cloud()->claim(active(), r, false, true));
+    }
+
+private slots:
+    void initTestCase() { trustIdentity(m_dir.path()); }
+    void init()
+    {
+        rig = std::make_unique<Service>(m_dir.path());
+        control = std::make_unique<Service>(m_dir.path());
+        region = std::make_unique<Service>(m_dir.path());
+    }
+
+    void theRigItself()
+    {
+        rig->answer = [](const QByteArray&, int) { return session(3); };
+        QVERIFY(claim().ready());
+        QVERIFY(control->asked.isEmpty());
+        QVERIFY(region->asked.isEmpty());
+    }
+    // What the first log of a game that could not be gone back to showed.
+    void aRigThatForgot()
+    {
+        control->answer = [](const QByteArray& m, int n) { return session(m == "GET" && n < 2 ? 4 : 3); };
+        const auto s = claim();
+        QVERIFY(s.ready());
+        QCOMPARE(s.controlBase, u"https://"_s + control->host());
+        QVERIFY(!rig->asked.contains("PUT"));
+    }
+    void aRigThatIsGone()
+    {
+        rig->server.close();
+        region->answer = [](const QByteArray&, int) { return session(2); };
+        QVERIFY(claim().ready());
+    }
+    void nobodyKnowsItUntilItIsClaimed()
+    {
+        region->answer = [this](const QByteArray& m, int) { return m == "PUT" || region->asked.contains("PUT") ? session(3) : Unknown; };
+        QVERIFY(claim().ready());
+        QVERIFY(rig->asked.contains("PUT"));
+    }
+    // After a crash nobody has told the rig that the player left.
+    void stillBeingPlayed()
+    {
+        rig->answer = [](const QByteArray& m, int) { return m == "PUT" ? refusal(400, 34, "SESSION_NOT_PAUSED") : session(3); };
+        QVERIFY(claim().ready());
+        QCOMPARE(rig->asked.count("PUT"), 1);
+    }
+    void oneRefusesAndAnotherTakesIt()
+    {
+        rig->answer = [](const QByteArray& m, int) { return m == "PUT" ? refusal(400, 5, "INVALID_REQUEST") : session(3); };
+        control->answer = [](const QByteArray&, int) { return session(3); };
+        QVERIFY(claim().ready());
+        QVERIFY(control->asked.contains("PUT"));
+    }
+    void nativeWaitsForItsAddress()
+    {
+        rig->answer = [](const QByteArray& m, int n) { return session(3, m == "GET" && n >= 2); };
+        QVERIFY(!claim(Route::Native).nativeEndpoints.isEmpty());
+    }
+    void reallyOver()
+    {
+        try {
+            claim();
+            QFAIL("an ended session was taken over");
+        } catch (const SessionError& e) {
+            QVERIFY(e.ended());
+        }
+        for (const auto* s : {rig.get(), control.get(), region.get()}) QVERIFY(s->asked.contains("PUT"));
+    }
+    void finishedSessionIsNotFollowed()
+    {
+        rig->answer = [](const QByteArray&, int) { return session(7); };
+        QVERIFY_THROWS_EXCEPTION(SessionError, claim());
+    }
+    void endingAsksThemAll()
+    {
+        region->answer = [](const QByteArray&, int) { return Reply{200, "{\"requestStatus\":{\"statusCode\":1}}"}; };
+        QVERIFY(QCoro::waitFor(cloud()->end(u"s1"_s, Cloudmatch::endBases(active()))));
+        QVERIFY(region->asked.contains("DELETE"));
+    }
+};
+
+} // namespace
+
+QTEST_MAIN(SessionTest)
+#include "session_test.moc"

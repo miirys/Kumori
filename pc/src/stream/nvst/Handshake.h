@@ -20,6 +20,9 @@ struct Described {
     int tag = 8;              // bytes of proof on each packet
     bool knownLock = true;    // false when it wants a cipher Kumori does not have for pictures
     bool play = true;
+    bool shared = false;      // it means to send the pictures on the bundle's socket
+    QByteArray strips;        // how it cuts a picture up for encoding
+    QByteArray facts;         // what it says about the way it streams, for the log
     QList<AudioLayout> surround;
     bool complete() const { return !video.isEmpty() && !password.empty() && !fingerprint.empty(); }
 };
@@ -34,6 +37,9 @@ struct Announced {
     std::uint32_t keyId = 0;
     std::string user, password, fingerprint, localAddress;
     int bundlePort = 0, videoPort = 0;
+    QByteArray strips;
+    int chroma = 0; // 0 is 4:2:0 and 1 is 4:4:4
+    bool shared = false;
 };
 QByteArray announcement(const Announced& a);
 

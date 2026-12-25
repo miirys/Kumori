@@ -23,7 +23,7 @@ static constexpr std::uint32_t Self = 0x4b554d4f; // what this side calls itself
 static Bytes three(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Writer(12).le(a).le(b).le(c).take(); }
 
 NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
-    : m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)), m_video(codec),
+    : m_early(c.way == 1), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)), m_video(codec),
       m_bundle(c.audioChannels, c.muted), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
 {
     m_decoder->onKeyframeNeeded = [this] { askForKeyframe(); };
@@ -33,6 +33,7 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     p.onMissing = [this](const std::vector<std::uint16_t>& missing) { askAgain(missing); };
     p.onKeyframeNeeded = [this] { askForKeyframe(); };
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
+    m_bundle.onOther = [this](std::span<std::uint8_t> packet) { return m_video.offer(packet); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
 }
@@ -52,15 +53,15 @@ const char* NvstRun::start(const NvstDeal& deal)
 
 // ---- What the rig says ----
 
-// NVIDIA's app says hello after PLAY. The channel can be open sooner than that, and a rig that is
-// asked for a picture before it has a stream has nothing to give.
+// NVIDIA's app says hello after PLAY. The channel can be open sooner than that.
 void NvstRun::greet()
 {
     m_greeted = true;
     constexpr auto c = Bundle::Control;
     m_bundle.command(c, Hello, three(0, 19, 0));
     m_bundle.command(c, HelloToo, three(0, 0, 0));
-    m_bundle.command(c, WantKeyframe, Writer(2).le(std::uint16_t(0)));
+    // A healthy stream starts with a whole picture by itself, and NVIDIA's app does not ask for one.
+    if (m_early) m_bundle.command(c, WantKeyframe, Writer(2).le(std::uint16_t(0)));
     m_pingAt = m_talkAt = Clock::now();
     wakeInput();
 }
@@ -87,7 +88,7 @@ void NvstRun::heard(std::uint16_t code, View payload)
         break;
     case Ended: {
         const auto why = r.be<std::uint32_t>();
-        m_events.ended(r.ok() && why == 0x8003000e);
+        m_events.ended(r.ok() ? why : 0);
         break;
     }
     case Haptics: m_events.rumble(payload); break;

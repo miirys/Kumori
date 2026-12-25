@@ -25,21 +25,26 @@ public:
     // Opens the way for the rig's packets. It has to happen just before PLAY, because that is when
     // the rig looks where to send them.
     void punch() { m_punching = true; }
+    // A packet that came in on the bundle's socket. True when it is one of the pictures'. Called on
+    // the bundle's thread.
+    bool offer(std::span<std::uint8_t> datagram);
     // Waits for the thread. After this nothing more is called.
     void stop();
     void setRtt(double ms) { m_rtt = ms; }
     Pictures::Counters counters() const;
     // What has come in, in numbers only: for the log, when no picture does.
     struct Heard {
-        std::atomic<int> replies{0}, asks{0}, media{0}, locked{0}, strangers{0}, other{0}, sent{0}, unsent{0};
+        std::atomic<int> replies{0}, asks{0}, media{0}, locked{0}, strangers{0}, other{0}, sent{0}, unsent{0}, shared{0};
     };
     const Heard& heard() const { return m_heard; }
 
 private:
     void run();
+    bool take(std::span<std::uint8_t> datagram);
     bool unlock(std::span<std::uint8_t> datagram, int& size);
 
     Udp m_socket;
+    std::mutex m_work; // around the pictures and their lock: packets can come from two threads
     NvstDeal m_deal;
     srtp_ctx_t* m_srtp = nullptr;
     // The same key with the other length of proof. A rig does not always say which one it uses, so

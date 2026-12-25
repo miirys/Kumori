@@ -7,6 +7,7 @@
 #include <QCoroFuture>
 #include <QCoroTimer>
 #include <QHostAddress>
+#include <QLoggingCategory>
 #include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -16,6 +17,8 @@ namespace kumori {
 
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
+
+Q_LOGGING_CATEGORY(nvstLog, "kumori.nvst")
 
 // ---- Input ----
 
@@ -82,7 +85,7 @@ Codec NvstEngine::pick() const
     if (m_config.codec == u"hevc") return Codec::Hevc;
     if (m_config.codec == u"av1") return Codec::Av1;
     auto best = hardware::preferred({m_config.mode.width, m_config.mode.height}, m_config.mode.fps);
-    if (m_config.second && !best.empty()) best.erase(best.begin()); // it had its chance
+    if (m_config.way == 1 && !best.empty()) best.erase(best.begin()); // it had its chance
     return best.empty() ? Codec::H264 : best.front();
 }
 
@@ -115,10 +118,11 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
         for (const auto& r : readRumble(payload)) here([this, r] { emit rumble(r.slot, r.low, r.high, r.ms); });
     };
     e.timeLeft = [this, here](int seconds) { here([this, seconds] { emit timeWarning(seconds); }); };
-    e.ended = [this, here](bool paused) {
-        here([this, paused] {
-            if (paused) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s, Ending::Paused);
-            else fail(u"The rig ended the stream."_s, u"ended by the rig"_s, Ending::Over);
+    e.ended = [this, here](std::uint32_t why) {
+        here([this, why] {
+            if (!m_live) qCInfo(nvstLog).noquote() << "the rig ended it before a picture came:" << QString::number(why, 16) << "|" << m_shape;
+            if (why == 0x8003000e) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s, Ending::Paused);
+            else fail(u"The rig ended the stream."_s, u"ended by the rig, %1"_s.arg(why, 0, 16), Ending::Over);
         });
     };
     e.failed = [this, here](const char* why) {
@@ -207,7 +211,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         step = 3;
         m_run = makeRun();
         if (!m_run->open()) co_return refuse(u"no sockets"_s);
-        const int mine = m_run->video().port();
+        bool shared = rig.shared || m_config.way == 2;
+        const int mine = shared ? m_run->bundle().port() : m_run->video().port();
         const QByteArray ports = "unicast;X-GS-ClientPort=" + QByteArray::number(mine) + '-' + QByteArray::number(mine + 1);
         // The rig lists "streamid=video/0" and is asked for "streamid=video/0/0". Older ones want
         // the name as it stands, or a whole address.
@@ -218,7 +223,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (!rig.video.contains("://")) names << m_address + '/' + rig.video;
         bool set = false;
         for (const QByteArray& name : names) {
-            for (const QByteArray& transport : {QByteArray(), ports}) {
+            for (const QByteArray& transport : shared ? QByteArrayList{ports, QByteArray()} : QByteArrayList{QByteArray(), ports}) {
                 a = co_await rtsps->ask("SETUP", name, with({{"x-nv-ping", rig.pingVersion.isEmpty() ? "6" : rig.pingVersion}, {"Transport", transport}}));
                 if (gone()) co_return refuse(u"called off"_s);
                 if ((set = a.code == 200)) break;
@@ -235,13 +240,23 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         Peer peer = Peer::of(from.captured(1).toStdString(), std::uint16_t(first));
         // An older rig leaves its address out, and then it is the one we are talking to.
         if (!peer.ip) peer = Peer::of(plainAddress(rtsps->peerAddress()), std::uint16_t(first));
+        // Some rigs name no place for the pictures at all. Those send them on the bundle's socket.
+        const int only = m_config.session.bundlePort;
+        const bool nameless = !peer.valid() && only > 0;
+        if (nameless) {
+            shared = true;
+            peer = Peer::of(plainAddress(rtsps->peerAddress()), std::uint16_t(only));
+        }
         if (!peer.valid()) co_return refuse(u"SETUP named no address for the pictures"_s);
         if (const QByteArray fresh = a.headers.value("session").split(';').first().trimmed(); !fresh.isEmpty()) m_common.last().second = fresh;
 
         step = 4;
         NvstDeal deal;
         deal.peers = {peer};
-        for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
+        deal.shared = shared;
+        // By public accounts NVIDIA's app opens the way to the first port only. The Apple TV app
+        // does it to all.
+        if (m_config.way == 1) for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
         nvst::Announced ours;
         ours.key = rig.key;
         ours.keyId = rig.keyId;
@@ -264,9 +279,10 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         for (const auto& l : rig.surround) if (l.channels == m_config.audioChannels) deal.audio = l;
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
-        if (m_config.second) m_run->video().punch();
-        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports, %5 kbps"_s.arg(codecName(m_codec)).arg(payload.size())
-                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(deal.peers.size()).arg(m_config.kbps);
+        if (m_config.way == 1 && !shared) m_run->video().punch();
+        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports, %5 kbps, way %6%7"_s.arg(codecName(m_codec)).arg(payload.size())
+                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
+        qCInfo(nvstLog).noquote() << "agreed:" << m_shape << "| the rig says:" << rig.facts.constData();
 
         ours.mode = m_config.mode;
         ours.codec = m_codec;
@@ -275,7 +291,10 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         ours.fingerprint = m_run->bundle().fingerprint();
         ours.localAddress = plainAddress(rtsps->localAddress());
         ours.bundlePort = m_run->bundle().port();
-        ours.videoPort = first;
+        ours.videoPort = peer.port;
+        ours.chroma = m_config.way == 1 ? 1 : 0;
+        ours.shared = shared;
+        ours.strips = rig.strips;
         a = co_await rtsps->ask("ANNOUNCE", m_address, with({{"Content-Type", "application/sdp"}}), nvst::announcement(ours));
         if (gone()) co_return refuse(u"called off"_s);
         if (a.code != 200) co_return refuse(u"ANNOUNCE gave %1"_s.arg(a.code));
@@ -283,8 +302,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         step = 5;
         // The rig looks where to send the pictures when it is told to play, so the way has to be
         // open by then.
-        m_run->video().punch();
-        co_await QCoro::sleepFor(60ms);
+        if (!shared) m_run->video().punch();
+        co_await QCoro::sleepFor(std::chrono::milliseconds(std::clamp(int(rtsps->rttMs()), 60, 250)));
         if (gone()) co_return refuse(u"called off"_s);
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
@@ -313,25 +332,25 @@ void NvstEngine::watch()
     m_run->video().setRtt(m_rtsps ? m_rtsps->rttMs() : -1);
     if (const qint64 n = m_run->pictures(); n != m_seen) {
         m_seen = n;
-        m_live = true;
+        if (!std::exchange(m_live, true)) qCInfo(nvstLog).noquote() << "first picture:" << m_shape << (m_run->video().heard().shared ? "| on the bundle's socket" : "| on its own socket");
         m_sincePicture.restart();
         return;
     }
     const qint64 quiet = m_sincePicture.elapsed();
     // A rig that means to send does so at once. Waiting longer only puts off the way that works.
-    if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : m_config.second ? 5000 : 4000)) {
+    if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : 4000)) {
         const auto& h = m_run->video().heard();
         const auto c = m_run->video().counters();
         fail(u"The rig started the stream, but no video arrived."_s,
              u"no picture: %1 media, %2 locked, %3 read, %4 replies, %5 asks, %6 other, %7 from elsewhere, proof %8, PLAY %9, control %10, "
-              "%11 sent, %12 not sent, %13 sounds, %14 replies on the other socket, %15"_s
+              "%11 sent, %12 not sent, %13 sounds, %14 replies and %15 pictures' packets on the other socket, %16"_s
                  .arg(h.media.load()).arg(h.locked.load()).arg(c.packets).arg(h.replies.load()).arg(h.asks.load()).arg(h.other.load()).arg(h.strangers.load())
                  .arg(m_proof).arg(m_played).arg(m_run->bundle().isOpen(Bundle::Control) ? u"open"_s : u"closed"_s)
-                 .arg(h.sent.load()).arg(h.unsent.load()).arg(m_run->bundle().sounds()).arg(m_run->bundle().replies()).arg(m_shape));
+                 .arg(h.sent.load()).arg(h.unsent.load()).arg(m_run->bundle().sounds()).arg(m_run->bundle().replies()).arg(h.shared.load()).arg(m_shape));
     } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
         fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);
-    } else if (quiet >= 1000) {
+    } else if (quiet >= 1000 && (m_live || m_config.way == 1 || m_run->video().counters().packets)) {
         m_run->askForKeyframe();
     }
 }

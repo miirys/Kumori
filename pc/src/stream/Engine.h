@@ -52,7 +52,11 @@ struct EngineConfig {
     int audioChannels = 2;
     double displayHz = 60;
     bool muted = false;
-    bool second = false; // the first go brought no picture, so what can be done another way is
+    // Which way a native stream is started, counted from 0. When one brings no picture, the next is
+    // tried: with what public accounts recommend, as the Apple TV app has done it, and with
+    // everything on one socket.
+    int way = 0;
+    static constexpr int Ways = 3;
     std::shared_ptr<PictureFeed> feed;
 };
 

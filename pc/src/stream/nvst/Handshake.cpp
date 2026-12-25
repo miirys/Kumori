@@ -76,6 +76,16 @@ Described readDescription(const QByteArray& text)
     if (d.fingerprint.empty()) d.fingerprint = text1("general.dtlsFingerprint").toStdString();
     d.pingVersion = text1("general.pingVersion");
     d.play = text1("general.disablePlay") != "1";
+    d.shared = text1("general.enableUnifiedSocket") == "1";
+    // Numbers only. The names and keys in this text never reach the log.
+    static const QRegularExpression number(u"^[0-9]{1,6}$"_s);
+    for (const char* name : {"general.enableUnifiedSocket", "general.rtcVideoOnNativeBundle", "general.nativeRtcOnBundlePort", "general.serverBundlePort", "general.pingVersion",
+                             "general.disablePlay", "video[0].bitDepth", "video[0].chromaFormat", "video[0].dynamicRangeMode", "video[0].maxFPS", "video[0].videoSplitEncodeStripsPerFrame",
+                             "vqos[0].bitStreamFormat"}) {
+        const auto v = text1(name);
+        if (number.match(QString::fromUtf8(v)).hasMatch()) d.facts += QByteArray(d.facts.isEmpty() ? "" : ", ") + name + ' ' + v;
+    }
+    if (const auto v = text1("video[0].videoSplitEncodeStripsPerFrame"); number.match(QString::fromUtf8(v)).hasMatch()) d.strips = v;
     if (const QByteArray key = QByteArray::fromHex(text1("runtime.encryptionKey")); key.size() == 32) {
         d.key.assign(key.begin(), key.end());
         d.keyId = std::uint32_t(text1("runtime.encryptionKeyId").toLongLong());
@@ -130,7 +140,7 @@ static constexpr const char* Fixed =
     "video[0].maxCodecLevel:61 video[0].maxH264Level:61 video[0].streamRecoveryType:2 video[0].scalingFeature1:0 "
     "video[0].encoderMultiRefFeatureSetting:2 video[0].encoderPreset:6 video[0].minQp:14 video[0].vbvMultiplier:109 "
     "video[0].packetSize:1280 video[0].mtuPacketSizeControl:1 video[0].timeoutLengthMs:8000 video[0].encoderLtrFeatureSetting:2 "
-    "video[0].videoSplitEncodeStripsPerFrame:64 video[0].updateSplitEncodeStateDynamically:1 video[0].enableAv1RcPrecisionFactor:1 "
+    "video[0].updateSplitEncodeStateDynamically:1 video[0].enableAv1RcPrecisionFactor:1 "
     "video[0].adaptiveQuantization.spatialAQSetting:7 video[0].adaptiveQuantization.qpThresholdAdjPercent:2 "
     "video[0].adaptiveQuantization.saqAdaptMinQpThresholdPercent:40 video[0].adaptiveQuantization.saqAdaptMaxQpThresholdPercent:100 "
     "video[0].adaptiveQuantization.saqAdaptDecayStrengthX100:250 video[0].adaptiveQuantization.perfAdjEnablement:1 "
@@ -196,8 +206,10 @@ QByteArray announcement(const Announced& a)
     }
     // Spread a picture's packets over less than half the time until the next one.
     set("packetPacing.maxDelayUs", a.mode.fps >= 100 ? 4000 : 1000);
+    // Without the number the rig itself gave, 4K stays under 100 fps.
+    set("video[0].videoSplitEncodeStripsPerFrame", a.strips.isEmpty() ? QByteArray("64") : a.strips);
     set("video[0].bitDepth", 8);
-    set("video[0].chromaFormat", 1);
+    set("video[0].chromaFormat", a.chroma);
     set("video[0].dynamicRangeMode", 0);
     set("video[0].encoderCscMode", 3);
     set("video[0].encoderHdrCscMode", 4);
@@ -225,7 +237,7 @@ QByteArray announcement(const Announced& a)
     set("general.rtcAudioOnNativeBundle", 1);
     set("general.rtcMicOnNativeBundle", 0);
     set("general.rtcDataChannelOnNativeBundle", 1);
-    set("general.enableUnifiedSocket", 0);
+    set("general.enableUnifiedSocket", a.shared ? 1 : 0);
     set("general.rtcpOnSctp", 1);
     set("general.dtlsFingerprintV2", a.fingerprint);
     const auto text = [](const std::string& s) { return QByteArray::fromStdString(s); };

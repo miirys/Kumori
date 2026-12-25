@@ -54,6 +54,8 @@ public:
 
     // All on the bundle's thread. Set before starting.
     std::function<void(std::uint16_t code, View payload)> onCommand;
+    // A media packet that is not sound. True when somebody could use it.
+    std::function<bool(std::span<std::uint8_t> packet)> onOther;
     std::function<void()> onTick; // a few times in each hundredth of a second at most
     std::function<void(const char* why)> onFailed;
 
@@ -108,6 +110,7 @@ private:
     std::unique_ptr<AudioOut> m_audio;
     std::optional<AudioLayout> m_layout;
     std::thread m_opening;
+    std::optional<std::uint32_t> m_soundFrom, m_otherFrom; // who sends which
     std::atomic<int> m_heard{0}, m_replies{0}, m_sounds{0};
     std::chrono::steady_clock::time_point m_firstSound{};
     std::optional<std::pair<std::uint16_t, std::uint32_t>> m_lastSound;
