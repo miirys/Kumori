@@ -191,6 +191,8 @@ struct DetailView: View {
     /// Focus is below the first screen.
     @State private var below = false
     @FocusState private var focus: String?
+    /// Nothing on the page has had focus yet, and the page itself holds it.
+    @State private var holding = true
     /// The page's top left corner on screen, for carrying it inside the picture.
     @State private var pageOrigin: CGPoint = .zero
     @State private var opened = false
@@ -213,6 +215,20 @@ struct DetailView: View {
             if stage == nil { GamePageStageView(stage: ownStage) }
             Color.clear
                 .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { pageOrigin = $0 }
+            // A page with nothing focused never gets Back: the system took it, pulled the page
+            // down without asking and put focus on the tab bar. Play had no focus for the first
+            // second or two, so the page holds it itself from its first frame until the buttons
+            // are up. Select here only matters while the page is closing.
+            if holding {
+                Button { if leaving { turnBack() } } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(ClearButton())
+                .focusEffectDisabled()
+                .focused($focus, equals: Self.hold)
+                .accessibilityLabel(game.title)
+                .accessibilityIdentifier("detail-opening")
+            }
             ZStack(alignment: .topLeading) {
                 GeometryReader { geo in
                     ScrollViewReader { proxy in
@@ -243,8 +259,9 @@ struct DetailView: View {
                         .onChange(of: focus) { _, now in
                             // Nil is focus leaving the page (a dialog over it, or the page
                             // closing), not focus going below: keep things as they were. So
-                            // does focus on its way back to a screenshot.
-                            guard let now, returning == nil else { return }
+                            // does focus on its way back to a screenshot, or held by the page.
+                            guard let now, now != Self.hold, returning == nil else { return }
+                            holding = false
                             let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
                             motion.setFocusSection(section(for: now))
@@ -272,18 +289,31 @@ struct DetailView: View {
         // the backstop in `leave` must not close the next page.
         .onDisappear { if leaving { closed.cancel() } }
         .defaultFocus($focus, landing)
-        .task {
-            // The page arrives in a cover over the screen that opened it, and the focus
-            // engine takes nothing this faint: Play is all but clear until the page has grown.
-            // Ask until something on the page has kept focus. Three tries were not enough when
-            // the page came up slowly, and Play stood there without focus.
+        // Again when a page that was closing is turned back around.
+        .task(id: leaving) {
+            guard !leaving else { return }
             var held = 0
+            var waited = 0
             while held < 3 {
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(50))
                 // A dialog, a sheet or a stream opened this early takes focus off the page too:
                 // asking then would go for a button underneath it, for as long as it is up.
                 if Task.isCancelled || leaving || tuning || confirming || viewing != nil || player?.active == true { return }
-                if focus == nil { held = 0; focus = "play" } else { held += 1 }
+                waited += 1
+                if holding {
+                    // Not sooner: a double Select on a tile would start the game. The wait is a
+                    // backstop, in case the page's springs never get there.
+                    guard active.motion.shown(.buttons) > 0.9 || waited > 40 else { continue }
+                    // The hold has to go in the same step. With it still there, focus asked for
+                    // on Play stayed on the hold, however often it was asked.
+                    holding = false
+                    focus = "play"
+                } else if focus == nil || focus == Self.hold {
+                    held = 0
+                    focus = "play"
+                } else {
+                    held += 1
+                }
             }
         }
         .onBack(perform: leave)
@@ -315,6 +345,8 @@ struct DetailView: View {
     private static let peek: CGFloat = 118
     private static let topFocus: Set<String> = ["play", "end", "store", "tune"]
     private static let scrollSpace = "gamePageScroll"
+    /// The page's own hold on focus while it opens.
+    private static let hold = "opening"
 
     /// The lower sections, in order: screenshots when there are any, then the text columns.
     private var sectionCounts: [Int] { game.screenshots.isEmpty ? [3] : [game.screenshots.count, 3] }
@@ -661,7 +693,7 @@ struct DetailView: View {
     private func waits(_ url: String) -> Bool { returning != nil && returning != url }
 
     /// Where focus goes when nothing has asked for it.
-    private var landing: String { returning.map { "shot|" + $0 } ?? "play" }
+    private var landing: String { holding ? Self.hold : returning.map { "shot|" + $0 } ?? "play" }
 
     /// Only a backstop, in case the viewer never reports that it has gone: the cards must not
     /// stay closed to focus.
@@ -743,6 +775,11 @@ struct DetailView: View {
         active.motion.reopen()
         focus = "play"
     }
+}
+
+/// Takes focus and Select, and draws nothing for either.
+private struct ClearButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 /// Runs its closure once, however many times it is asked.
