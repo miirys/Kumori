@@ -200,6 +200,23 @@ final class AppFocusTests: XCTestCase {
         check(app, is: "settings-stream", "Back from the Stream page returns to the Stream row")
     }
 
+    /// Back twice in quick succession from a choice page ends on the category, not on the row
+    /// that opened the page.
+    func testTwoQuickBacksLeaveAChoicePage() {
+        let app = FixtureHarness.launch("app-settings")
+        reachContent(app, prefix: "settings-")
+        FixtureHarness.press(.select)
+        check(app, is: "settings-mode", "Select enters the Stream page")
+        FixtureHarness.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 0.05)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertEqual(app.state, .runningForeground, "Two Backs left the app")
+        check(app, is: "settings-stream", "Two quick Backs from Resolution")
+    }
+
     // MARK: Detail and stream
 
     func testDetailButtons() {
@@ -227,6 +244,30 @@ final class AppFocusTests: XCTestCase {
         XCTAssertTrue(focused(app).hasPrefix("tune-res-"), "Stream Settings opened without focus on a resolution (\(focused(app)))")
         FixtureHarness.press(.menu)
         check(app, is: "detail-tune", "Back from Stream Settings returns to the knob")
+    }
+
+    /// Closing the viewer on a screenshot further along lands on that screenshot's card, which
+    /// was off screen when the viewer opened.
+    func testScreenshotViewerReturnsToTheOneOnScreen() {
+        let app = FixtureHarness.launch("app-detail")
+        check(app, is: "detail-play", "starts on Play")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(pressUntil(app, .down, times: 2) { $0.hasPrefix("detail-shot-") },
+                      "Down never reached the screenshots (ended on \(focused(app)))")
+        XCTAssertTrue(pressUntil(app, .left, times: 3) { $0 == "detail-shot-1" },
+                      "Left never reached the first screenshot (ended on \(focused(app)))")
+        FixtureHarness.press(.select)
+        Thread.sleep(forTimeInterval: 1.0)
+        FixtureHarness.press(.right, times: 6)
+        XCUIRemote.shared.press(.menu)
+        for i in 0..<4 { FixtureHarness.capture("shot-\(i)-viewer-closing", in: self) }
+        Thread.sleep(forTimeInterval: 1.0)
+        check(app, is: "detail-shot-7", "Back from the seventh screenshot")
+        // The rest of the page takes focus again.
+        FixtureHarness.press(.left)
+        check(app, is: "detail-shot-6", "Left from the seventh screenshot")
+        XCTAssertTrue(pressUntil(app, .up, times: 2) { ["detail-play", "detail-tune"].contains($0) },
+                      "Up never reached the buttons (ended on \(focused(app)))")
     }
 
     func testStreamErrorButtons() {

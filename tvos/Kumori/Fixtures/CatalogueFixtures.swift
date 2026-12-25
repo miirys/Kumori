@@ -23,6 +23,7 @@ enum CatalogueFixtures {
         var summary: String?
         /// Milliseconds the artwork takes to "download".
         var artDelay = 0
+        var screenshots = 0
     }
 
     /// The fixed clock everything is measured from: 19 Nov 2026, 18:00 UTC.
@@ -32,7 +33,8 @@ enum CatalogueFixtures {
 
     static let entries: [Entry] = [
         Entry(id: "fx-lanternfall", title: "Lanternfall", store: "STEAM", genres: ["ACTION", "ADVENTURE"], art: 0, playedHoursAgo: 2,
-              summary: "Carry the last light through a drowned city, one lantern at a time. Every flame you leave behind changes the map."),
+              summary: "Carry the last light through a drowned city, one lantern at a time. Every flame you leave behind changes the map.",
+              screenshots: 8),
         Entry(id: "fx-tidebreaker", title: "Tidebreaker", store: "EPIC", genres: ["RACING"], art: 6, playedHoursAgo: 20,
               summary: "Hydrofoil racing across storm fronts. Read the swell, cut the corner, and hold the line when the wave breaks."),
         Entry(id: "fx-northwind", title: "Northwind Rally", store: "STEAM", genres: ["RACING", "SPORTS"], art: 1, playedHoursAgo: 30),
@@ -107,7 +109,9 @@ enum CatalogueFixtures {
         if let seed = e.art {
             let delay = e.artDelay > 0 ? "?delay=\(e.artDelay)" : ""
             let url = "fixture://art/\(seed)\(delay)"
-            json["images"] = ["TV_BANNER": [url], "GAME_BOX_ART": [url], "MARQUEE_HERO_IMAGE": [url]]
+            var images = ["TV_BANNER": [url], "GAME_BOX_ART": [url], "MARQUEE_HERO_IMAGE": [url]]
+            if e.screenshots > 0 { images["SCREENSHOTS"] = (0..<e.screenshots).map { "fixture://art/\($0 + 20)" } }
+            json["images"] = images
         }
         if let s = e.summary { json["shortDescription"] = s }
         return Game(J(json))

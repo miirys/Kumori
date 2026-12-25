@@ -151,6 +151,40 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: `MainView.pageTakenDown` sends the picture home whenever the page has gone and its picture has not. `testBackWhileAPageIsOpening` checks it.
 - Avoid: the system can dismiss a cover without calling its Back handler. Anything drawn for a cover outside it has to be cleared when its item goes nil.
 
+### Closing the screenshot viewer lost your place
+- Symptom: after stepping several screenshots along and pressing Back, focus went to the first screenshot opened, not the one just shown.
+- Cause: two things. The cards are in a lazy row, which makes them only near the edge of the screen, so the card asked for did not exist. And when a cover closes, the system puts focus back on the control that opened it, after `onDismiss` has run, over the request made there.
+- Fix: the row scrolls along with the viewer, and until the right card has kept focus, no other card can take it (`returning` in `DetailView`). A disabled card loses its rounded corners, so they are drawn for that moment. `testScreenshotViewerReturnsToTheOneOnScreen` checks it.
+- Avoid: `onDismiss` can only send focus back to the control that opened the cover. To land anywhere else, leave the system no other choice until it has landed.
+
+### Up did nothing from most screenshots
+- Symptom: on a game page, Up from a screenshot in the middle or on the right left focus where it was. Only the ones right under Play worked.
+- Cause: the buttons' focus section was only as wide as the buttons, on the left. The focus engine looks straight up and found nothing there.
+- Fix: the section is as wide as the page. `testScreenshotViewerReturnsToTheOneOnScreen` checks it from the middle of the row.
+- Avoid: a short row above a wide one needs a focus section as wide as the page.
+
+### A second quick Back in Settings was lost
+- Symptom: (found by reading the code) Back twice in quick succession from a choice page ended on the row that opened it, not on the category.
+- Cause: focus is put on that row twice, 60 and 200 ms after the first Back, and the second time took it back from the category.
+- Fix: a Back out of the category's own page cancels the landing. `testTwoQuickBacksLeaveAChoicePage` checks it.
+- Avoid: a focus request made later must be dropped as soon as the person has moved on.
+
+### Stream Settings could open with nothing focused
+- Symptom: (found by reading the code) with a saved resolution the plan does not include, the sheet on a game's page asked for focus on a button that was off.
+- Fix: focus goes to the first resolution that can be chosen.
+- Avoid: a disabled button never takes focus. Work out where focus can go before asking.
+
+### A game's picture without its page after Play and Details together
+- Symptom: (found by reading the code) Details pressed right after Play put up the game's picture behind the stream's screen for two and a half seconds. A game picked while a page had failed to come up was dropped.
+- Cause: a page cannot be presented under a screen that is on its way up, and the clean up after a page that never came did not look for a game picked since.
+- Fix: `MainView.open` does nothing while the stream's screen is up, and a page that never came is closed the ordinary way.
+
+### Display Chain said it was testing for good
+- Symptom: (found by reading the code) after leaving the page during the 120 Hz test and coming back, the row read "Testing 120 Hz…" and the test could not be started again until the page was left once more.
+- Cause: the test reports to the page that started it, and that page was gone.
+- Fix: a page opened during a test waits for the TV to be handed back.
+- Avoid: a closure holding a page's state does nothing for the next copy of that page.
+
 ## Account, library and settings
 
 ### Signed out after a restart although the sign in was still good

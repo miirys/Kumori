@@ -116,9 +116,20 @@ struct DisplayChainPage: View {
                 }
             }
         }
-        .onAppear {
+        .onAppear { probe.measure() }
+        .task {
+            // A test started before this page was left is still running, and reports to the
+            // page that started it. This one waits for the TV to be handed back. It used to
+            // wait for a report that never came, and said it was testing until left again.
+            guard HDMIMode.testing else { return }
+            testing = true
+            while HDMIMode.testing {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+            }
+            testing = false
+            reading.again()
             probe.measure()
-            if HDMIMode.testing { testing = true }
         }
         .onDisappear { probe.stop() }
         .animation(reduced ? TVMotion.reducedFade : .snappy, value: result)
