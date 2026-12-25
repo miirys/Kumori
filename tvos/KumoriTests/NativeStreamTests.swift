@@ -82,4 +82,49 @@ final class NativeStreamTests: XCTestCase {
         XCTAssertFalse(line.contains("abcdef"))
         XCTAssertFalse(line.contains("0f8fad5b"))
     }
+
+    /// The host of a rig spells its address out, and the control session's id came through as
+    /// "session=".
+    func testLogLinesHideTheRigsNameAndSession() {
+        let line = NativeEngine.redact("endpoint rtsps://203-0-113-9.rig.example.com:322/a failed (session=XNV12345, hmac=true) iceRemote=ab12")
+        XCTAssertFalse(line.contains("203-0-113-9"))
+        XCTAssertFalse(line.contains("example"))
+        XCTAssertFalse(line.contains("XNV12345"))
+        XCTAssertFalse(line.contains("ab12"))
+        XCTAssertTrue(line.contains(":322/a failed"))
+        XCTAssertTrue(line.contains("hmac=true"))
+    }
+
+    func testOneKeyframeRequestAnswersEverythingBrokenBeforeIt() {
+        var t = NativeStreamKeyframeThrottle()
+        XCTAssertEqual(t.ask(now: 10, keyframes: 1), .send)
+        XCTAssertEqual(t.ask(now: 10.1, keyframes: 1), .no)
+        XCTAssertEqual(t.ask(now: 10.3, keyframes: 1), .send)
+    }
+
+    /// A loss just after the keyframe came is a new one, so its request is put off, not dropped.
+    func testALossAfterTheKeyframeIsAskedForLater() {
+        var t = NativeStreamKeyframeThrottle()
+        XCTAssertEqual(t.ask(now: 10, keyframes: 1), .send)
+        guard case .wait(let seconds) = t.ask(now: 10.125, keyframes: 2) else { return XCTFail("not put off") }
+        XCTAssertEqual(seconds, 0.125, accuracy: 0.001)
+        XCTAssertEqual(t.ask(now: 10.2, keyframes: 2), .no, "one is already on its way")
+        XCTAssertTrue(t.due(now: 10.25, keyframes: 2))
+        XCTAssertEqual(t.ask(now: 10.3, keyframes: 2), .no)
+
+        XCTAssertEqual(t.ask(now: 20, keyframes: 2), .send)
+        XCTAssertNotEqual(t.ask(now: 20.1, keyframes: 3), .no)
+        XCTAssertFalse(t.due(now: 20.25, keyframes: 4), "a keyframe came by itself")
+    }
+
+    /// A full list used to be emptied, and the session still running forgotten with it.
+    func testTheSessionsRememberedLastAreKept() {
+        var all = ["before": "web|1920|1080|60"]
+        for i in 1...20 { all["s\(i)"] = "native|3840|2160|60|\(1000 + i)" }
+        let kept = Player.newest(all)
+        XCTAssertEqual(kept.count, 20)
+        XCTAssertNil(kept["before"])
+        XCTAssertNotNil(kept["s1"])
+        XCTAssertEqual(Player.newest(kept, keep: 1), ["s20": "native|3840|2160|60|1020"])
+    }
 }

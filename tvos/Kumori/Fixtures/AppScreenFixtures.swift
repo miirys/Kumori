@@ -35,6 +35,7 @@ struct AppScreenFixture: View {
             .environmentObject(app)
             .environmentObject(player)
             .environmentObject(controllers)
+            .environment(\.player, player)
     }
 
     @ViewBuilder private var screen: some View {
@@ -60,6 +61,12 @@ struct AppScreenFixture: View {
         case "app-settings-about": MainView(tab: .settings, settingsPath: [.about])
         case "app-settings-controllers": MainView(tab: .settings, settingsPath: [.controllers])
         case "app-settings-debug": MainView(tab: .settings, settingsPath: [.debug])
+        case "app-settings-playtime": MainView(tab: .settings, settingsPath: [.playtime])
+        case "app-stream-keyboard":
+            ZStack {
+                Color.black.ignoresSafeArea()
+                StreamKeyboard {}
+            }
         default:
             // The stream screens: the overlay over a stand-in for the video.
             ZStack {
@@ -107,7 +114,7 @@ struct AppScreenFixture: View {
     private static func seed(_ name: String, settings: Settings, app: AppModel, player: Player) {
         settings.mode = StreamMode(resolution: .qhd, fps: 60)
         settings.codec = .auto
-        settings.bitrateMbps = 50
+        settings.bitrateChoice = 0
         settings.region = ""
         settings.showStats = name == "app-stream-live" || name == "app-stream-live-compact"
         settings.statsDetailed = name == "app-stream-live"
@@ -135,7 +142,7 @@ struct AppScreenFixture: View {
         case "app-signin-declined":
             s.signedIn = false
             s.challenge = challenge
-            s.signInNote = "The sign-in was declined. Here is a new code."
+            s.signInNote = "The sign-in was declined, so here\u{2019}s a new code"
         case "app-home-running", "app-detail-running", "app-library":
             s.sessions = [session("fx-tidebreaker")]
         case "app-home-loading":
@@ -152,6 +159,8 @@ struct AppScreenFixture: View {
             s.problem = "The request timed out."
         case "app-search-error":
             s.searchFails = true
+        case "app-settings-playtime":
+            s.playSessions = CatalogueFixtures.playSessions
         default:
             break
         }
@@ -160,11 +169,11 @@ struct AppScreenFixture: View {
         let game = CatalogueFixtures.game(id: "fx-lanternfall")
         switch name {
         case "app-stream-starting":
-            player.applyFixture(phase: .starting("Asking GeForce NOW for a rig"), game: game)
+            player.applyFixture(phase: .starting("Requesting a rig"), game: game)
         case "app-stream-queued":
             player.applyFixture(phase: .queued(7), game: game)
         case "app-stream-connecting":
-            player.applyFixture(phase: .connecting("Waiting for the first picture"), game: game)
+            player.applyFixture(phase: .connecting("Waiting for video"), game: game)
         case "app-stream-live", "app-stream-live-compact":
             var stats = StreamStats()
             stats.width = 2560
@@ -180,13 +189,21 @@ struct AppScreenFixture: View {
             stats.framesDecoded = 93_412
             stats.framesDropped = 4
             player.applyFixture(phase: .live, game: game, stats: stats,
-                                notice: "Playing at 1440p at 60 fps, the most your Performance membership includes.", liveFor: 1_560)
+                                notice: "Your Performance membership goes up to 1440p at 60 fps", liveFor: 1_560)
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
         case "app-stream-ended":
-            player.applyFixture(phase: .ended("You played for 45 minutes. Lanternfall is closed on GeForce NOW.", error: false), game: game)
+            player.applyFixture(phase: .ended("No input for 30 minutes", error: false), game: game)
         case "app-stream-error":
-            player.applyFixture(phase: .ended("The connection to the rig dropped and didn\u{2019}t come back. Your game may still be running in the cloud.", error: true), game: game)
+            player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game)
+        case "app-stream-error-running":
+            // All four buttons: the game may still be running, and a safer mode is on offer.
+            player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game,
+                                resumed: session("fx-lanternfall"))
+        case "app-stream-idle":
+            player.applyFixture(phase: .live, game: game, liveFor: 5_400, idleLeft: 104)
+        case "app-stream-notice":
+            player.applyFixture(phase: .live, game: game, notice: "Xbox Wireless Controller connected as player 1", liveFor: 60)
         case "app-settings-debug":
             var last = StreamStats()
             last.width = 2560
@@ -223,6 +240,8 @@ enum AppScreenNames {
         "app-settings-debug",
         "app-stream-starting", "app-stream-queued", "app-stream-connecting",
         "app-stream-live", "app-stream-live-compact", "app-stream-menu", "app-stream-ended", "app-stream-error",
+        "app-stream-error-running", "app-stream-idle", "app-stream-notice", "app-stream-keyboard",
+        "app-settings-playtime",
     ]
 }
 #endif

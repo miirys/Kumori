@@ -61,16 +61,16 @@ enum MediaCheckpoint: Equatable {
     func message(codec: String?) -> String {
         switch self {
         case .noOffer:
-            return "The rig didn't start the stream. Try again in a moment."
+            return "The rig didn\u{2019}t start the stream. Try again in a moment."
         case .noPackets:
-            return "The rig connected, but no video reached this Apple TV. Your network may be blocking the stream."
+            return "The rig connected, but no video arrived. Your network may be blocking the stream."
         case .packetsNotDecoded:
             let c = codec.map { " (\($0))" } ?? ""
-            return "Video arrived but couldn't be decoded\(c). Try H.264 in Settings, or Try 1080p60 H.264 below."
+            return "Video arrived, but this Apple TV couldn\u{2019}t decode it\(c). Choose H.264 in Settings and try again."
         case .decodedNotShown:
-            return "Video was decoded but never reached the screen. Try again."
+            return "Video arrived but never reached the screen. Try again."
         case .shown:
-            return "The stream stopped."
+            return "The connection to the rig was lost."
         }
     }
 }

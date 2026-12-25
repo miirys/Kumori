@@ -28,9 +28,6 @@ final class LinkNavigator: ObservableObject {
     /// When the box last sent any state. It resends everything every 500 ms, so a held
     /// direction with nothing heard for longer was let go and the release got lost.
     private var lastHeard = Date()
-    /// Bumped on every release and new direction, so a move still working through its
-    /// fallbacks can't land after the stick was let go.
-    private var generation = 0
     /// The last direction let go, and when: a stick springing back can overshoot the
     /// centre and read as a flick the other way.
     private var released: (Direction, Date)?
@@ -48,6 +45,11 @@ final class LinkNavigator: ObservableObject {
     /// A move is still working through its fallbacks. A held direction waits for it instead of
     /// piling up moves, which lagged the app.
     private var moving = false
+    /// Which move `moving` is about. One that gives up because the stick turned must not say
+    /// that the move after it is done.
+    private var turn = 0
+
+    private func finished(_ t: Int) { if t == turn { moving = false } }
 
     /// Takes over from the game: what is held right now (the buttons that opened the menu)
     /// counts as already pressed, so it doesn't also select or go back.
@@ -72,7 +74,6 @@ final class LinkNavigator: ObservableObject {
         guard d != held else { return }
         if let was = held, d == nil { released = (was, Date()) }
         held = d
-        generation += 1
         repeatTimer?.invalidate()
         repeatTimer = nil
         guard let d else { return }
@@ -91,7 +92,6 @@ final class LinkNavigator: ObservableObject {
     /// Lets go of everything, for when the game takes input back.
     func reset() {
         held = nil
-        generation += 1
         buttons = 0
         repeatTimer?.invalidate()
         repeatTimer = nil
@@ -99,7 +99,7 @@ final class LinkNavigator: ObservableObject {
 
     private func startRepeat(_ d: Direction) {
         guard held == d else { return }
-        move(d)
+        if !moving { move(d) }
         repeatTimer = Timer.scheduledTimer(withTimeInterval: Self.repeatEvery, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.held == d else { return }
@@ -184,7 +184,6 @@ final class LinkNavigator: ObservableObject {
             note("nothing focused, now \(Self.name(system.focusedItem))")
             return
         }
-        dumpFocusSelectorsOnce()
         // The remote's arrow press, sent to the window itself. A press sent to the focused SwiftUI
         // view stops in its hosting view, but the window's focus recognizer acts on it the same way
         // it does for the remote, so focus sections, defaults and scrolling all apply.
@@ -197,7 +196,8 @@ final class LinkNavigator: ObservableObject {
         // engine. The arrow routes are for when that finds nothing, like leaving a tab bar.
         if geometricMove(d, from: current, in: window, system: system) { return }
         moving = true
-        attempt(ways[...], d, from: current, in: window, system: system, generation: generation)
+        turn += 1
+        attempt(ways[...], d, from: current, in: window, system: system, turn: turn)
     }
 
     private static func arrow(_ d: Direction) -> UIPress.PressType {
@@ -232,21 +232,21 @@ final class LinkNavigator: ObservableObject {
     }
 
     private func attempt(_ ways: ArraySlice<(String, () -> Bool)>, _ d: Direction, from current: UIFocusItem,
-                         in window: UIWindow, system: UIFocusSystem, generation: Int) {
+                         in window: UIWindow, system: UIFocusSystem, turn: Int) {
         // Turned another way since this move began: don't keep going. A plain release
         // still lets the press finish (a quick tap is often let go before it lands).
         guard held == nil || held == d else {
-            moving = false
+            finished(turn)
             return
         }
         guard let way = ways.first else {
             note("\(d) from \(Self.name(current)): nothing moved")
-            moving = false
+            finished(turn)
             return
         }
         let label = way.0
         guard way.1() else {
-            attempt(ways.dropFirst(), d, from: current, in: window, system: system, generation: generation)
+            attempt(ways.dropFirst(), d, from: current, in: window, system: system, turn: turn)
             return
         }
         system.updateFocusIfNeeded()
@@ -255,40 +255,11 @@ final class LinkNavigator: ObservableObject {
             guard let self else { return }
             if let now = system.focusedItem, now !== current {
                 self.note("\(d) via \(label) to \(Self.name(now))")
-                self.moving = false
+                self.finished(turn)
                 return
             }
-            self.attempt(ways.dropFirst(), d, from: current, in: window, system: system, generation: generation)
+            self.attempt(ways.dropFirst(), d, from: current, in: window, system: system, turn: turn)
         }
-    }
-
-    private var dumped = false
-
-    /// Which focus movement calls this tvOS has, once, for the log.
-    private func dumpFocusSelectorsOnce() {
-        guard !dumped else { return }
-        dumped = true
-        var names: [String] = []
-        var classes: [AnyClass] = [UIFocusSystem.self, UIApplication.self, UIWindow.self, UIWindowScene.self]
-        for n in ["_UIFocusEngine", "_UIFocusMovementInfo", "_UIFocusSystemSceneComponent", "UIFocusSystemSceneComponent",
-                  "_UIFocusMovementRequest", "_UIFocusEnvironmentContainerTuple", "_UIFocusEngineJoystickGestureRecognizer",
-                  "_UIFocusEngineRemoteGestureRecognizer", "_UIFocusPressGestureRecognizer", "_UIFocusFastScrollingController"] {
-            if let c = NSClassFromString(n) { classes.append(c) }
-        }
-        for cls in classes {
-            var count: UInt32 = 0
-            guard let list = class_copyMethodList(cls, &count) else { continue }
-            for i in 0..<Int(count) {
-                let n = NSStringFromSelector(method_getName(list[i]))
-                let l = n.lowercased()
-                if l.contains("heading") || l.contains("move") || l.contains("direction") {
-                    names.append("\(cls).\(n)")
-                }
-            }
-            free(list)
-        }
-        Self.log.notice("link nav: selectors \(names.joined(separator: " "), privacy: .public)")
-        Self.log.notice("link nav: focus selectors: \(names.joined(separator: " "), privacy: .public)")
     }
 
     @discardableResult
@@ -560,7 +531,17 @@ final class LinkNavigator: ObservableObject {
             note("back: nothing focused")
             return
         }
-        // Screens register what Menu does on them (`onBack`); the innermost one under focus wins.
+        // An alert is over everything, the screen that asked included. Its own Cancel closes it.
+        if let alert = Self.top(window) as? UIAlertController {
+            if alert.view.accessibilityPerformEscape() {
+                note("back: alert cancelled")
+            } else {
+                alert.dismiss(animated: true)
+                note("back: alert dismissed")
+            }
+            return
+        }
+        // Screens register what Menu does on them (`onBack`); the newest one under focus wins.
         if let action = LinkBack.shared.action(around: Self.frame(of: item, in: window)) {
             action()
             note("back: screen handler")

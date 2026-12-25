@@ -11,27 +11,33 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/miirys/Kumori?style=for-the-badge&color=F27BA6&labelColor=16111B" alt="License"></a>
 </p>
 
-Kumori is a GeForce NOW client for Android TV, Apple TV, Linux and Windows.
+Kumori is an unofficial GeForce NOW client for Apple TV. There are also desktop apps for Linux and Windows.
 
 It is not made by or affiliated with NVIDIA. You need your own GeForce NOW account.
 
 ## What it does
 
-- Plays your GeForce NOW library on the TV
-- Up to 4K
-- Works with a remote or a controller
-- Looks the same on every platform
-- On Linux and Windows: a mouse and keyboard layout, an optional gamepad layout, and a mouse pointer that is drawn on your own machine in the game's shape
+On Apple TV:
+
+- Plays your GeForce NOW library with a controller or the Siri Remote
+- Streams at up to 4K at 60 fps, or 1440p at 120 fps, depending on your membership and TV
+- Shows your playtime, and can end a session you walked away from
+- Takes controllers plugged into an Android box, through Kumori Link
+
+On Linux and Windows:
+
+- Mouse and keyboard, or a gamepad layout with larger tiles
+- A mouse pointer drawn on your own computer, so it moves without stream delay
 
 ## Install
 
 Get the files from the [latest release](https://github.com/miirys/Kumori/releases/latest).
 
-**Android TV:** the Android TV app is no longer developed; its last release is 1.2.1.
+**Apple TV:** sideload the IPA. It isn't signed, and it needs tvOS 17 or newer. See [which controllers work](docs/tvos-controllers.md).
 
-**Kumori Link (Android box):** install `KumoriLink-*.apk` with adb or a file manager on an Android box on the same network as the Apple TV. Controllers plugged into the box then play on the Apple TV, and on streams above 1080p60 the game's rumble reaches them too. See [the protocol](docs/kumori-link-protocol.md).
+**Kumori Link:** install `KumoriLink-*.apk` with adb or a file manager on an Android box on the same network as the Apple TV. Controllers plugged into the box then play on the Apple TV, and on streams above 1080p or 60 fps they get the game's rumble too. The [protocol](docs/kumori-link-protocol.md) is documented.
 
-**Apple TV:** sideload the IPA. It's unsigned.
+**Android TV:** this app is no longer developed. Its last release is [1.2.1](https://github.com/miirys/Kumori/releases/tag/v1.2.1).
 
 **Windows 10 and 11:** run the setup file, or unpack the zip and run `kumori.exe`. The build is not signed, so SmartScreen asks once: choose More info, then Run anyway.
 
@@ -54,6 +60,15 @@ The app in [`pc/`](pc) is the Apple TV app remade for a computer, with a native 
 
 ## Build
 
+Apple TV needs a Mac with Xcode 26 and its Metal toolchain, and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The first command builds the libraries the native stream uses. It is slow, but you only run it once.
+
+```
+python3 tvos/scripts/build-nvst-libs.py
+cd tvos
+xcodegen
+open Kumori.xcodeproj
+```
+
 Android needs JDK 17, the Android SDK with NDK 27.2.12479018 and CMake 3.22.1, and Rust.
 
 ```
@@ -65,15 +80,7 @@ python3 scripts/build_nvst.py
 
 `build_nvst.py` builds the native library that 4K streams use. It finds the NDK through `ANDROID_HOME` or `local.properties`; pass the NDK path as the first argument if it is somewhere else. The Gradle release build stops if the library is missing.
 
-Apple TV needs Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
-
-```
-cd tvos
-xcodegen
-open Kumori.xcodeproj
-```
-
-The new Linux app needs [Nix](https://nixos.org), or the libraries that `pc/CMakeLists.txt` looks for.
+The Linux and Windows app needs [Nix](https://nixos.org), or the libraries that `pc/CMakeLists.txt` looks for.
 
 ```
 cd pc
@@ -93,7 +100,7 @@ npm start
 npm run dist:linux   # or dist:win, on Windows
 ```
 
-`npm test` checks the protocol code. `npm run e2e` drives the whole app against a stand-in rig.
+`npm test` checks the protocol code. `npm run e2e` runs the whole app against a simulated rig.
 
 ## License
 

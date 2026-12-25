@@ -89,16 +89,6 @@ public struct NvstReceiverStats: Equatable, Sendable {
     /// assemble 15; this number separates "the seat sends fewer frames" from "we mis-read the
     /// frame boundary".
     public var frameIndexChanges: UInt64 = 0
-    /// Assembled frame bytes per whole second of the session. A screen that never changes encodes
-    /// to a flat series; a UI reacting to a click spikes. With no view of the remote framebuffer
-    /// this is how an input event's effect is observed at all.
-    public var frameBytesPerSecond: [Int] = []
-    /// The largest single frame in each second. A ten-event input burst lasts a fraction of a
-    /// second, so summing a whole second dilutes it about tenfold; the largest frame in the second
-    /// keeps the spike intact.
-    public var maxFrameBytesPerSecond: [Int] = []
-    /// Frames completed in each whole second of the session.
-    public var framesPerSecond: [Int] = []
     /// RTP sequence span against packets actually accepted. If the span is far wider than the
     /// count, the seat sent frames that never reached us; if they match, it never sent them.
     public var sequenceSpan: UInt32 = 0
@@ -127,6 +117,9 @@ public struct NvstReceiverStats: Equatable, Sendable {
 /// SRTP profile support is deliberately limited to the AEAD-GCM family, which is what the
 /// Mjolnir policy negotiates (`sec_serv_conf_and_auth` + 256-bit keys → AES-256-GCM with an
 /// 8-byte tag). The AES-CM/HMAC-SHA1 profiles are rejected rather than silently mis-decrypted.
+///
+/// Changed for Kumori: the stats no longer list every second of the session. They are read many
+/// times a second, and each read made the next frame copy those growing lists on this path.
 public final class NvstVideoReceiver: @unchecked Sendable {
     /// The SSRC this client sends its own RTCP under — "ONOW". The bundle's feedback sender already
     /// uses this one; the raw Mjolnir socket was reusing the seat's media SSRC instead.
@@ -175,31 +168,8 @@ public final class NvstVideoReceiver: @unchecked Sendable {
     private var baseSequence: UInt32?
     private var lastSeenFrameIndex: UInt32?
     private var lastJitterTimestamp: UInt32?
-    private var frameBytesEpoch: Date?
     private var priorExpected: UInt32 = 0
     private var priorReceived: UInt32 = 0
-    private func recordFrameBytes(_ count: Int) {
-        let now = Date()
-        let started = frameBytesEpoch ?? now
-        frameBytesEpoch = started
-        let bucket = Int(now.timeIntervalSince(started))
-        guard bucket >= 0, bucket < 3600 else { return }
-        if stats.frameBytesPerSecond.count <= bucket {
-            stats.frameBytesPerSecond.append(contentsOf: Array(repeating: 0, count: bucket + 1 - stats.frameBytesPerSecond.count))
-        }
-        if stats.maxFrameBytesPerSecond.count <= bucket {
-            stats.maxFrameBytesPerSecond.append(contentsOf: Array(repeating: 0, count: bucket + 1 - stats.maxFrameBytesPerSecond.count))
-        }
-        stats.frameBytesPerSecond[bucket] += count
-        stats.maxFrameBytesPerSecond[bucket] = max(stats.maxFrameBytesPerSecond[bucket], count)
-        // Frames per second alongside bytes per second. A session average cannot tell "steady 120
-        // during motion, low on a static menu" from "wandering the whole time", and those want
-        // opposite fixes — the first is the encoder legitimately having nothing to send.
-        if stats.framesPerSecond.count <= bucket {
-            stats.framesPerSecond.append(contentsOf: Array(repeating: 0, count: bucket + 1 - stats.framesPerSecond.count))
-        }
-        stats.framesPerSecond[bucket] += 1
-    }
 
     /// RFC 3550 interarrival jitter, smoothed by 1/16 as the spec prescribes.
     private var interarrivalJitter: Double = 0
@@ -457,7 +427,6 @@ public final class NvstVideoReceiver: @unchecked Sendable {
             if pushed == nil { stageNanoseconds.append += pushCost } else { stageNanoseconds.complete += pushCost }
             guard let unit = pushed else { return }
             stats.framesEmitted += 1
-            recordFrameBytes(unit.bytes.count)
             if unit.isKeyframe { stats.keyframesEmitted += 1 }
             events.append(.frame(unit))
         } catch let drop as NvstReassemblyDrop {

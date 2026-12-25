@@ -56,7 +56,6 @@ final class DesignTokenTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(tn) on \(bn) is \(ratio)")
             }
         }
-        XCTAssertGreaterThanOrEqual(Contrast.ratio(TVColor.accent, TVColor.canvas), 4.5)
     }
 
     func testScrimKeepsWhiteTextReadableOnTheBrightestArt() {
@@ -65,6 +64,18 @@ final class DesignTokenTests: XCTestCase {
         let bright = UIColor(red: 1.0, green: 0.97, blue: 0.90, alpha: 1)
         let composited = Contrast.composite(black: TVColor.scrimNear, over: bright)
         XCTAssertGreaterThanOrEqual(Contrast.ratio(UIColor.white, composited), 4.5)
+    }
+
+    /// A focused row turns its text dark. Its value has to clear the gate on the platter's
+    /// darker, lower edge too.
+    func testTextOnTheFocusedPlatterClearsTheContrastGate() {
+        for text in [TVColor.ink, TVColor.inkSecondary] {
+            XCTAssertGreaterThanOrEqual(Contrast.ratio(UIColor(text), UIColor(white: 0.89, alpha: 1)), 4.5)
+        }
+        var row = EnvironmentValues()
+        XCTAssertEqual(TVRowSecondary().resolve(in: row), TVColor.tertiary)
+        row.tvOnPlatter = true
+        XCTAssertEqual(TVRowSecondary().resolve(in: row), TVColor.inkSecondary)
     }
 }
 

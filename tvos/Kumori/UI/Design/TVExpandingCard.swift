@@ -25,6 +25,14 @@ extension EnvironmentValues {
 /// Where each card in a row sits, written as they lay out; nothing redraws when it changes.
 private final class TVShelfLefts {
     var x: [String: CGFloat] = [:]
+    /// The card focus reached from another row, while it opens.
+    var arriving: String?
+}
+
+/// A card's left edge and width on screen.
+private struct TVCardSpan: Equatable {
+    let x: CGFloat
+    let width: CGFloat
 }
 
 /// A row of expanding cards, aligned to the safe edge, with an optional title.
@@ -38,39 +46,80 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
     @Environment(\.tvLayout) private var layout
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.tvShelfColumn) private var column
+    @Environment(\.tvReduceMotion) private var reduced
     @FocusState private var focused: String?
     @State private var lefts = TVShelfLefts()
 
     var body: some View {
         let width = TVExpandingCard.posterWidth(in: layout, at: typeSize)
-        VStack(alignment: .leading, spacing: 0) {
-            if let title { TVSectionHeader(title: title) }
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: TVExpandingCard.gap) {
-                    ForEach(items) { item in
-                        let key = "\(item.id)"
-                        card(item, width, $focused)
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
-                                lefts.x[key] = x
-                            }
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                if let title { TVSectionHeader(title: title) }
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: TVExpandingCard.gap) {
+                        ForEach(items) { item in
+                            let key = "\(item.id)"
+                            card(item, width, $focused)
+                                .onGeometryChange(for: TVCardSpan.self) {
+                                    let f = $0.frame(in: .global)
+                                    return TVCardSpan(x: f.minX, width: f.width)
+                                } action: { span in
+                                    lefts.x[key] = span.x
+                                    // Opening at the end of the row, it is held at the safe edge
+                                    // as it grows, so it opens leftwards instead of off screen.
+                                    if lefts.arriving == key, span.x + span.width > layout.width - TVTokens.safeX + 1 {
+                                        pin(item.id, width: span.width, proxy)
+                                    }
+                                }
+                        }
                     }
+                    .padding(.horizontal, TVTokens.safeX)
+                    .padding(.top, title == nil ? TVTokens.medium : TVTokens.group)
+                    .padding(.bottom, TVTokens.focusClearance)
                 }
-                .padding(.horizontal, TVTokens.safeX)
-                .padding(.top, title == nil ? TVTokens.medium : TVTokens.group)
-                .padding(.bottom, TVTokens.focusClearance)
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             }
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
+            // The column is read inside a modifier, so a move along any row re-evaluates only
+            // where each row would land, not every row's cards: before, every focus move on Home
+            // rebuilt every shelf on the page.
+            .modifier(ShelfLanding(ids: items.map { "\($0.id)" }, column: column, lefts: lefts, focused: $focused))
+            .onChange(of: focused) { was, now in
+                // Along a row the system scrolls the card into view itself.
+                lefts.arriving = was == nil ? now : nil
+                guard let now, let x = lefts.x[now] else { return }
+                // Moving right, the card on the left is still open and about to close, which
+                // brings this one back by that much. Taken as it stands, the next Down landed
+                // a card or two to the right.
+                let closing = was.flatMap { lefts.x[$0] }.map { $0 < x } ?? false
+                column?.x = max(TVTokens.safeX, closing ? x - (TVExpandingCard.openWidth(for: width) - width) : x)
+            }
+            // Again once the card is open and the row has stopped scrolling: where it really is.
+            .task(id: focused) {
+                guard let now = focused else { return }
+                try? await Task.sleep(for: .milliseconds(480))
+                guard !Task.isCancelled, let x = lefts.x[now] else { return }
+                column?.x = settle(now, at: x, width: width, proxy)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .focusSection()
-        // The column is read inside a modifier, so a move along any row re-evaluates only
-        // where each row would land, not every row's cards: before, every focus move on Home
-        // rebuilt every shelf on the page.
-        .modifier(ShelfLanding(ids: items.map { "\($0.id)" }, column: column, lefts: lefts, focused: $focused))
-        .onChange(of: focused) { _, now in
-            if let now, let x = lefts.x[now] { column?.x = x }
-        }
+    }
+
+    /// A backstop once the card is open: if it still runs off the right edge, brings it fully
+    /// on screen. Returns where its left edge ends up.
+    private func settle(_ key: String, at x: CGFloat, width: CGFloat, _ proxy: ScrollViewProxy) -> CGFloat {
+        let open = TVExpandingCard.openWidth(for: width)
+        guard x + open > layout.width - TVTokens.safeX / 2,
+              let item = items.first(where: { "\($0.id)" == key }) else { return x }
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) { pin(item.id, width: open, proxy) }
+        return layout.width - TVTokens.safeX - open
+    }
+
+    /// Scrolls the row so that a card this wide ends on the safe edge.
+    private func pin(_ id: Item.ID, width: CGFloat, _ proxy: ScrollViewProxy) {
+        guard layout.width > width else { return }
+        proxy.scrollTo(id, anchor: UnitPoint(x: (layout.width - TVTokens.safeX - width) / (layout.width - width), y: 0.5))
     }
 }
 
@@ -123,8 +172,18 @@ struct TVExpandingCard: View {
     /// The wide picture is decoded and ready. Until it is, the poster stays over it, so a
     /// card whose wide picture is still on its way never fades to black.
     @State private var wideReady = false
+    /// Which try at the wide picture this is. One that failed is tried again the next time
+    /// the card opens.
+    @State private var wideTry = 0
+    @State private var wideFailed = false
     /// This card on screen, for Link's select: a game can be on two shelves at once.
     @State private var token = UUID().uuidString
+    /// Focus has come back to this card from its game's page, so from here on it opens and
+    /// closes with focus alone. Held open any longer, it stayed wide beside the next card and
+    /// the row jumped when it let go.
+    @State private var returned = false
+
+    private var wantsOpen: Bool { focused || (held && !returned) }
 
     /// Seven posters across the safe width at default text size, fewer at larger sizes.
     static func posterWidth(in layout: TVLayout, at size: DynamicTypeSize) -> CGFloat {
@@ -135,8 +194,12 @@ struct TVExpandingCard: View {
 
     static let gap: CGFloat = 36
 
-    private var height: CGFloat { (width / TVTokens.poster).rounded() }
-    private var openWidth: CGFloat { (height * 16 / 9).rounded() }
+    /// How wide a card with this poster width opens.
+    static func openWidth(for width: CGFloat) -> CGFloat { (posterHeight(for: width) * 16 / 9).rounded() }
+    private static func posterHeight(for width: CGFloat) -> CGFloat { (width / TVTokens.poster).rounded() }
+
+    private var height: CGFloat { Self.posterHeight(for: width) }
+    private var openWidth: CGFloat { Self.openWidth(for: width) }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: TVTokens.artRadius, style: .continuous) }
 
     var body: some View {
@@ -146,7 +209,7 @@ struct TVExpandingCard: View {
             // just runs the same frames backwards. Nothing has a timing or delay of its own,
             // so no layer can snap ahead of the frame or lag behind it.
             CardMorph(progress: open ? 1 : 0, width: width, openWidth: openWidth, height: height,
-                      reduced: reduced, wide: wide, showsWide: warm || open, wideReady: wideReady, poster: poster, title: title,
+                      reduced: reduced, wide: wide, showsWide: warm || open, wideTry: wideTry, wideReady: wideReady, poster: poster, title: title,
                       shade: shade, info: info)
         }
         .buttonStyle(TVPlainCardStyle())
@@ -160,26 +223,46 @@ struct TVExpandingCard: View {
         .onDisappear { LinkNavigator.shared.cardUnfocused(token) }
         // A card rebuilt while its game's page is open over it (a lazy row recreating it)
         // starts open, so the page still shrinks back into an open card.
-        .onAppear { if (focused || held) && !open { open = true; warm = true } }
+        .onAppear { if wantsOpen && !open { open = true; warm = true } }
+        .onChange(of: focused) { _, now in if now && held { returned = true } }
+        .onChange(of: held) { _, _ in returned = false }
         // Open while focused, and while this card's game page is open over it, so the page
         // shrinks back into the same open card it grew out of.
-        .onChange(of: focused || held) { _, now in
-            if now { warm = true }
+        .onChange(of: wantsOpen) { _, now in
+            if now {
+                warm = true
+                if wideFailed { wideFailed = false; wideTry += 1 }
+            }
             // In one transaction, so the cards beside this one move with it.
             withAnimation(reduced ? TVMotion.reducedFade : TVMotion.cardOpen) {
                 open = now
             }
         }
-        .task(id: warm) {
+        // Other art for the same game, after the library was read again: not ready yet.
+        .onChange(of: wide) { _, _ in
+            wideReady = false
+            wideFailed = false
+            wideTry += 1
+        }
+        .task(id: WideTry(warm: warm, count: wideTry)) {
             guard warm, !wideReady else { return }
+            // With no wide picture the poster stays: it used to fade out over nothing. A game
+            // with neither turns into the plain panel, so its name isn't there twice.
+            if wide == .missing, poster != .missing { return }
             guard let url = wide.remoteURL else { wideReady = true; return }
             if TVImageCache.shared.image(url) != nil { wideReady = true; return }
-            _ = await TVImageCache.shared.load(url)
+            let got = await TVImageCache.shared.load(url)
             guard !Task.isCancelled else { return }
+            guard got != nil else { wideFailed = true; return }
             withAnimation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25)) { wideReady = true }
         }
         .accessibilityIdentifier("lockup-\(id)")
-        .accessibilityLabel([title, line, running ? "Running" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([title, line, running ? "Still running" : nil].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private struct WideTry: Hashable {
+        let warm: Bool
+        let count: Int
     }
 
     /// Darkness rising from the bottom and in from the left, under the words.
@@ -240,6 +323,7 @@ private struct CardMorph<Shade: View, Info: View>: View, Animatable {
     let wide: TVArtworkSource
     /// The wide picture is in the tree. Off for a card that has never opened.
     let showsWide: Bool
+    let wideTry: Int
     let wideReady: Bool
     let poster: TVArtworkSource
     let title: String
@@ -268,7 +352,11 @@ private struct CardMorph<Shade: View, Info: View>: View, Animatable {
         // skips), so no picture is ever reloaded mid-morph and flashes.
         ZStack(alignment: .leading) {
             if showsWide {
-                TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
+                // Arrives whole, behind the poster. Fading in while the poster faded out over
+                // it let the black card through.
+                TVArtwork(source: wide, title: "", titleOnPlaceholder: false, fill: true, placeholder: wide == .missing, fades: false)
+                    .id(wideTry)
+                    .transaction { $0.animation = nil }
                     .frame(width: max(1, w), height: height)
                     .clipped()
                     .opacity(p > 0.001 ? 1 : 0)
@@ -317,8 +405,17 @@ private struct RowFocus: ViewModifier {
 /// No system focus treatment: the card draws its own.
 private struct TVPlainCardStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(.spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
+        Pressed(configuration: configuration)
+    }
+
+    private struct Pressed: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.tvReduceMotion) private var reduced
+
+        var body: some View {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.86 : 1)
+                .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
+        }
     }
 }

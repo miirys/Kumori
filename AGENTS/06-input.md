@@ -91,7 +91,12 @@ Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 
 
 ## Rumble
 
-Rumble works on native streams only (the routes above 1080p60). The WebRTC route does not deliver rumble events. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
+The game's rumble comes back on both routes, and the rig only sends it after being asked, with input type 13:
+
+- Native streams ask for it when input opens and get control command 0x010b (`NvstHapticEvent`).
+- The WebRTC route asks on the ordered input channel and expects the same records there (`RumbleMessage` in `PadLogic.swift`). The message has not been seen on a real stream yet, so it is only taken when every length in it adds up. The log says "rumble asked for" when input opens and "rumble from the game on the input channel" when the first one arrives. Any other message is logged as hex, up to six a stream. If a rumbling game at 1080p60 shows only hex lines, the format is in them.
+
+`PadRumble` works the motors on a queue of its own, because starting a haptic engine waits for the controller. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
 
 ## Controllers tvOS refuses
 
@@ -109,6 +114,16 @@ Lessons on the Android side:
 - Send every sample, and always send the newest state. Never queue states; a queue turns into lag.
 - Network lookups once ran on every packet and caused stutter. Run them every few seconds instead.
 - A packet shorter than the 4 byte header crashed the app. Check lengths before reading any field, on both ends.
+- Handle packets in the order they arrive. Jumping the queue once let a rumble overtake the stop that followed it.
+- Post pad input to the main thread as asynchronous messages. Ordinary ones wait behind a pending frame, which cost up to 16 ms.
+- Motors run on their own thread (`Motors.kt`). A slow controller must not hold up input.
+- A replaced Apple TV keeps saying HELLO. It only gets the box back when the new one is done, or the two swap it every second.
+- The relay outlives one screen: a second copy of the activity can start before the first is destroyed. Only the owner may stop it.
+- When the app loses focus, let go of every button. Android sends no release to a window that isn't in front.
+- A HID descriptor can hold a mouse or a keyboard beside the pad. `HidGamepad.parse` skips those collections, or a mouse's X and Y become the left stick.
+- Never claim a USB HID device Android already reads. Nothing gives it back to the kernel, so a mouse or headset stays dead until it is plugged in again.
+- Format numbers with `String.plain`, not `format`. `format` follows the box's language and wrote "2,4 ms". Never put a device name in the format string itself: a percent sign in it crashes.
+- With no Apple TV listening, nothing ticks and the Wi-Fi lock is released.
 
 Lessons on the tvOS side:
 
@@ -121,4 +136,10 @@ Lessons on the tvOS side:
 - A stick springing back past centre once read as a flick the other way. A rebound right after a release is ignored.
 - The box resends everything every 500 ms. If nothing is heard for longer while a direction is held, the release was lost; stop.
 - A held stick counts as released only once it falls well inside the tilt threshold, so a stick hovering at the edge does not flicker.
-- tvOS does not restart its screen saver countdown for relayed input, so each Link input holds the screen awake for 30 seconds (`Awake.swift`). It also does not play the focus tick, so `FocusClick` plays one.
+- tvOS does not restart its screen saver countdown for relayed input, so each Link input holds the screen awake for 30 seconds (`Awake.swift`). It also does not play the focus tick, so `FocusClick` plays one. Its audio engine rests 10 seconds after the last sound.
+- HELLO goes out only once the connection is ready, and a connection that hears nothing for 8 seconds is replaced. The status changes only on what is heard, so replacing it doesn't flicker.
+- When the lead controller leaves, the next one takes over the screens with whatever it holds counted as already pressed.
+- The game owns a relayed controller from the first picture, not from the moment the rig plays. Until then the waiting screen's Cancel needs it.
+- When the game lets go of input, count what was held before the newest report as already pressed. A button that is new in that report is a real press.
+- A relayed controller that finds all four players taken waits, and joins when one leaves.
+- An alert sits over the screen that asked for it. B cancels the alert, not the screen underneath.

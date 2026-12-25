@@ -7,13 +7,13 @@ import SwiftUI
 extension TVColor {
     /// The glass's own colour: a near-black graphite, laid over a blur of whatever is behind.
     static let glassFill = Color(white: 0.075)
-    /// A control at rest on glass or on the page: a neutral graphite, opaque enough that a
-    /// warm or saturated picture behind doesn't tint it.
-    static let control = Color(white: 0.2).opacity(0.72)
-    /// The current choice in a group of chips, when focus is elsewhere.
-    static let controlSelected = Color(white: 0.42).opacity(0.9)
     /// Text on a focused platter. 17:1 on the platter.
     static let ink = Color(white: 0.07)
+    /// Values and details on a focused platter. 5:1 at its darkest. The system's own second
+    /// level of ink is 3.7:1.
+    static let inkSecondary = Color(white: 0.36)
+    /// Symbols on a focused platter that only decorate, such as a row's chevron.
+    static let inkTertiary = Color(white: 0.55)
     /// Ending something, on dark: #FF6B61, 6.9:1 on the glass.
     static let danger = Color(red: 1, green: 0x6B / 255, blue: 0x61 / 255)
     /// Ending something, on the light platter: #C4161C, 5.9:1 on the platter.
@@ -22,6 +22,30 @@ extension TVColor {
     /// The focused platter: white, a touch brighter at the top, as the system's are lit.
     static let platter = LinearGradient(colors: [Color(white: 0.98), Color(white: 0.89)],
                                         startPoint: .top, endPoint: .bottom)
+}
+
+private struct TVOnPlatterKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The row around this has focus, so it is dark text on a light platter.
+    var tvOnPlatter: Bool {
+        get { self[TVOnPlatterKey.self] }
+        set { self[TVOnPlatterKey.self] = newValue }
+    }
+}
+
+/// A row's value or detail, readable on the glass and on the platter. `.secondary` on a `Text`
+/// is always half of the text colour, 3.7:1 on the platter, whatever levels the row sets.
+struct TVRowSecondary: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.tvOnPlatter ? TVColor.inkSecondary : TVColor.tertiary
+    }
+}
+
+extension ShapeStyle where Self == TVRowSecondary {
+    static var rowSecondary: TVRowSecondary { TVRowSecondary() }
 }
 
 private struct TVGlass<S: InsettableShape>: ViewModifier {
@@ -98,6 +122,8 @@ private struct TVActionBody: View {
             .labelStyle(TVActionLabelStyle())
             .foregroundStyle(ink(destructive: destructive))
             .lineLimit(1)
+            // Large text shrinks a little before it is cut off with dots.
+            .minimumScaleFactor(0.75)
             .padding(.horizontal, style.shape == .capsule ? 36 : 28)
             .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.alignment)
             .background { background(lifted: lifted) }

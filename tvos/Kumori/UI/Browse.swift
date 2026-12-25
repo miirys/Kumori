@@ -17,15 +17,16 @@ extension Game {
         TVArtworkSource((hero ?? banner).map { $0.replacingOccurrences(of: "w=3840", with: "w=1280") })
     }
 
-    /// "Action, Adventure"
-    var metadataLine: String {
-        genres.prefix(2).map(Self.genreLabel).joined(separator: ", ")
+    /// And small enough for a thumbnail in a list, which is drawn a hundred points wide.
+    var tvThumb: TVArtworkSource {
+        TVArtworkSource((hero ?? banner).map {
+            $0.replacingOccurrences(of: "w=3840", with: "w=320").replacingOccurrences(of: "w=1280", with: "w=320")
+        })
     }
 
-    /// The catalogue sends some genres as "ROLE_PLAYING". Show them as "Role Playing".
-    static func genreLabel(_ raw: String) -> String {
-        let spaced = raw.replacingOccurrences(of: "_", with: " ")
-        return spaced == spaced.uppercased() ? spaced.capitalized : spaced
+    /// "Action, Adventure"
+    var metadataLine: String {
+        genres.prefix(2).joined(separator: ", ")
     }
 }
 
@@ -92,7 +93,7 @@ struct HomeView: View {
     let browse: () -> Void
 
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var player: Player
+    @Environment(\.player) private var player
     @State private var ending: ActiveSession?
     /// The End Game question is up. Kept apart from `ending`: the dialog closes before it
     /// reports End, and clearing the session with it left End with nothing to end.
@@ -129,7 +130,7 @@ struct HomeView: View {
             title: ending.flatMap { app.game(for: $0)?.title } ?? "this game",
             onCancel: { ending = nil },
             onEnd: {
-                if let s = ending { player.quit(s) }
+                if let s = ending { player?.quit(s) }
                 ending = nil
             }
         )
@@ -137,7 +138,7 @@ struct HomeView: View {
 
     private var hasContent: Bool { !app.library.isEmpty || !app.shelves.isEmpty || !app.sessions.isEmpty }
 
-    /// What the top of Home is about: a game running in the cloud first, then her featured
+    /// What the top of Home is about: a game running in the cloud first, then the featured
     /// game (`AppModel.featuredGame`).
     private var hero: (game: Game?, session: ActiveSession?)? {
         if let s = app.sessions.first { return (app.game(for: s), s) }
@@ -172,17 +173,21 @@ struct HomeView: View {
                     .padding(.horizontal, TVTokens.safeX)
                     .focusSection()
                 }
-                if !running.isEmpty {
-                    shelf("Also running", running)
-                }
-                if !recent.isEmpty {
-                    shelf("Recently played", Array(recent.prefix(12)))
-                }
-                // By position: two shelves can share an ID or a title, and the same game on
-                // both then gave two cards one zoom source, so a page could grow out of the
-                // wrong card.
-                ForEach(Array(app.shelves.enumerated()), id: \.offset) { i, s in
-                    shelf(s.title.isEmpty ? "More to play" : s.title, s.games, key: "\(i)")
+                // Made as they come near the screen. All at once, Home built and decoded
+                // eight cards for every shelf NVIDIA has before its first frame.
+                LazyVStack(alignment: .leading, spacing: TVTokens.section) {
+                    if !running.isEmpty {
+                        shelf("Also running", running)
+                    }
+                    if !recent.isEmpty {
+                        shelf("Recently played", Array(recent.prefix(12)))
+                    }
+                    // By position: two shelves can share an ID or a title, and the same game
+                    // on both then gave two cards one zoom source, so a page could grow out
+                    // of the wrong card.
+                    ForEach(Array(app.shelves.enumerated()), id: \.offset) { i, s in
+                        shelf(s.title.isEmpty ? "More to play" : s.title, s.games, key: "\(i)")
+                    }
                 }
             }
             .padding(.bottom, TVTokens.safeY)
@@ -210,7 +215,7 @@ struct HomeView: View {
                 metadata: game?.metadataLine
             ) {
                 Button {
-                    player.launch(game, session: session)
+                    player?.launch(game, session: session)
                 } label: {
                     Label(session != nil ? "Resume" : "Play", systemImage: "play.fill")
                         .fontWeight(.semibold)
@@ -288,13 +293,18 @@ private struct HomeHeroArt: View {
         @ObservedObject var ambient: TVAmbient
         let zoom: String
         @Environment(\.tvReduceMotion) private var reduced
+        /// The banner's last picture, while the background still shows it: the banner has just
+        /// become another game, and its art changes in place instead of leaving and returning.
+        @State private var last: TVArtworkSource?
 
         var body: some View {
-            let mine = ambient.source == source || ambient.source == .missing
+            let mine = ambient.source == source || ambient.source == .missing || ambient.source == last
             TVBackdrop(source: source)
                 .tvZoomSource(zoom, art: source, radius: 0)
                 .opacity(mine ? 1 : 0)
                 .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.9), value: mine)
+                .onChange(of: source) { old, _ in last = old }
+                .onChange(of: ambient.source) { _, now in if now != last { last = nil } }
         }
     }
 }
@@ -318,7 +328,7 @@ struct LibraryView: View {
                         }
                     } else if app.loaded {
                         TVStatusView(kind: .empty, title: "Your library is empty",
-                                     message: "Link your stores in GeForce NOW.") {
+                                     message: "Connect your game stores in GeForce NOW and your games will show up here.") {
                             Button(action: browse) { Label("Search Games", systemImage: "magnifyingglass") }
                             Button { Task { await app.load() } } label: { Label("Reload", systemImage: "arrow.clockwise") }
                         }
@@ -333,7 +343,7 @@ struct LibraryView: View {
                         HStack(alignment: .firstTextBaseline, spacing: TVTokens.medium) {
                             Text("Library").font(TVType.section).foregroundStyle(TVColor.primary)
                                 .accessibilityAddTraits(.isHeader)
-                            Text("\(app.library.count) games").font(TVType.callout).foregroundStyle(TVColor.tertiary)
+                            Text(app.library.count == 1 ? "1 game" : "\(app.library.count.formatted()) games").font(TVType.callout).foregroundStyle(TVColor.tertiary)
                         }
                         .padding(.horizontal, TVTokens.safeX)
                         GameRows(games: sorted, place: "library", open: open)
@@ -436,24 +446,5 @@ struct SearchView: View {
                 failed = true
             }
         }
-    }
-}
-
-extension AppModel {
-    /// The game at the top of Home when nothing is running: her own games only, never the
-    /// catalogue's promotions. The one streamed the most on this Apple TV, then the last
-    /// played, then the first in the library. The root's first background should use this
-    /// too, so the two agree.
-    var featuredGame: Game? {
-        var seconds: [String: Int] = [:]
-        for r in StreamHistory.shared.records {
-            if let id = r.gameId { seconds[id, default: 0] += r.seconds }
-        }
-        if !seconds.isEmpty {
-            func total(_ g: Game) -> Int { ([g.id] + g.variants.map(\.id)).reduce(0) { $0 + (seconds[$1] ?? 0) } }
-            if let top = library.filter({ total($0) > 0 }).max(by: { total($0) < total($1) }) { return top }
-        }
-        return library.filter { $0.lastPlayed != nil }.max { ($0.lastPlayed ?? .distantPast) < ($1.lastPlayed ?? .distantPast) }
-            ?? library.first
     }
 }

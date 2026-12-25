@@ -19,12 +19,13 @@ Do not read every file up front. Read this page, then open only the topic files 
 | 07-ui-rules.md | changing any screen, layout, text or visual style |
 | 08-motion.md | changing any animation or transition |
 | 09-performance.md | adding anything that runs per frame, per focus move, or per item in a list |
-| 10-bug-log.md | fixing a bug (check whether it happened before) |
+| 10-bug-log.md | fixing a bug in launching, the picture or input (check whether it happened before) |
 | 11-keeping-up-with-geforce-now.md | something that used to work stopped working |
 | 12-adding-features.md | adding a new feature, setting, screen or endpoint |
 | 13-common-mistakes.md | about to finish a change (read it as a checklist) |
 | 14-working-process.md | planning how to work, test, report and commit |
 | 15-android-desktop-and-link.md | working on the Android app, the Electron desktop app, or Kumori Link |
+| 16-bug-log-app.md | fixing a bug in the interface, account, library, settings, local API, memory or speed |
 | 17-pc.md | working on the PC app for Linux and Windows (`pc/`) |
 
 The files in `docs/` at the repo root are for users and protocol readers (release notes, the Kumori Link protocol, the controller guide). This folder is for the people changing the code.
@@ -50,7 +51,7 @@ This guide only stays useful if every agent adds to it. This is a requirement, n
 
 When you finish a change, before you open or update the pull request, update the files here that your work touched:
 
-- You fixed a bug: add an entry to 10-bug-log.md, in the same shape as the others (what happened, the cause, the fix, and how to avoid it again).
+- You fixed a bug: add an entry to 10-bug-log.md or 16-bug-log-app.md, in the same shape as the others (what happened, the cause, the fix, and how to avoid it again).
 - You learned how GeForce NOW behaves (an endpoint, a field, an error code, a limit): add it to 04 or 11.
 - A design or animation was approved or rejected: record it in 07 or 08, with the reason, and mark anything it replaces as superseded rather than leaving two rules that disagree.
 - You added a feature, a setting, a screen, an API endpoint or a log category: add it to the file that describes that area, and to 12 if it changes how features are added.

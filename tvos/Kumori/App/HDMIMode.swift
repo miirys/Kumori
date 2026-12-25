@@ -41,6 +41,8 @@ enum HDMIMode {
     private static var checks = 0
     /// The stream ended and the TV's own mode is still to be put back.
     private static var handBackPending = false
+    /// Bumped with each ending, so the timer of an earlier one doesn't cut a later one short.
+    private static var ending = 0
 
     /// Called once at launch. Puts the TV's own mode back if the last run ended holding one.
     static func start() {
@@ -99,12 +101,20 @@ enum HDMIMode {
     /// frozen frame with nothing focused. It goes back when the screen has gone
     /// (`streamScreenClosed`), or after a few seconds if the screen stays up, as the "stream
     /// stopped" card does.
-    static func streamEnded() {
+    ///
+    /// `again` when the same game is being connected once more. The mode is held then: a
+    /// reconnect often takes longer than those seconds, and the TV went back to its own mode
+    /// and out of it again, blank for a second or two each time. The new stream decides, or
+    /// the next ending does.
+    static func streamEnded(again: Bool = false) {
+        ending += 1
+        if again { handBackPending = false; return }
         stream = nil
         guard applied != nil else { return }
         handBackPending = true
+        let this = ending
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            MainActor.assumeIsolated { finishHandBack() }
+            MainActor.assumeIsolated { if ending == this { finishHandBack() } }
         }
     }
 
@@ -297,10 +307,32 @@ enum HDMIMode {
         handBackPending = false
         // Never back to something slower than 60 Hz when the TV offers the same picture at
         // 60: a TV caught at 50 Hz kept the interface at 50 frames a second.
-        if let original, applied != nil { apply(listedHome() ?? sixty(like: original) ?? original) }
+        let back = applied == nil ? nil : original.map { listedHome() ?? sixty(like: $0) ?? $0 }
         original = nil
         applied = nil
         UserDefaults.standard.removeObject(forKey: savedKey)
+        if let back {
+            apply(back)
+            verifyHandBack(back, tries: 2)
+        }
+    }
+
+    /// The TV can miss this switch too, or list no modes at that moment, and the interface then
+    /// stayed in the stream's mode or in SDR. Looks once it has had time to re-sync, and asks
+    /// again while nothing else holds the TV.
+    private static func verifyHandBack(_ back: NSObject, tries: Int) {
+        guard foreground, tries > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            MainActor.assumeIsolated {
+                guard foreground, (stream?.fps ?? 60) <= 60, applied == nil, let display = tvOut(),
+                      let current = property(display, "currentMode") as? NSObject else { return }
+                let want = listedHome() ?? back
+                guard !same(current, want), label(current) != label(want) else { return }
+                log("TV is at \(label(current)) after the stream; asking for \(label(want)) again")
+                apply(want)
+                verifyHandBack(want, tries: tries - 1)
+            }
+        }
     }
 
     /// The TV lists no modes while it re-syncs. Ask again shortly, for up to 10 seconds.

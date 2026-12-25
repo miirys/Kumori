@@ -28,8 +28,6 @@ enum TVMotion {
     /// A row or button lifting under focus: a little overshoot, then settled, like the
     /// system's focus lift.
     static let lift = Animation.spring(duration: 0.44, bounce: 0.16)
-    /// A page arriving: a new screen opened from a tile, or a tab switched to.
-    static let page = Animation.spring(duration: 0.5, bounce: 0)
     /// A Settings page replacing another on the pane: unhurried, and settling slowly at the
     /// end rather than stopping.
     static let settingsPage = Animation.spring(duration: 0.72, bounce: 0)
@@ -38,7 +36,6 @@ enum TVMotion {
     // with matching curves the row's width holds steady, so the cards beside them glide
     // instead of jostling.
     static let cardOpen = Animation.spring(duration: 0.46, bounce: 0)
-    static let cardClose = cardOpen
     /// One row of a Settings page arriving, after the page itself.
     static let settingsRow = Animation.spring(duration: 0.62, bounce: 0)
 
@@ -52,6 +49,16 @@ enum TVMotion {
 
     /// The animation to use for an artwork swap, honouring Reduce Motion.
     static func artFade(reduced: Bool) -> Animation? { reduced ? nil : artFade }
+}
+
+extension AnyTransition {
+    /// One full picture replacing another: the new one fades in while the old one stays
+    /// whole, and the old one goes once it is covered. Fading both at once let the black
+    /// behind them through, and the picture dipped dark halfway.
+    static func tvCover(_ duration: Double) -> AnyTransition {
+        .asymmetric(insertion: .opacity,
+                    removal: .opacity.animation(.linear(duration: 0.05).delay(duration)))
+    }
 }
 
 // MARK: Accessibility preferences
@@ -138,17 +145,10 @@ extension View {
     func tvSurface(_ kind: TVSurfaceKind, radius: CGFloat = TVTokens.panelRadius) -> some View {
         modifier(TVSurface(kind: kind, shape: RoundedRectangle(cornerRadius: radius, style: .continuous)))
     }
-
-    /// A dark scrim on the side of artwork that carries text, so text stays at 4.5:1 or better
-    /// whatever the picture. `edge` is where the text is.
-    func tvTextScrim(_ edge: Edge = .leading) -> some View {
-        overlay {
-            TVScrim(edge: edge).allowsHitTesting(false)
-        }
-    }
 }
 
-/// A gradient from `scrimNear` black at the text edge to `scrimFar` at the far side.
+/// A dark scrim on the side of artwork that carries text, so text stays at 4.5:1 or better
+/// whatever the picture: from `scrimNear` black at the text edge to `scrimFar` at the far side.
 struct TVScrim: View {
     var edge: Edge = .leading
 
@@ -196,40 +196,9 @@ extension View {
     /// about to read should be there, not performing.
     func tvAppear() -> some View { modifier(TVAppear()) }
 
-    /// A page arriving. The page rises a little and settles while a veil in the canvas colour
-    /// lifts off it. The page itself is never transparent, so the focus engine can put focus
-    /// on it from the first frame; only the veil fades.
-    /// `veil: false` keeps only the rise, for content arriving over a picture that has its
-    /// own entrance.
-    func tvPageEntrance(rise: CGFloat = 24, veil: Bool = true) -> some View {
-        modifier(TVPageEntrance(rise: rise, veil: veil))
-    }
-
     /// A full-bleed picture arriving: it fades up from black while it settles from a slight
     /// zoom, the way a backdrop does in Apple's TV app.
     func tvBackdropEntrance() -> some View { modifier(TVBackdropEntrance()) }
-}
-
-private struct TVPageEntrance: ViewModifier {
-    let rise: CGFloat
-    let veil: Bool
-    @Environment(\.tvReduceMotion) private var reduced
-    @State private var shown = false
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: shown || reduced ? 0 : rise)
-            .overlay {
-                TVColor.canvas
-                    .opacity(shown || !veil ? 0 : 1)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .onAppear {
-                withAnimation(reduced ? TVMotion.reducedFade : TVMotion.page) { shown = true }
-            }
-    }
 }
 
 private struct TVBackdropEntrance: ViewModifier {
@@ -297,18 +266,6 @@ final class TVZoomSources {
     }
 
     var sources: [String: Source] = [:]
-    /// When each mark last went off screen (scrolled away in a lazy row, or its row removed).
-    private var leftAt: [String: Date] = [:]
-
-    func appeared(_ id: String) { leftAt[id] = nil }
-    func disappeared(_ id: String) { leftAt[id] = Date() }
-
-    /// The mark went off screen after `date`. Anything within the first second is ignored:
-    /// the page arriving over the screen may itself take every tile off it.
-    func hasLeft(_ id: String, since date: Date) -> Bool {
-        guard let t = leftAt[id] else { return false }
-        return t.timeIntervalSince(date) > 1
-    }
 }
 
 private struct TVZoomSourcesKey: EnvironmentKey {
@@ -374,8 +331,6 @@ private struct TVZoomSourceMark: ViewModifier {
                                    width: w, height: h)
                 sources?.sources[id] = .init(frame: drawn, art: art, radius: radius * lift, id: id, hub: sources)
             }
-            .onAppear { sources?.appeared(id) }
-            .onDisappear { sources?.disappeared(id) }
     }
 }
 
@@ -403,13 +358,16 @@ struct GlassReveal: ViewModifier {
     }
 }
 
-/// The in-game menu leaving: it dissolves into a soft blur as it fades.
+/// The in-game menu leaving: it dissolves into a soft blur as it fades. With Reduce Motion it
+/// only fades.
 struct MenuExit: ViewModifier {
     let on: Bool
+    @Environment(\.tvReduceMotion) private var reduced
+
     func body(content: Content) -> some View {
         content
-            .blur(radius: on ? 24 : 0)
+            .blur(radius: on && !reduced ? 24 : 0)
             .opacity(on ? 0 : 1)
-            .scaleEffect(on ? 0.95 : 1)
+            .scaleEffect(on && !reduced ? 0.95 : 1)
     }
 }

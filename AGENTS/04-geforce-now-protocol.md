@@ -19,6 +19,8 @@ None of this is documented by NVIDIA. It was learned from the official clients, 
 Sign in uses the device code flow: the TV shows a code and a link, the player approves on a phone or computer, and the TV polls `/token` until it gets tokens.
 
 - `access` and `id` tokens last about a day. The `client` token is long lived and renews them. A `refresh` token is not always given to device sign ins, so renewal tries the client token first, then the refresh token, under each client id the sign in may belong to.
+- Renewing with the client token needs the account's user id. A renewed answer may come without an ID token, so the id is saved with the tokens (`Tokens.user`).
+- One renewal runs at a time and every request waits for it (`AppModel.serviceToken`). For 30 seconds after a renewal, another 401 does not start a new one.
 - GFN services take the ID token while it is valid, otherwise the access token.
 - A 401 before a token's expiry (revoked, or the TV's clock is off) means: renew and send the request once more. Do not fail the launch or show "sign in expired" for it.
 - A 5xx from the sign in service is not a reason to sign the user out. An early version signed users out on any server error, which logged people out during NVIDIA outages. Only a definite refusal of the client token signs out.
@@ -44,6 +46,7 @@ So the rule in Kumori is:
 - Up to 1080p at 60 fps: ask as the TV client, stream over WebRTC.
 - Anything above 1080p, or above 60 fps: ask as the native client, stream over NVST.
 - If the native route fails (refused, no picture, handshake error): fall back to the TV client at 1080p60 and tell the player in one plain sentence that the stream fell back and why.
+- Do not fall back when the network is down, when the session is gone, or on a reconnect to a rig that already streamed natively. None of these says anything about the route. After a failed mode change, go back to the mode that played.
 
 The `transport` of a route decides the receiver. A native session never sends a WebRTC offer, and a WebRTC session has no RTSPS endpoint, so a session must always be played by the receiver that matches how it was asked for. Polls, claims and ends must also use the same identity the session was created with.
 
@@ -98,6 +101,10 @@ Session status: 1 is setting up or queued, 2 is ready, 3 is streaming. Once a se
 
 - Remember how each session was started: route and mode (`Player.remember` and `Player.recall`). Resume it the same way. An earlier version resumed every session as the TV client, which capped a 4K or 120 fps session at 60 fps and gave wrong colours.
 - With `adopt`, ask for the size and rate the session is already running at, whatever Settings say, and as the client that size needs. A rig asked to resume at a different mode can fail to come back.
+- A 404 from one address does not mean the session is over. A rig forgets a session soon after its player leaves, while the region still lists it and NVIDIA's own app can go back to it. `Cloudmatch.claim` asks every address that may know it (`Cloudmatch.bases`: the rig, the control address, the regions), and only calls it ended when all of them say 404. `Cloudmatch.end` works the same way.
+- Status 4 and 5 are a session its player has left, 6 is one on its way back. None of them is over, and a session can stay in them for a while after the claim.
+- `SESSION_NOT_PAUSED` as the answer to a claim means nobody has left it, as after a crash. Connect to it. This comes from other open clients and has not been seen here yet.
+- A native session can be ready a moment before it lists its RTSPS address. The claim waits up to 20 seconds for it.
 - A session still queued or setting up can only be followed, not claimed. Follow it until it is ready, then claim it.
 - If a picked up session gives no picture within 40 seconds, end it once and start fresh at 1080p60. Do not loop.
 - While a stream is up, ignore Play or Resume presses that arrive from the browsing screens underneath (they can come through from a controller). The log line says "ignored Play/Resume".
@@ -117,6 +124,13 @@ Each game lists the store or launcher it runs from (Steam, Epic, Ubisoft and so 
 
 - A raw store value of NONE or UNKNOWN means the publisher's own launcher (a direct launch). It is valid. Never hide, filter or "fix" these games. Doing so once broke launching them.
 - Short store names (for example `KUROGAMESLAUNCHER` shown as "Kuro") are only for the small hours caption next to the buttons. The store picker button keeps the full name.
+
+## Reading the library
+
+- `Nvidia.apps` follows `pageInfo.endCursor` until there is no next page. It stops when a cursor repeats, and drops a game it has already read.
+- GraphQL answers HTTP 200 with `errors` and an empty `data` when a lookup fails. That is a failure, not an empty library. Throw, so the screen offers Try Again.
+- Reads go through `HTTP.read`, which asks once more after a 5xx or a dropped connection. Requests that start, claim or end a session must not use it.
+- The store a game starts on is the one picked on the account, else one that is owned, else the first listed.
 
 ## Hours left and play history
 

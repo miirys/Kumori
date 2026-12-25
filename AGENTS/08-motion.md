@@ -15,7 +15,7 @@ Motion is where Kumori has had the most rounds of feedback. The bar is high: eve
 
 ## The game page ("take 5", approved)
 
-Implemented in `UI/GamePageMotion.swift` and `UI/GamePage.swift`. There are no timers or delays: one driver spring, the art's grow, moves the page, and every other piece follows it through springs of its own, ticked once a frame. Springs are stepped by hand in twelve small steps a frame, so even the stiffest link stays stable, and each settles exactly on its target once it is close enough to be still.
+Implemented in `UI/GamePageMotion.swift` and `UI/GamePage.swift`. There are no timers or delays: one driver spring, the art's grow, moves the page, and every other piece follows it through springs of its own, ticked once a frame. Each spring is solved exactly for the time a frame took (`MotionSpring.step`), so a long frame can never make one overshoot wildly, and each settles exactly on its target once it is close enough to be still. (It used to add up twelve small steps a frame. That came apart on a single dropped frame; see 16.)
 
 Springs:
 
@@ -48,6 +48,8 @@ Closing:
 
 - The chain reverses. The lower sections lead out, each piece follows the one after it, and the art shrinks into the tile after the title, carrying the text inside it.
 - When the art is within 3 percent of the tile, the tile's focus spring gets a small velocity kick (minus 3.2) so it catches the picture with a small dip and bounce. Then the stage hides and the real tile shows.
+- The real tile is already there by then. As the picture lands it dissolves into the tile (`GamePageMotion.cover`), so the card's own title and shade come up through it. The dissolve follows the page's title home, so the title is never on screen twice. Before this the words popped on in one frame at the very end.
+- While they dissolve, the tile is drawn at the picture's size and place (`TileRide`). The picture is still about 25 pt wider than the tile halfway through, and everything in it showed double. `TileRide` is outside layout on purpose: the picture flies to where the tile is laid out, so moving the layout would have the two chase each other.
 
 Scrolling:
 
@@ -61,7 +63,13 @@ Scrolling:
 - One frame clock. The motion is stepped by a display link, to the time the frame will be on screen, so every frame moves by exactly one frame's time. Stepping by whenever a callback happened to run made motion uneven. A second driver stepping the same frame drew the page twice in one frame.
 - But have a backstop. If the display link stops (it can), the page froze partway, photographed at 80 percent size with rounded tile corners still on. `GamePageMotionPulse` uses SwiftUI's animation clock to step the motion only when the display link has gone quiet while something is still moving, and restarts the link.
 - The tile morph. A resting tile is a tall poster that morphs into a wider shape under focus. On select, the page grows from that focused shape. The art must scale with the frame in both directions; when it did not, the picture flashed un-animated for a moment. The poster image fades only over the last part of the spring.
+- Anything scheduled for later (the section reveal) must be dropped when the person turns around. Left in the queue, an item fired after its own reversal and stayed dim under focus.
+- Tiles are only pushed aside for a page that grew from a tile. The banner's frame is the whole screen, so every tile counted as its neighbour and the first shelf split down the middle.
+- The page's springs place every frame, so SwiftUI must not animate those views as well. A `withAnimation` anywhere else in the same frame carries their size and position along at its own pace: a picture that finished loading while the page grew trailed behind it, with a black band beside and under it. The stage drops animations with `.transaction`, and everything else the springs place uses the scoped `.animation(nil) { ... }`. Fade art in with a scoped opacity too, never by loading it inside `withAnimation`.
+- The lower sections are cut off at the picture's bottom edge while the page is smaller than the screen (`InsidePicture`). They start just below the first screen, so they hung under the picture, over the tiles.
+- A page that fades in place only fades its picture. Shrinking the picture with the words showed the screen underneath around its edges.
 - Keep the focused element faintly present (not fully transparent) during the open, so the focus engine always has something to land on.
+- That is not enough on its own: Play still had no focus for the first second or two. The page holds focus itself until the buttons are up (see 16, "Back while a game page was opening").
 
 ## The Home banner's Details
 
@@ -83,6 +91,9 @@ Details on the Home banner opens a game page from a picture that is part of the 
 - Switching into and out of Settings must blend: the Settings background fades in over the other tabs' ambient art and back out, never a hard cut.
 - Glass arriving with a soft liquid swell and a small settle, as the system's pop ups do. Glass leaving quick and even, so it never lingers.
 - The in stream menu: a longer, softer glass blur in and out.
+- One picture replacing another (the banner, a screenshot) uses `.transition(.tvCover(_:))`: the new one fades in over the old one, which stays whole until it is covered. Fading both at once dips to black halfway. Load the new picture before swapping.
+- From Play to the first picture there is one waiting screen whose words change. It must not be rebuilt for each step, or the art dims and Cancel loses focus every time.
+- A view that slides in with `.move(edge:)` must be no bigger than what it shows. A notice framed to the whole screen slides in from a whole screen away.
 - The low frame rate notice slides in, stays about 5 seconds, then animates itself out.
 
 ## Rejected motion
@@ -93,7 +104,7 @@ Details on the Home banner opens a game page from a picture that is part of the 
 - Whole page zoom transitions (from the desktop app era).
 - Anything that snaps at the end, jumps on reverse, or takes a different path back.
 - Scaling the screen behind a page.
-- Breathing, pulsing or looping decorative motion. The Settings light moves continuously, but from noise, so it never loops.
+- Breathing, pulsing or looping decorative motion, status icons included. The Settings light moves continuously, but from noise, so it never loops.
 
 ## The Settings background
 

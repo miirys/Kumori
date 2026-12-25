@@ -30,6 +30,18 @@ final class StreamSafetyTests: XCTestCase {
         XCTAssertNil(h.lowSince)
     }
 
+    func testTheSessionLimitIsSaidOnceAtEachMark() {
+        XCTAssertNil(SessionEnd.mark(seconds: 0))
+        XCTAssertNil(SessionEnd.mark(seconds: 2 * 3600))
+        XCTAssertEqual(SessionEnd.mark(seconds: 3600), 60)
+        XCTAssertEqual(SessionEnd.mark(seconds: 14 * 60), 15)
+        XCTAssertEqual(SessionEnd.mark(seconds: 11 * 60), 15)
+        XCTAssertEqual(SessionEnd.mark(seconds: 10 * 60), 10)
+        XCTAssertEqual(SessionEnd.mark(seconds: 20), 1)
+        XCTAssertEqual(SessionEnd.words(seconds: 20), "Your session ends in 1 minute")
+        XCTAssertEqual(SessionEnd.words(seconds: 601), "Your session ends in 11 minutes")
+    }
+
     func testIdleClockWarnsThenEnds() {
         var c = IdleClock(minutes: 30, now: 0)
         XCTAssertFalse(c.warning(at: 60))
@@ -49,6 +61,24 @@ final class StreamSafetyTests: XCTestCase {
         let idle = TimeLeft.estimate(reportedHours: 2, unlimited: false, at: t0, liveSince: nil, now: t0.addingTimeInterval(9999))
         XCTAssertEqual(idle?.label, "2 h")
         XCTAssertEqual(TimeLeft.estimate(reportedHours: nil, unlimited: true, at: nil, liveSince: nil, now: t0)?.label, "Unlimited")
+        func label(_ hours: Double) -> String? {
+            TimeLeft.estimate(reportedHours: hours, unlimited: false, at: t0, liveSince: nil, now: t0)?.label
+        }
+        XCTAssertEqual(label(0), "None")
+        XCTAssertEqual(label(0.01), "Under a minute")
+        XCTAssertEqual(label(0.5), "30 min")
+        XCTAssertEqual(label(1.1), "1 h 6 min")
+        XCTAssertEqual(label(42.7), "42 h")
+    }
+
+    func testLowRateWordsAreOneSentenceWithTheNumbers() {
+        let arriving = FrameHealth.words(.arriving, target: 120, shown: 78, decoded: 80.4, refresh: 120)
+        XCTAssertTrue(arriving.contains("80 of 120 fps"))
+        XCTAssertTrue(FrameHealth.words(.display, target: 60, shown: 50, decoded: 60, refresh: 50).contains("50 Hz"))
+        for reason in [BelowTargetReason.display, .arriving, .dropping] {
+            let bare = FrameHealth.words(reason, target: 60, shown: nil, decoded: nil, refresh: nil)
+            XCTAssertFalse(bare.contains("."), "a notice has no full stops")
+        }
     }
 
     func testTally() {
