@@ -22,6 +22,10 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
 #endif
 
 using namespace Qt::StringLiterals;
@@ -50,6 +54,22 @@ static void showStream(kumori::Shell* shell, const QString& state)
 }
 
 #ifdef Q_OS_WIN
+// One Kumori at a time, as two would take the same stream from each other. The one that is open
+// comes to the front. The installer looks for the name as well.
+static constexpr const wchar_t* Here = L"app.kumori.Kumori";
+static bool alreadyOpen()
+{
+    CreateMutexW(nullptr, FALSE, Here); // goes away with the process
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    EnumWindows([](HWND w, LPARAM) -> BOOL {
+        if (!GetPropW(w, Here)) return TRUE;
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        return FALSE;
+    }, 0);
+    return true;
+}
+
 // A window's messages go nowhere on Windows, so they go to a file, and to the terminal if the app
 // was started from one. The run before this one is kept beside it.
 static FILE* logFile = nullptr;
@@ -74,12 +94,13 @@ static void openLog()
 }
 
 // A title bar that belongs to the app: as dark as what is under it. Windows 10 knows only dark.
-static void darken(QWindow* window)
+static void dress(QWindow* window)
 {
     const HWND w = reinterpret_cast<HWND>(window->winId());
     const COLORREF behind = RGB(8, 8, 8);
     DwmSetWindowAttribute(w, 35 /* DWMWA_CAPTION_COLOR */, &behind, sizeof behind);
     DwmSetWindowAttribute(w, 34 /* DWMWA_BORDER_COLOR */, &behind, sizeof behind);
+    SetPropW(w, Here, HANDLE(1));
 }
 #endif
 
@@ -91,6 +112,7 @@ int main(int argc, char** argv)
         if (!GetStdHandle(STD_OUTPUT_HANDLE)) std::freopen("CONOUT$", "w", stdout);
         if (!GetStdHandle(STD_ERROR_HANDLE)) std::freopen("CONOUT$", "w", stderr);
     }
+    if (std::none_of(argv, argv + argc, [](const char* a) { return !std::strncmp(a, "--fixtures", 10); }) && alreadyOpen()) return 0;
     SetCurrentProcessExplicitAppUserModelID(L"app.kumori.Kumori");
     // One frame waiting at most, as below for OpenGL. And a picture that arrives is drawn at once:
     // Qt would let it wait for the screen's next refresh, and only then draw it for the one after.
@@ -153,7 +175,7 @@ int main(int argc, char** argv)
         if (!window) return;
         shell->attach(window);
 #ifdef Q_OS_WIN
-        darken(window);
+        dress(window);
 #endif
         QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
             const auto g = kumori::StreamPicture::describe(window);

@@ -69,3 +69,73 @@ jobs:
           name: kumori-flatpak
           path: pc/Kumori.flatpak
           if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+
+      - uses: actions/cache@v4
+        with:
+          path: pc/build/deps
+          key: windows-${{ hashFiles('pc/packaging/windows/setup.sh') }}
+
+      - name: Get what it needs
+        run: packaging/windows/setup.sh
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build/deps")" -DKUMORI_COMMIT="${GITHUB_SHA::7}"
+          ninja -C build all picture_test
+
+      - name: Test
+        run: |
+          export PATH="$PWD/build/deps/bin:$PATH"
+          ctest --test-dir build --output-on-failure
+          build/picture_test.exe -o build/picture.txt,txt || failed=1
+          cat build/picture.txt
+          exit ${failed:-0}
+
+      - name: Pack
+        run: |
+          cmake --install build --prefix build/Kumori --strip
+          (cd build && zip -qr Kumori-Windows.zip Kumori)
+          version=$(sed -n 's/^project(Kumori VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          (cd packaging/windows && makensis -V2 "-DVERSION=$version" "-DFILES=$(cygpath -w "$OLDPWD/build/Kumori")" "-DOUT=$(cygpath -w "$OLDPWD/build/Kumori-Setup.exe")" installer.nsi)
+
+      # From the packed folder and without MSYS2 around, so that every library has to be in it.
+      - name: Start it
+        shell: pwsh
+        run: |
+          $app = Start-Process build\Kumori\kumori.exe '--fixtures','home','--windowed','1280x720' -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$pwd\build\screen.png")
+          Get-Content "$env:LOCALAPPDATA\kumori\kumori\log.txt"
+          if ($app.HasExited) { throw "It closed with code $($app.ExitCode)" }
+          Stop-Process $app
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kumori-windows
+          path: |
+            pc/build/Kumori-Setup.exe
+            pc/build/Kumori-Windows.zip
+            pc/build/screen.png
+          if-no-files-found: warn
