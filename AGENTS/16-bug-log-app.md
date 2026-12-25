@@ -146,10 +146,10 @@ The second half of the bug log: the interface, the account, library and settings
 - Avoid: the system can dismiss a cover without calling its Back handler. Anything drawn for a cover outside it has to be cleared when its item goes nil.
 
 ### Closing the screenshot viewer lost your place
-- Symptom: (found by reading the code) after stepping several screenshots along and pressing Back, focus landed somewhere else on the page instead of on the screenshot just shown.
-- Cause: the cards are in a lazy row, which makes them only near the edge of the screen. Focus was asked for on a card that did not exist.
-- Fix: the row scrolls along with the viewer, so the card is there when the viewer closes. `testScreenshotViewerReturnsToTheOneOnScreen` checks it.
-- Avoid: before giving focus to something in a lazy stack that can be off screen, scroll to it.
+- Symptom: after stepping several screenshots along and pressing Back, focus went to the first screenshot opened, not the one just shown.
+- Cause: two things. The cards are in a lazy row, which makes them only near the edge of the screen, so the card asked for did not exist. And when a cover closes, the system puts focus back on the control that opened it, after `onDismiss` has run, over the request made there.
+- Fix: the row scrolls along with the viewer, and until the right card has kept focus, nothing else on the page can take it (`returning` in `DetailView`). `testScreenshotViewerReturnsToTheOneOnScreen` checks it.
+- Avoid: `onDismiss` can only send focus back to the control that opened the cover. To land anywhere else, leave the system no other choice until it has landed.
 
 ### A second quick Back in Settings was lost
 - Symptom: (found by reading the code) Back twice in quick succession from a choice page ended on the row that opened it, not on the category.

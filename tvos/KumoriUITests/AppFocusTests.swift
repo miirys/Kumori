@@ -259,9 +259,15 @@ final class AppFocusTests: XCTestCase {
         FixtureHarness.press(.select)
         Thread.sleep(forTimeInterval: 1.0)
         FixtureHarness.press(.right, times: 6)
-        FixtureHarness.press(.menu)
+        XCUIRemote.shared.press(.menu)
+        for i in 0..<4 { FixtureHarness.capture("shot-\(i)-viewer-closing", in: self) }
         Thread.sleep(forTimeInterval: 1.0)
         check(app, is: "detail-shot-7", "Back from the seventh screenshot")
+        // The rest of the page takes focus again.
+        FixtureHarness.press(.left)
+        check(app, is: "detail-shot-6", "Left from the seventh screenshot")
+        XCTAssertTrue(pressUntil(app, .up, times: 2) { ["detail-play", "detail-tune"].contains($0) },
+                      "Up never reached the buttons (ended on \(focused(app)))")
     }
 
     func testStreamErrorButtons() {

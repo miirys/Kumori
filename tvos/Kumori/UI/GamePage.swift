@@ -184,6 +184,10 @@ struct DetailView: View {
     @State private var viewing: String?
     /// The screenshot last opened, so focus goes back to it when the viewer closes.
     @State private var lastViewed: String?
+    /// The screenshot stepped to in the viewer, until its card has focus. While it is set,
+    /// nothing else on the page takes focus: the system puts focus back on the card that
+    /// opened the viewer, over any request made as the viewer closes.
+    @State private var returning: String?
     /// Focus is below the first screen.
     @State private var below = false
     @FocusState private var focus: String?
@@ -217,6 +221,7 @@ struct DetailView: View {
                                 // The first screen ends a little short, so the next section
                                 // peeks in under the buttons and says there is more below.
                                 page(running: running)
+                                    .disabled(returning != nil)
                                     .frame(height: max(600, geo.size.height - Self.peek))
                                     .id("top")
                                 details(width: geo.size.width, running: running)
@@ -266,17 +271,19 @@ struct DetailView: View {
         // Taken down by the system on its way out: the screen underneath finishes the job, and
         // the backstop in `leave` must not close the next page.
         .onDisappear { if leaving { closed.cancel() } }
-        .defaultFocus($focus, "play")
+        .defaultFocus($focus, landing)
         .task {
             // The page arrives in a cover over the screen that opened it, and the focus
-            // engine may not take the default at once. Ask until Play has it, and stop as
-            // soon as anything on the page is focused.
-            for wait in [60, 250, 600] {
-                try? await Task.sleep(for: .milliseconds(wait))
+            // engine takes nothing this faint: Play is all but clear until the page has grown.
+            // Ask until something on the page has kept focus. Three tries were not enough when
+            // the page came up slowly, and Play stood there without focus.
+            var held = 0
+            while held < 3 {
+                try? await Task.sleep(for: .milliseconds(100))
                 // A dialog or a sheet opened this early takes focus off the page too: asking
-                // then went for a button underneath it.
-                if focus != nil || leaving || tuning || confirming || viewing != nil { return }
-                focus = "play"
+                // then would go for a button underneath it.
+                if Task.isCancelled || leaving || tuning || confirming || viewing != nil { return }
+                if focus == nil { held = 0; focus = "play" } else { held += 1 }
             }
         }
         .onBack(perform: leave)
@@ -288,14 +295,15 @@ struct DetailView: View {
                 focus = "play"
             }
         )
+        .onChange(of: viewing) { _, now in if now == nil { reopenLater() } }
         .fullScreenCover(isPresented: $tuning, onDismiss: { focus = "tune" }) {
             // It draws its own way in and out, so the system adds none of its own on top.
             GameStreamSettings { withTransaction(\.disablesAnimations, true) { tuning = false } }
                 .presentationBackground(.clear)
         }
         .fullScreenCover(item: Binding(get: { viewing.map(Shot.init) }, set: { viewing = $0?.url }),
-                         onDismiss: { if let s = lastViewed { focus = "shot|" + s } }) { shot in
-            ScreenshotViewer(urls: game.screenshots, start: shot.url, moved: { lastViewed = $0 }) { viewing = nil }
+                         onDismiss: returnToShot) { shot in
+            ScreenshotViewer(urls: game.screenshots, start: shot.url, moved: { lastViewed = $0; returning = $0 }) { viewing = nil }
                 .presentationBackground(.black)
         }
         // `.contain` first, so the identifier names the page and doesn't replace the
@@ -481,6 +489,7 @@ struct DetailView: View {
                                     }
                                     .buttonStyle(.card)
                                     .focused($focus, equals: "shot|" + url)
+                                    .disabled(returning != nil && returning != url)
                                     .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
                                     .accessibilityIdentifier("detail-shot-\(i + 1)")
                                     .modifier(SectionReveal(motion: motion, section: 0, item: i))
@@ -525,7 +534,7 @@ struct DetailView: View {
                 .modifier(SectionReveal(motion: motion, section: info, item: 2))
             }
             // Focusable, so the remote can reach this far down and the page scrolls to it.
-            .focusable()
+            .focusable(returning == nil)
             .focused($focus, equals: "info")
         }
         .padding(.top, 34)
@@ -641,6 +650,36 @@ struct DetailView: View {
 
     private func launch() { player?.launch(game, session: nil) }
 
+    /// Where focus goes when nothing has asked for it.
+    private var landing: String { returning.map { "shot|" + $0 } ?? "play" }
+
+    /// Only a backstop, in case the viewer never reports that it has gone: the page must not
+    /// stay closed to focus.
+    private func reopenLater() {
+        guard returning != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if viewing == nil { returning = nil }
+        }
+    }
+
+    /// The viewer has gone: focus goes to the card of the screenshot it was on. The rest of
+    /// the page takes focus again once that card has kept it past the system's own choice.
+    private func returnToShot() {
+        guard let shot = lastViewed else { return }
+        let card = "shot|" + shot
+        focus = card
+        guard returning != nil else { return }
+        Task { @MainActor in
+            var held = 0
+            while returning != nil, viewing == nil, held < 2 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if focus == card { held += 1 } else { held = 0; focus = card }
+            }
+            if viewing == nil { returning = nil }
+        }
+    }
+
     // MARK: Arriving and leaving
 
     private func arrive() {
@@ -659,6 +698,7 @@ struct DetailView: View {
         guard !leaving else { return }
         // Back from the lower section goes up to the buttons first, as in Apple's TV app.
         if below {
+            returning = nil
             focus = "play"
             // If the focus engine doesn't take it, the next Back still closes the page.
             below = false
