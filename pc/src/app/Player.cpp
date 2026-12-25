@@ -404,6 +404,7 @@ void Player::connectTo(const CloudSession& s)
     if (!m.valid()) m = m_asked;
     m_asked = m;
     m_feed->reset();
+    m_feed->setPace(m.fps, m_displayHz);
     m_feed->setFirst([this] { QMetaObject::invokeMethod(this, &Player::goLive, Qt::QueuedConnection); });
     EngineConfig c;
     c.session = s;
