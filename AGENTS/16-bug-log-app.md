@@ -139,6 +139,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: text in a row uses `.rowSecondary`, which knows whether it is on the platter (`TVRowSecondary`). A unit test holds the colour to 4.5 to 1.
 - Avoid: no `.secondary` on text inside a row. After a colour fix, measure the colour in a new screenshot.
 
+### Play came up without focus when a game's page opened slowly
+- Symptom: `testBackWhileAPageIsOpening` failed now and then. Its recording shows Play on screen for more than a second with nothing focused.
+- Cause: Play is almost clear while the page grows, and tvOS gives no focus to a view that faint. The page asked three times in its first 0.9 seconds, so a slow opening could miss every one.
+- Fix: the page asks every 100 ms until focus has stayed on it for three checks in a row.
+- Avoid: a fixed number of focus requests on a view that is still fading in. Xcode keeps a recording of a failed test in the results bundle, so watch it before calling a failure slow.
+
 ### A game's picture stayed up with no words or buttons
 - Symptom: Back and then Select while a game's page was opening left only its art on screen. Nothing answered, and the next Back left the app.
 - Cause: until focus reaches the page, tvOS handles Back itself and dismisses the cover. `detail` went nil without `closeDetail`, so the picture, which `MainView` draws, was never taken away, and every later page waited for it.
