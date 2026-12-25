@@ -153,9 +153,12 @@ final class KumoriLink: ObservableObject {
         }
         RunLoop.main.add(beat, forMode: .common)
         hello = beat
-        publish = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // This one lets go of a controller that went quiet, so it can't wait for a scroll either.
+        let counters = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.publishCounters() }
         }
+        RunLoop.main.add(counters, forMode: .common)
+        publish = counters
     }
 
     /// Opens a connection to the box, in place of the one there was. The status is left alone:
@@ -341,6 +344,9 @@ final class KumoriLink: ObservableObject {
         received += 1
         if status != .connected {
             status = .connected
+            // The delay from before it was lost says nothing about now.
+            roundTripMs = nil
+            pings = [:]
             if case let .hostPort(host, _)? = c.currentPath?.remoteEndpoint { lastSender = "\(host)" }
             Self.log.notice("box connected")
         }
