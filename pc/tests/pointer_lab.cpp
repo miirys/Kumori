@@ -14,14 +14,15 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QQuickWindow>
-#include <QSocketNotifier>
 #include <QThread>
 #include <QTimer>
 
 #include <chrono>
 #include <cstdio>
+#include <iostream>
 #include <mutex>
-#include <unistd.h>
+#include <string>
+#include <thread>
 
 using namespace kumori;
 
@@ -84,7 +85,7 @@ QByteArray message(bool custom, int id, int x, int y, const QByteArray& file, co
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     Window window;
     window.setTitle("Pointer lab");
     window.setColor(QColor(40, 44, 60));
@@ -119,37 +120,34 @@ int main(int argc, char** argv)
     video.start(16);
 
     int images = 0;
-    QSocketNotifier commands(STDIN_FILENO, QSocketNotifier::Read);
-    QObject::connect(&commands, &QSocketNotifier::activated, &input, [&] {
-        char buffer[4096];
-        const auto n = read(STDIN_FILENO, buffer, sizeof buffer);
-        if (n <= 0) {
-            app.quit();
-            return;
+    const auto obey = [&](const QByteArray& line) {
+        const auto words = line.simplified().split(' ');
+        if (words[0] == "shape" && words.size() > 1) {
+            rig->say(message(false, words[1].toInt(), 0, 0, {}, words.mid(2)));
+        } else if (words[0] == "image" && words.size() > 3) {
+            QFile file(QString::fromLocal8Bit(words[1]));
+            if (file.open(QIODevice::ReadOnly))
+                rig->say(message(true, ++images, words[2].toInt(), words[3].toInt(), file.readAll(), words.mid(4)));
+        } else if (words[0] == "menu" && words.size() > 1) {
+            input.setMenuOpen(words[1] == "1");
+        } else if (words[0] == "grab" && words.size() > 1) {
+            input.setKeyboardGrab(words[1] == "1");
+        } else if (words[0] == "layout") {
+            QElapsedTimer took;
+            took.start();
+            const QByteArray tag = keyboardLayout().toLatin1();
+            std::printf("layout %s in %lld ms\n", tag.constData(), static_cast<long long>(took.elapsed()));
+        } else if (words[0] == "stall" && words.size() > 1) {
+            QThread::msleep(words[1].toULong());
+        } else if (words[0] == "full" && words.size() > 1) {
+            window.setVisibility(words[1] == "1" ? QWindow::FullScreen : QWindow::Windowed);
         }
-        for (const QByteArray& line : QByteArray(buffer, n).split('\n')) {
-            const auto words = line.simplified().split(' ');
-            if (words[0] == "shape" && words.size() > 1) {
-                rig->say(message(false, words[1].toInt(), 0, 0, {}, words.mid(2)));
-            } else if (words[0] == "image" && words.size() > 3) {
-                QFile file(QString::fromLocal8Bit(words[1]));
-                if (file.open(QIODevice::ReadOnly))
-                    rig->say(message(true, ++images, words[2].toInt(), words[3].toInt(), file.readAll(), words.mid(4)));
-            } else if (words[0] == "menu" && words.size() > 1) {
-                input.setMenuOpen(words[1] == "1");
-            } else if (words[0] == "grab" && words.size() > 1) {
-                input.setKeyboardGrab(words[1] == "1");
-            } else if (words[0] == "layout") {
-                QElapsedTimer took;
-                took.start();
-                const QByteArray tag = keyboardLayout().toLatin1();
-                std::printf("layout %s in %lld ms\n", tag.constData(), static_cast<long long>(took.elapsed()));
-            } else if (words[0] == "stall" && words.size() > 1) {
-                QThread::msleep(words[1].toULong());
-            } else if (words[0] == "full" && words.size() > 1) {
-                window.setVisibility(words[1] == "1" ? QWindow::FullScreen : QWindow::Windowed);
-            }
-        }
-    });
+    };
+    // A console can't be waited on together with a window everywhere, so a thread reads it.
+    std::thread([&] {
+        for (std::string line; std::getline(std::cin, line);)
+            QMetaObject::invokeMethod(&input, [&obey, line = QByteArray::fromStdString(line)] { obey(line); });
+        QMetaObject::invokeMethod(&app, &QCoreApplication::quit);
+    }).detach();
     return app.exec();
 }
