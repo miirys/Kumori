@@ -193,6 +193,8 @@ struct DetailView: View {
     @FocusState private var focus: String?
     /// Nothing on the page has had focus yet, and the page itself holds it.
     @State private var holding = true
+    /// The page is ready to pass focus on to Play, which is the default from here.
+    @State private var handing = false
     /// The page's top left corner on screen, for carrying it inside the picture.
     @State private var pageOrigin: CGPoint = .zero
     @State private var opened = false
@@ -311,16 +313,16 @@ struct DetailView: View {
                     continue
                 }
                 held = 0
-#if DEBUG
-                let ready = FocusLog.early ? focus == Self.hold : active.motion.shown(.buttons) > 0.9
-#else
                 let ready = active.motion.shown(.buttons) > 0.9
-#endif
                 // The wait is only a backstop, in case the page's springs never get there.
                 guard ready || waited > 40 else { continue }
                 if let asked, waited - asked < 12 { continue }
                 asked = waited
                 focusNote("ask play focus=\(focus ?? "nil") buttons=\(Double(active.motion.shown(.buttons)))")
+                handing = true
+#if DEBUG
+                if FocusLog.removes { holding = false }
+#endif
                 focus = "play"
             }
         }
@@ -701,7 +703,7 @@ struct DetailView: View {
     private func waits(_ url: String) -> Bool { returning != nil && returning != url }
 
     /// Where focus goes when nothing has asked for it.
-    private var landing: String { holding ? Self.hold : returning.map { "shot|" + $0 } ?? "play" }
+    private var landing: String { holding && !handing ? Self.hold : returning.map { "shot|" + $0 } ?? "play" }
 
     /// Only a backstop, in case the viewer never reports that it has gone: the cards must not
     /// stay closed to focus.

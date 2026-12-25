@@ -13,8 +13,8 @@ import SwiftUI
 @MainActor final class FocusLog {
     static let shared = FocusLog()
     static let on = UserDefaults.standard.string(forKey: "focusLog") == "1"
-    /// Ask for Play as soon as the page holds focus, not once the buttons are up.
-    static let early = UserDefaults.standard.string(forKey: "askEarly") == "1"
+    /// Take the page's own hold away when asking for Play.
+    static let removes = UserDefaults.standard.string(forKey: "removeHold") == "1"
 
     private(set) var lines: [String] = []
     private let start = CACurrentMediaTime()

@@ -387,8 +387,8 @@ final class AppFocusTests: XCTestCase {
 
     /// Temporary: prints what the focus engine did for each way of taking focus back.
     func testFocusLog() {
-        for way in ["late", "early"] {
-            let app = FixtureHarness.launch("app-library", ["-focusLog", "1", "-askEarly", way == "early" ? "1" : "0"])
+        for way in ["switch", "remove"] {
+            let app = FixtureHarness.launch("app-library", ["-focusLog", "1", "-removeHold", way == "remove" ? "1" : "0"])
             // First a page that opens and closes in its own time, for when Play gets focus.
             for wait in [3.0, 3.0, 1.2] {
                 reachContent(app, prefix: "lockup-")
