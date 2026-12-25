@@ -57,6 +57,10 @@ struct EngineConfig {
 
 // One connection to a rig. The work happens on the engine's own threads; the signals arrive on
 // the thread the engine was made on.
+// How a stream came to its end: something broke, the rig put it on hold with the game still open,
+// or the game or the service is done with it.
+enum class Ending { Broken, Paused, Over };
+
 class StreamEngine : public QObject {
     Q_OBJECT
 
@@ -82,9 +86,8 @@ signals:
     void inputReady();
     void rumble(int slot, double low, double high, int ms);
     void timeWarning(int seconds);
-    // The stream is over. `words` is for the player, `detail` for the log. `normal` when the game
-    // or the service ended it rather than the network.
-    void stopped(const QString& words, const QString& detail, bool normal);
+    // `words` is for the player, `detail` for the log.
+    void stopped(const QString& words, const QString& detail, kumori::Ending how);
 
 protected:
     bool m_answered = false;

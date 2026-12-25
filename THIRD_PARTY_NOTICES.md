@@ -68,6 +68,30 @@ The native library links crates from crates.io, including str0m, rustls, ring,
 tungstenite, serde, jni and the RustCrypto crates. They are MIT, Apache 2.0,
 BSD or ISC licensed. `android/nvst/Cargo.lock` has the full list with versions.
 
+## PC app
+
+The PC app links these libraries and copies none of their code. The Flatpak takes most of them
+from its runtime, and the Nix package from nixpkgs.
+
+| Library | License |
+| --- | --- |
+| [Qt](https://www.qt.io) 6 | LGPL 3.0 |
+| [FFmpeg](https://ffmpeg.org) | LGPL 2.1 or later, GPL 2 or later in builds with GPL parts |
+| [SDL](https://libsdl.org) 3 | zlib |
+| [libdatachannel](https://github.com/paullouisageneau/libdatachannel), [libjuice](https://github.com/paullouisageneau/libjuice) | MPL 2.0 |
+| [OpenSSL](https://www.openssl.org) | Apache 2.0 |
+| [libsrtp](https://github.com/cisco/libsrtp), [usrsctp](https://github.com/sctplab/usrsctp), Opus | BSD 3-Clause |
+| [libqrencode](https://github.com/fukuchi/libqrencode) | LGPL 2.1 or later |
+| [QCoro](https://github.com/qcoro/qcoro) | MIT |
+| [QtKeychain](https://github.com/frankosterfeld/qtkeychain) | BSD 3-Clause |
+| [nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) | MIT |
+| libva, libdrm, Wayland, libxkbcommon, Xlib | MIT |
+
+## Phosphor Icons
+
+The icons of the PC app, Copyright (c) 2023 Phosphor Icons. MIT License,
+https://github.com/phosphor-icons/core/blob/main/LICENSE.
+
 ## Trademarks
 
 GeForce NOW and NVIDIA are trademarks of NVIDIA Corporation. Kumori is not

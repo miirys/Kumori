@@ -60,7 +60,7 @@ With no game controller, the Siri Remote acts as a simple pad: clickpad edges ar
 - On the native route, mouse input goes on the native control channel (see 05).
 - `UI/StreamKeyboard.swift` is the on screen keyboard for typing into the game. `Launch/KeyText.swift` turns text into key presses, with tests.
 
-## Mouse and keyboard on the desktop port (`pc/src/input`)
+## Mouse and keyboard on the PC app (`pc/src/input`)
 
 The pointer on screen is always the system's own. The rig only decides what it looks like and when it is locked for mouse-look, so it moves at the mouse's rate and never waits for a frame.
 

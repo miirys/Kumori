@@ -209,6 +209,7 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
 {
     const auto cm = m_cloud;
     QString words, detail;
+    bool another = false;
     try {
         // The old stream's goodbye has to reach the rig before anything is claimed again, or it
         // lands after the claim and ends the new stream.
@@ -230,11 +231,19 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
     } catch (const SessionError& e) {
         words = e.message();
         detail = u"status %1, http %2"_s.arg(e.statusCode()).arg(e.code());
+        // Only an answer from the session service says anything about how the rig was asked for.
+        // With the network down, another way in is only a worse picture.
+        another = !e.ended();
+        if (e.ended() && run == m_run && m_resumed) {
+            // Try Again starts the game afresh instead of asking for the same session.
+            m_session = {};
+            m_resumed.reset();
+        }
     } catch (const ApiError& e) {
         words = e.message();
         detail = u"http %1"_s.arg(e.code());
     }
-    if (run == m_run) end(words, detail, true);
+    if (run == m_run) end(words, detail, true, another);
 }
 
 void Player::start(const Game& g)
@@ -247,7 +256,10 @@ void Player::start(const Game& g)
     for (const auto& s : m_app->sessions()) m_known.insert(s.sessionId);
     if (m_session.valid()) m_known.insert(m_session.id);
     m_session = {};
-    setPhase(Phase::Starting, u"Requesting a rig"_s);
+    m_worked.reset();
+    m_playingSince = {};
+    m_endMark = 0;
+    setPhase(Phase::Starting, m_app->isEnding() ? u"Finishing your last session"_s : u"Requesting a rig"_s);
     begin(g, [this, g](std::shared_ptr<Cloudmatch> cm, int run) { return obtainFresh(cm, run, g); });
 }
 
@@ -289,12 +301,6 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
         ask.audioChannels = 2;
         s = co_await tryLadder(cm, run, ask, ladder::web(t));
     }
-    if (run != m_run) {
-        // Called off while the request was on its way, but the rig was made anyway. Give it back,
-        // or it would block the next launch.
-        endForSure(s.id, newCloud(), {s.controlBase});
-        throw Cancelled();
-    }
     if (m_asked.height < t.height || m_asked.fps < t.fps) m_pending = u"%1 didn\u2019t start for this game, so you\u2019re playing in %2"_s.arg(modeName(t), modeName(m_asked));
     m_session = s;
     emit phaseChanged();
@@ -312,12 +318,20 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
         note(u"ask"_s, u"%1, %2"_s.arg(modeName(ask.mode), routeName(ask.route)));
         try {
             const auto s = co_await cm->create(place, ask);
+            if (run != m_run) {
+                // Called off while the request was on its way, but the rig was made anyway. Give it
+                // back, or it would block the next launch. Nothing else is noted: another launch
+                // may have begun meanwhile.
+                endForSure(s.id, newCloud(), {s.controlBase, place});
+                throw Cancelled();
+            }
             m_route = ask.route;
             m_asked = ask.mode;
             m_fresh = true;
             note(u"accepted"_s);
             co_return s;
         } catch (const SessionError& e) {
+            if (run != m_run) throw Cancelled();
             note(u"refused"_s, u"status %1, http %2"_s.arg(e.statusCode()).arg(e.code()));
             last = e;
             if (!stepsDown(e.refusal())) throw;
@@ -377,11 +391,11 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     return r;
 }
 
-void Player::resume(const ActiveSession& a, const Game& g)
+void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead)
 {
     m_resumed = a;
     setPhase(Phase::Starting, a.status == 1 ? u"Waiting for your session"_s : u"Taking over your session"_s);
-    begin(g, [this, a](std::shared_ptr<Cloudmatch> cm, int run) -> QCoro::Task<CloudSession> {
+    begin(g, [this, a, instead](std::shared_ptr<Cloudmatch> cm, int run) -> QCoro::Task<CloudSession> {
         note(u"take over"_s);
         cm->onQueue = [this, run](int position) {
             if (run != m_run) return;
@@ -389,16 +403,19 @@ void Player::resume(const ActiveSession& a, const Game& g)
             else setPhase(Phase::Starting, u"Waiting for your session"_s);
         };
         // One this computer started is claimed exactly as it was started. One from elsewhere keeps
-        // the mode it runs at: a rig asked to come back at another can fail to.
-        const auto known = recall(a.sessionId);
+        // the mode it runs at: a rig asked to come back at another can fail to. The safe retry asks
+        // for 1080p at 60 fps, whatever it was started with.
+        const auto known = m_safe ? std::nullopt : recall(a.sessionId);
         const auto ask = claimRequest(a.appId, known ? std::optional(known->first) : std::nullopt, known ? std::optional(known->second) : std::nullopt);
-        const auto s = co_await cm->claim(a, ask, !known, !m_noNative);
+        const auto s = co_await cm->claim(a, ask, !known && !m_safe, !m_noNative);
         if (run != m_run) throw Cancelled();
         if (const auto& got = cm->claimed()) {
             m_asked = got->mode;
             m_route = s.transport == Transport::Nvst ? Route::Native : Route::Web;
             const Mode want = chosen();
-            if (want.height != m_asked.height || want.fps != m_asked.fps) m_pending = u"This game was started in %1 and stays that way until you start it again"_s.arg(modeName(m_asked));
+            if (instead) {
+                if (*instead != m_asked) m_pending = u"%1 didn\u2019t start this time, so you\u2019re playing in %2"_s.arg(modeName(*instead), modeName(m_asked));
+            } else if (!m_safe && (want.height != m_asked.height || want.fps != m_asked.fps)) m_pending = u"This game was started in %1 and stays that way until you start it again"_s.arg(modeName(m_asked));
         }
         note(u"rig ready"_s, modeName(m_asked));
         co_return s;
@@ -457,11 +474,13 @@ void Player::connectTo(const CloudSession& s)
     });
     connect(e, &StreamEngine::inputReady, this, [this] { note(u"input ready"_s); });
     connect(e, &StreamEngine::rumble, m_pads, &Pads::rumble);
-    connect(e, &StreamEngine::timeWarning, this, [this](int seconds) {
-        const int mins = (seconds + 59) / 60;
-        emit notice(u"Your session ends in %1 %2"_s.arg(mins).arg(mins == 1 ? u"minute"_s : u"minutes"_s));
+    connect(e, &StreamEngine::timeWarning, this, &Player::sessionEnds);
+    connect(e, &StreamEngine::stopped, this, [this, e](const QString& words, const QString& detail, Ending how) {
+        if (e != m_engine) return;
+        // A paused session is still there to go back to. One that is over before its first picture
+        // never started.
+        end(words, detail, how != Ending::Over || !m_liveSince.isValid(), how != Ending::Paused);
     });
-    connect(e, &StreamEngine::stopped, this, [this, e](const QString& words, const QString& detail, bool normal) { if (e == m_engine) end(words, detail, !normal); });
     m_pads->setPointerSpeed(m_settings->mouseSpeed());
     m_pads->play(e->input());
     m_lastPresented = 0;
@@ -480,14 +499,37 @@ void Player::goLive()
     m_fresh = false;
     m_everLive = true;
     m_liveSince = m_pictureSince = QDateTime::currentDateTimeUtc();
+    if (!m_playingSince.isValid()) m_playingSince = m_liveSince;
+    m_worked = std::pair(m_route, m_asked);
     m_health.reset();
     m_lowSaid = false;
     m_shortfallWords.clear();
     m_idle = IdleClock(m_settings->idleMinutes(), m_clock.elapsed() / 1000.0);
     note(u"playing"_s);
     setPhase(Phase::Live);
+    // What there is to say about this launch comes before the hint.
     if (!m_pending.isEmpty()) emit notice(std::exchange(m_pending, {}));
+    else sayHint();
     m_app->refreshMembership();
+}
+
+// Once ever: how to get to the menu.
+void Player::sayHint()
+{
+    if (m_settings->value("menuHintShown").toBool()) return;
+    m_settings->keep("menuHintShown", true);
+    const QString keys = m_menuKeys ? m_menuKeys() : QString();
+    if (m_pads->leading() && m_pads->connected()) emit notice(u"Hold Menu on your controller to open the Kumori menu"_s);
+    else if (!keys.isEmpty()) emit notice(u"Press %1 to open the Kumori menu"_s.arg(keys));
+}
+
+void Player::sessionEnds(int seconds)
+{
+    const int mark = SessionEnd::mark(seconds);
+    if (!mark || (m_endMark && mark >= m_endMark)) return;
+    m_endMark = mark;
+    const int mins = SessionEnd::minutes(seconds);
+    emit notice(u"Your session ends in %1 %2"_s.arg(mins).arg(mins == 1 ? u"minute"_s : u"minutes"_s));
 }
 
 void Player::touched()
@@ -600,7 +642,7 @@ bool Player::timeLow() const
     return s && *s < 3600;
 }
 
-QString Player::playedFor() const { return m_liveSince.isValid() ? playtime::label(double(m_liveSince.secsTo(QDateTime::currentDateTimeUtc()))) : QString(); }
+QString Player::playedFor() const { return m_liveSince.isValid() ? playtime::label(double(m_playingSince.secsTo(QDateTime::currentDateTimeUtc()))) : QString(); }
 
 void Player::setMenuOpen(bool open)
 {
@@ -633,7 +675,20 @@ void Player::changeMode(int lines, int fps)
     const Mode want = chosen();
     if (same && m_asked == want) return;
     setMenuOpen(false);
-    if (m_session.ready() && (m_phase == Phase::Live || m_phase == Phase::Connecting)) reconnect(u"Switching to %1"_s.arg(modeName(want)), std::nullopt);
+    if (!m_session.ready() || (m_phase != Phase::Live && m_phase != Phase::Connecting)) return;
+    m_pending.clear();
+    // A rig that was given to the browser client goes no higher, so say what will.
+    if (m_route == Route::Web && m_noNative && wantsNative(want)) {
+        const QString note = u"To play in %1, end this game and start it again"_s.arg(modeName(want));
+        if (m_asked.height == 1080 && m_asked.fps == 60) {
+            emit notice(note);
+            return;
+        }
+        m_pending = note;
+    }
+    // A mode picked by hand ends the safe retry, which only ever asks for 1080p at 60 fps.
+    m_safe = false;
+    reconnect(u"Switching to %1"_s.arg(modeName(want)), std::nullopt);
 }
 
 // ---- Going wrong ----
@@ -648,6 +703,7 @@ void Player::retrySafe()
 {
     if (m_phase != Phase::Ended) return;
     m_safe = true;
+    m_pending.clear();
     note(u"safe mode"_s);
     if (m_session.ready()) reconnect(u"Trying 1080p at 60 fps"_s, Mode{1920, 1080, 60});
     else if (m_resumed) resume(*m_resumed, m_game);
@@ -658,6 +714,7 @@ void Player::retry()
 {
     if (m_phase != Phase::Ended) return;
     note(u"try again"_s);
+    m_pending.clear();
     if (m_session.ready()) reconnect(u"Reconnecting"_s, m_asked.valid() ? std::optional(m_asked) : std::nullopt);
     else if (m_resumed) resume(*m_resumed, m_game);
     else if (m_game.valid()) start(m_game);
@@ -671,19 +728,32 @@ void Player::afterPause(int ms, std::function<void()> then)
 }
 
 // A native stream that failed before its picture is tried once at 1440p, then as the browser
-// client. One that was already playing is left alone.
+// client.
 bool Player::fallBack(const QString& detail)
 {
-    if (m_route != Route::Native || m_everLive || !m_game.valid() || m_shutting) return false;
+    if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
     if (!m_resumed && !m_fresh) return false;
+    // Going back to a rig that has streamed this way before. After a drop the network is the likely
+    // cause, and 1080p would be a worse picture for nothing. After a change of mode, the one that
+    // did play is the one to go back to.
+    if (m_worked && m_worked->first == m_route) {
+        const Mode back = m_worked->second;
+        if (!m_session.ready() || m_asked == back) return false;
+        note(u"mode failed"_s, detail);
+        const QString words = u"%1 didn\u2019t start, so you\u2019re back in %2"_s.arg(modeName(m_asked), modeName(back));
+        reconnect(u"Going back to %1"_s.arg(modeName(back)), back);
+        m_pending = words;
+        return true;
+    }
     note(u"native failed"_s, detail);
     const auto session = m_session;
     const Game g = m_game;
     if (m_resumed && !m_fresh) {
         const auto a = *m_resumed;
+        const Mode tried = m_asked;
         m_noNative = true;
         stopEngine();
-        afterPause(200, [this, a, g] { resume(a, g); });
+        afterPause(200, [this, a, g, tried] { resume(a, g, tried); });
         return true;
     }
     if (m_asked.height > 1440 && !m_nativeCeiling) m_nativeCeiling = 1440;
@@ -718,17 +788,17 @@ bool Player::restartSilent()
     return true;
 }
 
-void Player::end(const QString& words, const QString& detail, bool failed)
+void Player::end(const QString& words, const QString& detail, bool failed, bool another)
 {
     if (m_phase == Phase::None || m_phase == Phase::Ended) return;
-    if (failed && (fallBack(detail) || restartSilent())) return;
+    if (failed && another && (fallBack(detail) || restartSilent())) return;
     note(failed ? u"failed"_s : u"over"_s, detail);
     if (m_pictureSince.isValid()) m_app->addPlayed(m_game, int(m_pictureSince.secsTo(QDateTime::currentDateTimeUtc())));
     m_pictureSince = {};
     // A rig asked for just now that never answered will not answer later. Give it back, so it uses
     // up no play time and Try Again asks for another.
     if (failed && !m_resumed && !m_claimed && !m_answered && m_session.valid()) {
-        endForSure(m_session.id, newCloud(), {m_session.controlBase});
+        endForSure(m_session.id, newCloud(), {m_session.controlBase, m_app->place()});
         m_session = {};
     }
     // The game itself is over, so there is nothing left to hold on to.
@@ -831,14 +901,16 @@ void Player::quitRunning(const Game& g)
 
 void Player::dismiss() { if (m_phase == Phase::Ended) finish(); }
 
-// Ends a session for `g` that turned up after its launch was called off.
+// Ends a session for `g` that turned up after its launch was called off. Not once the same game was
+// started again, as that launch may have picked it up.
 QCoro::Task<void> Player::sweep(Game g, QSet<QString> known)
 {
+    const auto started = [&] { return m_phase != Phase::None && m_game == g; };
     for (const auto wait : {3s, 8s}) {
         co_await QCoro::sleepFor(wait);
-        if (m_phase != Phase::None) co_return;
+        if (started()) co_return;
         co_await m_app->refreshSessions();
-        if (m_phase != Phase::None) co_return;
+        if (started()) co_return;
         for (const auto& a : m_app->sessions())
             if (g.matches(a.appId) && !known.contains(a.sessionId)) endForSure(a.sessionId, newCloud(), Cloudmatch::endBases(a));
     }
@@ -899,7 +971,11 @@ void Player::finish()
     m_codecInstead.clear();
     m_pending.clear();
     m_warned.clear();
-    m_liveSince = m_pictureSince = {};
+    m_liveSince = m_pictureSince = m_playingSince = {};
+    m_worked.reset();
+    m_endMark = 0;
+    // Muting is for the game on screen. The next one starts with its sound on.
+    setMuted(false);
     m_stats = {};
     m_feed->reset();
     setPhase(Phase::None);
@@ -931,7 +1007,7 @@ void Player::showFixture(Phase phase, const QString& message, int queue, const G
     m_message = message;
     m_queue = queue;
     m_failed = failed;
-    if (phase == Phase::Live) m_liveSince = QDateTime::currentDateTimeUtc().addSecs(-3900);
+    if (phase == Phase::Live) m_liveSince = m_playingSince = QDateTime::currentDateTimeUtc().addSecs(-3900);
     emit gameChanged();
     emit phaseChanged();
     emit statsChanged();

@@ -100,12 +100,12 @@ void NvstEngine::start()
     negotiate();
 }
 
-void NvstEngine::fail(const QString& words, const QString& detail, bool normal)
+void NvstEngine::fail(const QString& words, const QString& detail, Ending how)
 {
     if (m_over) return;
     m_over = true;
     m_watch.stop();
-    emit stopped(words, detail, normal);
+    emit stopped(words, detail, how);
 }
 
 std::unique_ptr<NvstRun> NvstEngine::makeRun()
@@ -125,8 +125,8 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
     e.timeLeft = [this, here](int seconds) { here([this, seconds] { emit timeWarning(seconds); }); };
     e.ended = [this, here](bool paused) {
         here([this, paused] {
-            if (paused) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s);
-            else fail(u"The rig ended the stream."_s, u"ended by the rig"_s, true);
+            if (paused) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s, Ending::Paused);
+            else fail(u"The rig ended the stream."_s, u"ended by the rig"_s, Ending::Over);
         });
     };
     e.failed = [this, here](const char* why) {

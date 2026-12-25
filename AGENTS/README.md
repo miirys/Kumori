@@ -2,7 +2,7 @@
 
 This folder is for anyone, person or AI agent, who works on Kumori or a fork of it. It holds what earlier work on the project learned the hard way: how the app is built, how GeForce NOW actually behaves, which designs and animations were approved and which were thrown out, which bugs came up and how they were fixed, and the small details that are easy to miss.
 
-Kumori is an unofficial GeForce NOW client. The main app is for Apple TV (tvOS). There is also an Android TV app that is no longer developed, a small Android helper called Kumori Link, and an Electron desktop app.
+Kumori is an unofficial GeForce NOW client. The main app is for Apple TV (tvOS). There is also an Android TV app that is no longer developed, a small Android helper called Kumori Link, an Electron desktop app, and the PC app that will replace it.
 
 ## How to read this folder
 
@@ -24,7 +24,8 @@ Do not read every file up front. Read this page, then open only the topic files 
 | 12-adding-features.md | adding a new feature, setting, screen or endpoint |
 | 13-common-mistakes.md | about to finish a change (read it as a checklist) |
 | 14-working-process.md | planning how to work, test, report and commit |
-| 15-android-desktop-and-link.md | working on the Android app, the desktop app, or Kumori Link |
+| 15-android-desktop-and-link.md | working on the Android app, the Electron desktop app, or Kumori Link |
+| 16-pc.md | working on the PC app for Linux and Windows (`pc/`) |
 
 The files in `docs/` at the repo root are for users and protocol readers (release notes, the Kumori Link protocol, the controller guide). This folder is for the people changing the code.
 
