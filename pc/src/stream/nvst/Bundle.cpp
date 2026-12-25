@@ -1,0 +1,584 @@
+#include "stream/nvst/Bundle.h"
+
+#include "stream/nvst/Srtp.h"
+#include "stream/nvst/Stun.h"
+
+#include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/ssl.h>
+#include <openssl/x509.h>
+#include <usrsctp.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdlib>
+
+#ifdef __linux__
+#include <pthread.h>
+#endif
+
+namespace kumori {
+
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+
+static constexpr std::uint16_t SctpPort = 5000;
+static constexpr std::uint32_t Establish = 50, Binary = 53; // what a message is: opening a channel, or data
+static constexpr int Mtu = 1200;
+
+struct ChannelKind {
+    std::uint16_t number;
+    const char* name;
+    std::uint8_t kind; // 0 arrives, 1 a number of tries, 2 a time in milliseconds
+    std::uint32_t limit;
+};
+static constexpr ChannelKind Channels[] = {
+    {0, "control_channel_reliable", 0, 0},
+    {2, "custom_message_on_sctp_private_reliable", 0, 0},
+    {4, "custom_message_on_sctp_private_partially_reliable", 2, 300},
+    {6, "control_channel_partially_reliable", 2, 300},
+    {8, "control_channel_unreliable", 1, 0},
+    {10, "input_channel_partially_reliable", 2, 300},
+    {12, "cursor_channel", 0, 0},
+    {14, "rtcp_on_sctp_private", 0, 0},
+};
+static const ChannelKind* kindOf(std::uint16_t number)
+{
+    const auto it = std::ranges::find(Channels, number, &ChannelKind::number);
+    return it == std::end(Channels) ? nullptr : &*it;
+}
+
+static View textView(const char* s) { return {reinterpret_cast<const std::uint8_t*>(s), std::strlen(s)}; }
+
+// ---- What the SCTP library calls ----
+
+// It can still have a packet to send from its timer while a stream is being closed, so it goes by
+// numbers that are looked up rather than by pointers.
+struct SctpHooks {
+    static inline std::shared_mutex lock;
+    static inline std::map<std::uintptr_t, Bundle*> living;
+    static inline std::uintptr_t next = 1;
+
+    static std::uintptr_t add(Bundle* b)
+    {
+        static const bool once = [] {
+            usrsctp_init(0, &SctpHooks::output, nullptr);
+            usrsctp_sysctl_set_sctp_ecn_enable(0);
+            usrsctp_sysctl_set_sctp_delayed_sack_time_default(20);
+            usrsctp_sysctl_set_sctp_rto_min_default(50);
+            usrsctp_sysctl_set_sctp_rto_initial_default(300);
+            return true;
+        }();
+        (void)once;
+        std::scoped_lock hold(lock);
+        living[next] = b;
+        usrsctp_register_address(reinterpret_cast<void*>(next));
+        return next++;
+    }
+    static void remove(std::uintptr_t id)
+    {
+        if (!id) return;
+        {
+            std::scoped_lock hold(lock);
+            living.erase(id);
+        }
+        usrsctp_deregister_address(reinterpret_cast<void*>(id));
+    }
+
+    static int output(void* address, void* data, std::size_t size, std::uint8_t, std::uint8_t)
+    {
+        std::shared_lock hold(lock);
+        const auto it = living.find(reinterpret_cast<std::uintptr_t>(address));
+        if (it == living.end()) return ENOTCONN;
+        Bundle& b = *it->second;
+        std::scoped_lock tls(b.m_tls);
+        if (!b.m_ssl || !b.m_shaken) return ENOTCONN;
+        ERR_clear_error();
+        return SSL_write(b.m_ssl, data, int(size)) > 0 ? 0 : EIO;
+    }
+
+    static int receive(struct socket*, union sctp_sockstore, void* data, std::size_t size, sctp_rcvinfo info, int flags, void* owner)
+    {
+        if (!data) return 1;
+        Bundle& b = *static_cast<Bundle*>(owner);
+        const View v(static_cast<const std::uint8_t*>(data), size);
+        if (flags & MSG_NOTIFICATION) {
+            const auto* n = static_cast<const sctp_notification*>(data);
+            if (size >= sizeof(sctp_assoc_change) && n->sn_header.sn_type == SCTP_ASSOC_CHANGE) {
+                const auto state = n->sn_assoc_change.sac_state;
+                if (state == SCTP_COMM_UP) b.m_up = true;
+                else if (state == SCTP_COMM_LOST || state == SCTP_SHUTDOWN_COMP || state == SCTP_CANT_STR_ASSOC) b.m_gone = true;
+            }
+        } else {
+            std::scoped_lock hold(b.m_mailLock);
+            auto& part = b.m_partial[info.rcv_sid];
+            if (part.data.empty()) part = {info.rcv_sid, ntohl(info.rcv_ppid), {}};
+            if (part.data.size() + size <= (1u << 20)) part.data.insert(part.data.end(), v.begin(), v.end());
+            if (flags & MSG_EOR) {
+                b.m_mail.push_back(std::move(part));
+                b.m_partial.erase(info.rcv_sid);
+            }
+        }
+        std::free(data);
+        return 1;
+    }
+
+    // ---- What the TLS library calls: one datagram in, one datagram out ----
+
+    static int write(BIO* bio, const char* data, int size)
+    {
+        auto* b = static_cast<Bundle*>(BIO_get_data(bio));
+        BIO_clear_retry_flags(bio);
+        b->m_socket.send({reinterpret_cast<const std::uint8_t*>(data), std::size_t(size)}, b->m_deal.peers[0]);
+        return size;
+    }
+    static int read(BIO* bio, char* data, int size)
+    {
+        auto* b = static_cast<Bundle*>(BIO_get_data(bio));
+        BIO_clear_retry_flags(bio);
+        const View v = std::exchange(b->m_inbox, {});
+        if (v.empty()) {
+            BIO_set_retry_read(bio);
+            return -1;
+        }
+        const auto n = std::min(v.size(), std::size_t(size));
+        std::memcpy(data, v.data(), n);
+        return int(n);
+    }
+    static long control(BIO*, int what, long, void*)
+    {
+        switch (what) {
+        case BIO_CTRL_FLUSH: return 1;
+        case BIO_CTRL_DGRAM_QUERY_MTU:
+        case BIO_CTRL_DGRAM_GET_FALLBACK_MTU: return Mtu;
+        default: return 0;
+        }
+    }
+    static BIO_METHOD* method()
+    {
+        static BIO_METHOD* const m = [] {
+            auto* made = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_SOURCE_SINK, "kumori datagrams");
+            BIO_meth_set_write(made, write);
+            BIO_meth_set_read(made, read);
+            BIO_meth_set_ctrl(made, control);
+            BIO_meth_set_create(made, [](BIO* bio) {
+                BIO_set_init(bio, 1);
+                return 1;
+            });
+            return made;
+        }();
+        return m;
+    }
+};
+
+// ---- Life ----
+
+Bundle::~Bundle()
+{
+    m_quit = true;
+    if (m_thread.joinable()) m_thread.join();
+    if (m_opening.joinable()) m_opening.join();
+    {
+        std::unique_lock hold(m_sctp);
+        if (m_association) usrsctp_close(std::exchange(m_association, nullptr)); // tells the rig, too
+    }
+    SctpHooks::remove(m_id);
+    std::scoped_lock hold(m_tls);
+    if (m_ssl) {
+        if (m_shaken) SSL_shutdown(m_ssl);
+        SSL_free(m_ssl);
+    }
+    if (m_context) SSL_CTX_free(m_context);
+    if (m_srtp) srtp_dealloc(m_srtp);
+}
+
+static std::string fingerprintOf(const X509* certificate)
+{
+    std::uint8_t digest[EVP_MAX_MD_SIZE];
+    unsigned size = 0;
+    if (!certificate || !X509_digest(certificate, EVP_sha256(), digest, &size)) return {};
+    std::string out;
+    static constexpr char Hex[] = "0123456789ABCDEF";
+    for (unsigned i = 0; i < size; ++i) {
+        if (i) out += ':';
+        out += Hex[digest[i] >> 4];
+        out += Hex[digest[i] & 15];
+    }
+    return out;
+}
+
+bool Bundle::open()
+{
+    if (!m_socket.open(1 << 20)) return false;
+    m_context = SSL_CTX_new(DTLS_client_method());
+    EVP_PKEY* const key = EVP_EC_gen("P-256");
+    X509* const certificate = X509_new();
+    bool good = m_context && key && certificate;
+    if (good) {
+        X509_set_version(certificate, 2);
+        ASN1_INTEGER_set(X509_get_serialNumber(certificate), 1);
+        X509_gmtime_adj(X509_getm_notBefore(certificate), -3600);
+        X509_gmtime_adj(X509_getm_notAfter(certificate), 60 * 60 * 24 * 30);
+        X509_set_pubkey(certificate, key);
+        X509_NAME* const name = X509_get_subject_name(certificate);
+        X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("WebRTC"), -1, -1, 0);
+        X509_set_issuer_name(certificate, name);
+        good = X509_sign(certificate, key, EVP_sha256()) > 0 && SSL_CTX_use_certificate(m_context, certificate) == 1
+            && SSL_CTX_use_PrivateKey(m_context, key) == 1 && SSL_CTX_set_tlsext_use_srtp(m_context, "SRTP_AEAD_AES_256_GCM:SRTP_AES128_CM_SHA1_80") == 0;
+        m_fingerprint = fingerprintOf(certificate);
+        SSL_CTX_set_min_proto_version(m_context, DTLS1_2_VERSION);
+        SSL_CTX_set_max_proto_version(m_context, DTLS1_2_VERSION);
+        // Both sides sign their own. What makes the rig the right one is the fingerprint it gave
+        // over the encrypted control connection, compared once the handshake is through.
+        SSL_CTX_set_verify(m_context, SSL_VERIFY_PEER, [](int, X509_STORE_CTX*) { return 1; });
+        SSL_CTX_set_options(m_context, SSL_OP_NO_QUERY_MTU);
+    }
+    X509_free(certificate);
+    EVP_PKEY_free(key);
+    return good;
+}
+
+const char* Bundle::start(const NvstDeal& deal)
+{
+    m_deal = deal;
+    m_layout = m_wanted > 2 ? deal.audio : AudioLayout{};
+    m_ssl = SSL_new(m_context);
+    BIO* const bio = m_ssl ? BIO_new(SctpHooks::method()) : nullptr;
+    if (!bio) return "no dtls";
+    BIO_set_data(bio, this);
+    SSL_set_bio(m_ssl, bio, bio);
+    SSL_set_mtu(m_ssl, Mtu);
+    SSL_set_connect_state(m_ssl);
+    m_thread = std::thread([this] { run(); });
+    return nullptr;
+}
+
+void Bundle::fail(const char* why)
+{
+    if (std::exchange(m_failed, true) || m_quit) return;
+    if (onFailed) onFailed(why);
+}
+
+void Bundle::run()
+{
+#ifdef __linux__
+    pthread_setname_np(pthread_self(), "kumori-bundle");
+#endif
+    const std::string user = m_deal.bundleUser + ":" + m_deal.localUser;
+    alignas(16) std::array<std::uint8_t, 4096> buffer;
+    const auto began = Clock::now();
+    auto punchAt = began, tickAt = began;
+    while (!m_quit && !m_failed) {
+        m_socket.wait(5);
+        const auto now = Clock::now();
+        if (now >= punchAt) {
+            // The first of these is what tells the rig's front door whom the handshake is for.
+            for (int i = 0; i < 3; ++i) m_socket.send(stun::request(user, m_deal.remotePassword), m_deal.peers[0]);
+            punchAt = now + (m_shaken ? 100ms : 27ms);
+        }
+        if (!m_shaken && now - began > 35ms) shake();
+        for (int i = 0; i < 128; ++i) {
+            Peer from;
+            const auto datagram = m_socket.read(buffer, &from);
+            if (datagram.empty()) break;
+            if (from.ip != m_deal.peers[0].ip) continue;
+            if (datagram[0] >= 20 && datagram[0] <= 63) readRecords(datagram);
+            else if (datagram[0] >> 6 == 2) sound(datagram);
+            else if (stun::isRequest(datagram)) m_socket.send(stun::answer(datagram, from, m_deal.localPassword), from);
+        }
+        if (m_up && !m_asked) openChannels();
+        std::vector<Message> mail;
+        {
+            std::scoped_lock hold(m_mailLock);
+            mail.swap(m_mail);
+        }
+        for (const auto& m : mail) hear(m);
+        if (m_gone) fail("the rig closed the control channels");
+        if (onTick && now >= tickAt) {
+            onTick();
+            tickAt = now + 5ms;
+        }
+    }
+}
+
+// ---- DTLS ----
+
+void Bundle::shake()
+{
+    bool done = false, broken = false;
+    {
+        std::scoped_lock hold(m_tls);
+        ERR_clear_error();
+        DTLSv1_handle_timeout(m_ssl); // sends the last flight again when it has gone unanswered
+        const int r = SSL_do_handshake(m_ssl);
+        if (r == 1) {
+            done = true;
+        } else if (const int e = SSL_get_error(m_ssl, r); e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
+            broken = true;
+        }
+    }
+    if (broken) fail("dtls handshake refused");
+    if (done) establish();
+}
+
+void Bundle::readRecords(View datagram)
+{
+    {
+        std::scoped_lock hold(m_tls);
+        m_inbox = datagram;
+    }
+    if (!m_shaken) shake();
+    while (m_shaken && !m_quit) {
+        std::array<std::uint8_t, 4096> record;
+        int n = 0;
+        {
+            std::scoped_lock hold(m_tls);
+            ERR_clear_error();
+            n = SSL_read(m_ssl, record.data(), int(record.size()));
+            if (n <= 0) {
+                const int e = SSL_get_error(m_ssl, n);
+                m_inbox = {};
+                if (e == SSL_ERROR_ZERO_RETURN) m_gone = true;
+                break;
+            }
+        }
+        std::shared_lock hold(m_sctp);
+        if (m_association) usrsctp_conninput(reinterpret_cast<void*>(m_id), record.data(), std::size_t(n), 0);
+    }
+    std::scoped_lock hold(m_tls);
+    m_inbox = {};
+}
+
+void Bundle::establish()
+{
+    const SRTP_PROTECTION_PROFILE* profile = nullptr;
+    srtp_policy_t policy{};
+    Bytes keys;
+    std::size_t key = 0, salt = 0;
+    {
+        std::scoped_lock hold(m_tls);
+        X509* const theirs = SSL_get1_peer_certificate(m_ssl);
+        std::string print = fingerprintOf(theirs);
+        X509_free(theirs);
+        const auto upper = [](std::string s) {
+            std::ranges::transform(s, s.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+            return s;
+        };
+        if (print.empty() || print != upper(m_deal.remoteFingerprint)) return fail("the rig's certificate is not the announced one");
+        profile = SSL_get_selected_srtp_profile(m_ssl);
+        if (profile) {
+            const auto id = srtp_profile_t(profile->id);
+            key = srtp_profile_get_master_key_length(id);
+            salt = srtp_profile_get_master_salt_length(id);
+            keys.resize(2 * (key + salt));
+            if (srtp_crypto_policy_set_from_profile_for_rtp(&policy.rtp, id) != srtp_err_status_ok || srtp_crypto_policy_set_from_profile_for_rtcp(&policy.rtcp, id) != srtp_err_status_ok
+                || SSL_export_keying_material(m_ssl, keys.data(), keys.size(), "EXTRACTOR-dtls_srtp", 19, nullptr, 0, 0) != 1)
+                profile = nullptr;
+        }
+        m_shaken = true;
+    }
+    if (!profile) return fail("no keys for the sound");
+    // Ours, theirs, our salt, their salt. Only theirs is needed, because nothing is sent.
+    Bytes master(keys.begin() + std::ptrdiff_t(key), keys.begin() + std::ptrdiff_t(2 * key));
+    master.insert(master.end(), keys.begin() + std::ptrdiff_t(2 * key + salt), keys.end());
+    policy.ssrc.type = ssrc_any_inbound;
+    policy.key = master.data();
+    policy.window_size = 512;
+    if (!openSrtp(&m_srtp, policy)) return fail("srtp refused the sound's key");
+    makeAudio();
+
+    m_id = SctpHooks::add(this);
+    auto* const s = usrsctp_socket(AF_CONN, SOCK_STREAM, IPPROTO_SCTP, &SctpHooks::receive, nullptr, 0, this);
+    if (!s) return fail("no sctp");
+    {
+        std::unique_lock hold(m_sctp);
+        m_association = s;
+    }
+    usrsctp_set_non_blocking(s, 1);
+    const auto option = [s](int level, int name, const auto& value) { usrsctp_setsockopt(s, level, name, &value, sizeof value); };
+    option(SOL_SOCKET, SO_LINGER, linger{1, 0});
+    option(IPPROTO_SCTP, SCTP_NODELAY, int(1));
+    option(IPPROTO_SCTP, SCTP_RECVRCVINFO, int(1));
+    sctp_event event{};
+    event.se_assoc_id = SCTP_ALL_ASSOC;
+    event.se_type = SCTP_ASSOC_CHANGE;
+    event.se_on = 1;
+    option(IPPROTO_SCTP, SCTP_EVENT, event);
+    sctp_initmsg streams{};
+    streams.sinit_num_ostreams = streams.sinit_max_instreams = 32;
+    option(IPPROTO_SCTP, SCTP_INITMSG, streams);
+    sockaddr_conn address{};
+    address.sconn_family = AF_CONN;
+#ifdef HAVE_SCONN_LEN
+    address.sconn_len = sizeof address;
+#endif
+    address.sconn_port = htons(SctpPort);
+    address.sconn_addr = reinterpret_cast<void*>(m_id);
+    sctp_paddrparams path{};
+    std::memcpy(&path.spp_address, &address, sizeof address);
+    path.spp_flags = SPP_PMTUD_DISABLE;
+    path.spp_pathmtu = Mtu - 60; // what DTLS adds has to fit as well
+    if (usrsctp_bind(s, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) return fail("sctp would not bind");
+    if (usrsctp_connect(s, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0 && errno != EINPROGRESS) return fail("sctp would not connect");
+    option(IPPROTO_SCTP, SCTP_PEER_ADDR_PARAMS, path);
+}
+
+// ---- Channels ----
+
+void Bundle::openChannels()
+{
+    m_asked = true;
+    for (const auto& c : Channels) {
+        Writer w;
+        w.u8(3).u8(c.kind).be(std::uint16_t(0)).be(c.limit).be(std::uint16_t(std::strlen(c.name))).be(std::uint16_t(0)).bytes(textView(c.name));
+        if (!put(c.number, Establish, w)) return fail("a control channel would not open");
+    }
+}
+
+bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)
+{
+    std::shared_lock hold(m_sctp);
+    if (!m_association || !m_up || data.empty()) return false;
+    sctp_sendv_spa how{};
+    how.sendv_flags = SCTP_SEND_SNDINFO_VALID;
+    how.sendv_sndinfo.snd_sid = channel;
+    how.sendv_sndinfo.snd_ppid = htonl(kind);
+    if (const auto* c = kindOf(channel); c && c->kind && kind != Establish) {
+        how.sendv_flags |= SCTP_SEND_PRINFO_VALID;
+        how.sendv_prinfo.pr_policy = c->kind == 1 ? SCTP_PR_SCTP_RTX : SCTP_PR_SCTP_TTL;
+        how.sendv_prinfo.pr_value = c->limit;
+    }
+    return usrsctp_sendv(m_association, data.data(), data.size(), nullptr, 0, &how, sizeof how, SCTP_SENDV_SPA, 0) == ssize_t(data.size());
+}
+
+bool Bundle::send(Channel channel, View message) { return isOpen(channel) && put(channel, Binary, message); }
+
+bool Bundle::command(Channel channel, std::uint16_t code, View payload)
+{
+    if (payload.size() > 0xffff) return false;
+    Writer w(4 + payload.size());
+    w.le(code).le(std::uint16_t(payload.size())).bytes(payload);
+    const bool sent = send(channel, w);
+    std::scoped_lock hold(m_sentLock);
+    auto& s = m_sent[code];
+    ++(sent ? s.messages : s.failed);
+    s.bytes += w.size();
+    return sent;
+}
+
+std::map<std::uint16_t, Bundle::Sent> Bundle::sent() const
+{
+    std::scoped_lock hold(m_sentLock);
+    return m_sent;
+}
+
+void Bundle::hear(const Message& m)
+{
+    const auto* const known = kindOf(m.channel);
+    if (!known || m.data.empty()) return;
+    if (m.kind == Establish) {
+        if (m.data[0] == 3) put(m.channel, Establish, Bytes{2}); // it opened the same one from its side
+        else if (m.data[0] != 2) return;
+    } else if (m.kind != Binary) {
+        return;
+    }
+    if (const auto bit = 1u << m.channel; !(m_open.fetch_or(bit) & bit) && onOpen) onOpen(Channel(m.channel));
+    if (m.kind != Binary || !onCommand) return;
+    // One message can carry several commands.
+    Reader r(m.data);
+    while (r.left() >= 4) {
+        const auto code = r.le<std::uint16_t>(), size = r.le<std::uint16_t>();
+        const View payload = r.bytes(size);
+        if (!r.ok()) break;
+        onCommand(code, payload);
+    }
+}
+
+// ---- Sound ----
+
+void Bundle::makeAudio()
+{
+    if (!m_layout) return;
+    if (m_opening.joinable()) m_opening.join();
+    // Opening the sound device can take a moment, and input must not wait for it.
+    m_opening = std::thread([this, layout = *m_layout] {
+        auto audio = std::make_unique<AudioOut>(layout, m_muted);
+        std::scoped_lock hold(m_audioLock);
+        audio->setMuted(m_muted);
+        m_audio.swap(audio);
+        m_heard = layout.channels;
+    });
+}
+
+void Bundle::setLayout(const AudioLayout& layout)
+{
+    if (m_layout && m_layout->channels == layout.channels && m_layout->streams == layout.streams && m_layout->coupled == layout.coupled && m_layout->mapping == layout.mapping) return;
+    m_layout = layout;
+    makeAudio();
+}
+
+void Bundle::setMuted(bool muted)
+{
+    m_muted = muted;
+    std::scoped_lock hold(m_audioLock);
+    if (m_audio) m_audio->setMuted(muted);
+}
+
+void Bundle::sound(std::span<std::uint8_t> packet)
+{
+    if (!m_srtp || packet.size() < 12 || (packet[1] >= 192 && packet[1] <= 223)) return;
+    int size = int(packet.size());
+    if (srtp_unprotect(m_srtp, packet.data(), &size) != srtp_err_status_ok) return;
+    if (!m_layout) {
+        // The rig was asked for more than two channels and has not said how it sends them.
+        const auto now = Clock::now();
+        if (m_firstSound == Clock::time_point{}) m_firstSound = now;
+        if (now - m_firstSound < 2s) return;
+        setLayout({});
+    }
+    Reader r(packet.first(std::size_t(size)));
+    const auto b0 = r.u8();
+    const int type = r.u8() & 0x7f;
+    const auto sequence = r.be<std::uint16_t>();
+    const auto timestamp = r.be<std::uint32_t>();
+    r.skip(4 + (b0 & 0x0f) * 4);
+    if (b0 & 0x10) {
+        r.skip(2);
+        r.skip(r.be<std::uint16_t>() * 4u);
+    }
+    View payload = r.rest();
+    if (!r.ok() || payload.empty()) return;
+    if (b0 & 0x20) payload = payload.first(payload.size() - std::min<std::size_t>(payload.back(), payload.size()));
+    if (m_lastSound && std::uint16_t(sequence - m_lastSound->first) == 1) if (const auto step = timestamp - m_lastSound->second; step >= 120 && step <= 5760) m_step = step;
+    m_lastSound = {sequence, timestamp};
+
+    std::scoped_lock hold(m_audioLock);
+    if (!m_audio || payload.empty()) return;
+    if (type != 63) {
+        m_audio->push(sequence, payload);
+        return;
+    }
+    // Redundant sound (RFC 2198): copies of the packets before, then this one. A copy stands in for
+    // a packet that was lost; the player leaves out what it already has.
+    struct Copy {
+        std::uint32_t back;
+        std::size_t size;
+    };
+    std::vector<Copy> copies;
+    Reader red(payload);
+    while (true) {
+        const auto first = red.u8();
+        if (!red.ok()) return;
+        if (!(first & 0x80)) break;
+        const auto a = red.u8(), b = red.u8(), c = red.u8();
+        copies.push_back({std::uint32_t(a) << 6 | b >> 2, std::size_t(b & 3) << 8 | c});
+    }
+    for (const auto& copy : copies) {
+        const View old = red.bytes(copy.size);
+        if (!red.ok()) return;
+        if (const auto back = copy.back / m_step; back && !old.empty()) m_audio->push(std::uint16_t(sequence - back), old);
+    }
+    if (red.left()) m_audio->push(sequence, red.rest());
+}
+
+} // namespace kumori

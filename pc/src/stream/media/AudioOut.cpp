@@ -9,6 +9,14 @@ namespace kumori {
 
 static constexpr int Rate = 48000, LongestPacket = 5760;
 
+AudioLayout inSpeakerOrder(AudioLayout l)
+{
+    // The rig codes the left and right pairs first, then the centre and the deep one.
+    if (l.channels == 6 && l.streams == 4 && l.coupled == 2) l.mapping = {0, 4, 1, 5, 2, 3};
+    if (l.channels == 8 && l.streams == 5 && l.coupled == 3) l.mapping = {0, 6, 1, 7, 2, 3, 4, 5};
+    return l;
+}
+
 static bool audioReady()
 {
     static const bool ready = [] {

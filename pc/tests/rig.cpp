@@ -1,0 +1,537 @@
+// A pretend rig for the native route, and a run of the real engine against it over this computer's
+// own network. It shows that the two ends of the handshake, the encryption, the channels, the
+// repair of lost packets and the teardown fit together. It says nothing about NVIDIA's servers.
+//
+//   rig CLIP.h264 [seconds] [fec percent] [lost in a thousand]
+//
+// The clip is H.264 with an access unit delimiter before each picture:
+//   ffmpeg -f lavfi -i testsrc2=s=1280x720:r=60 -t 5 -c:v libx264 -tune zerolatency
+//          -g 30 -bsf:v h264_metadata=aud=insert clip.h264
+
+#include "stream/Engine.h"
+#include "stream/RemoteInput.h"
+#include "stream/media/Hardware.h"
+#include "stream/media/PictureFeed.h"
+#include "stream/nvst/Fec.h"
+#include "stream/nvst/Stun.h"
+#include "stream/nvst/Udp.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QGuiApplication>
+#include <QProcess>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QWebSocket>
+#include <QWebSocketServer>
+
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+#include <opus.h>
+#include <srtp2/srtp.h>
+#include <usrsctp.h>
+
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <thread>
+
+using namespace kumori;
+using namespace Qt::StringLiterals;
+using namespace std::chrono_literals;
+
+static const std::string Password = "a-password-only-for-this-test";
+static const QByteArray Payload = "00000000000000ff";
+
+static std::pair<EVP_PKEY*, X509*> identity()
+{
+    auto* key = EVP_EC_gen("P-256");
+    auto* x = X509_new();
+    X509_set_version(x, 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(x), 7);
+    X509_gmtime_adj(X509_getm_notBefore(x), -3600);
+    X509_gmtime_adj(X509_getm_notAfter(x), 86400);
+    X509_set_pubkey(x, key);
+    auto* name = X509_get_subject_name(x);
+    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("rig"), -1, -1, 0);
+    X509_set_issuer_name(x, name);
+    for (auto [nid, value] : {std::pair{NID_subject_alt_name, "IP:127.0.0.1"}, std::pair{NID_basic_constraints, "critical,CA:TRUE"}}) {
+        auto* e = X509V3_EXT_conf_nid(nullptr, nullptr, nid, value);
+        X509_add_ext(x, e, -1);
+        X509_EXTENSION_free(e);
+    }
+    X509_sign(x, key, EVP_sha256());
+    return {key, x};
+}
+
+// ---- The rig ----
+
+struct Rig {
+    // Settings and what the player announced.
+    QByteArray clip;
+    int percent = 0, lossPerThousand = 0;
+    std::string user;
+    Bytes key;
+    std::atomic<bool> playing{false}, quit{false};
+
+    Udp port; // for both of the player's sockets, told apart by the names they give
+    std::mutex lock;
+    Peer videoPeer, bundlePeer;
+    std::map<std::uint16_t, Bytes> sent;
+    std::vector<std::uint16_t> again;
+    std::atomic<int> resent{0}, acks{0}, keys{0}, qos{0}, inputs{0}, pads{0}, reports{0}, punched{0}, wrongName{0};
+    std::atomic<bool> control{false};
+
+    SSL_CTX* context = nullptr;
+    std::string fingerprint;
+    SSL* ssl = nullptr;
+    std::recursive_mutex tls;
+    srtp_ctx_t* audio = nullptr;
+    struct socket* listening = nullptr;
+    struct socket* association = nullptr;
+    std::thread videoThread, bundleThread;
+
+    void prepare()
+    {
+        port.open(1 << 20);
+        auto [k, x] = identity();
+        context = SSL_CTX_new(DTLS_server_method());
+        SSL_CTX_use_certificate(context, x);
+        SSL_CTX_use_PrivateKey(context, k);
+        SSL_CTX_set_tlsext_use_srtp(context, "SRTP_AEAD_AES_256_GCM");
+        SSL_CTX_set_verify(context, SSL_VERIFY_PEER, [](int, X509_STORE_CTX*) { return 1; });
+        std::uint8_t d[32];
+        unsigned n = 0;
+        X509_digest(x, EVP_sha256(), d, &n);
+        fingerprint = QByteArray(reinterpret_cast<char*>(d), 32).toHex(':').toStdString();
+        srtp_init();
+        usrsctp_init(0, [](void* self, void* data, std::size_t size, std::uint8_t, std::uint8_t) {
+            auto& r = *static_cast<Rig*>(self);
+            std::scoped_lock hold(r.tls);
+            SSL_write(r.ssl, data, int(size));
+            r.flush();
+            return 0;
+        }, nullptr);
+        usrsctp_register_address(this);
+        listening = usrsctp_socket(AF_CONN, SOCK_STREAM, IPPROTO_SCTP, nullptr, nullptr, 0, nullptr);
+        usrsctp_set_non_blocking(listening, 1);
+        sctp_initmsg init{};
+        init.sinit_num_ostreams = init.sinit_max_instreams = 32;
+        usrsctp_setsockopt(listening, IPPROTO_SCTP, SCTP_INITMSG, &init, sizeof init);
+        sockaddr_conn a{};
+        a.sconn_family = AF_CONN;
+        a.sconn_port = htons(5000);
+        a.sconn_addr = this;
+        usrsctp_bind(listening, reinterpret_cast<sockaddr*>(&a), sizeof a);
+        usrsctp_listen(listening, 1);
+    }
+
+    void flush()
+    {
+        std::uint8_t out[4096];
+        // One record in a datagram.
+        for (int n; (n = BIO_read(SSL_get_wbio(ssl), out, sizeof out)) > 0;) {
+            Reader r(View(out, std::size_t(n)));
+            while (r.left() >= 13) {
+                const View rest = r.rest();
+                const std::size_t size = 13 + (std::size_t(rest[11]) << 8 | rest[12]);
+                port.send(r.bytes(std::min(size, rest.size())), bundlePeer);
+            }
+        }
+    }
+
+    void say(std::uint16_t code, View payload)
+    {
+        const Bytes m = Writer().le(code).le(std::uint16_t(payload.size())).bytes(payload).take();
+        sctp_sndinfo i{};
+        i.snd_ppid = htonl(53);
+        usrsctp_sendv(association, m.data(), m.size(), nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
+    }
+
+    void hear(int stream, std::uint32_t ppid, View m)
+    {
+        if (ppid == 50) {
+            if (m[0] != 3) return;
+            const std::uint8_t ack = 2;
+            sctp_sndinfo i{};
+            i.snd_sid = std::uint16_t(stream);
+            i.snd_ppid = htonl(50);
+            usrsctp_sendv(association, &ack, 1, nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
+            if (stream == 0) {
+                control = true;
+                say(0x20e, Writer().le(std::uint16_t(3)));
+                say(0x103, Writer().text("{\"messageType\":\"SESSION_LENGTH_TIMER\",\"beforeEventMS\":600000}"));
+                say(0x10b, Writer().le(std::uint16_t(1)).le(std::uint16_t(6)).le(std::uint16_t(0)).le(std::uint16_t(65535)).le(std::uint16_t(0)));
+            }
+            return;
+        }
+        if (stream == 14) {
+            ++reports;
+            return;
+        }
+        Reader r(m);
+        while (r.left() >= 4) {
+            const auto code = r.le<std::uint16_t>(), size = r.le<std::uint16_t>();
+            Reader p(r.bytes(size));
+            if (code == 0x204) ++acks;
+            else if (code == 0x207) ++qos;
+            else if (code == 0x206) ++inputs;
+            else if (code == 0x20d) ++pads;
+            else if (code == 0x302) ++keys;
+            else if (code == 0x317) {
+                p.skip(2);
+                for (int n = p.u8(); n > 0; --n) {
+                    const auto first = p.le<std::uint16_t>();
+                    const auto mask = p.le<std::uint64_t>();
+                    std::scoped_lock hold(lock);
+                    again.push_back(first);
+                    for (int b = 0; b < 64; ++b) if (mask >> b & 1) again.push_back(std::uint16_t(first + b + 1));
+                }
+            }
+        }
+    }
+
+    void runBundle()
+    {
+        std::array<std::uint8_t, 4096> buffer;
+        bool shaken = false;
+        OpusEncoder* encoder = opus_encoder_create(48000, 2, OPUS_APPLICATION_AUDIO, nullptr);
+        std::uint16_t sequence = 0;
+        std::uint32_t samples = 0;
+        auto soundAt = std::chrono::steady_clock::now();
+        const std::string expected = "0000000000000100:" + user;
+        while (!quit) {
+            port.wait(2);
+            for (Peer from;;) {
+                auto d = port.read(buffer, &from);
+                if (d.empty()) break;
+                if (stun::isRequest(d)) {
+                    Reader r(d);
+                    r.skip(22);
+                    const View name = r.bytes(r.be<std::uint16_t>());
+                    const std::string who(name.begin(), name.end());
+                    std::scoped_lock hold(lock);
+                    if (who == Payload.toStdString() + ":" + user) videoPeer = from;
+                    else if (who != expected) ++wrongName;
+                    else if (!punched++) bundlePeer = from;
+                    continue;
+                }
+                if (d[0] < 20 || d[0] > 63) continue;
+                std::scoped_lock hold(tls);
+                if (!ssl) {
+                    ssl = SSL_new(context);
+                    SSL_set_bio(ssl, BIO_new(BIO_s_mem()), BIO_new(BIO_s_mem()));
+                    BIO_set_mem_eof_return(SSL_get_rbio(ssl), -1);
+                    SSL_set_options(ssl, SSL_OP_NO_QUERY_MTU);
+                    SSL_set_mtu(ssl, 1200);
+                    SSL_set_accept_state(ssl);
+                }
+                BIO_write(SSL_get_rbio(ssl), d.data(), int(d.size()));
+                if (!shaken) {
+                    shaken = SSL_do_handshake(ssl) == 1;
+                    flush();
+                    if (shaken) {
+                        std::uint8_t k[88];
+                        SSL_export_keying_material(ssl, k, sizeof k, "EXTRACTOR-dtls_srtp", 19, nullptr, 0, 0);
+                        std::uint8_t master[44];
+                        std::memcpy(master, k + 32, 32);
+                        std::memcpy(master + 32, k + 76, 12);
+                        srtp_policy_t policy{};
+                        srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
+                        srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtcp);
+                        policy.ssrc.type = ssrc_any_outbound;
+                        policy.key = master;
+                        srtp_create(&audio, &policy);
+                    }
+                }
+                std::array<std::uint8_t, 4096> record;
+                for (int n; shaken && (n = SSL_read(ssl, record.data(), int(record.size()))) > 0;) usrsctp_conninput(this, record.data(), std::size_t(n), 0);
+            }
+            if (!association) association = usrsctp_accept(listening, nullptr, nullptr);
+            if (association) {
+                usrsctp_set_non_blocking(association, 1);
+                std::array<std::uint8_t, 8192> m;
+                while (true) {
+                    sockaddr_conn from;
+                    socklen_t fromSize = sizeof from;
+                    sctp_rcvinfo info{};
+                    socklen_t infoSize = sizeof info;
+                    unsigned type = 0;
+                    int flags = 0;
+                    static bool asked = [&] { int on = 1; return usrsctp_setsockopt(association, IPPROTO_SCTP, SCTP_RECVRCVINFO, &on, sizeof on) == 0; }();
+                    (void)asked;
+                    const auto n = usrsctp_recvv(association, m.data(), m.size(), reinterpret_cast<sockaddr*>(&from), &fromSize, &info, &infoSize, &type, &flags);
+                    if (n <= 0) break;
+                    if (!(flags & MSG_NOTIFICATION)) hear(info.rcv_sid, ntohl(info.rcv_ppid), View(m.data(), std::size_t(n)));
+                }
+            }
+            // Sound: a tone, each packet with a copy of the one before.
+            while (audio && std::chrono::steady_clock::now() >= soundAt) {
+                soundAt += 5ms;
+                static Bytes before;
+                float pcm[480];
+                for (int i = 0; i < 240; ++i) pcm[2 * i] = pcm[2 * i + 1] = float(0.2 * std::sin((samples + std::uint32_t(i)) * 0.0575));
+                std::uint8_t coded[400];
+                const int n = opus_encode_float(encoder, pcm, 240, coded, sizeof coded);
+                Writer w(1400);
+                w.u8(0x80).u8(63).be(sequence++).be(samples).be(std::uint32_t(0x1234));
+                if (!before.empty()) {
+                    const std::uint32_t head = std::uint32_t(0x80 | 111) << 24 | 240u << 10 | std::uint32_t(before.size());
+                    w.be(head);
+                }
+                w.u8(111).bytes(before).bytes({coded, std::size_t(n)});
+                before.assign(coded, coded + n);
+                samples += 240;
+                Bytes out = w.take();
+                int size = int(out.size());
+                out.resize(out.size() + 32);
+                srtp_protect(audio, out.data(), &size);
+                if (sequence % 40) port.send(View(out.data(), std::size_t(size)), bundlePeer);
+            }
+        }
+        opus_encoder_destroy(encoder);
+    }
+
+    void runVideo()
+    {
+        std::vector<QByteArray> pictures;
+        const QByteArray divider("\0\0\0\1\x09", 5);
+        for (qsizetype at = clip.indexOf(divider); at >= 0;) {
+            const auto next = clip.indexOf(divider, at + 5);
+            pictures.push_back(clip.mid(at, next < 0 ? -1 : next - at));
+            at = next;
+        }
+        srtp_policy_t policy{};
+        srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
+        policy.rtcp = policy.rtp;
+        policy.ssrc.type = ssrc_any_outbound;
+        policy.key = key.data();
+        policy.window_size = 1024;
+        policy.allow_repeat_tx = 1;
+        srtp_ctx_t* srtp = nullptr;
+        srtp_create(&srtp, &policy);
+        std::uint16_t sequence = 65000; // so that it wraps early on
+        std::uint32_t place = 0xfffff0, index = 1;
+        unsigned dice = 1;
+        const auto send = [&](Bytes packet, bool first) {
+            int size = int(packet.size());
+            const std::uint16_t s = std::uint16_t(packet[2] << 8 | packet[3]);
+            packet.resize(packet.size() + 32);
+            srtp_protect(srtp, packet.data(), &size);
+            packet.resize(std::size_t(size));
+            dice = dice * 1103515245 + 12345;
+            if (first && int(dice >> 8 & 0x3ff) < lossPerThousand) {
+                std::scoped_lock hold(lock);
+                sent[s] = packet;
+                return;
+            }
+            std::scoped_lock hold(lock);
+            port.send(packet, videoPeer);
+            sent[s] = std::move(packet);
+            if (sent.size() > 4000) sent.erase(sent.begin());
+        };
+        auto due = std::chrono::steady_clock::now();
+        while (!quit) {
+            std::this_thread::sleep_for(500us);
+            {
+                std::scoped_lock hold(lock);
+                for (auto s : std::exchange(again, {})) if (const auto it = sent.find(s); it != sent.end()) {
+                    port.send(it->second, videoPeer);
+                    ++resent;
+                }
+            }
+            if (!playing || !videoPeer.port) {
+                due = std::chrono::steady_clock::now();
+                continue;
+            }
+            if (std::chrono::steady_clock::now() < due) continue;
+            due += 16667us;
+            const QByteArray picture = QByteArray(8, '\2') + pictures[(index - 1) % pictures.size()];
+            constexpr int Room = 1200;
+            const int count = int((picture.size() + Room - 1) / Room), blocks = std::clamp((count + 99) / 100, 1, 4);
+            std::uint32_t stamp = index * 1500;
+            for (int b = 0, done = 0; b < blocks; ++b) {
+                const int here = (count - done) / (blocks - b), repairs = percent ? (here * percent + 99) / 100 : 0;
+                std::vector<View> sources;
+                for (int i = 0; i < here; ++i) {
+                    const auto from = qsizetype(done + i) * Room;
+                    sources.emplace_back(reinterpret_cast<const std::uint8_t*>(picture.constData()) + from, std::size_t(std::min<qsizetype>(Room, picture.size() - from)));
+                }
+                for (int i = 0; i < here + repairs; ++i) {
+                    Writer w(1300);
+                    const bool repair = i >= here;
+                    const std::uint32_t flags = 1u | (done + i == count - 1 && !repair ? 2u : 0) | (b == 0 && i == 0 ? 4u : 0) | std::uint32_t(b) << 28 | std::uint32_t(blocks - 1) << 30;
+                    w.u8(0x90).u8(96).be(sequence++).be(stamp).be(std::uint32_t(0xabcd)).be(std::uint16_t(0x4753)).be(std::uint16_t(4));
+                    w.le(std::uint32_t(repair ? 0 : place++ << 8)).le(index).le(flags).le(std::uint32_t(percent) << 4 | std::uint32_t(i) << 12 | std::uint32_t(here) << 22);
+                    if (repair) w.bytes(fec::parity(sources, i - here, repairs, Room));
+                    else w.bytes(sources[std::size_t(i)]);
+                    send(w.take(), true);
+                }
+                done += here;
+            }
+            ++index;
+        }
+        srtp_dealloc(srtp);
+    }
+};
+
+static int serve(const QStringList& args)
+{
+    Rig rig;
+    QFile f(args[2]);
+    if (!f.open(QIODevice::ReadOnly)) return 2;
+    rig.clip = f.readAll();
+    rig.percent = args[4].toInt();
+    rig.lossPerThousand = args[5].toInt();
+    rig.prepare();
+    QWebSocketServer server(u"rig"_s, QWebSocketServer::SecureMode);
+    QFile c(args[3] + u"/cert.pem"_s), k(args[3] + u"/key.pem"_s);
+    if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return 2;
+    auto tls = QSslConfiguration::defaultConfiguration();
+    tls.setLocalCertificate(QSslCertificate(&c));
+    tls.setPrivateKey(QSslKey(&k, QSsl::Ec));
+    tls.setPeerVerifyMode(QSslSocket::VerifyNone);
+    server.setSslConfiguration(tls);
+    server.listen(QHostAddress::LocalHost);
+    QObject::connect(&server, &QWebSocketServer::newConnection, [&] {
+        auto* s = server.nextPendingConnection();
+        fprintf(stderr, "rig: connected, path %s, session header %d\n", qPrintable(s->requestUrl().path()), s->request().rawHeader("x-nv-sessionid") == "session-1");
+        QObject::connect(s, &QWebSocket::textMessageReceived, [&rig, s](const QString& text) {
+            const auto method = text.section(u' ', 0, 0);
+            const auto header = [&](QLatin1StringView name) {
+                for (const auto& l : text.split(u"\r\n"_s)) if (l.startsWith(name + u':')) return l.sliced(name.size() + 1).trimmed();
+                return QString();
+            };
+            QByteArray more, body;
+            int code = 200;
+            if (method != u"GET_PARAMETER") fprintf(stderr, "rig: %s\n", qPrintable(text.section(u"\r\n"_s, 0, 0)));
+            if (method == u"DESCRIBE") {
+                more = "Session: abc;timeout=60\r\n";
+                body = "v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
+                    + "\r\na=x-nv-general.iceUserNameFragmentV2:rigs\r\na=x-nv-general.icePasswordV2:" + QByteArray::fromStdString(Password)
+                    + "\r\na=nv-audio-surround-opus-params: 64204123500;85306123457;\r\n;;\r\nm=video 0 RTP/AVP 96\r\na=control:streamid=video/0\r\n";
+            } else if (method == u"SETUP") {
+                if (!text.contains(u"streamid=video/0/0"_s) || header("Session"_L1) != u"abc") code = 400;
+                more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=127.0.0.1\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
+            } else if (method == u"ANNOUNCE") {
+                const auto value = [&](const char* name) { return text.section(u"a=x-nv-"_s + QLatin1StringView(name) + u':', 1, 1).section(u"\r\n"_s, 0, 0); };
+                const QByteArray key = QByteArray::fromHex(value("runtime.encryptionKey").toLatin1());
+                rig.key.assign(key.begin(), key.end());
+                rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
+                rig.user = value("general.iceUserNameFragmentV2").toStdString();
+                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
+                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")));
+                rig.videoThread = std::thread([&rig] { rig.runVideo(); });
+                rig.bundleThread = std::thread([&rig] { rig.runBundle(); });
+            } else if (method == u"PLAY") {
+                rig.playing = true;
+            } else if (method == u"GET_PARAMETER") {
+                code = 551;
+            }
+            s->sendTextMessage(QString::fromUtf8("RTSP/1.0 " + QByteArray::number(code) + " X\r\nCSeq: " + header("CSeq"_L1).toUtf8() + "\r\n" + more
+                                                 + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body));
+            if (method == u"TEARDOWN") {
+                fprintf(stderr, "rig: resent %d, acks %d, keyframes asked %d, qos %d, inputs %d, pads %d, rtcp %d, punches %d (%d under a wrong name)\n", int(rig.resent), int(rig.acks),
+                        int(rig.keys), int(rig.qos), int(rig.inputs), int(rig.pads), int(rig.reports), int(rig.punched), int(rig.wrongName));
+                QTimer::singleShot(200, [&rig] {
+                    rig.quit = true;
+                    rig.videoThread.join();
+                    rig.bundleThread.join();
+                    std::_Exit(0);
+                });
+            }
+        });
+    });
+    printf("%d\n", int(server.serverPort()));
+    fflush(stdout);
+    return QCoreApplication::exec();
+}
+
+// ---- The player ----
+
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    const auto args = app.arguments();
+    if (args.value(1) == u"--serve") return serve(args);
+    if (args.size() < 2) return 2;
+    const int seconds = args.value(2, u"4"_s).toInt();
+
+    QTemporaryDir dir;
+    {
+        auto [k, x] = identity();
+        FILE* f = fopen(qPrintable(dir.filePath(u"key.pem"_s)), "w");
+        PEM_write_PrivateKey(f, k, nullptr, nullptr, 0, nullptr, nullptr);
+        fclose(f);
+        f = fopen(qPrintable(dir.filePath(u"cert.pem"_s)), "w");
+        PEM_write_X509(f, x);
+        fclose(f);
+    }
+    auto tls = QSslConfiguration::defaultConfiguration();
+    tls.addCaCertificates(QSslCertificate::fromPath(dir.filePath(u"cert.pem"_s)));
+    QSslConfiguration::setDefaultConfiguration(tls);
+
+    QProcess rig;
+    rig.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    rig.start(app.applicationFilePath(), {u"--serve"_s, args[1], dir.path(), args.value(3, u"0"_s), args.value(4, u"0"_s)});
+    if (!rig.waitForReadyRead(5000)) return 3;
+    const auto port = QString::fromUtf8(rig.readLine()).trimmed();
+
+    hardware::describe({.name = u"none"_s, .software = true});
+    hardware::look();
+    EngineConfig c;
+    c.session.id = u"session-1"_s;
+    c.session.transport = Transport::Nvst;
+    c.session.nativeEndpoints = {u"rtsps://127.0.0.1:%1"_s.arg(port)};
+    c.mode = {1280, 720, 60};
+    c.codec = u"h264"_s;
+    c.muted = true;
+    c.feed = std::make_shared<PictureFeed>();
+    int warnings = 0, rumbles = 0;
+    bool ready = false, stopped = false;
+    auto* e = StreamEngine::make(c, &app);
+    QObject::connect(e, &StreamEngine::progress, [](const QString& s) { fprintf(stderr, "player: %s\n", qPrintable(s)); });
+    QObject::connect(e, &StreamEngine::inputReady, [&] { ready = true; });
+    QObject::connect(e, &StreamEngine::timeWarning, [&](int s) { warnings = s; });
+    QObject::connect(e, &StreamEngine::rumble, [&] { ++rumbles; });
+    QObject::connect(e, &StreamEngine::stopped, [&](const QString& w, const QString& d) {
+        stopped = true;
+        fprintf(stderr, "player: stopped: %s (%s)\n", qPrintable(w), qPrintable(d));
+    });
+    QTimer draw;
+    int shown = 0;
+    QObject::connect(&draw, &QTimer::timeout, [&] {
+        bool more = false;
+        if (c.feed->take(more)) c.feed->shown(), ++shown;
+    });
+    draw.start(5);
+    QTimer mouse;
+    QObject::connect(&mouse, &QTimer::timeout, [&] {
+        const auto l = e->input();
+        if (!l->protocolVersion()) return;
+        l->sendCommand(InputLink::Lane::Unordered, ri::RemoteInput, Bytes(24));
+        l->sendCommand(InputLink::Lane::Unordered, ri::PadEvent, Bytes(48));
+    });
+    mouse.start(10);
+    e->start();
+    QTimer::singleShot(seconds * 1000, [&] {
+        const auto s = e->stats();
+        fprintf(stderr, "player: %lld decoded, %d shown, %lld packets, %lld lost, rtt %.2f ms, jitter %.2f ms, decode %.2f ms by %s, sound %s\n", s.framesDecoded, shown, s.packetsReceived,
+                s.packetsLost, s.rttMs, s.jitterMs, s.decodeMs, qPrintable(s.decoder), qPrintable(s.audio));
+        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d\n", ready ? "ready" : "not ready", warnings, rumbles, stopped);
+        auto* t = new QElapsedTimer;
+        t->start();
+        e->close().then(&app, [&, t] {
+            fprintf(stderr, "player: closed in %lld ms\n", t->elapsed());
+            delete e;
+            rig.waitForFinished(1500);
+            app.quit();
+        });
+    });
+    return app.exec();
+}
