@@ -235,6 +235,7 @@ struct HomeView: View {
                     .modifier(TakesFocusBack(
                         source: "hero|\(game.id)", focused: { heroFocus == .details },
                         moved: { heroFocus != nil && heroFocus != .details },
+                        release: { heroFocus = nil },
                         ask: { heroFocus = .details }))
                     .accessibilityIdentifier("hero-details")
                 }

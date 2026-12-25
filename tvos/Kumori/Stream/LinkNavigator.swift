@@ -423,6 +423,12 @@ final class LinkNavigator: ObservableObject {
             .joined(separator: " ")
     }
 
+    /// Where focus is on screen, from the focus engine itself.
+    static var focusedFrame: CGRect? {
+        guard let window = shared.window, let item = UIFocusSystem.focusSystem(for: window)?.focusedItem else { return nil }
+        return frame(of: item, in: window)
+    }
+
     /// The item's frame in window coordinates. SwiftUI's items aren't views: their frame is in
     /// the coordinate space of the nearest container above them.
     private static func frame(of item: UIFocusItem, in window: UIWindow) -> CGRect? {

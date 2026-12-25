@@ -338,25 +338,55 @@ struct TakesFocusBack: ViewModifier {
     let focused: () -> Bool
     /// Focus is on a neighbour, so whoever has the remote has moved on.
     let moved: () -> Bool
+    /// Lets go of a focus state that says this view has focus when it doesn't.
+    let release: () -> Void
     let ask: () -> Void
     @Environment(\.focusReturn) private var back
     @Environment(\.tvZoomIsHeld) private var isHeld
     @Environment(\.tvZoomHeldSource) private var heldSource
+    @State private var spot = Spot()
+
+    /// Where the view is on screen. Nothing redraws when it changes.
+    private final class Spot {
+        var frame = CGRect.zero
+    }
 
     func body(content: Content) -> some View {
-        content.task(id: back) {
-            guard let back, source.map({ $0 == heldSource }) ?? isHeld else { return }
-            // Once is enough when the system is bringing it back too. After an early Back it can
-            // still be taken to the tab bar a moment later, so there it has to have stayed.
-            let enough = back.early ? 3 : 1
-            var kept = 0
-            for _ in 0..<7 {
-                if focused() { kept += 1 } else { kept = 0; ask() }
-                if kept >= enough { return }
-                try? await Task.sleep(for: .milliseconds(80))
-                if Task.isCancelled || moved() { return }
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { spot.frame = $0 }
+            .task(id: back) {
+                guard let back, source.map({ $0 == heldSource }) ?? isHeld else { return }
+                // Once is enough when the system is bringing it back too. After an early Back it
+                // can still be taken to the tab bar a moment later, so there it has to have stayed.
+                let enough = back.early ? 3 : 1
+                var kept = 0
+                for _ in 0..<6 {
+                    if holds {
+                        kept += 1
+                        if kept >= enough { return }
+                    } else {
+                        kept = 0
+                        // A press while the page was going left the focus state on, with focus on
+                        // the tab bar. Setting it again then changes nothing: it has to go off first.
+                        if focused() {
+                            release()
+                            try? await Task.sleep(for: .milliseconds(20))
+                            if Task.isCancelled { return }
+                        }
+                        ask()
+                    }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    if Task.isCancelled || moved() { return }
+                }
+                // Focus went elsewhere after all: a card that still believed it had it stayed open.
+                if focused(), !holds, LinkNavigator.focusedFrame != nil { release() }
             }
-        }
+    }
+
+    /// Has focus, by the focus engine's word as well as the focus state's.
+    private var holds: Bool {
+        guard focused(), let now = LinkNavigator.focusedFrame else { return false }
+        return spot.frame.contains(CGPoint(x: now.midX, y: now.midY))
     }
 }
 

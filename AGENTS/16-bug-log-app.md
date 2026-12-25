@@ -50,6 +50,7 @@ The second half of the bug log: the interface, the account, library and settings
 - Symptom: Select, then Back at once: the page went away, but focus was on the tab bar, so the next Select opened nothing and the next Back left the app.
 - Cause: a new page takes a moment to get focus. Until then the press goes to the card underneath, and from there to the tab view.
 - Fix: while a page is up, Back on the screens under it goes to the page (`gamePageBack`, `MainView.pageBack`). That alone was not enough: the system still chose the tab bar once the page had gone. So the card or button the page came from asks for focus back (`TakesFocusBack`), and after a page that never had focus it asks until focus has stayed.
+- A press while the page was going left the card's `FocusState` on with focus on the tab bar: the card stayed open and asking again did nothing. The check is against the focus engine (`LinkNavigator.focusedFrame`), and a stale state is turned off before it is turned on.
 - Avoid: a cover is not the only thing that can get a press while it comes up. Test Back at 0, 0.1, 0.25 and 0.5 s after Select (`testBackWhileOpeningEndsOnTheCard`).
 
 ### End Game confirmation reported both End and Cancel
