@@ -8,6 +8,7 @@
 //   ffmpeg -f lavfi -i testsrc2=s=1280x720:r=60 -t 5 -c:v libx264 -tune zerolatency
 //          -g 30 -bsf:v h264_metadata=aud=insert clip.h264
 
+#include "pretend.h"
 #include "stream/Engine.h"
 #include "stream/RemoteInput.h"
 #include "stream/media/Hardware.h"
@@ -17,21 +18,15 @@
 #include "stream/nvst/Udp.h"
 
 #include <QElapsedTimer>
-#include <QFile>
 #include <QGuiApplication>
 #include <QProcess>
-#include <QSslCertificate>
-#include <QSslConfiguration>
 #include <QSslKey>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWebSocket>
 #include <QWebSocketServer>
 
-#include <openssl/evp.h>
-#include <openssl/pem.h>
 #include <openssl/ssl.h>
-#include <openssl/x509v3.h>
 #include <opus.h>
 #include <srtp2/srtp.h>
 #include <usrsctp.h>
@@ -47,27 +42,6 @@ using namespace std::chrono_literals;
 
 static const std::string Password = "a-password-only-for-this-test";
 static const QByteArray Payload = "00000000000000ff";
-
-static std::pair<EVP_PKEY*, X509*> identity()
-{
-    auto* key = EVP_EC_gen("P-256");
-    auto* x = X509_new();
-    X509_set_version(x, 2);
-    ASN1_INTEGER_set(X509_get_serialNumber(x), 7);
-    X509_gmtime_adj(X509_getm_notBefore(x), -3600);
-    X509_gmtime_adj(X509_getm_notAfter(x), 86400);
-    X509_set_pubkey(x, key);
-    auto* name = X509_get_subject_name(x);
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("rig"), -1, -1, 0);
-    X509_set_issuer_name(x, name);
-    for (auto [nid, value] : {std::pair{NID_subject_alt_name, "IP:127.0.0.1"}, std::pair{NID_basic_constraints, "critical,CA:TRUE"}}) {
-        auto* e = X509V3_EXT_conf_nid(nullptr, nullptr, nid, value);
-        X509_add_ext(x, e, -1);
-        X509_EXTENSION_free(e);
-    }
-    X509_sign(x, key, EVP_sha256());
-    return {key, x};
-}
 
 // ---- The rig ----
 
@@ -299,13 +273,7 @@ struct Rig {
 
     void runVideo()
     {
-        std::vector<QByteArray> pictures;
-        const QByteArray divider("\0\0\0\1\x09", 5);
-        for (qsizetype at = clip.indexOf(divider); at >= 0;) {
-            const auto next = clip.indexOf(divider, at + 5);
-            pictures.push_back(clip.mid(at, next < 0 ? -1 : next - at));
-            at = next;
-        }
+        const auto pictures = picturesOf(clip);
         srtp_policy_t policy{};
         srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
         policy.rtcp = policy.rtp;
@@ -463,18 +431,7 @@ int main(int argc, char** argv)
     const int seconds = args.value(2, u"4"_s).toInt();
 
     QTemporaryDir dir;
-    {
-        auto [k, x] = identity();
-        FILE* f = fopen(qPrintable(dir.filePath(u"key.pem"_s)), "w");
-        PEM_write_PrivateKey(f, k, nullptr, nullptr, 0, nullptr, nullptr);
-        fclose(f);
-        f = fopen(qPrintable(dir.filePath(u"cert.pem"_s)), "w");
-        PEM_write_X509(f, x);
-        fclose(f);
-    }
-    auto tls = QSslConfiguration::defaultConfiguration();
-    tls.addCaCertificates(QSslCertificate::fromPath(dir.filePath(u"cert.pem"_s)));
-    QSslConfiguration::setDefaultConfiguration(tls);
+    trustIdentity(dir.path());
 
     QProcess rig;
     rig.setProcessChannelMode(QProcess::ForwardedErrorChannel);
