@@ -937,4 +937,12 @@ void Player::showFixture(Phase phase, const QString& message, int queue, const G
     emit statsChanged();
 }
 
+void Player::showFixtureWarning(double idleLeft, const QString& shortfall)
+{
+    m_idleLeft = idleLeft;
+    m_shortfallWords = shortfall;
+    emit idleChanged();
+    emit shortfallChanged();
+}
+
 } // namespace kumori
