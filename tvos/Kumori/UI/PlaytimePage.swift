@@ -443,4 +443,15 @@ extension EnvironmentValues {
         get { self[OpenGamePageKey.self] }
         set { self[OpenGamePageKey.self] = newValue }
     }
+
+    /// What Back does while a game's page is over this screen, for the moments focus is still
+    /// here and not on the page. Nil with no page up.
+    var gamePageBack: (() -> Void)? {
+        get { self[GamePageBackKey.self] }
+        set { self[GamePageBackKey.self] = newValue }
+    }
+}
+
+private struct GamePageBackKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
 }
