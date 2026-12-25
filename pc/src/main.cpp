@@ -2,6 +2,9 @@
 #include "ui/Images.h"
 #include "ui/Shell.h"
 #include "ui/StreamPicture.h"
+#ifdef Q_OS_LINUX
+#include "ui/OneWindow.h"
+#endif
 
 #include <QCommandLineParser>
 #include <QDir>
@@ -73,6 +76,11 @@ int main(int argc, char** argv)
     options.addOptions({fixtures, page, windowed});
     options.process(app);
 
+#ifdef Q_OS_LINUX
+    kumori::OneWindow one;
+    if (!options.isSet(fixtures) && one.handOver()) return 0;
+#endif
+
     auto* shell = kumori::Shell::instance();
     shell->setStartPage(options.value(page));
     shell->setWindowed(options.value(windowed));
@@ -85,10 +93,13 @@ int main(int argc, char** argv)
     QQmlApplicationEngine engine;
     kumori::installImages(&engine);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app, [shell](QObject* made) {
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app, [&](QObject* made) {
         auto* window = qobject_cast<QQuickWindow*>(made);
         if (!window) return;
         shell->attach(window);
+#ifdef Q_OS_LINUX
+        one.setWindow(window);
+#endif
         QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
             const auto g = kumori::StreamPicture::describe(window);
             kumori::hardware::look();
