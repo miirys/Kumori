@@ -277,7 +277,36 @@ final class AppFocusTests: XCTestCase {
                       "Up through the menu never got back to Resume (ended on \(focused(app)))")
     }
 
+    /// Back while a page is still opening, then Select, at different moments. Whichever way it
+    /// goes, no picture may be left over the screen, and the next page must open.
+    func testBackWhileAPageIsOpening() {
+        let app = FixtureHarness.launch("app-library")
+        reachContent(app, prefix: "lockup-")
+        for wait in [0, 0.1, 0.25] {
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: wait)
+            XCUIRemote.shared.press(.menu)
+            Thread.sleep(forTimeInterval: 0.1)
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: 3)
+            XCTAssertEqual(app.state, .runningForeground, "Back after \(wait) s left the app")
+            if focused(app).hasPrefix("detail-") { closePage() }
+            XCTAssertTrue(pressUntil(app, .down, times: 2) { $0.hasPrefix("lockup-") },
+                          "Not back in the library after \(wait) s (on \(focused(app)))")
+            XCUIRemote.shared.press(.select)
+            check(app, is: "detail-play", "The next page, after Back at \(wait) s")
+            closePage()
+            check(app, hasPrefix: "lockup-", "Back on the library after \(wait) s")
+        }
+        app.terminate()
+    }
+
     // MARK: Helpers
+
+    private func closePage() {
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 2)
+    }
 
     /// What has focus: its identifier, or its type and label when it has none (the tab bar).
     private func focused(_ app: XCUIApplication) -> String {

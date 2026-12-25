@@ -263,6 +263,9 @@ struct DetailView: View {
             .modifier(PageCarrier(stage: active, origin: pageOrigin))
         }
         .onAppear(perform: arrive)
+        // Taken down by the system on its way out: the screen underneath finishes the job, and
+        // the backstop in `leave` must not close the next page.
+        .onDisappear { if leaving { closed.cancel() } }
         .defaultFocus($focus, "play")
         .task {
             // The page arrives in a cover over the screen that opened it, and the focus
