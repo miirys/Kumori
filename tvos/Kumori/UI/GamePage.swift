@@ -184,6 +184,10 @@ struct DetailView: View {
     @State private var viewing: String?
     /// The screenshot last opened, so focus goes back to it when the viewer closes.
     @State private var lastViewed: String?
+    /// The screenshot stepped to in the viewer, until its card has focus. While it is set, no
+    /// other card takes focus: the system puts focus back on the one that opened the viewer,
+    /// over any request made as the viewer closes.
+    @State private var returning: String?
     /// Focus is below the first screen.
     @State private var below = false
     @FocusState private var focus: String?
@@ -254,9 +258,10 @@ struct DetailView: View {
                         .scrollClipDisabled()
                         .onChange(of: focus) { _, now in
                             // Nil is focus leaving the page (a dialog over it, or the page
-                            // closing), not focus going below: keep things as they were.
+                            // closing), not focus going below: keep things as they were. So
+                            // does focus on its way back to a screenshot, or held by the page.
                             focusNote("page focus \(now ?? "nil")")
-                            guard let now, now != Self.hold else { return }
+                            guard let now, now != Self.hold, returning == nil else { return }
                             holding = false
                             let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
@@ -284,7 +289,7 @@ struct DetailView: View {
         // Taken down by the system on its way out: the screen underneath finishes the job, and
         // the backstop in `leave` must not close the next page.
         .onDisappear { if leaving { closed.cancel() } }
-        .defaultFocus($focus, holding ? Self.hold : "play")
+        .defaultFocus($focus, landing)
         // Again when a page that was closing is turned back around.
         .task(id: leaving) {
             guard !leaving else { return }
@@ -321,14 +326,15 @@ struct DetailView: View {
                 focus = "play"
             }
         )
+        .onChange(of: viewing) { _, now in if now == nil { reopenLater() } }
         .fullScreenCover(isPresented: $tuning, onDismiss: { focus = "tune" }) {
             // It draws its own way in and out, so the system adds none of its own on top.
             GameStreamSettings { withTransaction(\.disablesAnimations, true) { tuning = false } }
                 .presentationBackground(.clear)
         }
         .fullScreenCover(item: Binding(get: { viewing.map(Shot.init) }, set: { viewing = $0?.url }),
-                         onDismiss: { if let s = lastViewed { focus = "shot|" + s } }) { shot in
-            ScreenshotViewer(urls: game.screenshots, start: shot.url, moved: { lastViewed = $0 }) { viewing = nil }
+                         onDismiss: returnToShot) { shot in
+            ScreenshotViewer(urls: game.screenshots, start: shot.url, moved: { lastViewed = $0; returning = $0 }) { viewing = nil }
                 .presentationBackground(.black)
         }
         // `.contain` first, so the identifier names the page and doesn't replace the
@@ -409,6 +415,10 @@ struct DetailView: View {
                 history(running: running)
                     .modifier(ChainRide(motion: motion, piece: .caption, blurs: false))
             }
+            // As wide as the page, so Up from any screenshot reaches the buttons, not only
+            // from the ones right under them.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
             .padding(.top, 38)
             .padding(.bottom, 30)
         }
@@ -504,22 +514,37 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     sectionTitle("Screenshots")
                         .modifier(SectionReveal(motion: motion, section: 0, item: nil))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: gutter) {
-                            ForEach(Array(game.screenshots.enumerated()), id: \.element) { i, url in
-                                Button { lastViewed = url; viewing = url } label: {
-                                    TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
-                                        .frame(width: column, height: column * 9 / 16)
+                    ScrollViewReader { row in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: gutter) {
+                                ForEach(Array(game.screenshots.enumerated()), id: \.element) { i, url in
+                                    Button {
+                                        if leaving { turnBack() } else { lastViewed = url; viewing = url }
+                                    } label: {
+                                        TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
+                                            .frame(width: column, height: column * 9 / 16)
+                                            // The system squares off a card that can't take
+                                            // focus: these are its own corners.
+                                            .clipShape(RoundedRectangle(cornerRadius: waits(url) ? 20 : 0, style: .continuous))
+                                    }
+                                    .buttonStyle(.card)
+                                    .focused($focus, equals: "shot|" + url)
+                                    .disabled(waits(url))
+                                    .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
+                                    .accessibilityIdentifier("detail-shot-\(i + 1)")
+                                    .modifier(SectionReveal(motion: motion, section: 0, item: i))
                                 }
-                                .buttonStyle(.card)
-                                .focused($focus, equals: "shot|" + url)
-                                .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
-                                .modifier(SectionReveal(motion: motion, section: 0, item: i))
                             }
+                            .padding(.vertical, 24)
                         }
-                        .padding(.vertical, 24)
+                        .scrollClipDisabled()
+                        // The row follows the viewer. Its cards are only made near the edge of
+                        // the screen, and one that doesn't exist yet can't take focus when the
+                        // viewer closes on it.
+                        .onChange(of: lastViewed) { _, now in
+                            if viewing != nil, let now { row.scrollTo(now) }
+                        }
                     }
-                    .scrollClipDisabled()
                     .focusSection()
                 }
             }
@@ -549,7 +574,7 @@ struct DetailView: View {
                 .modifier(SectionReveal(motion: motion, section: info, item: 2))
             }
             // Focusable, so the remote can reach this far down and the page scrolls to it.
-            .focusable()
+            .focusable(returning == nil)
             .focused($focus, equals: "info")
         }
         .padding(.top, 34)
@@ -665,6 +690,39 @@ struct DetailView: View {
 
     private func launch() { player?.launch(game, session: nil) }
 
+    /// A card that can't take focus yet, because it is going to another one.
+    private func waits(_ url: String) -> Bool { returning != nil && returning != url }
+
+    /// Where focus goes when nothing has asked for it.
+    private var landing: String { holding ? Self.hold : returning.map { "shot|" + $0 } ?? "play" }
+
+    /// Only a backstop, in case the viewer never reports that it has gone: the cards must not
+    /// stay closed to focus.
+    private func reopenLater() {
+        guard returning != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if viewing == nil { returning = nil }
+        }
+    }
+
+    /// The viewer has gone: focus goes to the card of the screenshot it was on. The
+    /// other cards take focus again once that card has kept it past the system's own choice.
+    private func returnToShot() {
+        guard let shot = lastViewed else { return }
+        let card = "shot|" + shot
+        focus = card
+        guard returning != nil else { return }
+        Task { @MainActor in
+            var held = 0
+            while returning != nil, viewing == nil, held < 2 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if focus == card { held += 1 } else { held = 0; focus = card }
+            }
+            if viewing == nil { returning = nil }
+        }
+    }
+
     // MARK: Arriving and leaving
 
     private func arrive() {
@@ -685,6 +743,7 @@ struct DetailView: View {
         guard !leaving else { return }
         // Back from the lower section goes up to the buttons first, as in Apple's TV app.
         if below {
+            returning = nil
             focus = "play"
             // If the focus engine doesn't take it, the next Back still closes the page.
             below = false
@@ -1219,16 +1278,26 @@ private struct GameStreamSettings: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stream-settings-sheet")
         }
-        .defaultFocus($focused, "res-\(settings.mode.resolution.label)")
+        .defaultFocus($focused, landing)
         .onAppear { withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassIn) { shown = true } }
         .task {
             for wait in [60, 250, 600] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if focused != nil || closing { return }
-                focused = "res-\(settings.mode.resolution.label)"
+                focused = landing
             }
         }
         .onBack(perform: dismiss)
+    }
+
+    /// The resolution in use, or the first one that can be chosen: a saved one the plan
+    /// doesn't include is a disabled button, which can't take focus.
+    private var landing: String {
+        func allowed(_ r: Resolution) -> Bool {
+            Self.mode(r, preferring: settings.mode.fps, membership: app.membership) != nil
+        }
+        let now = settings.mode.resolution
+        return "res-\((allowed(now) ? now : Resolution.allCases.first(where: allowed) ?? now).label)"
     }
 
     private func dismiss() {

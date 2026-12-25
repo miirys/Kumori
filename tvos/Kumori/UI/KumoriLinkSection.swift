@@ -44,8 +44,10 @@ struct KumoriLinkSection: View {
     /// Puts focus on the first row of the section once its new rows are there.
     private func land() {
         Task { @MainActor in
-            for wait in [50, 150] {
+            for (i, wait) in [50, 150].enumerated() {
                 try? await Task.sleep(for: .milliseconds(wait))
+                // Asked again only if the first didn't take.
+                if i > 0, focused != nil { return }
                 if link.box != nil { focused = "box" }
                 else { focused = link.found.first.map { "found-\($0.name)" } ?? "search" }
             }
