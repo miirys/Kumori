@@ -137,7 +137,16 @@ private slots:
         want.SampleDesc.Count = 1;
         want.BindFlags = inPlace ? D3D11_BIND_SHADER_RESOURCE : D3D11_BIND_RENDER_TARGET;
         ComPtr<ID3D11Texture2D> texture;
-        if (const HRESULT no = device->CreateTexture2D(&want, nullptr, &texture); FAILED(no)) QSKIP(qPrintable(QStringLiteral("this driver makes no such texture: %1").arg(quint32(no), 8, 16)));
+        HRESULT made = device->CreateTexture2D(&want, nullptr, &texture);
+        if (FAILED(made)) {
+            // Windows' own driver makes no layers of video. One alone is still drawn the same way.
+            want.ArraySize = 1;
+            made = device->CreateTexture2D(&want, nullptr, &texture);
+        }
+        if (FAILED(made)) QSKIP(qPrintable(QStringLiteral("this driver makes no such texture: %1").arg(quint32(made), 8, 16)));
+
+        const UINT layers = want.ArraySize, shown = layers / 2;
+        qInfo() << "layers" << layers;
 
         // Video formats are filled by way of a texture the processor can write to.
         want.ArraySize = 1;
@@ -149,13 +158,13 @@ private slots:
         ComPtr<ID3D11DeviceContext> context;
         device->GetImmediateContext(&context);
         const FramePtr from = picture(AV_PIX_FMT_NV12);
-        for (UINT layer = 0; layer < 4; ++layer) {
+        for (UINT layer = 0; layer < layers; ++layer) {
             D3D11_MAPPED_SUBRESOURCE to{};
             QCOMPARE(context->Map(desk.Get(), 0, D3D11_MAP_WRITE, 0, &to), S_OK);
             auto* dots = static_cast<std::uint8_t*>(to.pData);
             // Grey everywhere but in the layer to be shown, and around the picture there.
             std::memset(dots, 128, std::size_t(to.RowPitch) * (Height + more) * 3 / 2);
-            if (layer == 2) {
+            if (layer == shown) {
                 for (int y = 0; y < Height; ++y) std::memcpy(dots + std::size_t(y) * to.RowPitch, from->data[0] + y * from->linesize[0], Width);
                 for (int y = 0; y < Height / 2; ++y) std::memcpy(dots + std::size_t(Height + more + y) * to.RowPitch, from->data[1] + y * from->linesize[1], Width);
             }
@@ -169,7 +178,7 @@ private slots:
         f->colorspace = AVCOL_SPC_BT709;
         f->color_range = AVCOL_RANGE_MPEG;
         f->data[0] = reinterpret_cast<std::uint8_t*>(texture.Get());
-        f->data[1] = reinterpret_cast<std::uint8_t*>(std::intptr_t(2));
+        f->data[1] = reinterpret_cast<std::uint8_t*>(std::intptr_t(shown));
         showsQuarters(std::move(f));
         player.feed()->reset();
         QTest::qWait(50);
