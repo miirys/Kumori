@@ -44,6 +44,21 @@ class Relay(private val context: Context) {
         private const val PUBLISH_EVERY_MS = 500L
         /** The longest device model INFO carries, in bytes. */
         private const val MODEL_BYTES = 64
+        /** The longest name Bonjour takes, in bytes. Announcing a longer one fails every time. */
+        private const val NAME_BYTES = 63
+
+        /** The start of [s] that fits in [max] bytes, never ending halfway through a character. */
+        fun short(s: String, max: Int): String {
+            var end = 0
+            var bytes = 0
+            while (end < s.length) {
+                val next = end + Character.charCount(s.codePointAt(end))
+                bytes += s.substring(end, next).toByteArray().size
+                if (bytes > max) break
+                end = next
+            }
+            return s.substring(0, end)
+        }
     }
 
     /** What the screen and the log page show. No addresses: this ends up in logs people share. */
@@ -72,7 +87,11 @@ class Relay(private val context: Context) {
     /** Apple TVs another one took over from. They keep saying HELLO, which must not take it back. */
     private val replaced = HashSet<Int>()
     private var lastHeard = 0L
-    private var seq = 0
+    /**
+     * Starts from the clock, not from 0. An app closed without a goodbye and opened again at once
+     * would count below what the Apple TV last took, and every packet would look old to it.
+     */
+    private var seq = SystemClock.elapsedRealtime().toInt()
     private val latest = arrayOfNulls<Snapshot>(4)
     /** Controllers that just left, repeated like any other change in case the packet is lost. */
     private val leaving = arrayOfNulls<Snapshot>(4)
@@ -150,7 +169,7 @@ class Relay(private val context: Context) {
 
     private fun register(name: String) {
         val info = NsdServiceInfo().apply {
-            serviceName = name
+            serviceName = short(name, NAME_BYTES)
             serviceType = SERVICE
             port = socket.localPort
             runCatching {
@@ -409,7 +428,7 @@ class Relay(private val context: Context) {
                 rtt.addLast(ms)
                 if (rtt.size > 30) rtt.removeFirst()
                 if (id % 10 == 0) {
-                    LogBook.add("net", "round trip %.2f ms (last 30: min %.2f, max %.2f, avg %.2f), lost pings %d, sent %d/s".format(
+                    LogBook.add("net", "round trip %.2f ms (last 30: min %.2f, max %.2f, avg %.2f), lost pings %d, sent %d/s".plain(
                         ms, rtt.min(), rtt.max(), rtt.average(), lostPings, perSecond,
                     ))
                 }
@@ -473,9 +492,8 @@ class Relay(private val context: Context) {
     }
 
     private fun text(s: String) {
-        val bytes = s.toByteArray()
-        val n = minOf(bytes.size, MODEL_BYTES)
-        out.putShort(n.toShort())
-        out.put(bytes, 0, n)
+        val bytes = short(s, MODEL_BYTES).toByteArray()
+        out.putShort(bytes.size.toShort())
+        out.put(bytes)
     }
 }
