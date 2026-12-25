@@ -401,6 +401,8 @@ static int serve(const QStringList& args)
             } else if (method == u"GET_PARAMETER") {
                 code = 551;
             }
+            // A rig may speak first, and may leave blank lines about. Neither is the answer.
+            if (method == u"OPTIONS") s->sendTextMessage(u"\r\nHELLO rig/1 there\nServer: rig\n\n\r\n"_s);
             s->sendTextMessage(QString::fromUtf8("RTSP/1.0 " + QByteArray::number(code) + " X\r\nCSeq: " + header("CSeq"_L1).toUtf8() + "\r\n" + more
                                                  + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body));
             if (method == u"TEARDOWN") {

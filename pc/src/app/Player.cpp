@@ -279,6 +279,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     ask.title = g.title;
     ask.accountLinked = v ? v->owned : true;
     if (!m_safe) ask.dlss = m_settings->dlss();
+    ask.reflex = m_reflex = m_settings->reflex();
     ask.audioChannels = speakers();
     ask.controllers = padBitmap(m_pads->connected());
     ask.gamepad = m_pads->leading() && m_pads->connected();
@@ -309,20 +310,21 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
 
 QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest ask, QList<Mode> modes)
 {
-    const QString place = m_app->place();
+    const QStringList places = m_app->places();
+    int at = 0;
     std::optional<SessionError> last;
     for (int i = 0; i < modes.size(); ++i) {
         if (run != m_run) throw Cancelled();
         ask.mode = modes[i];
-        if (i > 0) setPhase(Phase::Starting, u"Trying %1"_s.arg(modeName(ask.mode)));
+        if (last) setPhase(Phase::Starting, u"Trying %1"_s.arg(modeName(ask.mode)));
         note(u"ask"_s, u"%1, %2"_s.arg(modeName(ask.mode), routeName(ask.route)));
         try {
-            const auto s = co_await cm->create(place, ask);
+            const auto s = co_await cm->create(places[at], ask);
             if (run != m_run) {
                 // Called off while the request was on its way, but the rig was made anyway. Give it
                 // back, or it would block the next launch. Nothing else is noted: another launch
                 // may have begun meanwhile.
-                endForSure(s.id, newCloud(), {s.controlBase, place});
+                endForSure(s.id, newCloud(), {s.controlBase, places[at]});
                 throw Cancelled();
             }
             m_route = ask.route;
@@ -334,7 +336,14 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
             if (run != m_run) throw Cancelled();
             note(u"refused"_s, u"status %1, http %2"_s.arg(e.statusCode()).arg(e.code()));
             last = e;
-            if (!stepsDown(e.refusal())) throw;
+            if (at + 1 < places.size() && elsewhere(e.refusal(), e.statusCode())) {
+                note(u"asking elsewhere"_s);
+                ++at;
+                --i;
+                last.reset();
+            } else if (!stepsDown(e.refusal())) {
+                throw;
+            }
         }
         // A quick run of requests is itself turned down.
         co_await QCoro::sleepFor(400ms);
@@ -385,6 +394,7 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     r.appId = appId;
     r.mode = t;
     r.route = m_route;
+    r.reflex = m_reflex;
     r.audioChannels = m_route == Route::Native ? speakers() : 2;
     r.controllers = padBitmap(m_pads->connected());
     r.gamepad = m_pads->leading() && m_pads->connected();
@@ -393,6 +403,7 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
 
 void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead)
 {
+    if (!m_resumed || m_resumed->sessionId != a.sessionId) m_reflex = m_settings->reflex();
     m_resumed = a;
     setPhase(Phase::Starting, a.status == 1 ? u"Waiting for your session"_s : u"Taking over your session"_s);
     begin(g, [this, a, instead](std::shared_ptr<Cloudmatch> cm, int run) -> QCoro::Task<CloudSession> {
@@ -458,7 +469,8 @@ void Player::connectTo(const CloudSession& s)
     c.session = s;
     c.mode = m;
     c.codec = m_safe ? u"h264"_s : m_codecInstead.isEmpty() ? m_settings->codec() : m_codecInstead;
-    c.kbps = bitrateKbps(m, m_settings->bitrate());
+    m_mbps = m_settings->bitrate();
+    c.kbps = bitrateKbps(m, m_mbps);
     c.audioChannels = speakers();
     c.displayHz = m_displayHz;
     c.muted = m_muted;
@@ -556,6 +568,9 @@ void Player::tick()
     s.fps = s.shownFps >= 0 ? s.shownFps : s.decodedFps;
     m_stats = s;
     emit statsChanged();
+    // For telling afterwards what a stream was like. Figures only.
+    if (m_phase == Phase::Live && ++m_ticks % 15 == 0)
+        qCInfo(playerLog).noquote() << u"shown %1 decoded %2 dropped %3 lost %4 latency %5 jitter %6 mbps %7"_s.arg(s.shownFps, 0, 'f', 1).arg(s.decodedFps, 0, 'f', 1).arg(s.framesDropped).arg(s.packetsLost).arg(s.rttMs, 0, 'f', 0).arg(s.jitterMs, 0, 'f', 1).arg(s.mbps, 0, 'f', 1);
     if (m_phase != Phase::Live) {
         // Packets that never become pictures: this machine cannot play the codec the rig picked.
         if (s.packetsReceived > 900 && s.framesDecoded == 0 && m_codecInstead.isEmpty() && s.codec == u"AV1" && m_session.ready()) {
@@ -577,7 +592,7 @@ void Player::tick()
         const auto resumed = m_resumed;
         QStringList bases{session.controlBase};
         if (resumed) bases += Cloudmatch::endBases(*resumed);
-        bases << m_app->place();
+        bases << m_app->places();
         if (m_pictureSince.isValid()) m_app->addPlayed(m_game, int(m_pictureSince.secsTo(QDateTime::currentDateTimeUtc())));
         m_pictureSince = {};
         ++m_run;
@@ -667,16 +682,23 @@ void Player::refreshPicture()
     if (m_engine) m_engine->requestKeyframe();
 }
 
-void Player::changeMode(int lines, int fps)
+void Player::changeStream(int lines, int fps, int mbps)
 {
     const bool same = lines == m_settings->lines() && fps == m_settings->fps();
+    m_settings->setBitrate(mbps);
     m_settings->setLines(lines);
     m_settings->setFps(fps);
     const Mode want = chosen();
-    if (same && m_asked == want) return;
+    const bool samePicture = m_asked.height == want.height && m_asked.fps == want.fps;
+    if (same && samePicture && mbps == m_mbps) return;
     setMenuOpen(false);
     if (!m_session.ready() || (m_phase != Phase::Live && m_phase != Phase::Connecting)) return;
     m_pending.clear();
+    if (samePicture) {
+        // The same rig, the same way in and the same picture, with more or less room for it.
+        reconnect(u"Changing the bitrate"_s, m_asked);
+        return;
+    }
     // A rig that was given to the browser client goes no higher, so say what will.
     if (m_route == Route::Web && m_noNative && wantsNative(want)) {
         const QString note = u"To play in %1, end this game and start it again"_s.arg(modeName(want));
@@ -798,7 +820,7 @@ void Player::end(const QString& words, const QString& detail, bool failed, bool 
     // A rig asked for just now that never answered will not answer later. Give it back, so it uses
     // up no play time and Try Again asks for another.
     if (failed && !m_resumed && !m_claimed && !m_answered && m_session.valid()) {
-        endForSure(m_session.id, newCloud(), {m_session.controlBase, m_app->place()});
+        endForSure(m_session.id, newCloud(), QStringList{m_session.controlBase} + m_app->places());
         m_session = {};
     }
     // The game itself is over, so there is nothing left to hold on to.
@@ -882,7 +904,7 @@ void Player::quit()
     if (session.valid()) {
         QStringList bases{session.controlBase};
         if (resumed) bases += Cloudmatch::endBases(*resumed);
-        bases << m_app->place();
+        bases << m_app->places();
         known.insert(session.id);
         endForSure(session.id, newCloud(), bases);
     } else if (resumed) {

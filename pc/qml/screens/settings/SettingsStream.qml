@@ -26,8 +26,9 @@ PanePage {
         }
         Entry {
             title: "Bitrate"; value: Name.bitrate(page.s.bitrate); chevron: true; order: 4
-            onClicked: page.host.choose(title, [0, 15, 20, 30, 40, 50, 60, 75, 90, 100].map(n => ({ value: n, text: Name.bitrate(n) })), () => page.s.bitrate, v => page.s.bitrate = v)
+            onClicked: page.host.choose(title, [0, 15, 20, 30, 40, 50, 60, 75, 85, 100].map(n => ({ value: n, text: Name.bitrate(n) })), () => page.s.bitrate, v => page.s.bitrate = v)
         }
+        Entry { title: "NVIDIA Reflex"; value: page.s.reflex ? "On" : "Off"; note: page.s.fps < 120 ? "At 120 fps and up" : ""; order: 5; onClicked: page.s.reflex = !page.s.reflex }
         Entry { title: "Stats While Playing"; value: Name.stats[page.s.stats] ?? "Off"; order: 5; onClicked: page.s.cycleStats() }
         Entry { title: "Full Screen While Playing"; value: page.s.fullscreen ? "On" : "Off"; order: 6; onClicked: page.s.fullscreen = !page.s.fullscreen }
     }
@@ -54,7 +55,7 @@ PanePage {
         visible: App.model.regions.length > 0
         Entry {
             title: "Location"; value: Name.region(page.s.region); chevron: true; order: 9
-            onClicked: page.host.choose("Server Location", [{ value: "", text: "Automatic" }].concat(App.model.regions.map(r => ({ value: r.name, text: r.name }))),
+            onClicked: page.host.choose("Server Location", [{ value: "", text: "Automatic" }].concat(App.model.regions.map(r => ({ value: r.name, text: r.name, note: r.ms >= 0 ? Math.round(r.ms) + " ms" : "" }))),
                 () => Name.region(page.s.region) === "Automatic" ? "" : page.s.region, v => page.s.region = v)
         }
     }

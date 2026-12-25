@@ -22,6 +22,19 @@ QVariantList RegionPing::rows() const
     return out;
 }
 
+QString RegionPing::nearest() const
+{
+    const Row* best = nullptr;
+    for (const auto& r : m_rows) if (r.ms >= 0 && (!best || r.ms < best->ms)) best = &r;
+    return best ? best->url : QString();
+}
+
+double RegionPing::msOf(const QString& name) const
+{
+    const auto it = std::ranges::find(m_rows, name, &Row::name);
+    return it == m_rows.end() ? -1 : it->ms;
+}
+
 void RegionPing::run(const QVariantList& regions)
 {
     ++m_run;

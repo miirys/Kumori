@@ -1,11 +1,13 @@
 #pragma once
 
 #include "stream/Bytes.h"
+#include "stream/media/SoundCushion.h"
 
 #include <QString>
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -42,7 +44,8 @@ public:
 
 private:
     void decode(View payload, bool rescue);
-    void steer();
+    double inHand() const;
+    void fill();
 
     const AudioLayout m_layout;
     std::mutex m_lock;
@@ -51,9 +54,9 @@ private:
     std::vector<float> m_samples;
     int m_frame = 480; // samples in the last packet
     std::optional<std::uint16_t> m_last;
-    double m_target = 0.025; // seconds kept in hand
-    double m_lowest = 1;
-    int m_sinceCheck = 0;
+    std::chrono::steady_clock::time_point m_lastAt;
+    SoundCushion m_cushion;
+    int m_fade = 0; // samples left of a soft start
     float m_ratio = 1;
 };
 
