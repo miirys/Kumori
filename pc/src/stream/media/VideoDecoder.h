@@ -58,6 +58,7 @@ private:
     std::vector<hardware::Way> m_ways;
     std::size_t m_way = 0;
     bool m_copy = false;  // the driver would not share its pictures, so they are read back
+    bool m_unwanted = false; // the window refused a picture that this way has no other form of
     int m_refusals = 0, m_errors = 0, m_silent = 0;
     bool m_needKey = true;
 

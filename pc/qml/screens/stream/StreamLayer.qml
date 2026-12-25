@@ -68,7 +68,7 @@ Item {
         scale: Theme.unit
         transformOrigin: Item.TopLeft
         Keys.onPressed: e => {
-            const action = App.shortcuts.which(e.nativeScanCode, e.modifiers);
+            const action = App.shortcuts.which(e.nativeScanCode, e.key, e.modifiers);
             if (action >= 0 && action !== 4) {
                 e.accepted = true;
                 if (!e.isAutoRepeat && (show.live || action === 2)) show.shortcut(action);
