@@ -17,7 +17,7 @@ Item {
 
     signal clicked()
 
-    activeFocusOnTab: enabled && visible
+    activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: label
     Accessible.focusable: true

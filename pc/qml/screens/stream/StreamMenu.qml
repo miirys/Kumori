@@ -131,7 +131,7 @@ FocusScope {
             Lot {
                 title: "Resolution"
                 Chips {
-                    options: [720, 1080, 1440, 2160].map(n => ({ value: n, text: Name.lines(n), can: App.player.modeAllowed(n, menu.fps) || App.player.modeAllowed(n, 60) }))
+                    options: [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: App.player.modeAllowed(n, menu.fps) || App.player.modeAllowed(n, 60) }))
                     value: menu.lines
                     onPicked: v => { menu.lines = v; if (!App.player.modeAllowed(v, menu.fps)) menu.fps = 60; }
                 }
