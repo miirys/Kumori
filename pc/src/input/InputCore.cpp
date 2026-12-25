@@ -1,5 +1,7 @@
 #include "input/InputCore.h"
 
+#include <QLineF>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -12,6 +14,14 @@ namespace {
 // connection carries more headers than movement, so what comes in between is added up.
 constexpr auto kSendInterval = std::chrono::milliseconds(1);
 constexpr auto kRetry = std::chrono::milliseconds(50);
+// Native rigs take places on a lane that may lose or swap them. If that befell the last one, the rig's
+// pointer would rest somewhere else, with the wrong look, until the mouse moves again.
+constexpr auto kRest = std::chrono::milliseconds(40);
+// How soon after a drop the rig has to hide its pointer for it to count as a gap, and how long the
+// gap may last. Both include the way to the rig and back.
+constexpr auto kDropAnswer = std::chrono::milliseconds(1000);
+constexpr auto kLongestGap = std::chrono::milliseconds(1000);
+constexpr double kDragDistance = 8;
 
 std::int16_t takeWhole(double& amount)
 {
@@ -22,28 +32,28 @@ std::int16_t takeWhole(double& amount)
 
 } // namespace
 
-InputCore::InputCore(PointerBackend& backend, Events events) : m_backend(backend), m_events(std::move(events)) {}
+InputCore::InputCore(PointerBackend& backend, Events events, std::function<Clock::time_point()> clock)
+    : m_backend(backend), m_events(std::move(events)), m_clock(std::move(clock))
+{
+}
 
 void InputCore::setLink(std::shared_ptr<InputLink> link)
 {
     if (link == m_link)
         return;
-    const bool wasRelative = relative();
     releaseHeld();
     m_link = std::move(link);
     m_rig.reset();
     if (m_link)
         m_rig.emplace(m_link);
     m_cursor.reset();
-    m_heardCursor = false;
     // A native rig paints its pointer into the video until it is told not to, and it is only told
     // once it has shown that it reports the pointer.
     m_drawnInVideo = m_wantInVideo = m_link && m_link->route() == InputLink::Route::Nvst;
     m_sentAt = {-1, -1};
     m_sentLocks.reset();
     m_pointerDirty = true;
-    if (wasRelative)
-        m_events.relativeChanged(false);
+    m_lingerUntil.reset();
     update();
 }
 
@@ -91,8 +101,7 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
     const auto message = source == Source::Channel         ? readChannelCursor(bytes)
                          : source == Source::SystemCommand ? readSystemCursor(bytes)
                                                            : readBitmapCursor(bytes);
-    const bool wasRelative = relative();
-    m_heardCursor = true;
+    const bool wasRelative = relative(), wasVisible = m_cursor.visible();
     if (!message) {
         // The game has a pointer of its own that cannot be read. The rig can still draw it, which
         // is slower but never the wrong pointer.
@@ -100,15 +109,26 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
             m_events.unknownPointer(bytes);
             m_wantInVideo = !wasRelative;
         }
-    } else if (m_cursor.apply(*message) == CursorModel::Result::Applied) {
+    } else {
+        m_cursor.apply(*message);
         m_wantInVideo = false;
+    }
+    if (m_cursor.visible()) {
+        if (std::exchange(m_lingerUntil, std::nullopt))
+            m_cursor.takeReappearance(); // it never went away, and the player has it
+    } else if (wasVisible && m_active) {
+        const auto now = m_clock();
+        if (m_dropped && now - *m_dropped < kDropAnswer)
+            m_lingerUntil = now + kLongestGap;
     }
     m_pointerDirty = true;
     if (wasRelative != relative()) {
         m_dx = m_dy = 0;
-        m_moved = false;
+        // Coming back without a place, the rig's pointer is wherever the movement took it.
+        m_moved = m_active && !relative() && m_at;
         m_sentAt = {-1, -1};
-        m_events.relativeChanged(relative());
+        m_restAt.reset();
+        m_dragFrom.reset();
     }
     update();
 }
@@ -123,14 +143,18 @@ void InputCore::focusChanged(bool focused)
 
 void InputCore::pointerAt(QPointF inWindow)
 {
-    m_at = inWindow;
+    const auto before = std::exchange(m_at, inWindow);
+    if (m_active && relative() && m_lingerUntil && before) {
+        m_dx += (inWindow.x() - before->x()) / m_picture.width() * m_stream.width();
+        m_dy += (inWindow.y() - before->y()) / m_picture.height() * m_stream.height();
+    }
     if (m_active && !relative())
         m_moved = true;
 }
 
 void InputCore::pointerBy(double dx, double dy)
 {
-    if (!m_active || !relative())
+    if (!m_active || !relative() || m_lingerUntil)
         return;
     m_dx += dx;
     m_dy += dy;
@@ -142,12 +166,20 @@ void InputCore::button(MouseButton button, bool down)
         return;
     sendMovement();
     // The place of the click travels with the click, on the lane that keeps their order.
-    if (!relative())
+    if (!relative() || m_lingerUntil)
         sendPosition(true);
     if (down)
         m_buttons.insert(button);
     else
         m_buttons.erase(button);
+    if (down || button == MouseButton::Left) {
+        const auto from = std::exchange(m_dragFrom, std::nullopt);
+        m_dropped.reset();
+        if (down && button == MouseButton::Left && !relative())
+            m_dragFrom = m_at;
+        else if (!down && from && m_at && QLineF(*from, *m_at).length() >= kDragDistance)
+            m_dropped = m_clock();
+    }
     m_rig->button(button, down);
     m_events.activity();
 }
@@ -191,6 +223,9 @@ void InputCore::key(std::uint32_t linuxCode, char latin, bool down, std::uint32_
             return;
         }
     }
+    // Closing a bag with a key right after dropping something in it does start mouse-look.
+    m_dropped.reset();
+    stopLingering();
     sendMovement();
     press(vk);
     m_events.activity();
@@ -228,19 +263,34 @@ std::optional<InputCore::Clock::time_point> InputCore::flush(Clock::time_point n
             again = now + kRetry;
         }
     }
+    const auto due = [&](std::optional<Clock::time_point>& when) {
+        if (when && now >= *when)
+            return true;
+        if (when && (!again || *when < *again))
+            again = when;
+        return false;
+    };
+    if (due(m_lingerUntil))
+        stopLingering();
     const bool waiting = m_moved || std::abs(m_dx) >= 1 || std::abs(m_dy) >= 1;
     if (waiting) {
         if (now - m_lastSent < kSendInterval)
             return m_lastSent + kSendInterval;
         sendMovement();
         m_lastSent = now;
+        if (m_active && !relative() && m_link->route() == InputLink::Route::Nvst)
+            m_restAt = now + kRest;
     }
+    if (due(m_restAt))
+        sendPosition(true);
     return again;
 }
 
 void InputCore::update()
 {
     const bool active = m_rig && m_rig->ready() && m_focused && !m_menuOpen && !m_picture.isEmpty() && !m_stream.isEmpty();
+    if (!active)
+        m_lingerUntil.reset();
     if (active != m_active) {
         if (!active)
             releaseHeld();
@@ -258,14 +308,32 @@ void InputCore::update()
             m_sentAt = {-1, -1};
         }
     }
+    sayWhetherLocked();
     if (m_pointerDirty) {
         m_pointerDirty = false;
         showPointer();
     }
 }
 
+void InputCore::stopLingering()
+{
+    if (!std::exchange(m_lingerUntil, std::nullopt))
+        return;
+    m_pointerDirty = true;
+    update();
+}
+
+void InputCore::sayWhetherLocked()
+{
+    const bool locked = relative() && !m_lingerUntil;
+    if (std::exchange(m_saidLocked, locked) != locked)
+        m_events.relativeChanged(locked);
+}
+
 void InputCore::showPointer()
 {
+    if (m_lingerUntil)
+        return;
     const Shown before = m_shown;
     if (!m_active)
         m_shown = Shown::Toolkit;
@@ -283,6 +351,7 @@ void InputCore::showPointer()
             at = QPointF(m_picture.x() + reappearance->x() * m_picture.width(),
                          m_picture.y() + reappearance->y() * m_picture.height());
             m_at = at;
+            m_moved = false; // the rig is there already
         }
         m_backend.unlock(at);
     }
@@ -299,7 +368,12 @@ void InputCore::showPointer()
             m_backend.lock();
         break;
     case Shown::Shape: m_backend.showShape(m_cursor.shape()); break;
-    case Shown::Image: m_backend.showImage(fitToScreen(*m_cursor.image(), m_ratio), m_ratio); break;
+    case Shown::Image:
+        if (m_cursor.visible())
+            m_backend.showImage(fitToScreen(*m_cursor.image(), m_ratio), m_ratio);
+        else
+            m_backend.hide();
+        break;
     }
 }
 
@@ -317,6 +391,9 @@ void InputCore::releaseHeld()
     m_buttons.clear();
     m_modifiers = 0;
     m_moved = false;
+    m_dragFrom.reset();
+    m_dropped.reset();
+    m_restAt.reset();
     m_dx = m_dy = m_wheel = 0;
 }
 
@@ -337,6 +414,8 @@ void InputCore::sendMovement()
 
 void InputCore::sendPosition(bool ordered)
 {
+    if (ordered)
+        m_restAt.reset();
     if (!m_at)
         return;
     // Positions go out in the game's own pixels, so where the tip of the pointer is on this screen

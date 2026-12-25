@@ -24,7 +24,7 @@ public:
 
     // Holds the pointer still and out of sight; only movement is reported.
     virtual void lock() = 0;
-    // Lets it go, at a place in the window if there is one.
+    // Lets it go, at a place in the window if there is one, or else where it was before.
     virtual void unlock(std::optional<QPointF> at) = 0;
 
     // Sends the desktop's own shortcuts, such as Alt+Tab, to the game as well.
