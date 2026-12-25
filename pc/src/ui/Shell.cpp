@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QScreen>
@@ -97,6 +98,12 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     m_idle.setInterval(60000);
     connect(&m_idle, &QTimer::timeout, this, &Shell::sleepIfIdle);
     m_idle.start();
+    const auto steer = [this] {
+        m_input.setKeyboardGrab(m_settings.keyboardGrab());
+        m_pads.setPointerSpeed(m_settings.mouseSpeed());
+    };
+    connect(&m_settings, &Settings::changed, this, steer);
+    steer();
     connect(&m_settings, &Settings::changed, this, [this] {
         if (Frames::reduced == reduced()) return;
         Frames::reduced = reduced();
@@ -132,13 +139,27 @@ Shell* Shell::instance()
 Shell* Shell::create(QQmlEngine*, QJSEngine*)
 {
     QJSEngine::setObjectOwnership(instance(), QJSEngine::CppOwnership);
-    for (QObject* o : std::initializer_list<QObject*>{instance()->model(), instance()->settings(), instance()->player(), instance()->pads()}) QJSEngine::setObjectOwnership(o, QJSEngine::CppOwnership);
+    for (QObject* o : std::initializer_list<QObject*>{instance()->model(), instance()->settings(), instance()->player(), instance()->pads(), instance()->shortcuts()}) QJSEngine::setObjectOwnership(o, QJSEngine::CppOwnership);
     return instance();
 }
 
 QString Shell::version() const { return QCoreApplication::applicationVersion(); }
 QString Shell::commit() const { return QStringLiteral(KUMORI_COMMIT); }
 QString Shell::system() const { return QSysInfo::prettyProductName(); }
+
+QString Shell::resolution() const
+{
+    const auto* s = m_window ? m_window->screen() : nullptr;
+    if (!s) return u"Unavailable"_s;
+    const QSize size = (QSizeF(s->size()) * s->devicePixelRatio()).toSize();
+    return u"%1 \u00d7 %2"_s.arg(size.width()).arg(size.height());
+}
+
+QString Shell::refresh() const
+{
+    const auto* s = m_window ? m_window->screen() : nullptr;
+    return s ? u"%1 Hz"_s.arg(QLocale().toString(s->refreshRate(), 'f', std::abs(s->refreshRate() - std::round(s->refreshRate())) < 0.05 ? 0 : 2)) : u"Unavailable"_s;
+}
 
 void Shell::attach(QQuickWindow* window)
 {
@@ -150,6 +171,7 @@ void Shell::attach(QQuickWindow* window)
         const auto* s = m_window->screen();
         Frames::shared().setRefresh(std::max(24.0, s->refreshRate()));
         m_player.setDisplay((QSizeF(s->size()) * s->devicePixelRatio()).toSize(), s->refreshRate());
+        emit screenChanged();
     };
     connect(window, &QWindow::screenChanged, this, screen);
     screen();
@@ -207,11 +229,17 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
         break;
     }
     case QEvent::MouseButtonPress:
+        m_shortcuts.stop();
+        [[fallthrough]];
     case QEvent::Wheel:
         setMode(Mode::Mouse);
         nudge();
         break;
+    case QEvent::ShortcutOverride:
+        if (m_shortcuts.catching() >= 0) event->accept();
+        break;
     case QEvent::KeyPress:
+        if (!m_fromPad && m_shortcuts.catching() >= 0 && m_shortcuts.caught(*static_cast<QKeyEvent*>(event))) return true;
         // Tab goes the way Down does, inside whatever is on top, instead of through everything.
         if (const auto* k = static_cast<QKeyEvent*>(event); !m_fromPad && (k->key() == Qt::Key_Tab || k->key() == Qt::Key_Backtab) && !(k->modifiers() & ~Qt::ShiftModifier)) {
             setMode(Mode::Keys);

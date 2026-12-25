@@ -183,15 +183,15 @@ Item {
                         width: 880
                         height: lines[1] ? 82 : 41
                         visible: page.game.summary !== ""
-                        TextMetrics { id: ruler; font.family: "Kumori Text"; font.pixelSize: Theme.body }
+                        FontMetrics { id: ruler; font.family: "Kumori Text"; font.pixelSize: Theme.body }
                         // Where the first line ends: the last word that still fits.
                         readonly property var lines: {
+                            if (ruler.font.pixelSize !== Theme.body) return ["", ""]; // not set up yet
                             const text = page.game.summary, words = text.split(" ");
                             let end = 0;
                             for (let i = 0; i < words.length; ++i) {
                                 const next = end + words[i].length + (i ? 1 : 0);
-                                ruler.text = text.slice(0, next);
-                                if (ruler.advanceWidth > width) return [text.slice(0, end), text.slice(end).trim()];
+                                if (ruler.advanceWidth(text.slice(0, next)) > width) return [text.slice(0, end), text.slice(end).trim()];
                                 end = next;
                             }
                             return [text, ""];
