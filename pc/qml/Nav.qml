@@ -1,0 +1,61 @@
+pragma Singleton
+import QtQuick
+import Kumori
+
+// Where the player is: which layer has the keys, the open game's page, and small things the
+// screens share.
+QtObject {
+    id: nav
+
+    // The layer on top. Arrows stay inside it, and closing it hands focus back.
+    property Item scope: null
+    property var layers: []
+
+    // The column focus is in, so Up and Down go straight up and down.
+    property real column: -1
+    // The page is being scrolled, so what passes under a resting pointer stays shut.
+    property bool scrolling: false
+
+    // The tile a game's page came from. It stays open underneath until focus is back on it.
+    property string held: ""
+    property var tiles: ({})
+    property GameMotion motion: null
+    // What tiles measure themselves against, and the game the background shows.
+    property Item scopeRoot: null
+    property var backdrop: null
+
+    signal openGame(var game, string source)
+    signal goTo(string place)
+    signal ask(string game, var then) // "End this game?"
+    signal say(string text)
+
+    function push(layer) {
+        if (scope === layer) return;
+        const w = layer.Window.window;
+        layers.push({ layer: layer, back: w ? w.activeFocusItem : null, below: scope });
+        scope = layer;
+    }
+    function pop(layer) {
+        for (let i = layers.length - 1; i >= 0; --i) {
+            if (layers[i].layer !== layer) continue;
+            const was = layers[i];
+            const top = i === layers.length - 1;
+            layers.splice(i, 1);
+            if (!top) {
+                layers[i].below = was.below;
+                layers[i].back = was.back;
+                return;
+            }
+            scope = was.below;
+            if (was.back && was.back.visible) was.back.forceActiveFocus(Qt.OtherFocusReason);
+            else if (scope) App.enter(scope);
+            return;
+        }
+    }
+
+    // A tile's frame on the stage as it is drawn, or null.
+    function tile(source) {
+        const t = tiles[source];
+        return t ? t.frame() : null;
+    }
+}
