@@ -71,6 +71,9 @@ endif()
 # The account, the library, settings and the player's state.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/gfn/*.cpp src/gfn/*.h src/app/*.cpp src/app/*.h
     src/pads/*.cpp src/pads/*.h src/ui/*.cpp src/ui/*.h src/stream/*.cpp src/stream/*.h src/stream/media/*.cpp src/stream/media/*.h src/stream/webrtc/*.cpp src/stream/webrtc/*.h src/stream/nvst/*.cpp src/stream/nvst/*.h)
+if(NOT UNIX OR APPLE)
+    list(FILTER CORE_SOURCES EXCLUDE REGEX "/OneWindow\\.")
+endif()
 
 qt_add_executable(kumori src/main.cpp ${CORE_SOURCES})
 target_include_directories(kumori PRIVATE src src/app src/core src/gfn src/stream src/stream/media src/pads src/ui)
