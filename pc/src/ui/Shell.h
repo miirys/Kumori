@@ -1,0 +1,109 @@
+#pragma once
+
+#include "app/AppModel.h"
+#include "app/Player.h"
+#include "core/Settings.h"
+#include "input/StreamInput.h"
+#include "pads/Pads.h"
+
+#include <QPointer>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTimer>
+
+class QQmlEngine;
+class QJSEngine;
+
+namespace kumori {
+
+// What the interface is built on: the app's parts under one name, how the player is steering it,
+// and moving focus around the screen with arrows or a controller.
+class Shell : public QObject {
+    Q_OBJECT
+    QML_NAMED_ELEMENT(App)
+    QML_SINGLETON
+    Q_PROPERTY(kumori::AppModel* model READ model CONSTANT)
+    Q_PROPERTY(kumori::Settings* settings READ settings CONSTANT)
+    Q_PROPERTY(kumori::Player* player READ player CONSTANT)
+    Q_PROPERTY(kumori::Pads* pads READ pads CONSTANT)
+    // The mouse moved last, rather than a key or a controller.
+    Q_PROPERTY(bool mouse READ mouse NOTIFY modeChanged)
+    Q_PROPERTY(bool pad READ pad NOTIFY modeChanged)
+    // Someone has touched something in the last minute and the window is in front. Backgrounds hold
+    // still otherwise, so an idle Kumori costs nothing.
+    Q_PROPERTY(bool awake READ awake NOTIFY awakeChanged)
+    Q_PROPERTY(bool reduced READ reduced NOTIFY reducedChanged)
+    // The graphics card can carry live glass and blur.
+    Q_PROPERTY(bool rich READ rich NOTIFY richChanged)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString commit READ commit CONSTANT)
+    Q_PROPERTY(QString system READ system CONSTANT)
+    Q_PROPERTY(QString startPage READ startPage CONSTANT)
+    Q_PROPERTY(QString windowed READ windowed CONSTANT)
+
+public:
+    static Shell* create(QQmlEngine*, QJSEngine*);
+    static Shell* instance();
+
+    AppModel* model() { return &m_model; }
+    Settings* settings() { return &m_settings; }
+    Player* player() { return &m_player; }
+    Pads* pads() { return &m_pads; }
+    StreamInput* input() { return &m_input; }
+    bool mouse() const { return m_mode == Mode::Mouse; }
+    bool pad() const { return m_mode == Mode::Pad; }
+    bool awake() const { return m_awake; }
+    bool reduced() const { return m_settings.reduceMotion(); }
+    bool rich() const { return m_rich; }
+    QString version() const;
+    QString commit() const;
+    QString system() const;
+    QString startPage() const { return m_startPage; }
+    QString windowed() const { return m_windowed; }
+    void setStartPage(const QString& p) { m_startPage = p; }
+    // "1600x900", or empty to go by the settings.
+    void setWindowed(const QString& size) { m_windowed = size; }
+
+    void attach(QQuickWindow* window);
+
+    // Moves focus from where it is to the nearest thing in that direction inside `scope`.
+    Q_INVOKABLE bool move(QQuickItem* scope, int key);
+    // The first thing in `scope` that takes focus.
+    Q_INVOKABLE bool enter(QQuickItem* scope);
+    Q_INVOKABLE void openLink(const QUrl& url);
+    Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE QString icon(const QString& name) const;
+    Q_INVOKABLE QString iconFont(const QString& name) const;
+    Q_INVOKABLE void stay() { nudge(); }
+
+signals:
+    void modeChanged();
+    void awakeChanged();
+    void reducedChanged();
+    void richChanged();
+    void scrolled(double dy);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    enum class Mode { Mouse, Keys, Pad };
+    Shell();
+    void setMode(Mode m);
+    void nudge();
+    void sleepIfIdle();
+
+    Settings m_settings;
+    AppModel m_model;
+    Pads m_pads;
+    Player m_player;
+    StreamInput m_input;
+    QPointer<QQuickWindow> m_window;
+    Mode m_mode = Mode::Mouse;
+    QPointF m_lastMouse;
+    bool m_awake = true, m_rich = true, m_fromPad = false;
+    QTimer m_idle;
+    QString m_startPage, m_windowed;
+};
+
+} // namespace kumori
