@@ -106,6 +106,7 @@ public:
     bool settled() const { return m_ending == 0 && !m_engine; }
 
     void showFixture(Phase phase, const QString& message, int queue, const Game& g, const StreamStats& s, bool failed);
+    void showFixtureWarning(double idleLeft, const QString& shortfall);
 
 signals:
     void phaseChanged();
