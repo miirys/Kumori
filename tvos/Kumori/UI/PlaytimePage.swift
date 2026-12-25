@@ -332,12 +332,12 @@ private struct SessionRow: View {
                     Text(session.title).lineLimit(1)
                     Text(dateLine)
                         .font(TVType.detail)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.rowSecondary)
                 }
                 Spacer(minLength: 20)
                 Text(PlaytimeFormat.duration(session.seconds))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.rowSecondary)
                 Image(systemName: "chevron.down")
                     .font(TVType.detail.weight(.semibold))
                     .foregroundStyle(.tertiary)
@@ -349,7 +349,7 @@ private struct SessionRow: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(d.0)
                                 .font(TVType.detail.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.rowSecondary)
                             Text(d.1)
                                 .font(TVType.callout.weight(.semibold))
                                 .lineLimit(1)
@@ -400,7 +400,7 @@ private struct GameTotalRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).lineLimit(1)
                     Spacer(minLength: 20)
-                    Text(PlaytimeFormat.duration(seconds)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(PlaytimeFormat.duration(seconds)).monospacedDigit().foregroundStyle(.rowSecondary)
                 }
                 HStack(spacing: 16) {
                     GeometryReader { geo in
@@ -412,7 +412,7 @@ private struct GameTotalRow: View {
                     .frame(height: 6)
                     Text(sessions == 1 ? "1 session" : "\(sessions.formatted()) sessions")
                         .font(TVType.detail)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.rowSecondary)
                         .fixedSize()
                 }
             }

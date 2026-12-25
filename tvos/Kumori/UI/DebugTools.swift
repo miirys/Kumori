@@ -47,12 +47,12 @@ private struct FindingRow: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(finding.title)
                         Spacer(minLength: TVTokens.group)
-                        Text(finding.value).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                        Text(finding.value).foregroundStyle(.rowSecondary).monospacedDigit().lineLimit(1)
                     }
                     if let detail = finding.detail {
                         Text(detail)
                             .font(TVType.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.rowSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -265,7 +265,7 @@ struct APIPage: View {
                     Button {} label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(e.path).font(TVType.body.monospaced())
-                            Text(e.what).font(TVType.caption).foregroundStyle(.secondary)
+                            Text(e.what).font(TVType.caption).foregroundStyle(.rowSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

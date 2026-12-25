@@ -275,12 +275,16 @@ struct DetailView: View {
         .defaultFocus($focus, "play")
         .task {
             // The page arrives in a cover over the screen that opened it, and the focus
-            // engine may not take the default at once. Ask until Play has it, and stop as
-            // soon as anything on the page is focused.
-            for wait in [60, 250, 600] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                if focus != nil || leaving { return }
-                focus = "play"
+            // engine takes nothing this faint: Play is all but clear until the page has grown.
+            // Ask until something on the page has kept focus. Three tries were not enough when
+            // the page came up slowly, and Play stood there without focus.
+            var held = 0
+            while held < 3 {
+                try? await Task.sleep(for: .milliseconds(100))
+                // A dialog or a sheet opened this early takes focus off the page too: asking
+                // then would go for a button underneath it.
+                if Task.isCancelled || leaving || tuning || confirming || viewing != nil { return }
+                if focus == nil { held = 0; focus = "play" } else { held += 1 }
             }
         }
         .onBack(perform: leave)
