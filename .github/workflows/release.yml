@@ -1,96 +1,61 @@
 name: Release
 
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Version to release, like 1.0.0
-        required: true
-      apps:
-        description: Which apps to build and attach
-        type: choice
-        default: all
-        options:
-          - all
-          - tvos
-          - tvos-and-link
+# Publishes 1.5.0 from builds that have already finished and been checked.
+# It takes no input: choose this branch and run it.
+on: workflow_dispatch
 
 permissions:
   contents: write
+  actions: read
+
+env:
+  GH_REPO: ${{ github.repository }}
+  BUILT: dc4ad21431c120b4ee940f3f166fae6ecb6a8b97
 
 jobs:
-  check:
-    name: Check versions
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      # The tag comes from the typed version, but the file names and the version each app
-      # shows come from the source. Stop before building if they disagree.
-      - name: Compare with the source
-        env:
-          VERSION: ${{ inputs.version }}
-          APPS: ${{ inputs.apps }}
-        run: |
-          android=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
-          link=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/link/build.gradle.kts)
-          tvos=$(sed -n 's/.*MARKETING_VERSION: *//p' tvos/project.yml | tr -d "\"' ")
-          desktop=$(sed -n 's/^  "version": "\(.*\)",/\1/p' desktop/package.json)
-          fail=0
-          # An Apple TV release (with or without Kumori Link, which keeps its own version
-          # numbers) leaves the Android and desktop versions alone.
-          if [ "$APPS" = "all" ]; then
-            [ "$desktop" = "$VERSION" ] || { echo "::error::desktop/package.json has version $desktop, not $VERSION"; fail=1; }
-            [ "$android" = "$VERSION" ] || { echo "::error::android/app/build.gradle.kts has versionName $android, not $VERSION"; fail=1; }
-          fi
-          [ "$tvos" = "$VERSION" ] || { echo "::error::tvos/project.yml has MARKETING_VERSION $tvos, not $VERSION"; fail=1; }
-          [ -f "docs/release-$VERSION.md" ] || { echo "::error::docs/release-$VERSION.md is missing"; fail=1; }
-          # The notes name the Link file, so they must match the Link's own version.
-          if [ "$APPS" = "tvos-and-link" ]; then
-            grep -q "KumoriLink-$link.apk" "docs/release-$VERSION.md" || { echo "::error::docs/release-$VERSION.md doesn't name KumoriLink-$link.apk"; fail=1; }
-          fi
-          exit $fail
-
-  android:
-    needs: check
-    if: inputs.apps != 'tvos'
-    uses: ./.github/workflows/android.yml
-    with:
-      link-only: ${{ inputs.apps == 'tvos-and-link' }}
-
-  tvos:
-    needs: check
-    uses: ./.github/workflows/tvos.yml
-
-  desktop:
-    needs: check
-    if: inputs.apps == 'all'
-    uses: ./.github/workflows/desktop.yml
-
   publish:
     name: Publish
-    needs: [android, tvos, desktop]
-    # Run when the skipped jobs were skipped on purpose, but never after a failure.
-    if: ${{ !cancelled() && !failure() && needs.tvos.result == 'success' && (inputs.apps != 'tvos-and-link' || needs.android.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-
-      - uses: actions/download-artifact@v7
         with:
-          path: dist
-          merge-multiple: true
+          ref: ${{ env.BUILT }}
+          persist-credentials: false
+
+      - name: Collect the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          gh run download 51790020379 -n kumori-windows -D windows
+          gh run download 51790020379 -n kumori-flatpak -D linux
+          gh run download 51789999103 -n kumori-tvos -D tvos
+          gh run download 51790001126 -n kumori-android -D android
+          cp "$(find windows -name Kumori-Setup.exe)" dist/Kumori-1.5.0-windows-setup.exe
+          cp "$(find windows -name Kumori-Windows.zip)" dist/Kumori-1.5.0-windows-x64.zip
+          cp "$(find linux -name Kumori.flatpak)" dist/Kumori-1.5.0-linux-x86_64.flatpak
+          cp "$(find tvos -name Kumori-1.5.0-tvos-unsigned.ipa)" dist/
+          cp "$(find android -name KumoriLink-0.3.2.apk)" dist/
+          cp pc/packaging/linux-setup-prompt.md dist/
+
+      - name: Compare with the checked files
+        working-directory: dist
+        run: |
+          sha256sum --check --strict <<'SUMS'
+          c4fae405b5637f08c3dc77102d4cd76832ce7ca2aea9c4f96a4698e38210e5d7  Kumori-1.5.0-windows-setup.exe
+          4ce3ba9402d926b17d5ef1a462f7dfce39d15b78659c1acfcd3f2843fd5935a8  Kumori-1.5.0-windows-x64.zip
+          64647984d17732071baafccb04452fde3bb4f7da6d73d6934fbf46ada54b1791  Kumori-1.5.0-linux-x86_64.flatpak
+          b6a285d57836998b26df1efa00f2680f6d0d27bceefa7bb71641f7dd310029eb  Kumori-1.5.0-tvos-unsigned.ipa
+          4e8ee5687d27a52492ed07cf1c166f49bf40d76e47ce986df5c4305a515dd014  KumoriLink-0.3.2.apk
+          f3e42c7c3ea6af8d97aba67b96660373f8823616d0f3ef421ee24a5339d1738a  linux-setup-prompt.md
+          SUMS
 
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
-          gh release create "v$VERSION" dist/* \
-            --target "$GITHUB_SHA" \
-            --title "Kumori $VERSION" \
-            --notes-file "docs/release-$VERSION.md"
+          gh release create v1.5.0 dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$BUILT" \
+            --title "Kumori 1.5.0" \
+            --notes-file docs/release-1.5.0.md
