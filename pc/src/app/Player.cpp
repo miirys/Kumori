@@ -1,6 +1,7 @@
 #include "app/Player.h"
 
 #include "input/StreamInput.h"
+#include "stream/media/AudioOut.h"
 #include "stream/media/PictureFeed.h"
 
 #include <QCoroFuture>
@@ -266,7 +267,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     ask.title = g.title;
     ask.accountLinked = v ? v->owned : true;
     if (!m_safe) ask.dlss = m_settings->dlss();
-    ask.audioChannels = m_settings->audioChannels(8);
+    ask.audioChannels = speakers();
     ask.controllers = padBitmap(m_pads->connected());
     ask.gamepad = m_pads->leading() && m_pads->connected();
 
@@ -370,7 +371,7 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     r.appId = appId;
     r.mode = t;
     r.route = m_route;
-    r.audioChannels = m_route == Route::Native ? m_settings->audioChannels(8) : 2;
+    r.audioChannels = m_route == Route::Native ? speakers() : 2;
     r.controllers = padBitmap(m_pads->connected());
     r.gamepad = m_pads->leading() && m_pads->connected();
     return r;
@@ -422,6 +423,10 @@ void Player::reconnect(const QString& step, std::optional<Mode> mode)
 
 // ---- The stream ----
 
+// Left to Kumori, it is as many as the sound output has. One that was picked is asked for as it is,
+// and mixed down here if it has to be.
+int Player::speakers() const { return m_settings->audioChannels(m_settings->audioLayout() == u"auto" ? AudioOut::deviceChannels() : 8); }
+
 void Player::connectTo(const CloudSession& s)
 {
     setPhase(Phase::Connecting, u"Connecting to the rig"_s);
@@ -437,7 +442,7 @@ void Player::connectTo(const CloudSession& s)
     c.mode = m;
     c.codec = m_safe ? u"h264"_s : m_codecInstead.isEmpty() ? m_settings->codec() : m_codecInstead;
     c.kbps = bitrateKbps(m, m_settings->bitrate());
-    c.audioChannels = m_settings->audioChannels(8);
+    c.audioChannels = speakers();
     c.displayHz = m_displayHz;
     c.muted = m_muted;
     c.feed = m_feed;

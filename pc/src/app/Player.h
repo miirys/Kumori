@@ -161,6 +161,7 @@ private:
     Pads* m_pads;
     QPointer<StreamInput> m_input;
     std::shared_ptr<PictureFeed> m_feed;
+    int speakers() const;
     StreamEngine* m_engine = nullptr;
     QFuture<void> m_closing;
     QElapsedTimer m_closedAt, m_clock;

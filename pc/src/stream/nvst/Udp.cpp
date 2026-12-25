@@ -1,0 +1,92 @@
+#include "stream/nvst/Udp.h"
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+namespace kumori {
+
+#ifdef _WIN32
+using Handle = SOCKET;
+static void shut(Handle h) { closesocket(h); }
+static int waitOn(pollfd* p, int ms) { return WSAPoll(p, 1, ms); }
+#else
+using Handle = int;
+static void shut(Handle h) { ::close(h); }
+static int waitOn(pollfd* p, int ms) { return ::poll(p, 1, ms); }
+#endif
+
+static sockaddr_in addressOf(const Peer& p)
+{
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = p.ip;
+    a.sin_port = htons(p.port);
+    return a;
+}
+
+Peer Peer::of(const std::string& address, std::uint16_t port)
+{
+    in_addr a{};
+    if (inet_pton(AF_INET, address.c_str(), &a) != 1) return {};
+    return {a.s_addr, port};
+}
+
+Udp::~Udp()
+{
+    if (m_handle != -1) shut(Handle(m_handle));
+}
+
+bool Udp::open(int receiveBuffer)
+{
+    const Handle h = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (std::intptr_t(h) == -1) return false;
+    m_handle = std::intptr_t(h);
+#ifdef _WIN32
+    u_long on = 1;
+    ioctlsocket(h, FIONBIO, &on);
+#else
+    ::fcntl(h, F_SETFL, ::fcntl(h, F_GETFL) | O_NONBLOCK);
+    ::fcntl(h, F_SETFD, FD_CLOEXEC);
+#endif
+    // A 4K picture comes as one burst. The system caps this at what it allows.
+    ::setsockopt(h, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&receiveBuffer), sizeof receiveBuffer);
+    sockaddr_in a = addressOf({});
+    socklen_t length = sizeof a;
+    if (::bind(h, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::getsockname(h, reinterpret_cast<sockaddr*>(&a), &length) != 0) return false;
+    m_port = ntohs(a.sin_port);
+    return true;
+}
+
+void Udp::send(View data, const Peer& to) const
+{
+    const sockaddr_in a = addressOf(to);
+    // A datagram the network cannot take now is a lost one, and everything here copes with loss.
+    [[maybe_unused]] const auto sent = ::sendto(Handle(m_handle), reinterpret_cast<const char*>(data.data()), data.size(), 0, reinterpret_cast<const sockaddr*>(&a), sizeof a);
+}
+
+bool Udp::wait(int ms) const
+{
+    pollfd p{Handle(m_handle), POLLIN, 0};
+    return waitOn(&p, ms) > 0;
+}
+
+std::span<std::uint8_t> Udp::read(std::span<std::uint8_t> buffer, Peer* from) const
+{
+    sockaddr_in a{};
+    socklen_t length = sizeof a;
+    const auto n = ::recvfrom(Handle(m_handle), reinterpret_cast<char*>(buffer.data()), buffer.size(), 0, reinterpret_cast<sockaddr*>(&a), &length);
+    if (n <= 0) return {};
+    if (from) *from = {a.sin_addr.s_addr, ntohs(a.sin_port)};
+    return buffer.first(std::size_t(n));
+}
+
+} // namespace kumori
