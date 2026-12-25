@@ -85,6 +85,7 @@ struct MainView: View {
     /// The blurred art behind every tab: the game that last had focus.
     @StateObject private var ambient = TVAmbient()
     @EnvironmentObject private var app: AppModel
+    @Environment(\.tvReduceMotion) private var reduced
     /// Where Search and Settings start. Only fixtures set these.
     private let searchText: String
     private let settingsPath: [SettingsRoute]
@@ -150,6 +151,27 @@ struct MainView: View {
             DetailView(game: g, stage: gameStage) { closeDetail() }
                 .id(g.id)
                 .presentationBackground(.clear)
+        }
+        .onChange(of: detail == nil) { _, gone in if gone { pageTakenDown() } }
+    }
+
+    /// Back pressed before focus has reached a new page goes to the system, which takes the page
+    /// down without asking it. Its picture is drawn here and stayed up: a game's art with no words
+    /// and no buttons, over a screen where Select did nothing. Sends the picture home instead.
+    private func pageTakenDown() {
+        // `closeDetail` clears both at once, so a picture still here was left behind.
+        guard detail == nil, let stage = gameStage else { return }
+        let finish: () -> Void = { if gameStage === stage { closeDetail() } }
+        if !reduced, let tile = stage.currentTile() {
+            stage.retarget(tile)
+            stage.motion.close(then: finish)
+        } else {
+            stage.motion.fadeOut(reduced: reduced, then: finish)
+        }
+        // The page may still have been arriving, and start its opening over this.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            finish()
         }
     }
 

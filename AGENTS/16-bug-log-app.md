@@ -139,6 +139,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: `SettingsRowStyle` names all three text levels for focus and for rest (`TVColor.inkSecondary`), and a unit test holds them to 4.5 to 1.
 - Avoid: a button style that swaps the text colour names the second and third levels too.
 
+### A game's picture stayed up with no words or buttons
+- Symptom: Back and then Select while a game's page was opening left only its art on screen. Nothing answered, and the next Back left the app.
+- Cause: until focus reaches the page, tvOS handles Back itself and dismisses the cover. `detail` went nil without `closeDetail`, so the picture, which `MainView` draws, was never taken away, and every later page waited for it.
+- Fix: `MainView.pageTakenDown` sends the picture home whenever the page has gone and its picture has not. `testBackWhileAPageIsOpening` checks it.
+- Avoid: the system can dismiss a cover without calling its Back handler. Anything drawn for a cover outside it has to be cleared when its item goes nil.
+
 ## Account, library and settings
 
 ### Signed out after a restart although the sign in was still good
