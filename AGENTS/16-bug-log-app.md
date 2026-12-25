@@ -154,8 +154,14 @@ The second half of the bug log: the interface, the account, library and settings
 ### Closing the screenshot viewer lost your place
 - Symptom: after stepping several screenshots along and pressing Back, focus went to the first screenshot opened, not the one just shown.
 - Cause: two things. The cards are in a lazy row, which makes them only near the edge of the screen, so the card asked for did not exist. And when a cover closes, the system puts focus back on the control that opened it, after `onDismiss` has run, over the request made there.
-- Fix: the row scrolls along with the viewer, and until the right card has kept focus, nothing else on the page can take it (`returning` in `DetailView`). `testScreenshotViewerReturnsToTheOneOnScreen` checks it.
+- Fix: the row scrolls along with the viewer, and until the right card has kept focus, no other card can take it (`returning` in `DetailView`). A disabled card loses its rounded corners, so they are drawn for that moment. `testScreenshotViewerReturnsToTheOneOnScreen` checks it.
 - Avoid: `onDismiss` can only send focus back to the control that opened the cover. To land anywhere else, leave the system no other choice until it has landed.
+
+### Up did nothing from most screenshots
+- Symptom: on a game page, Up from a screenshot in the middle or on the right left focus where it was. Only the ones right under Play worked.
+- Cause: the buttons' focus section was only as wide as the buttons, on the left. The focus engine looks straight up and found nothing there.
+- Fix: the section is as wide as the page. `testScreenshotViewerReturnsToTheOneOnScreen` checks it from the middle of the row.
+- Avoid: a short row above a wide one needs a focus section as wide as the page.
 
 ### A second quick Back in Settings was lost
 - Symptom: (found by reading the code) Back twice in quick succession from a choice page ended on the row that opened it, not on the category.

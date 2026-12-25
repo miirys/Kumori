@@ -184,9 +184,9 @@ struct DetailView: View {
     @State private var viewing: String?
     /// The screenshot last opened, so focus goes back to it when the viewer closes.
     @State private var lastViewed: String?
-    /// The screenshot stepped to in the viewer, until its card has focus. While it is set,
-    /// nothing else on the page takes focus: the system puts focus back on the card that
-    /// opened the viewer, over any request made as the viewer closes.
+    /// The screenshot stepped to in the viewer, until its card has focus. While it is set, no
+    /// other card takes focus: the system puts focus back on the one that opened the viewer,
+    /// over any request made as the viewer closes.
     @State private var returning: String?
     /// Focus is below the first screen.
     @State private var below = false
@@ -221,7 +221,6 @@ struct DetailView: View {
                                 // The first screen ends a little short, so the next section
                                 // peeks in under the buttons and says there is more below.
                                 page(running: running)
-                                    .disabled(returning != nil)
                                     .frame(height: max(600, geo.size.height - Self.peek))
                                     .id("top")
                                 details(width: geo.size.width, running: running)
@@ -243,8 +242,9 @@ struct DetailView: View {
                         .scrollClipDisabled()
                         .onChange(of: focus) { _, now in
                             // Nil is focus leaving the page (a dialog over it, or the page
-                            // closing), not focus going below: keep things as they were.
-                            guard let now else { return }
+                            // closing), not focus going below: keep things as they were. So
+                            // does focus on its way back to a screenshot.
+                            guard let now, returning == nil else { return }
                             let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
                             motion.setFocusSection(section(for: now))
@@ -382,6 +382,10 @@ struct DetailView: View {
                 history(running: running)
                     .modifier(ChainRide(motion: motion, piece: .caption, blurs: false))
             }
+            // As wide as the page, so Up from any screenshot reaches the buttons, not only
+            // from the ones right under them.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
             .padding(.top, 38)
             .padding(.bottom, 30)
         }
@@ -486,10 +490,13 @@ struct DetailView: View {
                                     } label: {
                                         TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
                                             .frame(width: column, height: column * 9 / 16)
+                                            // The system squares off a card that can't take
+                                            // focus: these are its own corners.
+                                            .clipShape(RoundedRectangle(cornerRadius: waits(url) ? 20 : 0, style: .continuous))
                                     }
                                     .buttonStyle(.card)
                                     .focused($focus, equals: "shot|" + url)
-                                    .disabled(returning != nil && returning != url)
+                                    .disabled(waits(url))
                                     .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
                                     .accessibilityIdentifier("detail-shot-\(i + 1)")
                                     .modifier(SectionReveal(motion: motion, section: 0, item: i))
@@ -650,10 +657,13 @@ struct DetailView: View {
 
     private func launch() { player?.launch(game, session: nil) }
 
+    /// A card that can't take focus yet, because it is going to another one.
+    private func waits(_ url: String) -> Bool { returning != nil && returning != url }
+
     /// Where focus goes when nothing has asked for it.
     private var landing: String { returning.map { "shot|" + $0 } ?? "play" }
 
-    /// Only a backstop, in case the viewer never reports that it has gone: the page must not
+    /// Only a backstop, in case the viewer never reports that it has gone: the cards must not
     /// stay closed to focus.
     private func reopenLater() {
         guard returning != nil else { return }
@@ -663,8 +673,8 @@ struct DetailView: View {
         }
     }
 
-    /// The viewer has gone: focus goes to the card of the screenshot it was on. The rest of
-    /// the page takes focus again once that card has kept it past the system's own choice.
+    /// The viewer has gone: focus goes to the card of the screenshot it was on. The
+    /// other cards take focus again once that card has kept it past the system's own choice.
     private func returnToShot() {
         guard let shot = lastViewed else { return }
         let card = "shot|" + shot
