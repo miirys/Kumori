@@ -136,6 +136,9 @@ void StreamInput::setLink(std::shared_ptr<InputLink> link)
         QMetaObject::invokeMethod(this, [old] {}, Qt::QueuedConnection);
     });
     if (link) {
+        // It may still be hidden from steering the menus with keys or a controller.
+        if (m_window)
+            m_window->setCursor(Qt::ArrowCursor);
         link->onCursor([input = m_input.get()](InputLink::CursorSource source, std::span<const std::uint8_t> bytes) {
             input->post([input, source, copy = std::vector(bytes.begin(), bytes.end())] {
                 input->core().cursorMessage(source, copy);

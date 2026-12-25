@@ -52,17 +52,8 @@ public:
 
     bool sendCommand(Lane, std::uint16_t, View) override { return false; }
 
-    void onCursor(CursorHandler handler) override
-    {
-        std::scoped_lock hold(m_cursorLock);
-        m_cursor = std::move(handler);
-    }
-
-    void cursor(View message)
-    {
-        std::scoped_lock hold(m_cursorLock);
-        if (m_cursor) m_cursor(CursorSource::Channel, message);
-    }
+    void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
+    void cursor(View message) { m_cursors.take(CursorSource::Channel, message); }
 
     void setChannels(std::shared_ptr<rtc::DataChannel> ordered, std::shared_ptr<rtc::DataChannel> loose)
     {
@@ -74,9 +65,9 @@ public:
 
 private:
     std::atomic<int> m_version{0};
-    std::mutex m_lock, m_cursorLock;
+    std::mutex m_lock;
     std::shared_ptr<rtc::DataChannel> m_ordered, m_loose;
-    CursorHandler m_cursor;
+    CursorInbox m_cursors;
 };
 
 // ---- Pictures and sound ----
