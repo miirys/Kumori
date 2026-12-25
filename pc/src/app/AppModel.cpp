@@ -523,8 +523,11 @@ void AppModel::arrange()
     for (const auto& s : m_sessions.mid(1)) if (const auto g = gameFor(s.appId)) also.games << *g;
     if (!also.games.isEmpty()) rows << also;
     Shelf recent{u"recent"_s, u"Recently played"_s, {}};
-    for (const auto& g : m_library) if (g.lastPlayed().isValid() && g.id != hero.id) recent.games << g;
+    for (const auto& g : m_library) if (g.lastPlayed().isValid()) recent.games << g;
     std::ranges::stable_sort(recent.games, [](const Game& a, const Game& b) { return a.lastPlayed() > b.lastPlayed(); });
+    m_recentList.set(recent.games.mid(0, 12));
+    // On Home the game in the banner is not shown twice.
+    recent.games.removeIf([&](const Game& g) { return g.id == hero.id; });
     recent.games = recent.games.mid(0, 12);
     if (!recent.games.isEmpty()) rows << recent;
     for (auto s : m_shelves) {
