@@ -1,0 +1,131 @@
+# Built with: flatpak-builder --user --install-deps-from=flathub --repo=repo build-flatpak packaging/app.kumori.Kumori.yml
+id: app.kumori.Kumori
+runtime: org.kde.Platform
+runtime-version: '6.12'
+sdk: org.kde.Sdk
+command: kumori
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # The graphics card, and controllers with their rumble, motion and lights.
+  - --device=all
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.ScreenSaver
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /mkspecs
+  - '*.a'
+  - '*.la'
+modules:
+  - name: qcoro
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+      - -DQCORO_BUILD_EXAMPLES=OFF
+      - -DQCORO_WITH_QML=OFF
+      - -DQCORO_WITH_QTDBUS=OFF
+    sources:
+      - type: git
+        url: https://github.com/qcoro/qcoro.git
+        tag: v0.12.0
+        commit: ef1231ae490465b4f592ca326eee6d56a3d802ae
+
+  - name: qtkeychain
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_WITH_QT6=ON
+      - -DBUILD_TRANSLATIONS=OFF
+      - -DBUILD_TEST_APPLICATION=OFF
+    sources:
+      - type: git
+        url: https://github.com/frankosterfeld/qtkeychain.git
+        tag: 0.17.0
+        commit: 85835a638c6598ecd712473c555360a29746aad1
+
+  - name: libsrtp
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DENABLE_OPENSSL=ON
+      - -DLIBSRTP_TEST_APPS=OFF
+    sources:
+      - type: git
+        url: https://github.com/cisco/libsrtp.git
+        tag: v2.8.1
+        commit: 6ff02afa8d2dc3f2e8896af391d137c1c66ff6fa
+
+  - name: usrsctp
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -Dsctp_build_shared_lib=OFF
+      - -Dsctp_build_programs=OFF
+      - -Dsctp_werror=OFF
+    sources:
+      - type: git
+        url: https://github.com/sctplab/usrsctp.git
+        tag: 0.9.5.0
+        commit: 07f871bda23943c43c9e74cc54f25130459de830
+
+  - name: libdatachannel
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DUSE_SYSTEM_SRTP=ON
+      - -DNO_WEBSOCKET=ON
+      - -DNO_EXAMPLES=ON
+      - -DNO_TESTS=ON
+    sources:
+      - type: git
+        url: https://github.com/paullouisageneau/libdatachannel.git
+        tag: v0.25.0
+        commit: af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc
+
+  - name: qrencode
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DWITH_TOOLS=NO
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    sources:
+      - type: git
+        url: https://github.com/fukuchi/libqrencode.git
+        tag: v4.1.1
+        commit: 715e29fd4cd71b6e452ae0f4e36d917b43122ce8
+
+  - name: nv-codec-headers
+    no-autogen: true
+    make-install-args:
+      - PREFIX=/app
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/FFmpeg/nv-codec-headers.git
+        tag: n12.2.72.0
+        commit: c69278340ab1d5559c7d7bf0edf615dc33ddbba7
+
+  - name: kumori
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - build
+          - build-flatpak
+          - .flatpak-builder
+          - repo

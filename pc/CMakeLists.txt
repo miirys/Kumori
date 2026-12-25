@@ -101,6 +101,12 @@ endif()
 target_link_libraries(kumori PRIVATE ${KUMORI_LIBRARIES})
 
 install(TARGETS kumori RUNTIME DESTINATION bin)
+if(UNIX AND NOT APPLE)
+    include(GNUInstallDirs)
+    install(FILES packaging/app.kumori.Kumori.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES packaging/app.kumori.Kumori.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES assets/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps RENAME app.kumori.Kumori.png)
+endif()
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)

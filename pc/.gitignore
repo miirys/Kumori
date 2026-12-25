@@ -1,2 +1,6 @@
 /build*/
 /result*
+/.flatpak-builder/
+/build-flatpak/
+/repo/
+/Kumori.flatpak
