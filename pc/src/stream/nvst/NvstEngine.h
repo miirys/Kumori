@@ -40,7 +40,7 @@ private:
     QCoro::Task<std::optional<Refusal>> attempt(QUrl endpoint);
     std::unique_ptr<NvstRun> makeRun();
     void watch();
-    void fail(const QString& words, const QString& detail, bool normal = false);
+    void fail(const QString& words, const QString& detail, Ending how = Ending::Broken);
     Codec pick() const;
     void takeDown();
 

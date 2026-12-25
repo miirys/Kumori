@@ -197,7 +197,7 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
         try {
             const auto s = co_await get(base, active.sessionId);
             if (s.ready()) co_return s;
-            if (s.status < 1 || s.status > 3) throw SessionError(hasEnded, -1);
+            if (s.status < 1 || s.status > 3) throw SessionError(hasEnded, SessionError::Over);
         } catch (const SessionError& e) {
             // Gone. Waiting out the clock would not bring it back.
             if (e.ended()) throw SessionError(hasEnded, 0, 404);

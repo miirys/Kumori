@@ -83,6 +83,8 @@ public:
     // The display the stream will be shown on, for its shape and refresh rate.
     void setDisplay(QSize pixels, double hz);
     void setInput(StreamInput* input) { m_input = input; }
+    // The keys that open the menu now, to tell a first player about.
+    void setMenuKeys(std::function<QString()> keys) { m_menuKeys = std::move(keys); }
 
     // Play or Resume. Ignored while a stream is up or on its way: a press that reached a page under
     // the stream must not tear it down.
@@ -130,7 +132,10 @@ private:
     Mode chosen() const;
     Mode target();
     void start(const Game& g);
-    void resume(const ActiveSession& a, const Game& g);
+    // `instead` is the mode it was just asked for without a picture, when this is the next way to try.
+    void resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead = {});
+    void sessionEnds(int seconds);
+    void sayHint();
     void begin(const Game& g, Obtain obtain);
     QCoro::Task<void> work(int run, Obtain obtain);
     QCoro::Task<CloudSession> obtainFresh(std::shared_ptr<Cloudmatch> cm, int run, Game g);
@@ -143,7 +148,8 @@ private:
     void goLive();
     void tick();
     void judge(double now);
-    void end(const QString& words, const QString& detail, bool failed);
+    // `another` is false where asking for the game in another way could not help.
+    void end(const QString& words, const QString& detail, bool failed, bool another = true);
     bool fallBack(const QString& detail);
     bool restartSilent();
     void afterPause(int ms, std::function<void()> then);
@@ -193,6 +199,12 @@ private:
 
     QTimer m_watchdog, m_ticker;
     QDateTime m_liveSince, m_pictureSince;
+    QDateTime m_playingSince; // the game's first picture; a reconnect or a change of mode keeps it
+    // What a picture last came up with in this launch. A reconnect that fails says nothing against
+    // a way in that has worked.
+    std::optional<std::pair<Route, Mode>> m_worked;
+    int m_endMark = 0; // of the last "Your session ends in"
+    std::function<QString()> m_menuKeys;
     qint64 m_lastPresented = 0;
     double m_lastPresentedAt = 0;
     int m_sizeChecks = 0;

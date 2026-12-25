@@ -25,6 +25,7 @@ Facts about the project:
 | Apple TV input tests | `tvos-input.yml` | Changes to the input files | `swift test --package-path tvos/InputTests` |
 | Android | `android.yml` | Android changes | Rust library, Android APK, Kumori Link APK |
 | Desktop | `desktop.yml` | Desktop changes | Linux and Windows builds with an end to end test |
+| PC | `pc.yml` | Changes to `pc/` | The Nix package with its tests, and the Flatpak as the `kumori-flatpak` artifact |
 | Release | `release.yml` | Manual dispatch only | Checks versions, builds the chosen apps, creates the GitHub release |
 
 Things to know about CI:
@@ -42,6 +43,7 @@ Each app has its own version in its own file:
 - Android TV: `versionName` in `android/app/build.gradle.kts`.
 - Kumori Link: `versionName` in `android/link/build.gradle.kts`. Link has its own version numbers, separate from the app versions. Its versionCode follows the same major, minor, patch formula.
 - Desktop: `version` in `desktop/package.json`.
+- PC: `project(Kumori VERSION ...)` in `pc/CMakeLists.txt` and `version` in `pc/packaging/package.nix`. The Release workflow does not include it yet.
 
 ## Cutting a release
 

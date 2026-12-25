@@ -236,7 +236,7 @@ void WebRtcEngine::fail(const QString& words, const QString& detail)
     m_over = true;
     m_wait.stop();
     m_gather.stop();
-    emit stopped(words, detail, false);
+    emit stopped(words, detail, Ending::Broken);
 }
 
 // Signs in to the session's signalling server and waits for the rig's offer. If the socket closes

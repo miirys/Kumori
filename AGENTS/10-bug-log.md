@@ -223,6 +223,19 @@ Entry shape:
 - Cause: controllers were not handed back to the interface when the stream screen went.
 - Fix: hand them back when the screen closes.
 
+### PC: the app crashed when the rig sent the time left
+
+- What: a stream over the browser route ended in a crash the moment the rig announced the session's remaining time.
+- Cause: `const auto left = QJsonDocument::fromJson(text).object()["..."]` keeps a reference into a temporary object.
+- Fix: `const QJsonValue left`.
+- Avoid: never use `auto` for the result of `[]` on a JSON object that is not a named constant. Run `webrig` after changes to a route; it found this one.
+
+### PC: the stream settings sheet did not take the keyboard
+
+- What: with the sheet open, focus stayed on the button behind it and Escape left the game page.
+- Cause: focus was sent into the sheet while its contents were still fully clear, and the search for something to focus skips what cannot be seen.
+- Fix: `Shell::enter` looks a second time without that rule.
+
 ### Desktop: the hand pointer showed as a question mark
 - Symptom: found by reading, not reported. The hand came out as "help", and "unavailable" as a hand.
 - Cause: the table of standard pointers missed id 11, a second arrow, so 12 and 13 were off by one.
