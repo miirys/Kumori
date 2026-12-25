@@ -180,10 +180,16 @@ QCoro::Task<QList<PlayedSession>> fetch(QString token, QString access, bool unli
             if (style) {
                 answer = co_await ask(a, b, *style);
             } else {
+                // A header that is refused is refused whatever comes with it, so only the ones
+                // that got further are asked again.
+                QList<int> auths{0, 1, 2, 3, 4};
                 for (int extra = 0; extra < 3 && !style; ++extra) {
-                    for (int auth = 0; auth < 5 && !style; ++auth) {
+                    for (const int auth : QList<int>(auths)) {
                         answer = co_await ask(a, b, {auth, extra});
-                        if (answer.code >= 200 && answer.code < 300 && answer.json.exists()) style = Style{auth, extra};
+                        if (answer.code == 401 || answer.code == 403) auths.removeOne(auth);
+                        if (answer.code < 200 || answer.code >= 300 || !answer.json.exists()) continue;
+                        style = Style{auth, extra};
+                        break;
                     }
                 }
             }
