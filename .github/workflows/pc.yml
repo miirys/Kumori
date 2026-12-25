@@ -2,6 +2,7 @@ name: PC
 
 on:
   push:
+    branches: [main]
     paths:
       - 'pc/**'
       - '.github/workflows/pc.yml'

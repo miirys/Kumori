@@ -97,7 +97,7 @@ Item {
 
         Glass {
             width: parent.width
-            height: list.height + 36
+            height: list.height + 48
             radius: 44
             // The selected category's fill glides from one to the next.
             Rectangle {
@@ -114,7 +114,7 @@ Item {
             Column {
                 id: list
                 x: 20
-                y: 18
+                y: 28
                 width: parent.width - 40
                 Repeater {
                     id: rows
