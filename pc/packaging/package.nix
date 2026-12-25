@@ -50,7 +50,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "kumori";
-  version = "0.1.0";
+  version = "1.5.0";
 
   src = lib.fileset.toSource {
     root = ./..;
