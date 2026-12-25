@@ -19,6 +19,9 @@ final class GamePageStage: ObservableObject {
     /// The page itself came up. The screen that opened it checks this, so a page that never
     /// appeared can't leave its picture over everything with nothing to press Back on.
     var presented = false
+    /// Back on the page itself, for a press that comes while focus is still on the tile. Set
+    /// while the page is up.
+    var back: (() -> Void)?
     /// The whole screen, edge to edge, in the coordinates tiles are measured in (the
     /// window's). Never the stage view's own frame: that is laid out inside the TV's safe
     /// area, and a page grown to it stopped 80 points short of each side and 60 short of the
@@ -635,6 +638,7 @@ struct DetailView: View {
         stage.presented = true
         guard !opened, !leaving else { return }
         opened = true
+        self.stage?.back = leave
         stage.motion.open(source: stage.origin?.id, origin: stage.origin?.frame,
                           sections: sectionCounts, reduced: reduced)
     }

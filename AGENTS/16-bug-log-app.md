@@ -46,6 +46,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Cause: a page opened while the previous one was still being dismissed.
 - Fix: do not open a page while the last is dismissing, and take the picture away if the page never comes up.
 
+### Back while a game page was opening landed on the tab bar
+- Symptom: Select, then Back at once: the page went away, but focus was on the tab bar, so the next Select opened nothing and the next Back left the app.
+- Cause: a new page takes a moment to get focus. Until then the press goes to the card underneath, and from there to the tab view.
+- Fix: while a page is up, Back on the screens under it goes to the page (`gamePageBack`, `MainView.pageBack`).
+- Avoid: a cover is not the only thing that can get a press while it comes up. Test Back at 0, 0.1, 0.25 and 0.5 s after Select (`testBackWhileOpeningEndsOnTheCard`).
+
 ### End Game confirmation reported both End and Cancel
 - Cause: a 0.35 s fallback that ends the session when the dialog's dismissal is not reported cleared the confirmation, so the late dismissal also called cancel. Caught by the focus tests.
 - Fix: mark the presentation handled when the fallback ends it.
