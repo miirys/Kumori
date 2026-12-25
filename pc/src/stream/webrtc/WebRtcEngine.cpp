@@ -405,7 +405,9 @@ void WebRtcEngine::answer(const QString& raw)
             } catch (const std::exception&) {
             }
         }
-        m_gather.start(4000);
+        // A server that tells this computer its outside address answers at once or not at all. The
+        // rig learns that address from our first packet anyway, so a silent one is not waited out.
+        m_gather.start(1200);
         m_pc->setLocalDescription(rtc::Description::Type::Answer);
     } catch (const std::exception& e) {
         fail(u"Couldn\u2019t set up the stream. Try again."_s, u"negotiation failed: "_s + QString::fromUtf8(e.what()).left(120));
