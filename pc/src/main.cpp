@@ -34,7 +34,7 @@ static void showStream(kumori::Shell* shell, const QString& state)
         p->showFixture(Phase::Live, {}, 0, g, s, false);
         if (state == u"menu") p->setMenuOpen(true);
         if (state == u"idle") p->showFixtureWarning(42, {});
-        if (state == u"behind") p->showFixtureWarning(-1, u"Asked for 1440p at 120 fps, the rig sends 60"_s);
+        if (state == u"behind") p->showFixtureWarning(-1, u"Only 74 of 120 fps is arriving, so your connection or the rig may be slow"_s);
         if (state == u"notice") QTimer::singleShot(600, p, [p] { emit p->notice(u"1 h of playtime left this month"_s); });
     }
 }
@@ -48,7 +48,6 @@ int main(int argc, char** argv)
 #endif
     QGuiApplication::setApplicationName(u"kumori"_s);
     QGuiApplication::setOrganizationName(u"kumori"_s);
-    QGuiApplication::setApplicationDisplayName(u"Kumori"_s);
     QGuiApplication::setApplicationVersion(QStringLiteral(KUMORI_VERSION));
     QGuiApplication::setDesktopFileName(u"app.kumori.Kumori"_s);
 
