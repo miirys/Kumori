@@ -54,3 +54,12 @@ Files, under `android/link/src/main/kotlin/app/kumori/link`: `LinkActivity.kt` (
 Its interface follows the same design rules as tvOS: black, monochrome, system style glass where available, no pills or outlines. Its fonts are in `src/main/assets`, because Android 7 can't load them from resources.
 
 Tests are in `android/link/src/test` and need no device: `./gradlew :link:testDebugUnitTest` in `android/`. They run the relay over a real local socket and draw every state of the screen. `-Dlink.shots=<folder>` saves the pictures. Run `:link:lintDebug` too: it catches calls that older Android versions don't have. CI runs both.
+
+## Remote Test (`android/remotetest`)
+
+A small test app, not part of any release. It checks whether an Android box can pair with a Siri Remote and hear its microphone through a USB Bluetooth adapter. It has been tried against a simulated adapter and remote only, not on a real box.
+
+- Android 11 only gives a Bluetooth remote's reports to apps with a system permission (`isHidCharUuid` in `GattService.java`), so the box's built in Bluetooth can't be used. The app claims a USB adapter instead and has its own small Bluetooth LE host in `RemoteHost.kt`.
+- Realtek RTL8761BU adapters need firmware each time they get power. `Realtek.kt` loads it from the assets.
+- `tools/fake_remote.py` is the simulated adapter and remote. Start it on a port, then run `./gradlew :remotetest:testDebugUnitTest -Dadapter=<port>`. Without the port that test is skipped.
+- Pairing the remote with anything else removes it from the Apple TV until it is paired back.
