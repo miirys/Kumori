@@ -153,7 +153,10 @@ bool VideoDecoder::deliver(FramePtr frame)
         m_refusals = m_feed->refusals();
         // The window could not draw the picture where it lies. Read it back from now on; if even
         // that is refused, this way is of no use.
-        if (m_copy) return false;
+        if (m_copy) {
+            m_unwanted = true;
+            return false;
+        }
         m_copy = true;
         qCInfo(decodeLog) << "copying pictures";
     }
@@ -244,7 +247,6 @@ void VideoDecoder::run()
             continue;
         }
         const bool mute = std::exchange(m_silent, 0) >= 12;
-        const bool copying = m_copy && m_feed->refusals() != m_refusals;
         {
             std::scoped_lock hold(m_lock);
             ++m_counters.failed;
@@ -252,7 +254,7 @@ void VideoDecoder::run()
         }
         // One broken picture is the network's doing. A fresh one that will not decode is this way
         // of decoding.
-        if ((unit.key && ++m_errors >= 2) || copying || mute) nextWay();
+        if ((unit.key && ++m_errors >= 2) || std::exchange(m_unwanted, false) || mute) nextWay();
         else if (m_context) avcodec_flush_buffers(m_context);
         if (onKeyframeNeeded) onKeyframeNeeded();
     }

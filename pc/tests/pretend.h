@@ -23,9 +23,11 @@ inline std::pair<EVP_PKEY*, X509*> identity()
     X509_gmtime_adj(X509_getm_notBefore(x), -3600);
     X509_gmtime_adj(X509_getm_notAfter(x), 86400);
     X509_set_pubkey(x, key);
-    auto* name = X509_get_subject_name(x);
+    auto* name = X509_NAME_new();
     X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("rig"), -1, -1, 0);
+    X509_set_subject_name(x, name);
     X509_set_issuer_name(x, name);
+    X509_NAME_free(name);
     for (auto [nid, value] : {std::pair{NID_subject_alt_name, "IP:127.0.0.1"}, std::pair{NID_basic_constraints, "critical,CA:TRUE"}}) {
         auto* e = X509V3_EXT_conf_nid(nullptr, nullptr, nid, value);
         X509_add_ext(x, e, -1);
