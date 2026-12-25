@@ -46,6 +46,14 @@ The second half of the bug log: the interface, the account, library and settings
 - Cause: a page opened while the previous one was still being dismissed.
 - Fix: do not open a page while the last is dismissing, and take the picture away if the page never comes up.
 
+### Back while a game page was opening landed on the tab bar
+- Symptom: Select, then Back at once: the page went away, but focus was on the tab bar, so the next Select opened nothing and the next Back left the app.
+- Cause: the card gives up focus as the page comes up, and Play had none for the first second or two. With nothing focused the system takes Back itself, pulls the page down without asking it, and picks the tab bar.
+- Fix: the page holds focus from its first frame with a clear button (`detail-opening`) that goes away once the buttons are up and Play takes over (`DetailView.holding`). Back then always reaches the page.
+- Tried and dropped: catching Back on the screens underneath (it never arrived there), and asking for focus back on the card afterwards (it worked now and then).
+- Asking for Play while the clear button was still there did nothing, however often. It has to be removed in the same step.
+- Avoid: never show a screen with nothing focused, even for a moment. Test Back at 0, 0.1, 0.25 and 0.5 s after Select (`testBackWhileOpeningEndsOnTheCard`). Record what `UIFocusSystem` says before choosing a fix: three guesses here were wrong.
+
 ### End Game confirmation reported both End and Cancel
 - Cause: a 0.35 s fallback that ends the session when the dialog's dismissal is not reported cleared the confirmation, so the late dismissal also called cancel. Caught by the focus tests.
 - Fix: mark the presentation handled when the fallback ends it.

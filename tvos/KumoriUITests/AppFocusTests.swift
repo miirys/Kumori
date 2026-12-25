@@ -342,6 +342,49 @@ final class AppFocusTests: XCTestCase {
         app.terminate()
     }
 
+    /// Back while a page is opening ends where Back always does: on the card the page came
+    /// from. A second quick Back doesn't leave the app. With no page up, Back still goes to
+    /// the tab bar.
+    func testBackWhileOpeningEndsOnTheCard() {
+        let app = FixtureHarness.launch("app-library")
+        reachContent(app, prefix: "lockup-")
+        let card = focused(app)
+        for wait in [0, 0.1, 0.25, 0.5] {
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: wait)
+            XCUIRemote.shared.press(.menu)
+            Thread.sleep(forTimeInterval: 2.5)
+            check(app, is: card, "Back \(wait) s after Select")
+            reachContent(app, prefix: "lockup-")
+        }
+        XCUIRemote.shared.press(.select)
+        XCUIRemote.shared.press(.menu)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 2.5)
+        XCTAssertEqual(app.state, .runningForeground, "Two quick Backs left the app")
+        check(app, hasPrefix: "lockup-", "Two quick Backs")
+        reachContent(app, prefix: "lockup-")
+        FixtureHarness.press(.menu)
+        checkTabBar(app, "Back with no page up")
+    }
+
+    /// The same from the banner's Details button, which takes focus back in its own way.
+    func testBackWhileOpeningFromTheBannerEndsOnDetails() {
+        let app = FixtureHarness.launch("app-home-running")
+        reachContent(app, prefix: "hero-")
+        for wait in [0, 0.25] {
+            FixtureHarness.press(.right)
+            check(app, is: "hero-details", "Right from Resume")
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: wait)
+            XCUIRemote.shared.press(.menu)
+            Thread.sleep(forTimeInterval: 2.5)
+            check(app, is: "hero-details", "Back \(wait) s after Details")
+            FixtureHarness.press(.left)
+            check(app, is: "hero-play", "Left from Details")
+        }
+    }
+
     // MARK: Helpers
 
     private func closePage() {

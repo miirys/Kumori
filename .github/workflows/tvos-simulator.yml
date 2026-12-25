@@ -17,6 +17,10 @@ on:
       - "tvos/**"
       - ".github/workflows/tvos-simulator.yml"
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Run only this test or class, such as KumoriUITests/AppFocusTests. Empty runs everything."
+        default: ""
 
 permissions:
   contents: read
@@ -86,6 +90,7 @@ jobs:
         env:
           # xcodebuild hands TEST_RUNNER_* variables to the test runner without the prefix.
           TEST_RUNNER_KUMORI_CAPTURE_DIR: ${{ github.workspace }}/tvos/captures
+          ONLY: ${{ inputs.only }}
         run: |
           mkdir -p captures
           set -o pipefail
@@ -96,6 +101,7 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-sim \
             -resultBundlePath results.xcresult \
+            ${ONLY:+"-only-testing:$ONLY"} \
             > test.log 2>&1
 
       - name: Test summary
@@ -131,7 +137,8 @@ jobs:
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v6
-        if: failure()
+        # A run of chosen tests is for reading, so its log is kept when it passes too.
+        if: failure() || inputs.only != ''
         with:
           name: kumori-tvos-test-results
           path: |

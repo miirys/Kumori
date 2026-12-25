@@ -69,6 +69,7 @@ Scrolling:
 - The lower sections are cut off at the picture's bottom edge while the page is smaller than the screen (`InsidePicture`). They start just below the first screen, so they hung under the picture, over the tiles.
 - A page that fades in place only fades its picture. Shrinking the picture with the words showed the screen underneath around its edges.
 - Keep the focused element faintly present (not fully transparent) during the open, so the focus engine always has something to land on.
+- That is not enough on its own: Play still had no focus for the first second or two. The page holds focus itself until the buttons are up (see 16, "Back while a game page was opening").
 
 ## The Home banner's Details
 
