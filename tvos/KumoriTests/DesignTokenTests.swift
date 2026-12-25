@@ -72,6 +72,10 @@ final class DesignTokenTests: XCTestCase {
         for text in [TVColor.ink, TVColor.inkSecondary] {
             XCTAssertGreaterThanOrEqual(Contrast.ratio(UIColor(text), UIColor(white: 0.89, alpha: 1)), 4.5)
         }
+        var row = EnvironmentValues()
+        XCTAssertEqual(TVRowSecondary().resolve(in: row), TVColor.tertiary)
+        row.tvOnPlatter = true
+        XCTAssertEqual(TVRowSecondary().resolve(in: row), TVColor.inkSecondary)
     }
 }
 

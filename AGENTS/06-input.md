@@ -91,6 +91,9 @@ Lessons on the Android side:
 - A replaced Apple TV keeps saying HELLO. It only gets the box back when the new one is done, or the two swap it every second.
 - The relay outlives one screen: a second copy of the activity can start before the first is destroyed. Only the owner may stop it.
 - When the app loses focus, let go of every button. Android sends no release to a window that isn't in front.
+- A HID descriptor can hold a mouse or a keyboard beside the pad. `HidGamepad.parse` skips those collections, or a mouse's X and Y become the left stick.
+- Never claim a USB HID device Android already reads. Nothing gives it back to the kernel, so a mouse or headset stays dead until it is plugged in again.
+- Format numbers with `String.plain`, not `format`. `format` follows the box's language and wrote "2,4 ms". Never put a device name in the format string itself: a percent sign in it crashes.
 - With no Apple TV listening, nothing ticks and the Wi-Fi lock is released.
 
 Lessons on the tvOS side:

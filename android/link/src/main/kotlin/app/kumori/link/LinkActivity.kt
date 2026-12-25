@@ -161,6 +161,12 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         return super.dispatchKeyEvent(event)
     }
 
+    /** A phone has no Menu button. A tap shows the same. */
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_UP) screen.info()
+        return true
+    }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (pads.motion(event)) return true
         return super.dispatchGenericMotionEvent(event)
@@ -204,6 +210,8 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         override fun run() {
             checking = pads.all.isNotEmpty() && SystemClock.uptimeMillis() < checkUntil
             for (p in pads.all.values) if (lastSent[p.deviceId] != snapshot(p)) changed(p)
+            // [changed] may have asked for the next look already. Two at once would never merge.
+            main.removeCallbacks(this)
             if (checking) main.postDelayed(this, 250)
         }
     }
@@ -250,11 +258,14 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
 
     private fun address() = interfaces().firstOrNull()?.second
 
-    /** Every network this box is on and its address there, cable first. */
+    /**
+     * Every home network this box is on and its address there, cable first, then Wi-Fi. A phone's
+     * mobile connection and a VPN don't count: no Apple TV can find it there.
+     */
     private fun interfaces(): List<Pair<String, String>> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { nif ->
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isPointToPoint && it.supportsMulticast() }.flatMap { nif ->
             nif.inetAddresses.toList().filterIsInstance<Inet4Address>().map { nif.name to it.hostAddress!! }
-        }.sortedBy { if (it.first.startsWith("eth")) 0 else 1 }
+        }.sortedBy { if (it.first.startsWith("eth")) 0 else if (it.first.startsWith("wlan")) 1 else 2 }
     }.getOrDefault(emptyList())
 
     private var lastStats = Relay.Stats()
@@ -271,7 +282,7 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         appendLine("Uptime: ${LogBook.uptime()}   in front: $focused")
         appendLine("Network: " + interfaces().joinToString(", ") { it.first }.ifEmpty { "none" })
         val s = Link.relay.stats()
-        fun ms(v: Double?) = v?.let { "%.2f".format(it) } ?: "-"
+        fun ms(v: Double?) = v?.let { "%.2f".plain(it) } ?: "-"
         appendLine("Apple TV: ${if (s.connected) s.subscriberName ?: "connected" else "none"}  round trip ${ms(s.rttMs)} ms (min ${ms(s.rttMinMs)}, max ${ms(s.rttMaxMs)})  sent ${s.sent}  ${s.sentPerSecond}/s  lost pings ${s.lost}  udp ${s.port}")
         appendLine("Input devices:")
         for (id in InputDevice.getDeviceIds()) InputDevice.getDevice(id)?.let { appendLine("  " + Pads.describe(it)) }
@@ -283,13 +294,13 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         onMain { pads.all.values.map { p -> JSONObject().apply {
             put("player", p.slot + 1); put("name", p.name); put("buttons", "0x%04x".format(p.buttons))
             put("lt", p.ltByte()); put("rt", p.rtByte())
-            put("left", "%.3f, %.3f".format(p.lx, p.ly)); put("right", "%.3f, %.3f".format(p.rx, p.ry))
+            put("left", "%.3f, %.3f".plain(p.lx, p.ly)); put("right", "%.3f, %.3f".plain(p.rx, p.ry))
             put("events", p.events)
         } } }?.forEach { list.put(it) }
         return JSONObject().apply {
             put("inFront", focused)
             put("appleTv", s.subscriberName ?: if (s.connected) "connected" else JSONObject.NULL)
-            put("roundTripMs", s.rttMs ?: JSONObject.NULL)
+            put("roundTripMs", s.rttMs?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL)
             put("packetsPerSecond", s.sentPerSecond)
             put("packetsSent", s.sent)
             put("lostPings", s.lost)

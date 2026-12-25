@@ -148,10 +148,13 @@ class UsbPadDriver(
         }
     }
 
-    /** Device names seen by the last scan, to tell a fresh plug-in from a pad that was there at launch. */
-    private var present: Set<String> = emptySet()
+    /**
+     * Device names seen by the last scan, to tell a fresh plug-in from a pad that was there at
+     * launch. Null before the first scan: a box with nothing plugged in has an empty one.
+     */
+    private var present: Set<String>? = null
 
-    private fun attachedLive(dev: UsbDevice) = present.isNotEmpty() && dev.deviceName !in present
+    private fun attachedLive(dev: UsbDevice) = present?.let { dev.deviceName !in it } ?: false
 
     /** True for devices matched by res/xml/usb_pads.xml. */
     private fun listed(dev: UsbDevice, pick: Pick) =
@@ -188,9 +191,14 @@ class UsbPadDriver(
             // Boot keyboards and mice (protocol 1 and 2) are left to Android.
             if (c == UsbConstants.USB_CLASS_HID && proto == 0 && hid == null) hid = Pick(Kind.HID, intf, inEp, outEp)
         }
-        // Only take over HID devices Android did not already turn into an input device.
-        if (hid != null && (dev.vendorId == VENDOR_8BITDO || !androidHasInputFor(dev))) return hid
+        // Only take over HID devices Android made nothing of. One it did is mostly a mouse, a
+        // keyboard or a headset, and would stop working. 8BitDo's dongle shows up as a keyboard.
+        if (hid != null && (dev.vendorId == VENDOR_8BITDO || !androidKnows(dev))) return hid
         return null
+    }
+
+    private fun androidKnows(dev: UsbDevice): Boolean = android.view.InputDevice.getDeviceIds().any { id ->
+        android.view.InputDevice.getDevice(id)?.let { it.vendorId == dev.vendorId && it.productId == dev.productId } ?: false
     }
 
     private fun androidHasInputFor(dev: UsbDevice): Boolean =
