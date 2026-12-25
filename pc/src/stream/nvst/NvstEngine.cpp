@@ -38,16 +38,8 @@ public:
         return m_run->bundle().command(channel, code, payload);
     }
 
-    void onCursor(CursorHandler handler) override
-    {
-        std::scoped_lock hold(m_cursorLock);
-        m_cursor = std::move(handler);
-    }
-    void cursor(bool bitmap, View payload)
-    {
-        std::scoped_lock hold(m_cursorLock);
-        if (m_cursor) m_cursor(bitmap ? CursorSource::BitmapCommand : CursorSource::SystemCommand, payload);
-    }
+    void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
+    void cursor(bool bitmap, View payload) { m_cursors.take(bitmap ? CursorSource::BitmapCommand : CursorSource::SystemCommand, payload); }
 
     void attach(NvstRun* run)
     {
@@ -60,9 +52,8 @@ public:
 private:
     std::atomic<int> m_version{0};
     mutable std::shared_mutex m_lock;
-    std::mutex m_cursorLock;
     NvstRun* m_run = nullptr;
-    CursorHandler m_cursor;
+    CursorInbox m_cursors;
 };
 
 // ---- The engine ----

@@ -2,7 +2,10 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace kumori {
 
@@ -50,6 +53,33 @@ public:
     // Called on the transport's thread. Hand the work on; do not block.
     // Setting an empty handler returns once no call is running.
     virtual void onCursor(CursorHandler handler) = 0;
+};
+
+// Passes cursor messages on. The rig sends each pointer image once, and the first ones come before
+// the picture does, so what nobody has asked for yet is kept for the first one who asks.
+class CursorInbox {
+public:
+    void listen(InputLink::CursorHandler handler)
+    {
+        const std::scoped_lock hold(m_lock);
+        m_handler = std::move(handler);
+        if (!m_handler) return;
+        m_heard = true;
+        for (const auto& [source, message] : std::exchange(m_early, {})) m_handler(source, message);
+    }
+    void take(InputLink::CursorSource source, std::span<const std::uint8_t> message)
+    {
+        const std::scoped_lock hold(m_lock);
+        if (m_handler) m_handler(source, message);
+        else if (!m_heard && m_early.size() < kMostEarly) m_early.emplace_back(source, std::vector(message.begin(), message.end()));
+    }
+
+private:
+    static constexpr std::size_t kMostEarly = 512;
+    std::mutex m_lock;
+    InputLink::CursorHandler m_handler;
+    std::vector<std::pair<InputLink::CursorSource, std::vector<std::uint8_t>>> m_early;
+    bool m_heard = false;
 };
 
 } // namespace kumori
