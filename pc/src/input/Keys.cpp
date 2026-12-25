@@ -1,8 +1,7 @@
 #include "input/Keys.h"
 
 #include "input/InputRecords.h"
-
-#include <linux/input-event-codes.h>
+#include "input/PlaceCodes.h"
 
 #include <algorithm>
 #include <array>
@@ -51,6 +50,62 @@ constexpr auto kByCode = [] {
 } // namespace
 
 std::uint16_t keyFromLinux(std::uint32_t code) { return code < kByCode.size() ? kByCode[code] : 0; }
+
+// Up to F12 Linux numbers keys by the codes the first PC keyboards sent, which are the ones Windows
+// still reports.
+std::uint32_t linuxFromScan(std::uint8_t scan, bool extended)
+{
+    if (!extended) {
+        switch (scan) {
+        case 0x54: return KEY_SYSRQ; // Print Screen with Alt held
+        case 0x59: return KEY_KPEQUAL;
+        case 0x70: return KEY_KATAKANAHIRAGANA;
+        case 0x71: return KEY_HANJA;
+        case 0x72: return KEY_HANGEUL;
+        case 0x73: return KEY_RO;
+        case 0x76: return KEY_F24;
+        case 0x79: return KEY_HENKAN;
+        case 0x7b: return KEY_MUHENKAN;
+        case 0x7d: return KEY_YEN;
+        case 0x7e: return KEY_KPCOMMA;
+        case 0xf1: return KEY_HANJA;
+        case 0xf2: return KEY_HANGEUL;
+        }
+        if (scan >= 0x64 && scan <= 0x6e)
+            return KEY_F13 + (scan - 0x64);
+        return scan <= KEY_F12 ? scan : 0;
+    }
+    switch (scan) {
+    case 0x10: return KEY_PREVIOUSSONG;
+    case 0x19: return KEY_NEXTSONG;
+    case 0x1c: return KEY_KPENTER;
+    case 0x1d: return KEY_RIGHTCTRL;
+    case 0x20: return KEY_MUTE;
+    case 0x22: return KEY_PLAYPAUSE;
+    case 0x24: return KEY_STOPCD;
+    case 0x2e: return KEY_VOLUMEDOWN;
+    case 0x30: return KEY_VOLUMEUP;
+    case 0x35: return KEY_KPSLASH;
+    case 0x37: return KEY_SYSRQ;
+    case 0x38: return KEY_RIGHTALT;
+    case 0x45: return KEY_NUMLOCK;
+    case 0x46: return KEY_PAUSE; // with Ctrl held
+    case 0x47: return KEY_HOME;
+    case 0x48: return KEY_UP;
+    case 0x49: return KEY_PAGEUP;
+    case 0x4b: return KEY_LEFT;
+    case 0x4d: return KEY_RIGHT;
+    case 0x4f: return KEY_END;
+    case 0x50: return KEY_DOWN;
+    case 0x51: return KEY_PAGEDOWN;
+    case 0x52: return KEY_INSERT;
+    case 0x53: return KEY_DELETE;
+    case 0x5b: return KEY_LEFTMETA;
+    case 0x5c: return KEY_RIGHTMETA;
+    case 0x5d: return KEY_COMPOSE;
+    default: return 0;
+    }
+}
 
 std::uint16_t modifierOf(std::uint16_t vk)
 {

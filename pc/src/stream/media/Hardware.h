@@ -7,7 +7,7 @@
 #include <functional>
 #include <vector>
 
-struct AVBufferRef;
+struct ID3D11Device;
 
 namespace kumori {
 
@@ -42,6 +42,13 @@ namespace hardware {
 
 // Called on the render thread when the window has its graphics context.
 void describe(const Graphics& g);
+#ifdef Q_OS_WIN
+// The device the window is drawn with. Pictures are decoded on it as well, so that they never leave
+// the graphics card. It changes when the driver is updated or restarts; null when it goes away.
+void setDevice(ID3D11Device* device);
+// A reference the caller gives back with Release, or null.
+ID3D11Device* device();
+#endif
 // Starts looking on a thread of its own.
 void look();
 // The answers wait for the look to finish, which takes some tens of milliseconds at start.
@@ -51,6 +58,7 @@ struct Way {
     Decode decode;
     QString device;    // the card, where there is a choice
     QSize largest;     // zero when the driver does not say
+    bool slow = false; // done by the card's shaders rather than by a video chip
 };
 // Best first, always ending in software.
 std::vector<Way> ways(Codec c);

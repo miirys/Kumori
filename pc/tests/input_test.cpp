@@ -5,7 +5,7 @@
 #include <QBuffer>
 #include <QTest>
 
-#include <linux/input-event-codes.h>
+#include "input/PlaceCodes.h"
 
 using namespace kumori;
 using namespace std::chrono_literals;
@@ -344,6 +344,7 @@ private slots:
         QCOMPARE(g.actions, std::vector{StreamAction::Microphone});
     }
 
+#ifndef Q_OS_WIN
     void layoutsHaveGeForceNowsNames()
     {
         for (const auto& [name, tag] : {std::pair{"French", "fr-FR"}, {"French (BEPO)", "fr-FR"}, {"French (US)", "en-US"},
@@ -351,6 +352,30 @@ private slots:
                                         {"Norwegian", "nb-NO"}, {"Japanese", "ja-106"}, {"English (Dvorak)", "en-US"},
                                         {"English (UK)", "en-GB"}, {"Spanish", "es-ES_tradnl"}, {"", "en-US"}})
             QCOMPARE(gfnKeyboardLayout(QString(name)), tag);
+    }
+#endif
+
+    void windowsLocalesBecomeGeForceNowsNames()
+    {
+        for (const auto& [locale, tag] : {std::pair<const char*, const char*>
+                 {"de-DE", "de-DE"}, {"de-CH", "de-CH"}, {"de-LU", "de-DE"}, {"es-ES", "es-ES_tradnl"}, {"es-AR", "es-MX"},
+                 {"ja-JP", "ja-106"}, {"en-GB", "en-GB"}, {"en-NZ", "en-US"}, {"fr-CA", "fr-CA"}, {"nl-BE", "nl-BE"},
+                 {"nl-NL", "nl-NL"}, {"cy-GB", "cy-GB"}, {"iu-Latn-CA", "iu-Latn-CA"}, {"zh-HK", "zh-HK"}, {"zh-TW", "zh-TW"}, {"", "en-US"}})
+            QCOMPARE(QString::fromUtf8(gfnKeyboardLayoutFor(locale)), QString(tag));
+    }
+
+    void windowsScanCodesBecomePlaces()
+    {
+        QCOMPARE(linuxFromScan(0x11, false), KEY_W);
+        QCOMPARE(linuxFromScan(0x1c, false), KEY_ENTER);
+        QCOMPARE(linuxFromScan(0x1c, true), KEY_KPENTER);
+        QCOMPARE(linuxFromScan(0x1d, true), KEY_RIGHTCTRL);
+        QCOMPARE(linuxFromScan(0x38, true), KEY_RIGHTALT);
+        QCOMPARE(linuxFromScan(0x47, false), KEY_KP7);
+        QCOMPARE(linuxFromScan(0x47, true), KEY_HOME);
+        QCOMPARE(linuxFromScan(0x53, true), KEY_DELETE);
+        QCOMPARE(linuxFromScan(0x5b, true), KEY_LEFTMETA);
+        QCOMPARE(linuxFromScan(0x7f, false), 0u);
     }
 
     void nativeRigStopsDrawingItsPointer()

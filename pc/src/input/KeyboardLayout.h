@@ -11,10 +11,15 @@ namespace kumori {
 // takes a few milliseconds.
 QString keyboardLayout();
 
+// The nearest one GeForce NOW knows to a Windows locale, for example "de-CH" or "es-AR".
+std::string_view gfnKeyboardLayoutFor(std::string_view locale);
+
+#ifndef Q_OS_WIN
 // The same for a layout by the name XKB gives it, for example "German (Switzerland)".
 QString gfnKeyboardLayout(const QString& xkbName);
 
 // And by its short names, for example "ch" and "fr".
 std::string_view gfnKeyboardLayout(std::string_view layout, std::string_view variant);
+#endif
 
 } // namespace kumori
