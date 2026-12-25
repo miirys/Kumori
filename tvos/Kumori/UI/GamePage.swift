@@ -280,11 +280,36 @@ struct DetailView: View {
             // Ask until something on the page has kept focus. Three tries were not enough when
             // the page came up slowly, and Play stood there without focus.
             var held = 0
+#if DEBUG
+            if FocusLog.on, FocusLog.page != "held" {
+                for i in 0..<30 {
+                    let tries = FocusLog.page == "tries"
+                    try? await Task.sleep(for: .milliseconds(tries ? [60, 250, 600][min(i, 2)] : 80))
+                    let shown = Double(active.motion.chain[ChainPiece.buttons.rawValue].x)
+                    focusNote("page loop focus=\(focus ?? "nil") buttons=\(shown) engine=\(LinkNavigator.focusedDescription.prefix(40))")
+                    if Task.isCancelled || leaving { return }
+                    if tries {
+                        if focus != nil || i > 2 { return }
+                        focus = "play"
+                    } else if focus != nil, LinkNavigator.focusedFrame != nil {
+                        held += 1
+                        if held > 2 { return }
+                    } else {
+                        held = 0
+                        if focus != nil { focus = nil; try? await Task.sleep(for: .milliseconds(20)) }
+                        if Task.isCancelled || leaving { return }
+                        focus = "play"
+                    }
+                }
+                return
+            }
+#endif
             while held < 3 {
                 try? await Task.sleep(for: .milliseconds(100))
                 // A dialog, a sheet or a stream opened this early takes focus off the page too:
                 // asking then would go for a button underneath it, for as long as it is up.
                 if Task.isCancelled || leaving || tuning || confirming || viewing != nil || player?.active == true { return }
+                focusNote("page loop focus=\(focus ?? "nil") buttons=\(Double(active.motion.chain[ChainPiece.buttons.rawValue].x))")
                 if focus == nil { held = 0; focus = "play" } else { held += 1 }
             }
         }

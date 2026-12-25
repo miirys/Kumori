@@ -346,8 +346,18 @@ final class AppFocusTests: XCTestCase {
 
     /// Temporary: prints what the focus engine did for each way of taking focus back.
     func testFocusLog() {
-        for way in ["none", "state", "engine"] {
-            let app = FixtureHarness.launch("app-library", ["-focusLog", "1", "-focusReturn", way])
+        for (way, page) in [("none", "tries"), ("state", "held"), ("engine", "engine")] {
+            let app = FixtureHarness.launch("app-library", ["-focusLog", "1", "-focusReturn", way, "-pageFocus", page])
+            // First a page that opens and closes in its own time, for when Play gets focus.
+            for wait in [3.0, 1.2] {
+                reachContent(app, prefix: "lockup-")
+                XCUIRemote.shared.press(.select)
+                Thread.sleep(forTimeInterval: wait)
+                XCUIRemote.shared.press(.menu)
+                Thread.sleep(forTimeInterval: 2.5)
+                let line = "FOCUS \(way) opened for \(wait) s: ends on \(focused(app))"
+                XCTContext.runActivity(named: line) { _ in }
+            }
             for (n, presses) in [(0.0, [XCUIRemote.Button.menu]), (0.25, [.menu]), (0, [.menu, .menu]), (0, [.menu, .select])].enumerated() {
                 reachContent(app, prefix: "lockup-")
                 XCUIRemote.shared.press(.select)
