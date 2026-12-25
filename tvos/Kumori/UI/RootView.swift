@@ -163,7 +163,6 @@ struct MainView: View {
     private func pageTakenDown() {
         // `closeDetail` clears both at once, so a picture still here was left behind.
         guard detail == nil, let stage = gameStage else { return }
-        focusNote("pageTakenDown")
         let finish: () -> Void = { if gameStage === stage { closeDetail() } }
         if !reduced, let tile = stage.currentTile() {
             stage.retarget(tile)
@@ -195,7 +194,6 @@ struct MainView: View {
             return
         }
         queued = nil
-        focusNote("open \(source)")
         let stage = GamePageStage(game: g, origin: zoomSources.sources[source], motion: pageMotion)
         withTransaction(\.disablesAnimations, true) {
             detailSource = source
@@ -211,7 +209,6 @@ struct MainView: View {
     }
 
     private func closeDetail() {
-        focusNote("closeDetail queued=\(queued != nil)")
         withTransaction(\.disablesAnimations, true) {
             detail = nil
             gameStage = nil
