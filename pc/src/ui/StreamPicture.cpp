@@ -11,10 +11,14 @@
 #include <QOpenGLExtraFunctions>
 #endif
 #include <QQuickWindow>
+#include <QRunnable>
 #include <QSGGeometryNode>
 #include <QSGMaterial>
 #include <QSGRendererInterface>
 #include <QSGTexture>
+#include <QThread>
+
+#include <atomic>
 
 extern "C" {
 #include <libavutil/frame.h>
@@ -49,7 +53,35 @@ namespace kumori {
 
 using namespace Qt::StringLiterals;
 
+// What the item, its node and the decoder's wake-up share. They live on three threads.
+struct PictureLine {
+    std::atomic<bool> asked{false};               // a drawing is on its way
+    std::atomic<QQuickWindow*> window{nullptr};   // set where drawing has a thread of its own
+    std::atomic<int> generation{-1};              // the stream the node shows, or -1 without a node
+    std::atomic<int> width{0}, height{0};
+};
+
 namespace {
+
+// Draws the window again from its render thread, without the interface taking part.
+class DrawJob final : public QRunnable {
+public:
+    DrawJob(QQuickWindow* window, std::shared_ptr<PictureLine> line) : m_window(window), m_line(std::move(line)) {}
+    ~DrawJob() override
+    {
+        if (!m_ran) m_line->asked = false; // the window is not on screen, so the next picture asks again
+    }
+    void run() override
+    {
+        m_ran = true;
+        m_window->update();
+    }
+
+private:
+    QQuickWindow* m_window;
+    std::shared_ptr<PictureLine> m_line;
+    bool m_ran = false;
+};
 
 // ---- The material: three planes and the numbers that turn them into colour ----
 
@@ -424,12 +456,17 @@ private:
 
 class PictureNode final : public QSGGeometryNode {
 public:
-    explicit PictureNode(QQuickWindow* window) : planes(window), m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
+    PictureNode(QQuickWindow* window, std::shared_ptr<PictureFeed> feed, std::shared_ptr<PictureLine> line)
+        : m_window(window), m_feed(std::move(feed)), m_line(std::move(line)), m_planes(window), m_generation(m_feed->generation()), m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
     {
         m_geometry.setDrawingMode(QSGGeometry::DrawTriangleStrip);
         setGeometry(&m_geometry);
-        setMaterial(&material);
+        setMaterial(&m_material);
+        setFlag(UsePreprocess);
     }
+    ~PictureNode() override { m_line->generation = -1; }
+
+    int generation() const { return m_generation; }
 
     void setRect(const QRectF& r)
     {
@@ -439,10 +476,41 @@ public:
         markDirty(DirtyGeometry);
     }
 
-    Planes planes;
-    PictureMaterial material;
+    // False when this machine cannot draw it.
+    bool load(FramePtr frame)
+    {
+        const int width = frame->width, height = frame->height;
+        if (!m_planes.load(std::move(frame), m_material.look)) return false;
+        m_failures = 0;
+        markDirty(DirtyMaterial);
+        m_feed->shown();
+        const bool wider = m_line->width.exchange(width) != width, higher = m_line->height.exchange(height) != height;
+        if (wider || higher) m_feed->tell();
+        return true;
+    }
+
+    // On the render thread, right before the window is drawn, so the picture is the newest there is.
+    void preprocess() override
+    {
+        if (m_generation != m_feed->generation()) return; // the item is about to replace this node
+        m_line->asked = false;
+        bool more = false;
+        FramePtr next = m_feed->take(more);
+        if (next && !load(std::move(next)) && ++m_failures >= 3) {
+            m_failures = 0;
+            m_feed->refuse();
+        }
+        if (more && !m_line->asked.exchange(true)) m_window->update();
+    }
 
 private:
+    QQuickWindow* m_window;
+    std::shared_ptr<PictureFeed> m_feed;
+    std::shared_ptr<PictureLine> m_line;
+    Planes m_planes;
+    PictureMaterial m_material;
+    const int m_generation;
+    int m_failures = 0;
     QSGGeometry m_geometry;
     QRectF m_rect;
 };
@@ -451,7 +519,7 @@ private:
 
 // ---- The item ----
 
-StreamPicture::StreamPicture(QQuickItem* parent) : QQuickItem(parent) { setFlag(ItemHasContents); }
+StreamPicture::StreamPicture(QQuickItem* parent) : QQuickItem(parent), m_line(std::make_shared<PictureLine>()) { setFlag(ItemHasContents); }
 
 StreamPicture::~StreamPicture()
 {
@@ -465,9 +533,19 @@ void StreamPicture::setPlayer(Player* p)
     m_player = p;
     m_feed = p ? p->feed() : nullptr;
     if (m_feed) {
-        // One request at a time: a stream at 240 must not fill the interface's queue.
-        m_feed->setWake([this, asked = m_asked] {
-            if (!asked->exchange(true)) QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
+        // One request at a time: a stream at 240 must not fill anyone's queue. The first picture of
+        // a stream needs a node, and only the interface can give it one.
+        m_feed->setWake([this, line = m_line, feed = m_feed.get()] {
+            const bool direct = line->generation == feed->generation() && line->window;
+            if (line->asked.exchange(true) && direct) return;
+            if (direct) line->window.load()->scheduleRenderJob(new DrawJob(line->window, line), QQuickWindow::NoStage);
+            else QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
+        }, [this] {
+            QMetaObject::invokeMethod(this, [this] {
+                m_streamSize = {m_line->width, m_line->height};
+                m_picture = {};
+                fit();
+            }, Qt::QueuedConnection);
         });
     }
     emit playerChanged();
@@ -478,6 +556,15 @@ void StreamPicture::geometryChange(const QRectF& now, const QRectF& before)
 {
     QQuickItem::geometryChange(now, before);
     if (now.size() != before.size()) fit();
+}
+
+void StreamPicture::itemChange(ItemChange change, const ItemChangeData& data)
+{
+    if (change == ItemVisibleHasChanged) {
+        if (!data.boolValue) m_hidden = true;
+        else update();
+    }
+    QQuickItem::itemChange(change, data);
 }
 
 void StreamPicture::fit()
@@ -494,45 +581,39 @@ void StreamPicture::fit()
     update();
 }
 
-// On the render thread, right before the window is drawn, so the picture is the newest there is.
+// Makes the node when a stream has its first picture. From then on the node fetches them itself.
 QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
 {
-    m_asked->store(false);
+    m_line->asked = false;
+    m_line->window = QThread::currentThread() != thread() ? window() : nullptr;
     auto* node = static_cast<PictureNode*>(old);
-    if (!m_feed) {
-        delete node;
-        return nullptr;
-    }
-    if (m_generation != m_feed->generation()) {
-        m_generation = m_feed->generation();
-        delete std::exchange(node, nullptr);
-    }
-    bool more = false;
-    if (FramePtr next = m_feed->take(more)) {
-        const bool fresh = !node;
-        if (fresh) node = new PictureNode(window());
-        const QSize size(next->width, next->height);
-        if (node->planes.load(std::move(next), node->material.look)) {
-            m_failures = 0;
-            if (size != m_streamSize) {
-                m_streamSize = size;
-                QMetaObject::invokeMethod(this, [this] {
-                    m_picture = {};
-                    fit();
-                }, Qt::QueuedConnection);
-            }
-            node->markDirty(QSGNode::DirtyMaterial);
-            m_feed->shown();
-        } else {
-            if (fresh) delete std::exchange(node, nullptr);
-            if (++m_failures >= 3) {
+    const bool over = !m_feed || (node && node->generation() != m_feed->generation());
+    // The last picture of a stream that is over stays up until it has been out of sight or the next
+    // stream has one, so that a page can fade in over it.
+    if (node && over && (m_hidden || !m_feed)) delete std::exchange(node, nullptr);
+    m_hidden = false;
+    if (!m_feed) return nullptr;
+    if (!node || over) {
+        bool more = false;
+        if (FramePtr first = m_feed->take(more)) {
+            auto* made = new PictureNode(window(), m_feed, m_line);
+            if (made->load(std::move(first))) {
                 m_failures = 0;
-                m_feed->refuse();
+                delete std::exchange(node, made);
+                m_line->generation = made->generation();
+            } else {
+                delete made;
+                if (++m_failures >= 3) {
+                    m_failures = 0;
+                    m_feed->refuse();
+                }
             }
         }
     }
-    if (node) node->setRect(m_picture);
-    if (more && !m_asked->exchange(true)) QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
+    if (node) {
+        node->setRect(m_picture);
+        node->markDirty(QSGNode::DirtyMaterial); // so that it is drawn, and fetches what is waiting
+    }
     return node;
 }
 

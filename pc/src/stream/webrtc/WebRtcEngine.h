@@ -5,7 +5,10 @@
 #include "stream/webrtc/Sdp.h"
 
 #include <QElapsedTimer>
+#include <QHostAddress>
 #include <QTimer>
+
+#include <deque>
 
 namespace rtc {
 class DataChannel;
@@ -40,6 +43,7 @@ private:
     void answer(const QString& offer);
     void sendAnswer();
     void heard(const QByteArray& message);
+    void measure();
     void fail(const QString& words, const QString& detail);
     Codec pick(const QSet<int>& offered) const;
 
@@ -54,6 +58,11 @@ private:
     QElapsedTimer m_clock;
     QTimer m_wait, m_gather, m_beat;
     StatsMeter m_meter;
+    // The rig's server, and how long it took to answer the last few times, in milliseconds.
+    QHostAddress m_server;
+    quint16 m_serverPort = 0;
+    std::deque<double> m_echoes;
+    QTimer m_ruler;
     int m_signIns = 0;
     bool m_answerSent = false, m_connected = false, m_over = false;
 };

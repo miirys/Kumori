@@ -8,10 +8,12 @@
 
 #include <QJsonDocument>
 #include <QLoggingCategory>
+#include <QTcpSocket>
 #include <QtConcurrentRun>
 
 #include <rtc/rtc.hpp>
 
+#include <algorithm>
 #include <condition_variable>
 
 Q_LOGGING_CATEGORY(webLog, "kumori.webrtc")
@@ -206,8 +208,8 @@ WebRtcEngine::WebRtcEngine(const EngineConfig& c, QObject* parent) : StreamEngin
     m_beat.setInterval(2000);
     connect(&m_beat, &QTimer::timeout, this, [this] {
         m_link->send(InputLink::Lane::Ordered, Writer().le(std::uint32_t(2)));
-        if (m_pc && m_media) if (const auto rtt = m_pc->rtt()) m_media->setRtt(double(rtt->count()));
     });
+    connect(&m_ruler, &QTimer::timeout, this, &WebRtcEngine::measure);
 }
 
 WebRtcEngine::~WebRtcEngine() { close().waitForFinished(); }
@@ -225,6 +227,7 @@ void WebRtcEngine::fail(const QString& words, const QString& detail)
 {
     if (m_over) return;
     m_over = true;
+    m_ruler.stop();
     m_wait.stop();
     m_gather.stop();
     emit stopped(words, detail, Ending::Broken);
@@ -241,7 +244,12 @@ void WebRtcEngine::signIn()
     if (m_signaling) m_signaling->deleteLater();
     ++m_signIns;
     auto* s = m_signaling = new Signaling(m_config.session.id, u"%1x%2"_s.arg(m_config.mode.width).arg(m_config.mode.height), this);
-    connect(s, &Signaling::opened, this, [this] { emit progress(u"Waiting for the rig"_s); });
+    connect(s, &Signaling::opened, this, [this, s] {
+        m_server = s->server();
+        m_serverPort = s->port();
+        m_ruler.start(1000);
+        emit progress(u"Waiting for the rig"_s);
+    });
     connect(s, &Signaling::offered, this, [this, s](const QString& sdp) {
         if (s != m_signaling || m_answered || m_over) return;
         m_answered = true;
@@ -430,6 +438,31 @@ void WebRtcEngine::sendAnswer()
     }
 }
 
+// The way to the rig and back, which is how long its server takes to accept a connection. The media
+// connection's own figure counts how long the rig waits before it acknowledges, which is many times
+// the real distance, and a rig may close a WebSocket that is pinged. The least of the last few
+// answers leaves out the ones this thread was slow to read.
+void WebRtcEngine::measure()
+{
+    if (m_over || m_server.isNull()) return;
+    auto* door = new QTcpSocket(this);
+    QElapsedTimer clock;
+    clock.start();
+    connect(door, &QTcpSocket::connected, this, [this, door, clock] {
+        m_echoes.push_back(double(clock.nsecsElapsed()) / 1e6);
+        if (m_echoes.size() > 4) {
+            m_echoes.pop_front();
+            m_ruler.setInterval(5000);
+        }
+        if (m_media) m_media->setRtt(*std::ranges::min_element(m_echoes));
+        door->abort();
+        door->deleteLater();
+    });
+    connect(door, &QTcpSocket::errorOccurred, door, &QObject::deleteLater);
+    QTimer::singleShot(4000, door, &QObject::deleteLater);
+    door->connectToHost(m_server, m_serverPort);
+}
+
 // The rig opens the input channel with its protocol version. After that it sends rumble.
 void WebRtcEngine::heard(const QByteArray& message)
 {
@@ -491,6 +524,7 @@ QFuture<void> WebRtcEngine::close()
     m_wait.stop();
     m_gather.stop();
     m_beat.stop();
+    m_ruler.stop();
     m_link->onCursor({});
     m_link->setVersion(0);
     m_link->setChannels({}, {});

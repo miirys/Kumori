@@ -40,6 +40,8 @@ class Player : public QObject {
     Q_PROPERTY(double idleIn READ idleIn NOTIFY statsChanged)
     Q_PROPERTY(bool timeLow READ timeLow NOTIFY statsChanged)
     Q_PROPERTY(QSize asked READ asked NOTIFY statsChanged) // lines and frame rate of the stream on now
+    Q_PROPERTY(int bitrate READ bitrate NOTIFY statsChanged) // what the stream on now was asked to stay under, in Mbps; 0 is automatic
+    Q_PROPERTY(bool reflex READ reflex NOTIFY statsChanged) // as the game on now was started
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY statsChanged)
     Q_PROPERTY(QString playedFor READ playedFor NOTIFY statsChanged)
     Q_PROPERTY(bool menuOpen READ menuOpen WRITE setMenuOpen NOTIFY menuChanged)
@@ -69,6 +71,8 @@ public:
     double idleLeft() const { return m_idleLeft; }
     double idleIn() const { return m_idle.on() ? m_idle.left(m_clock.elapsed() / 1000.0) : -1; }
     bool timeLow() const;
+    int bitrate() const { return m_mbps; }
+    bool reflex() const { return m_reflex; }
     QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
@@ -96,7 +100,7 @@ public:
     Q_INVOKABLE void retry();
     Q_INVOKABLE void retrySafe();
     Q_INVOKABLE void dismiss();
-    Q_INVOKABLE void changeMode(int lines, int fps);
+    Q_INVOKABLE void changeStream(int lines, int fps, int mbps);
     Q_INVOKABLE void refreshPicture();
     // Whether the plan has this mode, and what to say beside it: "Not in your plan", "Shown at 60 Hz".
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
@@ -190,6 +194,8 @@ private:
 
     Route m_route = Route::Web;
     Mode m_asked;
+    int m_mbps = 0;
+    bool m_reflex = true;
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
     int m_nativeCeiling = 0;
@@ -207,6 +213,7 @@ private:
     std::function<QString()> m_menuKeys;
     qint64 m_lastPresented = 0;
     double m_lastPresentedAt = 0;
+    int m_ticks = 0;
     int m_sizeChecks = 0;
     FrameHealth m_health;
     QString m_shortfallWords;
