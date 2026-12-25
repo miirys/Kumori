@@ -1,5 +1,6 @@
 #include "input/CursorProtocol.h"
 #include "input/InputCore.h"
+#include "input/KeyboardLayout.h"
 
 #include <QBuffer>
 #include <QTest>
@@ -341,6 +342,15 @@ private slots:
         g.core.key(KEY_LEFTCTRL, 0, true, 0);
         g.core.key(KEY_SEMICOLON, 'M', true, 0);
         QCOMPARE(g.actions, std::vector{StreamAction::Microphone});
+    }
+
+    void layoutsHaveGeForceNowsNames()
+    {
+        for (const auto& [name, tag] : {std::pair{"French", "fr-FR"}, {"French (BEPO)", "fr-FR"}, {"French (US)", "en-US"},
+                                        {"French (Switzerland)", "fr-CH"}, {"German (Switzerland)", "de-CH"},
+                                        {"Norwegian", "nb-NO"}, {"Japanese", "ja-106"}, {"English (Dvorak)", "en-US"},
+                                        {"English (UK)", "en-GB"}, {"Spanish", "es-ES_tradnl"}, {"", "en-US"}})
+            QCOMPARE(gfnKeyboardLayout(QString(name)), tag);
     }
 
     void nativeRigStopsDrawingItsPointer()

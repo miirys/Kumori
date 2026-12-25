@@ -73,6 +73,21 @@ MouseButton buttonFrom(std::uint32_t code)
     }
 }
 
+// Takes the descriptor over. Null when it holds no keymap.
+xkb_keymap* readKeymap(xkb_context* context, std::uint32_t format, int fd, std::uint32_t size)
+{
+    xkb_keymap* keymap = nullptr;
+    void* map = format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 ? mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (map != MAP_FAILED) {
+        const auto* text = static_cast<const char*>(map);
+        keymap = xkb_keymap_new_from_buffer(context, text, strnlen(text, size), XKB_KEYMAP_FORMAT_TEXT_V1,
+                                            XKB_KEYMAP_COMPILE_NO_FLAGS);
+        munmap(map, size);
+    }
+    close(fd);
+    return keymap;
+}
+
 } // namespace
 
 // Reads the mouse and keyboard from the compositor on a queue of its own, next to the toolkit's,
@@ -571,16 +586,10 @@ struct WaylandBackend::Wayland {
 
     void setKeymap(std::uint32_t format, int fd, std::uint32_t size)
     {
-        if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
-            void* text = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-            if (text != MAP_FAILED) {
-                keymap.reset(xkb_keymap_new_from_buffer(xkb.get(), static_cast<const char*>(text), strnlen(static_cast<const char*>(text), size),
-                                                        XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS));
-                munmap(text, size);
-                keys.reset(keymap ? xkb_state_new(keymap.get()) : nullptr);
-            }
+        if (xkb_keymap* next = readKeymap(xkb.get(), format, fd, size)) {
+            keymap.reset(next);
+            keys.reset(xkb_state_new(next));
         }
-        close(fd);
     }
 
     char latin(std::uint32_t code) const
@@ -740,6 +749,63 @@ void WaylandBackend::post(std::function<void()> work) { m_thread.post(std::move(
 std::unique_ptr<WindowInput> makeWaylandInput(void* display, InputCore::Events events, WindowInput::Hooks hooks)
 {
     return std::make_unique<WaylandBackend>(static_cast<wl_display*>(display), std::move(events), std::move(hooks));
+}
+
+QString waylandLayoutName(void* toolkitDisplay)
+{
+    auto* const display = static_cast<wl_display*>(toolkitDisplay);
+    const Owned<wl_event_queue, wl_event_queue_destroy> queue(wl_display_create_queue(display));
+    struct Asked {
+        Owned<wl_seat, wl_seat_release> seat;
+        Owned<xkb_context, xkb_context_unref> xkb{xkb_context_new(XKB_CONTEXT_NO_FLAGS)};
+        Owned<xkb_keymap, xkb_keymap_unref> keymap;
+        std::uint32_t group = 0;
+    } asked;
+    auto* wrapped = static_cast<wl_display*>(wl_proxy_create_wrapper(display));
+    wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(wrapped), queue.get());
+    const Owned<wl_registry, wl_registry_destroy> registry(wl_display_get_registry(wrapped));
+    wl_proxy_wrapper_destroy(wrapped);
+    static constexpr wl_registry_listener globals{
+        .global = [](void* self, wl_registry* from, std::uint32_t name, const char* interface, std::uint32_t version) {
+            auto& a = *static_cast<Asked*>(self);
+            if (std::string_view(interface) == wl_seat_interface.name && !a.seat && version >= 5)
+                a.seat.reset(static_cast<wl_seat*>(wl_registry_bind(from, name, &wl_seat_interface, 5)));
+        },
+        .global_remove = [](void*, wl_registry*, std::uint32_t) {},
+    };
+    wl_registry_add_listener(registry.get(), &globals, &asked);
+    wl_display_roundtrip_queue(display, queue.get());
+    if (!asked.seat)
+        return {};
+
+    // Asking a seat without a keyboard for one ends the connection, so its answer comes first.
+    std::uint32_t has = 0;
+    static constexpr wl_seat_listener capabilities{
+        .capabilities = [](void* into, wl_seat*, std::uint32_t caps) { *static_cast<std::uint32_t*>(into) = caps; },
+        .name = [](void*, wl_seat*, const char*) {},
+    };
+    wl_seat_add_listener(asked.seat.get(), &capabilities, &has);
+    wl_display_roundtrip_queue(display, queue.get());
+    if (!(has & WL_SEAT_CAPABILITY_KEYBOARD))
+        return {};
+
+    // A new keyboard is told its keymap, and which of its layouts is on if a window here is in use.
+    const Owned<wl_keyboard, wl_keyboard_release> keyboard(wl_seat_get_keyboard(asked.seat.get()));
+    static constexpr wl_keyboard_listener listener{
+        .keymap = [](void* self, wl_keyboard*, std::uint32_t format, std::int32_t fd, std::uint32_t size) {
+            auto& a = *static_cast<Asked*>(self);
+            a.keymap.reset(readKeymap(a.xkb.get(), format, fd, size));
+        },
+        .enter = [](void*, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*) {},
+        .leave = [](void*, wl_keyboard*, std::uint32_t, wl_surface*) {},
+        .key = [](void*, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {},
+        .modifiers = [](void* self, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+                        std::uint32_t group) { static_cast<Asked*>(self)->group = group; },
+        .repeat_info = [](void*, wl_keyboard*, std::int32_t, std::int32_t) {},
+    };
+    wl_keyboard_add_listener(keyboard.get(), &listener, &asked);
+    wl_display_roundtrip_queue(display, queue.get());
+    return asked.keymap ? QString::fromUtf8(xkb_keymap_layout_get_name(asked.keymap.get(), asked.group)) : QString();
 }
 
 } // namespace kumori
