@@ -25,7 +25,7 @@ Do not read every file up front. Read this page, then open only the topic files 
 | 13-common-mistakes.md | about to finish a change (read it as a checklist) |
 | 14-working-process.md | planning how to work, test, report and commit |
 | 15-android-desktop-and-link.md | working on the Android app, the Electron desktop app, or Kumori Link |
-| 16-pc.md | working on the PC app for Linux and Windows (`pc/`) |
+| 17-pc.md | working on the PC app for Linux and Windows (`pc/`) |
 
 The files in `docs/` at the repo root are for users and protocol readers (release notes, the Kumori Link protocol, the controller guide). This folder is for the people changing the code.
 

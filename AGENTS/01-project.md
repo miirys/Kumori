@@ -24,7 +24,7 @@ The native NVST receiver for tvOS (the code in `tvos/Kumori/NVST`) is ported fro
 | Kumori Link | `android/link` | Small Android helper that relays USB controllers to the Apple TV. Maintained alongside the tvOS app |
 | Android TV app | `android/app` | Frozen. Keep it building, but new features go to tvOS |
 | Rust NVST library for Android | `android/nvst` | Used by the Android app only |
-| PC app | `pc/` | The Apple TV app ported to Linux, with Windows to follow. New, see 16 |
+| PC app | `pc/` | The Apple TV app ported to Linux, with Windows to follow. New, see 17 |
 | Old desktop app | `desktop/` | Electron app for Windows and Linux. Builds in CI. The PC app replaces it once that is proven |
 
 ## Repo layout
@@ -37,7 +37,7 @@ assets/              brand art used by README and the apps
 docs/                release notes (release-<version>.md), kumori-link-protocol.md, tvos-controllers.md
 android/             Android TV app, Kumori Link (android/link), Rust NVST (android/nvst)
 desktop/             Electron app: main.js, preload.js, app/ (index.html, style.css, js/), test/e2e.cjs
-pc/                  the PC app: C++ and Qt Quick (see 16)
+pc/                  the PC app: C++ and Qt Quick (see 17)
 tvos/                the Apple TV app (below)
 .github/workflows/   android.yml, desktop.yml, pc.yml, release.yml, tvos.yml, tvos-input.yml, tvos-simulator.yml
 ```
