@@ -311,6 +311,55 @@ extension View {
     }
 }
 
+/// A game's page has gone, and the tile or button it came from takes focus back. Set as the
+/// page goes and nil again once another one opens.
+struct FocusReturn: Equatable {
+    let id = UUID()
+    /// The page went before focus had ever reached it.
+    let early: Bool
+}
+
+private struct FocusReturnKey: EnvironmentKey {
+    static let defaultValue: FocusReturn? = nil
+}
+
+extension EnvironmentValues {
+    var focusReturn: FocusReturn? {
+        get { self[FocusReturnKey.self] }
+        set { self[FocusReturnKey.self] = newValue }
+    }
+}
+
+/// Asks for focus on the view a page came from once the page has gone. The system gives focus
+/// back by itself after a page that had it. After one that never did, it chose the tab bar.
+struct TakesFocusBack: ViewModifier {
+    /// The zoom source its page opens from. Nil inside a tile, which is told when it is held.
+    var source: String?
+    let focused: () -> Bool
+    /// Focus is on a neighbour, so whoever has the remote has moved on.
+    let moved: () -> Bool
+    let ask: () -> Void
+    @Environment(\.focusReturn) private var back
+    @Environment(\.tvZoomIsHeld) private var isHeld
+    @Environment(\.tvZoomHeldSource) private var heldSource
+
+    func body(content: Content) -> some View {
+        content.task(id: back) {
+            guard let back, source.map({ $0 == heldSource }) ?? isHeld else { return }
+            // Once is enough when the system is bringing it back too. After an early Back it can
+            // still be taken to the tab bar a moment later, so there it has to have stayed.
+            let enough = back.early ? 3 : 1
+            var kept = 0
+            for _ in 0..<7 {
+                if focused() { kept += 1 } else { kept = 0; ask() }
+                if kept >= enough { return }
+                try? await Task.sleep(for: .milliseconds(80))
+                if Task.isCancelled || moved() { return }
+            }
+        }
+    }
+}
+
 private struct TVZoomSourceMark: ViewModifier {
     let id: String
     let art: TVArtworkSource

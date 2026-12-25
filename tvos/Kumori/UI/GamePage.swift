@@ -22,6 +22,8 @@ final class GamePageStage: ObservableObject {
     /// Back on the page itself, for a press that comes while focus is still on the tile. Set
     /// while the page is up.
     var back: (() -> Void)?
+    /// Something on the page has had focus.
+    var focused = false
     /// The whole screen, edge to edge, in the coordinates tiles are measured in (the
     /// window's). Never the stage view's own frame: that is laid out inside the TV's safe
     /// area, and a page grown to it stopped 80 points short of each side and 60 short of the
@@ -243,6 +245,7 @@ struct DetailView: View {
                             // Nil is focus leaving the page (a dialog over it, or the page
                             // closing), not focus going below: keep things as they were.
                             guard let now else { return }
+                            stage?.focused = true
                             let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
                             motion.setFocusSection(section(for: now))
