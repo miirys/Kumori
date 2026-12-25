@@ -215,12 +215,18 @@ std::string_view gfnKeyboardLayoutFor(std::string_view locale)
     // Names that are not the language's own, and layouts that are not their country's.
     static constexpr std::pair<std::string_view, std::string_view> kOdd[] = {
         {"es-ES", "es-ES_tradnl"}, {"ja-JP", "ja-106"}, {"es-MX", "es-MX"}, {"en-GB", "en-GB"},
-        {"zh-HK", "zh-TW"}, {"zh-MO", "zh-TW"}, {"nn-NO", "nb-NO"}, {"sr-Latn-RS", "sr-Latn-CS"},
-        {"sr-Cyrl-RS", "sr-Cyrl-CS"}, {"bs-Latn-BA", "hr-BA"}, {"bs-Cyrl-BA", "sr-Cyrl-CS"},
+        {"nn-NO", "nb-NO"}, {"sr-Latn-RS", "sr-Latn-CS"},
+        {"sr-Cyrl-RS", "sr-Cyrl-CS"}, {"bs-Latn-BA", "hr-BA"},
+    };
+    // Keyboards that GeForce NOW and Windows call the same, and Linux has no name for.
+    static constexpr std::string_view kShared[] = {
+        "nl-BE", "cy-GB", "lb-LU", "kl-GL", "gn-PY", "nso-ZA", "iu-Latn-CA", "bs-Cyrl-BA", "zh-HK", "zh-MO", "zh-SG",
     };
     for (const auto& [from, to] : kOdd)
         if (from == locale)
             return to;
+    if (const auto shared = std::ranges::find(kShared, locale); shared != std::end(kShared))
+        return *shared;
     const auto same = std::ranges::find(kLayouts, locale, &Entry::tag);
     if (same != std::end(kLayouts))
         return same->tag;
