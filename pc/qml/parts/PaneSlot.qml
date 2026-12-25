@@ -19,6 +19,7 @@ Item {
     visible: !leaving || c > 0.004
     opacity: leaving ? c : Math.max(0.02, c)
     layer.enabled: App.rich && !App.reduced && c < 0.98 && far.w > 0
+    layer.textureSize: Theme.pixels(width, height)
     layer.effect: MultiEffect { blurEnabled: true; blurMax: 24; blur: (1 - slot.c) * slot.far.w / 24; autoPaddingEnabled: false }
     transform: [
         Scale { origin.x: slot.width / 2; xScale: App.reduced ? 1 : 1 + (slot.far.z - 1) * (1 - slot.v); yScale: xScale },

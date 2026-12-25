@@ -38,31 +38,39 @@ Press {
         return Qt.rect(o.x, o.y + height * scaler.yScale / 2 - height * k / 2, openWidth * k, height * k);
     }
 
+    // Its page has closed. With the pointer still on it, the card stays as it is.
+    function back() { if (App.mouse) over = App.pointsAt(card); }
+
     onOpenChanged: {
         if (open) {
             warm = true;
-            if (showsOnBackdrop) Nav.backdrop = game;
+            if (showsOnBackdrop) { Nav.backdrop = game; Nav.looked = source; }
             opened();
         } else {
+            if (Nav.looked === source) Nav.looked = "";
             closed();
         }
     }
-    onActiveFocusChanged: if (activeFocus && Nav.held === source) returned = true
+    onActiveFocusChanged: if (activeFocus && Nav.held === source) { back(); returned = true; }
     Connections {
         target: Nav
-        function onHeldChanged() { if (Nav.held !== card.source) card.returned = false; }
+        function onHeldChanged() {
+            if (Nav.held !== card.source) card.returned = false;
+        }
     }
     Component.onCompleted: { Nav.tiles[source] = card; if (open) { warm = true; spring.snap(1); } }
-    Component.onDestruction: if (Nav.tiles[source] === card) delete Nav.tiles[source]
+    Component.onDestruction: { if (Nav.tiles[source] === card) delete Nav.tiles[source]; if (Nav.looked === source) Nav.looked = ""; }
     onClicked: Nav.openGame(game, source)
 
-    // A pointer passing through on its way elsewhere opens nothing.
-    onHoveredChanged: { if (hovered) { leave.stop(); rest.restart(); } else { rest.stop(); leave.restart(); } }
+    // A pointer passing through on its way elsewhere opens nothing, and neither does a page that
+    // carries a card under a pointer lying still.
+    readonly property bool wanted: pointedAt && !Nav.scrolling
+    onWantedChanged: { if (wanted) { leave.stop(); rest.restart(); } else rest.stop(); }
+    onHoveredChanged: { if (hovered) leave.stop(); else leave.restart(); }
     Timer {
         id: rest
         interval: 70
         onTriggered: {
-            if (Nav.scrolling) { restart(); return; }
             card.over = true;
             card.forceActiveFocus(Qt.MouseFocusReason);
         }
@@ -195,6 +203,7 @@ Press {
         opacity: card.words
         clip: card.words < 0.999
         layer.enabled: visible && card.words < 0.99 && App.rich && !App.reduced
+        layer.textureSize: Theme.pixels(width * 1.04, height * 1.04)
         layer.effect: MultiEffect { blurEnabled: true; blurMax: 24; blur: (1 - card.words) }
         sourceComponent: Item {
             Column {

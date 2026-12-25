@@ -7,40 +7,59 @@ Item {
     id: ambient
     property var game: Nav.backdrop
     property bool covered: false
-    property string shown
 
-    onGameChanged: if (game && game.valid) {
-        if (shown === "") show(); else dwell.restart();
-    }
+    onGameChanged: if (game && game.valid) { if (wanted === "") show(); else dwell.restart(); }
     Component.onCompleted: if (game && game.valid) show()
     // Flicking along a row must not strobe the whole screen.
     Timer { id: dwell; interval: 260; onTriggered: ambient.show() }
 
-    property var slots: [first, second, third]
-    property int busy: 0      // pictures on screen or on their way
-    property string waiting
+    property string wanted            // the art that should be up, or on its way
+    property var stack: []            // pictures on screen, the newest last
+    property Slot loading: null
+    readonly property var order: stack.concat([first, second, third].filter(s => stack.indexOf(s) < 0))
+    property int misses: 0
+
     function show() {
         const art = game.card || game.hero || game.poster;
-        if (!art || art === shown) return;
-        shown = art;
-        if (busy === 3) { waiting = art; return; }
-        load(art);
+        if (!art || art === wanted) return;
+        wanted = art;
+        misses = 0;
+        load();
     }
-    function load(art) {
-        const slot = slots[busy];
-        busy++;
+    function load() {
+        if (loading) { loading.source = ""; loading = null; }
+        const free = [first, second, third].find(s => stack.indexOf(s) < 0);
+        if (!free) return; // the next one to land makes room
+        loading = free;
+        free.source = "image://frost/" + encodeURIComponent(wanted);
+        if (free.status === Image.Ready) arrived(free);
+    }
+    function arrived(slot) {
+        if (slot !== loading) return;
+        loading = null;
+        misses = 0;
         slot.amount = 0;
-        slot.source = "image://frost/" + encodeURIComponent(art);
-        if (slot.status === Image.Ready) slot.arrive();
+        stack = stack.concat([slot]);
+        slot.rise();
     }
-    // The newest picture covers everything, so it becomes the first one again.
-    function land(slot) {
-        const at = slots.indexOf(slot);
-        const next = slots.slice(at).concat(slots.slice(0, at));
-        for (let i = busy - at; i < 3; ++i) { next[i].amount = 0; next[i].source = ""; }
-        slots = next;
-        busy -= at;
-        if (waiting) { const w = waiting; waiting = ""; load(w); }
+    // What is on screen stays up, and the picture is asked for again a little later.
+    function missed(slot) {
+        if (slot !== loading) return;
+        loading = null;
+        slot.source = "";
+        if (++misses <= 3) again.restart();
+        else wanted = "";
+    }
+    Timer { id: again; interval: 2500 * ambient.misses; onTriggered: if (!ambient.loading && ambient.wanted) ambient.load() }
+    // A picture that has come up whole hides those under it, wherever they had got to.
+    function landed(slot) {
+        const at = stack.indexOf(slot);
+        if (at < 0) return;
+        const under = stack.slice(0, at);
+        stack = stack.slice(at);
+        for (const s of under) s.clear();
+        const top = stack[stack.length - 1];
+        if (!loading && !again.running && wanted && top.art !== wanted) load();
     }
     component Slot: Image {
         id: slot
@@ -48,13 +67,11 @@ Item {
         asynchronous: true
         cache: false
         property real amount: 0
-        function arrive() { if (amount === 0 && !up.running) up.start(); }
-        onStatusChanged: {
-            if (status === Image.Ready) arrive();
-            // One that could not load leaves the last one up.
-            if (status === Image.Error && ambient.slots[ambient.busy - 1] === slot) { ambient.busy--; ambient.shown = ""; source = ""; }
-        }
-        NumberAnimation on amount { id: up; running: false; to: 1; duration: App.reduced ? 100 : 1100; easing.type: Easing.InOutQuad; onFinished: ambient.land(slot) }
+        property string art
+        function rise() { art = ambient.wanted; up.start(); }
+        function clear() { up.stop(); amount = 0; source = ""; }
+        onStatusChanged: { if (status === Image.Ready) ambient.arrived(slot); else if (status === Image.Error) ambient.missed(slot); }
+        NumberAnimation { id: up; target: slot; property: "amount"; to: 1; duration: App.reduced ? 100 : 1100; easing.type: Easing.InOutQuad; onFinished: ambient.landed(slot) }
     }
     Slot { id: first }
     Slot { id: second }
@@ -66,7 +83,7 @@ Item {
     Timer {
         interval: 50
         repeat: true
-        running: App.rich && ambient.visible && !ambient.covered && App.awake && !App.reduced && ambient.busy > 0
+        running: App.rich && ambient.visible && !ambient.covered && App.awake && !App.reduced && ambient.stack.length > 0
         onTriggered: ambient.clock = (ambient.clock + 0.05) % 56
     }
     readonly property real breath: { const t = clock < 28 ? clock / 28 : 2 - clock / 28; return 0.5 - 0.5 * Math.cos(Math.PI * t); }
@@ -77,10 +94,10 @@ Item {
         fragmentShader: "qrc:/shaders/ambient.frag.qsb"
         readonly property size size: Qt.size(Theme.w, Theme.h)
         readonly property color canvas: Theme.canvas
-        readonly property variant first: ambient.slots[0]
-        readonly property variant second: ambient.slots[1]
-        readonly property variant third: ambient.slots[2]
-        readonly property vector4d weights: Qt.vector4d(ambient.slots[0].amount, ambient.slots[1].amount, ambient.slots[2].amount, 0)
+        readonly property variant first: ambient.order[0]
+        readonly property variant second: ambient.order[1]
+        readonly property variant third: ambient.order[2]
+        readonly property vector4d weights: Qt.vector4d(ambient.order[0].amount, ambient.order[1].amount, ambient.order[2].amount, 0)
         readonly property vector3d drift: Qt.vector3d(36 - 72 * ambient.breath, -14 + 28 * ambient.breath, 1 + 0.07 * ambient.breath)
     }
 }

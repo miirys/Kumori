@@ -15,6 +15,7 @@ layout(std140, binding = 0) uniform buf {
     float zoom;        // pushing in, from the banner
     float rise;        // up, as a share of the height
     float lean;        // in, as the page scrolls
+    float scrim;       // the banner's own shade, in from the left
     float keep;        // how much of the lower half still covers what is under it
 };
 layout(binding = 1) uniform sampler2D tile;
@@ -49,6 +50,8 @@ void main()
     float side = uv.x < 0.34 ? mix(0.72, 0.34, uv.x / 0.34) : mix(0.34, 0.0, ramp(0.34, 0.62, uv.x));
     float top = 0.32 * (1.0 - ramp(0.0, 0.16, uv.y));
     c.rgb *= mix(1.0, (1.0 - low) * (1.0 - side) * (1.0 - top), grow);
+    float near = uv.x < 0.35 ? mix(0.78, 0.624, uv.x / 0.35) : mix(0.624, 0.10, ramp(0.35, 1.0, uv.x));
+    c.rgb *= 1.0 - near * scrim;
     c.rgb *= 1.0 - dim;
 
     float whole = 1.0 - (1.0 - keep) * ramp(0.5, 1.0, uv.y);
