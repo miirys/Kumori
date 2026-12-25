@@ -510,4 +510,23 @@ std::unique_ptr<WindowInput> makeX11Input(void* toolkitDisplay, InputCore::Event
     return std::make_unique<X11Input>(display, opcode, std::move(events), std::move(hooks));
 }
 
+QString x11LayoutName(void* toolkitDisplay)
+{
+    auto* const display = static_cast<Display*>(toolkitDisplay);
+    XkbStateRec state{};
+    XkbDescPtr keyboard = XkbAllocKeyboard();
+    if (!keyboard)
+        return {};
+    QString name;
+    if (XkbGetState(display, XkbUseCoreKbd, &state) == Success &&
+        XkbGetNames(display, XkbGroupNamesMask, keyboard) == Success && keyboard->names->groups[state.group]) {
+        if (char* text = XGetAtomName(display, keyboard->names->groups[state.group])) {
+            name = QString::fromUtf8(text);
+            XFree(text);
+        }
+    }
+    XkbFreeKeyboard(keyboard, 0, True);
+    return name;
+}
+
 } // namespace kumori
