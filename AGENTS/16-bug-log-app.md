@@ -133,6 +133,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: one animation for the page and one transition, both of which follow the setting (`PlaytimePage.motion`, `unfold`).
 - Avoid: a new `withAnimation`, `.transition` or `.contentTransition` needs its Reduce Motion version in the same change.
 
+### Values faded on the focused Settings row
+- Symptom: under focus, a row's value and details were pale grey on the white platter, 3.7 to 1.
+- Cause: `.secondary` takes its shade from the row's one text colour, and no test looked at the result.
+- Fix: `SettingsRowStyle` names all three text levels for focus and for rest (`TVColor.inkSecondary`), and a unit test holds them to 4.5 to 1.
+- Avoid: a button style that swaps the text colour names the second and third levels too.
+
 ## Account, library and settings
 
 ### Signed out after a restart although the sign in was still good

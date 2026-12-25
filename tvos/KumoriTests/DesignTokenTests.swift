@@ -65,6 +65,14 @@ final class DesignTokenTests: XCTestCase {
         let composited = Contrast.composite(black: TVColor.scrimNear, over: bright)
         XCTAssertGreaterThanOrEqual(Contrast.ratio(UIColor.white, composited), 4.5)
     }
+
+    /// A focused row turns its text dark. Its value has to clear the gate on the platter's
+    /// darker, lower edge too.
+    func testTextOnTheFocusedPlatterClearsTheContrastGate() {
+        for text in [TVColor.ink, TVColor.inkSecondary] {
+            XCTAssertGreaterThanOrEqual(Contrast.ratio(UIColor(text), UIColor(white: 0.89, alpha: 1)), 4.5)
+        }
+    }
 }
 
 /// WCAG 2 relative luminance and contrast ratio.
