@@ -2,6 +2,7 @@
 
 #include "app/AppModel.h"
 #include "app/Player.h"
+#include "app/Shortcuts.h"
 #include "core/Settings.h"
 #include "input/StreamInput.h"
 #include "pads/Pads.h"
@@ -26,6 +27,7 @@ class Shell : public QObject {
     Q_PROPERTY(kumori::Settings* settings READ settings CONSTANT)
     Q_PROPERTY(kumori::Player* player READ player CONSTANT)
     Q_PROPERTY(kumori::Pads* pads READ pads CONSTANT)
+    Q_PROPERTY(kumori::Shortcuts* shortcuts READ shortcuts CONSTANT)
     // The mouse moved last, rather than a key or a controller.
     Q_PROPERTY(bool mouse READ mouse NOTIFY modeChanged)
     Q_PROPERTY(bool pad READ pad NOTIFY modeChanged)
@@ -38,6 +40,8 @@ class Shell : public QObject {
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString commit READ commit CONSTANT)
     Q_PROPERTY(QString system READ system CONSTANT)
+    Q_PROPERTY(QString resolution READ resolution NOTIFY screenChanged)
+    Q_PROPERTY(QString refresh READ refresh NOTIFY screenChanged)
     Q_PROPERTY(QString startPage READ startPage CONSTANT)
     Q_PROPERTY(QString windowed READ windowed CONSTANT)
 
@@ -49,6 +53,7 @@ public:
     Settings* settings() { return &m_settings; }
     Player* player() { return &m_player; }
     Pads* pads() { return &m_pads; }
+    Shortcuts* shortcuts() { return &m_shortcuts; }
     StreamInput* input() { return &m_input; }
     bool mouse() const { return m_mode == Mode::Mouse; }
     bool pad() const { return m_mode == Mode::Pad; }
@@ -58,6 +63,8 @@ public:
     QString version() const;
     QString commit() const;
     QString system() const;
+    QString resolution() const;
+    QString refresh() const;
     QString startPage() const { return m_startPage; }
     QString windowed() const { return m_windowed; }
     void setStartPage(const QString& p) { m_startPage = p; }
@@ -81,6 +88,7 @@ signals:
     void awakeChanged();
     void reducedChanged();
     void richChanged();
+    void screenChanged();
     void scrolled(double dy);
 
 protected:
@@ -98,6 +106,7 @@ private:
     Pads m_pads;
     Player m_player;
     StreamInput m_input;
+    Shortcuts m_shortcuts{&m_settings, &m_input};
     QPointer<QQuickWindow> m_window;
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;

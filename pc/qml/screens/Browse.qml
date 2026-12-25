@@ -8,7 +8,7 @@ Item {
     property int tab: ["home", "library", "search", "settings"].indexOf(App.startPage.split("/")[0]) > 0 ? ["home", "library", "search", "settings"].indexOf(App.startPage.split("/")[0]) : 0
     property int before: tab
     property var game: null
-    readonly property Item page: pages.itemAt(tab) ? pages.itemAt(tab).item : null
+    readonly property Item page: pages.count > tab && pages.itemAt(tab) ? pages.itemAt(tab).item : null
     readonly property bool settings: tab === 3
 
     Component.onCompleted: { Nav.motion = growth; Nav.push(browse); if (page) page.first(); openFromStart(); }
@@ -30,7 +30,7 @@ Item {
 
     Connections {
         target: Nav
-        function onGoTo(place) { browse.choose(["home", "library", "search", "settings"].indexOf(place), true); }
+        function onGoTo(place) { if (place === "tabs") App.enter(tabs); else browse.choose(["home", "library", "search", "settings"].indexOf(place), true); }
         function onOpenGame(game, source) { browse.open(game, source); }
     }
 
@@ -109,6 +109,8 @@ Item {
             onAtChanged: { if (Math.abs(at - last) > 6) { upward = at < last; last = at; } }
             shown: at < 60 || upward && App.mouse || near || activeFocus
             onChosen: i => browse.choose(i, App.mouse)
+            // Down lands on the category on show, never somewhere in its page.
+            Keys.onDownPressed: e => { if (browse.settings && browse.page) browse.page.first(); else e.accepted = false; }
             Item {
                 parent: under
                 width: under.width

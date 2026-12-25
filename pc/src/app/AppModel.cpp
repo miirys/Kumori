@@ -8,6 +8,7 @@
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QPromise>
 #include <QtConcurrentRun>
 
@@ -383,6 +384,7 @@ QCoro::Task<void> AppModel::reload(int epoch)
 {
     if (epoch != m_epoch || m_loading) co_return;
     m_loading = true;
+    emit loadingChanged();
     setProblem({});
     QString problem;
     try {
@@ -412,6 +414,7 @@ QCoro::Task<void> AppModel::reload(int epoch)
     if (epoch != m_epoch) co_return;
     m_loading = false;
     if (!problem.isEmpty()) setProblem(problem);
+    emit loadingChanged();
 }
 
 QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
@@ -767,26 +770,54 @@ QString AppModel::hoursLine(const Game& g) const
     return store.isEmpty() ? t : u"%1 on %2"_s.arg(t, store);
 }
 
+Game AppModel::gameTitled(const QString& title) const
+{
+    const QString key = playtime::key(title);
+    for (const auto& g : m_library) if (playtime::key(g.title) == key) return g;
+    return {};
+}
+
+QVariantMap AppModel::playSummary() const
+{
+    const QDateTime since = QDateTime::currentDateTimeUtc().addDays(-30);
+    double used = 0;
+    for (const auto& s : m_history.sessions) if (s.startDate >= since) used += s.seconds;
+    const auto left = secondsLeft();
+    return {{u"used"_s, playtime::label(used)}, {u"share"_s, left && used + *left > 0 ? used / (used + *left) : 0.0}};
+}
+
+QString AppModel::bestStream() const
+{
+    if (!m_membership || m_membership->modes.isEmpty()) return {};
+    const auto& best = m_membership->modes.first();
+    return u"%1 at %2 fps"_s.arg(linesName(best.height)).arg(best.fps);
+}
+
 QVariantList AppModel::playedGames() const
 {
     QVariantList out;
-    for (const auto& t : m_history.games) {
-        QString art;
-        for (const auto& g : m_library) if (playtime::key(g.title) == t.key) art = g.thumb();
-        out << QVariantMap{{u"title"_s, t.title}, {u"time"_s, playtime::label(t.seconds)}, {u"seconds"_s, t.seconds}, {u"count"_s, t.count}, {u"art"_s, art}};
-    }
+    const double most = m_history.games.isEmpty() ? 1 : std::max(1, m_history.games.first().seconds);
+    for (const auto& t : m_history.games)
+        out << QVariantMap{{u"title"_s, t.title}, {u"time"_s, playtime::label(t.seconds)}, {u"share"_s, t.seconds / most}, {u"count"_s, t.count}, {u"art"_s, gameTitled(t.title).thumb()}};
     return out;
 }
 
 QVariantList AppModel::playedSessions() const
 {
     QVariantList out;
-    for (const auto& s : m_history.sessions.mid(0, 200)) {
-        QStringList about;
-        if (!s.resolution.isEmpty()) about << s.resolution;
-        if (s.fps > 0) about << u"%1 fps"_s.arg(s.fps);
-        if (!s.device.isEmpty()) about << s.device;
-        out << QVariantMap{{u"title"_s, s.title}, {u"time"_s, playtime::label(s.seconds)}, {u"date"_s, s.startDate.toLocalTime()}, {u"about"_s, about.join(u", "_s)}};
+    const QLocale here;
+    for (const auto& s : m_history.sessions.mid(0, 600)) {
+        const QDateTime from = s.startDate.toLocalTime(), to = from.addSecs(s.seconds);
+        QVariantList about;
+        const auto add = [&](const QString& name, const QString& value) { if (!value.isEmpty()) about << QVariant(QStringList{name, value}); };
+        if (from.isValid()) add(u"Time"_s, u"%1 to %2"_s.arg(here.toString(from.time(), QLocale::ShortFormat), here.toString(to.time(), QLocale::ShortFormat)));
+        if (!s.store.isEmpty()) add(u"Store"_s, stores::label(s.store));
+        add(u"Quality"_s, QStringList{s.resolution, s.fps > 0 ? u"%1 fps"_s.arg(s.fps) : QString()}.filter(QRegularExpression(u"."_s)).join(u", "_s));
+        add(u"Device"_s, s.device);
+        const bool thisYear = from.date().year() == QDate::currentDate().year();
+        out << QVariantMap{{u"id"_s, s.id()}, {u"title"_s, s.title}, {u"time"_s, playtime::label(s.seconds)},
+            {u"date"_s, here.toString(from, thisYear ? u"ddd d MMM, "_s : u"ddd d MMM yyyy, "_s) + here.toString(from.time(), QLocale::ShortFormat)},
+            {u"about"_s, about}, {u"art"_s, gameTitled(s.title).thumb()}};
     }
     return out;
 }

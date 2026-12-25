@@ -68,6 +68,7 @@ class AppModel : public QObject {
 
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
     Q_PROPERTY(bool starting READ starting NOTIFY startingChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
     Q_PROPERTY(QString userName READ userName NOTIFY accountChanged)
@@ -100,6 +101,7 @@ public:
 
     bool signedIn() const { return m_signedIn; }
     bool starting() const { return m_starting; }
+    bool loading() const { return m_loading; }
     bool loaded() const { return m_loaded; }
     QString problem() const { return m_problem; }
     QString userName() const { return m_profile.name; }
@@ -141,6 +143,10 @@ public:
     // "Played yesterday" and "142 hours on Steam", for the game page.
     Q_INVOKABLE QString playedLine(const kumori::Game& g) const;
     Q_INVOKABLE QString hoursLine(const kumori::Game& g) const;
+    Q_INVOKABLE kumori::Game gameTitled(const QString& title) const;
+    // Playtime's summary: what was played in the last month, and its share of the month's time.
+    Q_INVOKABLE QVariantMap playSummary() const;
+    Q_INVOKABLE QString bestStream() const;
 
     // ---- For the player ----
     QCoro::Task<QString> serviceToken(bool force = false);
@@ -167,6 +173,7 @@ public:
 signals:
     void signedInChanged();
     void startingChanged();
+    void loadingChanged();
     void loadedChanged();
     void problemChanged();
     void accountChanged();
