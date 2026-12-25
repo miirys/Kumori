@@ -1,0 +1,249 @@
+#pragma once
+
+#include "app/RegionPing.h"
+#include "core/Settings.h"
+#include "gfn/Models.h"
+#include "gfn/Nvidia.h"
+#include "gfn/Playtime.h"
+
+#include <QAbstractListModel>
+#include <QFuture>
+#include <QSet>
+#include <QTimer>
+
+namespace kumori {
+
+// Games for a shelf or a grid. A change hands over a new list only when it is different, so the
+// tiles on screen are left alone when nothing changed.
+class GameList : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Made by the app")
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
+public:
+    enum Role { GameRole = Qt::UserRole + 1 };
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : int(m_games.size()); }
+    QVariant data(const QModelIndex& i, int role) const override;
+    QHash<int, QByteArray> roleNames() const override { return {{GameRole, "game"}}; }
+    int count() const { return int(m_games.size()); }
+    const QList<Game>& games() const { return m_games; }
+    void set(const QList<Game>& games);
+    Q_INVOKABLE kumori::Game at(int i) const { return m_games.value(i); }
+
+signals:
+    void countChanged();
+
+private:
+    QList<Game> m_games;
+};
+
+// The shelves of Home: "Also running", "Recently played", then the store's own rails.
+class ShelfList : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Made by the app")
+
+public:
+    enum Role { TitleRole = Qt::UserRole + 1, GamesRole };
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : int(m_rows.size()); }
+    QVariant data(const QModelIndex& i, int role) const override;
+    QHash<int, QByteArray> roleNames() const override { return {{TitleRole, "title"}, {GamesRole, "games"}}; }
+    void set(const QList<Shelf>& shelves);
+
+private:
+    struct Row {
+        QString title;
+        GameList* games;
+    };
+    QList<Row> m_rows;
+};
+
+// The account and its games: sign-in, membership, library and running sessions.
+class AppModel : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("One per app")
+
+    Q_PROPERTY(bool signedIn READ signedIn NOTIFY signedInChanged)
+    Q_PROPERTY(bool starting READ starting NOTIFY startingChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
+    Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
+    Q_PROPERTY(QString userName READ userName NOTIFY accountChanged)
+    Q_PROPERTY(QString email READ email NOTIFY accountChanged)
+    Q_PROPERTY(QString tier READ tier NOTIFY accountChanged)
+    Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY accountChanged)
+    Q_PROPERTY(bool unlimited READ unlimited NOTIFY accountChanged)
+
+    Q_PROPERTY(QString signInCode READ signInCode NOTIFY challengeChanged)
+    Q_PROPERTY(QString signInAddress READ signInAddress NOTIFY challengeChanged)
+    Q_PROPERTY(QUrl signInLink READ signInLink NOTIFY challengeChanged)
+    Q_PROPERTY(QString signInNote READ signInNote NOTIFY challengeChanged)
+
+    Q_PROPERTY(kumori::Game hero READ hero NOTIFY heroChanged)
+    Q_PROPERTY(bool heroRunning READ heroRunning NOTIFY heroChanged)
+    Q_PROPERTY(kumori::ShelfList* home READ home CONSTANT)
+    Q_PROPERTY(kumori::GameList* library READ library CONSTANT)
+    Q_PROPERTY(kumori::GameList* recent READ recent CONSTANT)
+    Q_PROPERTY(bool empty READ empty NOTIFY heroChanged)
+    Q_PROPERTY(kumori::GameList* results READ results CONSTANT)
+    Q_PROPERTY(QString searchState READ searchState NOTIFY searchChanged)
+
+    Q_PROPERTY(QVariantList regions READ regions NOTIFY regionsChanged)
+    Q_PROPERTY(QStringList running READ running NOTIFY sessionsChanged)
+    Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
+    Q_PROPERTY(QVariantList playedSessions READ playedSessions NOTIFY historyChanged)
+    Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
+
+public:
+    AppModel(Settings* settings, QObject* parent = nullptr);
+
+    bool signedIn() const { return m_signedIn; }
+    bool starting() const { return m_starting; }
+    bool loading() const { return m_loading; }
+    bool loaded() const { return m_loaded; }
+    QString problem() const { return m_problem; }
+    QString userName() const { return m_profile.name; }
+    QString email() const { return m_profile.email; }
+    QString tier() const { return m_membership ? m_membership->tier : QString(); }
+    QString timeLeft() const;
+    bool unlimited() const { return m_membership && m_membership->unlimited; }
+    const std::optional<Membership>& membership() const { return m_membership; }
+    // Seconds of play left, counted down from `live` while a stream plays. Nothing when unknown.
+    std::optional<double> secondsLeft(const QDateTime& live = {}) const;
+
+    QString signInCode() const { return m_challenge.userCode; }
+    QString signInAddress() const;
+    QUrl signInLink() const { return QUrl(m_challenge.uriComplete); }
+    QString signInNote() const { return m_note; }
+
+    Game hero() const { return m_hero; }
+    bool heroRunning() const { return !m_sessions.isEmpty(); }
+    ShelfList* home() { return &m_home; }
+    GameList* library() { return &m_sorted; }
+    GameList* recent() { return &m_recentList; }
+    GameList* results() { return &m_results; }
+    bool empty() const { return m_library.isEmpty() && m_shelves.isEmpty() && m_sessions.isEmpty(); }
+    QString searchState() const { return m_searchState; }
+    QVariantList regions() const;
+    QStringList running() const;
+    QVariantList playedGames() const;
+    QVariantList playedSessions() const;
+    bool historyChecked() const { return m_historyChecked; }
+
+    Q_INVOKABLE void start();
+    Q_INVOKABLE void beginSignIn();
+    Q_INVOKABLE void openSignInPage();
+    Q_INVOKABLE void signOut();
+    Q_INVOKABLE void load();
+    Q_INVOKABLE void search(const QString& text);
+    // The window is back in front after a while: the running games and the time left have moved on.
+    Q_INVOKABLE void cameBack();
+    Q_INVOKABLE bool isRunning(const kumori::Game& g) const { return sessionFor(g).has_value(); }
+    // "Played yesterday" and "142 hours on Steam", for the game page.
+    Q_INVOKABLE QString playedLine(const kumori::Game& g) const;
+    Q_INVOKABLE QString hoursLine(const kumori::Game& g) const;
+    Q_INVOKABLE kumori::Game gameTitled(const QString& title) const;
+    // Playtime's summary: what was played in the last month, and its share of the month's time.
+    Q_INVOKABLE QVariantMap playSummary() const;
+    Q_INVOKABLE QString bestStream() const;
+
+    // ---- For the player ----
+    QCoro::Task<QString> serviceToken(bool force = false);
+    QCoro::Task<void> refreshSessions();
+    QCoro::Task<void> refreshMembership();
+    QCoro::Task<void> refreshLibrary();
+    const QList<ActiveSession>& sessions() const { return m_sessions; }
+    std::optional<ActiveSession> sessionFor(const Game& g) const;
+    std::optional<ActiveSession> listed(const QString& id) const;
+    std::optional<Game> gameFor(const QString& appId) const;
+    bool isEnding() const { return !m_ending.isEmpty(); }
+    void hideWhileEnding(const QString& id);
+    void doneEnding(const QString& id);
+    QCoro::Task<void> windingDown(QString id);
+    QString streamingBase() const { return m_base; }
+    // Where to ask for a rig: the chosen location, or wherever the account is served from.
+    QString place() const;
+    // The same, and then the service's own choice for when the nearest region cannot help.
+    QStringList places() const;
+    void addPlayed(const Game& g, int seconds);
+    QString deviceId() const { return m_deviceId; }
+
+    // Fills the model with made-up games, for screenshots and tests. Nothing touches the network.
+    void useFixtures(const QString& state);
+
+signals:
+    void signedInChanged();
+    void startingChanged();
+    void loadingChanged();
+    void loadedChanged();
+    void problemChanged();
+    void accountChanged();
+    void challengeChanged();
+    void heroChanged();
+    void searchChanged();
+    void regionsChanged();
+    void sessionsChanged();
+    void historyChanged();
+
+private:
+    QCoro::Task<void> startUp();
+    QCoro::Task<void> signIn(int run);
+    QCoro::Task<Tokens> renewal(Tokens t, int epoch);
+    QCoro::Task<void> reload(int epoch);
+    QCoro::Task<void> loadAll(QString token, int epoch);
+    QCoro::Task<void> loadHistory(QString token, QString access, bool unlimited, int epoch);
+    QCoro::Task<void> searchNow(QString text, int run);
+    QCoro::Task<void> comeBack();
+
+    void sameSignIn(int epoch) const;
+    void endSignIn(const QString& note, bool byPerson);
+    void store(Tokens t);
+    void claimHistory(const QString& userId);
+    void setProblem(const QString& p);
+    void setLibrary(const QList<Game>& games);
+    void showSessions();
+    void arrange(); // the hero and Home's shelves, from the library, the rails and the sessions
+    Game featured() const;
+
+    Settings* m_settings;
+    QString m_deviceId;
+    bool m_signedIn = false, m_starting = true, m_loaded = false, m_loading = false, m_fixtures = false;
+    QString m_problem;
+    Profile m_profile;
+    std::optional<Membership> m_membership;
+    QDateTime m_membershipAt, m_libraryAt, m_clientCheckedAt, m_renewedAt;
+
+    DeviceChallenge m_challenge;
+    QString m_note;
+    bool m_noteExplains = false;
+    int m_signInRun = 0;
+
+    Tokens m_tokens;
+    std::optional<QFuture<Tokens>> m_renewing;
+    // Goes up at every sign-out. Work that began before then lets go of its answer.
+    int m_epoch = 0;
+
+    QString m_base, m_vpc;
+    QList<Region> m_regions;
+    RegionPing m_distances;
+    QDateTime m_measuredAt;
+    QList<Game> m_library;
+    QList<Shelf> m_shelves;
+    QList<ActiveSession> m_sessions, m_listed;
+    QSet<QString> m_ending, m_ended;
+    Game m_hero;
+    ShelfList m_home;
+    GameList m_recentList{this};
+    GameList m_sorted, m_results;
+
+    QString m_searchState = QStringLiteral("idle");
+    int m_searchRun = 0;
+    PlayHistory m_history;
+    bool m_historyChecked = false;
+};
+
+} // namespace kumori

@@ -25,6 +25,7 @@ Facts about the project:
 | Apple TV input tests | `tvos-input.yml` | PRs and pushes to main that touch the input files | `swift test --package-path tvos/InputTests` |
 | Android | `android.yml` | PRs and pushes to main with Android changes | Rust library, Android APK, Kumori Link tests, lint and APK |
 | Desktop | `desktop.yml` | PRs and pushes to main with desktop changes | Linux and Windows builds with an end to end test |
+| PC | `pc.yml` | Changes to `pc/` | The Nix package with its tests, the Flatpak as the `kumori-flatpak` artifact, and the Windows installer and zip as `kumori-windows` |
 | Release | `release.yml` | Manual dispatch only | Checks versions, builds the chosen apps, creates the GitHub release |
 
 Things to know about CI:
@@ -44,6 +45,7 @@ Each app has its own version in its own file:
 - Android TV: `versionName` in `android/app/build.gradle.kts`.
 - Kumori Link: `versionName` in `android/link/build.gradle.kts`. Link has its own version numbers, separate from the app versions. Its versionCode follows the same major, minor, patch formula.
 - Desktop: `version` in `desktop/package.json`.
+- PC: `project(Kumori VERSION ...)` in `pc/CMakeLists.txt` and `version` in `pc/packaging/package.nix`. The Release workflow does not include it yet. 1.5.0 was made by hand: a release on the built commit, with the files of its `pc.yml` run renamed to `Kumori-<version>-windows-setup.exe`, `-windows-x64.zip` and `-linux-x86_64.flatpak`. The version also stands in `README.md` and `pc/packaging/linux-setup-prompt.md`.
 
 ## Cutting a release
 

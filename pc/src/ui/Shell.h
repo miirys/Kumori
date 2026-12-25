@@ -1,0 +1,147 @@
+#pragma once
+
+#include "app/AppModel.h"
+#include "app/Player.h"
+#include "app/Shortcuts.h"
+#include "core/Settings.h"
+#include "input/StreamInput.h"
+#include "pads/Pads.h"
+#include "ui/Awake.h"
+
+#include <QPointer>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTimer>
+
+class QQmlEngine;
+class QJSEngine;
+
+namespace kumori {
+
+// What the interface is built on: the app's parts under one name, how the player is steering it,
+// and moving focus around the screen with arrows or a controller.
+class Shell : public QObject {
+    Q_OBJECT
+    QML_NAMED_ELEMENT(App)
+    QML_SINGLETON
+    Q_PROPERTY(kumori::AppModel* model READ model CONSTANT)
+    Q_PROPERTY(kumori::Settings* settings READ settings CONSTANT)
+    Q_PROPERTY(kumori::Player* player READ player CONSTANT)
+    Q_PROPERTY(kumori::Pads* pads READ pads CONSTANT)
+    Q_PROPERTY(kumori::Shortcuts* shortcuts READ shortcuts CONSTANT)
+    // The mouse moved last, rather than a key or a controller.
+    Q_PROPERTY(bool mouse READ mouse NOTIFY modeChanged)
+    Q_PROPERTY(bool pad READ pad NOTIFY modeChanged)
+    // The player moved the pointer themselves since the wheel last turned. What a scrolling page
+    // carries under a resting pointer was not pointed at.
+    Q_PROPERTY(bool pointing READ pointing NOTIFY pointingChanged)
+    // The window is on a television, or a session made for one, and is looked at from a couch.
+    Q_PROPERTY(bool couch READ couch NOTIFY screenChanged)
+    // Someone has touched something in the last minute and the window is in front. Backgrounds hold
+    // still otherwise, so an idle Kumori costs nothing.
+    Q_PROPERTY(bool awake READ awake NOTIFY awakeChanged)
+    Q_PROPERTY(bool reduced READ reduced NOTIFY reducedChanged)
+    // The graphics card can carry live glass and blur.
+    Q_PROPERTY(bool rich READ rich NOTIFY richChanged)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString commit READ commit CONSTANT)
+    Q_PROPERTY(QString system READ system CONSTANT)
+    Q_PROPERTY(QString resolution READ resolution NOTIFY screenChanged)
+    Q_PROPERTY(QString refresh READ refresh NOTIFY screenChanged)
+    Q_PROPERTY(QString startPage READ startPage CONSTANT)
+    Q_PROPERTY(QString windowed READ windowed CONSTANT)
+
+public:
+    static Shell* create(QQmlEngine*, QJSEngine*);
+    static Shell* instance();
+
+    AppModel* model() { return &m_model; }
+    Settings* settings() { return &m_settings; }
+    Player* player() { return &m_player; }
+    Pads* pads() { return &m_pads; }
+    Shortcuts* shortcuts() { return &m_shortcuts; }
+    StreamInput* input() { return &m_input; }
+    bool mouse() const { return m_mode == Mode::Mouse; }
+    bool pad() const { return m_mode == Mode::Pad; }
+    bool pointing() const { return m_pointing; }
+    bool couch() const;
+    bool awake() const { return m_awake; }
+    bool reduced() const { return m_settings.reduceMotion(); }
+    bool rich() const { return m_rich; }
+    QString version() const;
+    QString commit() const;
+    QString system() const;
+    QString resolution() const;
+    QString refresh() const;
+    QString startPage() const { return m_startPage; }
+    QString windowed() const { return m_windowed; }
+    // Made-up games are on show, so a stream has only its game's art for a picture.
+    Q_PROPERTY(bool demo MEMBER m_demo CONSTANT)
+    void setDemo() { m_demo = true; }
+    void setStartPage(const QString& p) { m_startPage = p; }
+    // Goes easy on a graphics card that can't keep up: the same screens, with plain fades where
+    // others blur.
+    void setGraphics(const QString& name, bool software);
+    // "1600x900", or empty to go by the settings.
+    void setWindowed(const QString& size) { m_windowed = size; }
+
+    void attach(QQuickWindow* window);
+
+    // Moves focus from where it is to the nearest thing in that direction inside `scope`.
+    Q_INVOKABLE bool move(QQuickItem* scope, int key);
+    // The first thing in `scope` that takes focus.
+    Q_INVOKABLE bool enter(QQuickItem* scope);
+    // Whether the pointer is inside `item` now, whatever may be lying over it.
+    Q_INVOKABLE bool pointsAt(QQuickItem* item) const;
+    Q_INVOKABLE void openLink(const QUrl& url);
+    Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE QString icon(const QString& name) const;
+    Q_INVOKABLE QString iconFont(const QString& name) const;
+    // Where the stream's picture is in the window, and the size the rig draws at.
+    Q_INVOKABLE void placePicture(QQuickItem* item, const QRectF& picture, const QSize& size);
+    Q_INVOKABLE void typeText(const QString& text) { m_input.typeText(text); }
+    Q_INVOKABLE void tapKey(int vk) { m_input.tapKey(vk); }
+    // The window is asked to close. False while a session still has to be dealt with; the app ends
+    // by itself once it has been.
+    Q_INVOKABLE bool leaving();
+    Q_INVOKABLE void stay() { nudge(); }
+
+signals:
+    void modeChanged();
+    void pointingChanged();
+    void awakeChanged();
+    void reducedChanged();
+    void richChanged();
+    void screenChanged();
+    // The stream's shortcuts, by StreamAction, wherever the keys were pressed.
+    void shortcut(int action);
+    void scrolled(double dy);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    enum class Mode { Mouse, Keys, Pad };
+    Shell();
+    void setMode(Mode m);
+    void setPointing(bool on);
+    void share();
+    void nudge();
+    void sleepIfIdle();
+
+    Settings m_settings;
+    AppModel m_model;
+    Pads m_pads;
+    Player m_player;
+    StreamInput m_input;
+    Shortcuts m_shortcuts{&m_settings, &m_input};
+    QPointer<QQuickWindow> m_window;
+    Mode m_mode = Mode::Mouse;
+    QPointF m_lastMouse;
+    Awake m_screen;
+    bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false, m_pointing = true;
+    QTimer m_idle;
+    QString m_startPage, m_windowed;
+};
+
+} // namespace kumori

@@ -1,0 +1,145 @@
+name: PC
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pc/**'
+      - '.github/workflows/pc.yml'
+  pull_request:
+    paths:
+      - 'pc/**'
+      - '.github/workflows/pc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nix:
+    name: Nix package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@v31
+
+      # Builds and runs the tests.
+      - run: nix build ./pc --print-build-logs
+
+  flatpak:
+    name: Flatpak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - uses: actions/cache@v4
+        with:
+          path: pc/.flatpak-builder
+          key: flatpak-${{ hashFiles('pc/packaging/app.kumori.Kumori.yml') }}
+
+      - name: Build
+        working-directory: pc
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --ccache --force-clean \
+            --repo=repo build-flatpak packaging/app.kumori.Kumori.yml
+          flatpak build-bundle repo Kumori.flatpak app.kumori.Kumori stable --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      # Every library it needs has to be in the runtime or the package.
+      - name: Start it
+        working-directory: pc
+        run: flatpak-builder --run build-flatpak packaging/app.kumori.Kumori.yml sh -c '! ldd /app/bin/kumori | grep "not found" && QT_QPA_PLATFORM=offscreen kumori --version'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kumori-flatpak
+          path: pc/Kumori.flatpak
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+
+      - uses: actions/cache@v4
+        with:
+          path: pc/build/deps
+          key: windows-${{ hashFiles('pc/packaging/windows/setup.sh') }}
+
+      - name: Get what it needs
+        run: packaging/windows/setup.sh
+
+      # fxc turns the shaders into what Direct3D runs. Without it they are translated on the
+      # player's computer, the first time each one is drawn.
+      - name: Build
+        run: |
+          export PATH="$PATH:$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/10."*/x64 | sort -V | tail -1)"
+          command -v fxc
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build/deps")" -DKUMORI_COMMIT="${GITHUB_SHA::7}"
+          ninja -C build all picture_test
+
+      - name: Test
+        run: |
+          export PATH="$PWD/build/deps/bin:$PATH"
+          ctest --test-dir build --output-on-failure
+          build/picture_test.exe -o build/picture.txt,txt || failed=1
+          cat build/picture.txt
+          exit ${failed:-0}
+
+      - name: Pack
+        run: |
+          cmake --install build --prefix build/Kumori --strip
+          (cd build && zip -qr Kumori-Windows.zip Kumori)
+          version=$(sed -n 's/^project(Kumori VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          (cd packaging/windows && makensis -V2 "-DVERSION=$version" "-DFILES=$(cygpath -w "$OLDPWD/build/Kumori")" "-DOUT=$(cygpath -w "$OLDPWD/build/Kumori-Setup.exe")" installer.nsi)
+
+      # From the packed folder and without MSYS2 around, so that every library has to be in it.
+      - name: Start it
+        shell: pwsh
+        run: |
+          $app = Start-Process build\Kumori\kumori.exe '--fixtures','home','--windowed','1280x720' -PassThru -RedirectStandardError build\messages.txt
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$pwd\build\screen.png")
+          Get-Content "$env:LOCALAPPDATA\kumori\kumori\log.txt"
+          if ($app.HasExited) { throw "It closed with code $($app.ExitCode)" }
+          Stop-Process $app
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kumori-windows
+          path: |
+            pc/build/Kumori-Setup.exe
+            pc/build/Kumori-Windows.zip
+            pc/build/screen.png
+          if-no-files-found: warn

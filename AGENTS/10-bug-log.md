@@ -315,6 +315,39 @@ Entry shape:
 - Cause: controllers were not handed back to the interface when the stream screen went.
 - Fix: hand them back when the screen closes.
 
+### PC: the app crashed when the rig sent the time left
+
+- What: a stream over the browser route ended in a crash the moment the rig announced the session's remaining time.
+- Cause: `const auto left = QJsonDocument::fromJson(text).object()["..."]` keeps a reference into a temporary object.
+- Fix: `const QJsonValue left`.
+- Avoid: never use `auto` for the result of `[]` on a JSON object that is not a named constant. Run `webrig` after changes to a route; it found this one.
+
+### PC: the stream settings sheet did not take the keyboard
+
+- What: with the sheet open, focus stayed on the button behind it and Escape left the game page.
+- Cause: focus was sent into the sheet while its contents were still fully clear, and the search for something to focus skips what cannot be seen.
+- Fix: `Shell::enter` looks a second time without that rule.
+
+### PC: the pointer vanished after a window was dropped
+
+- What: on a real rig, letting go of a dragged game launcher made the pointer disappear for a moment.
+- Cause: inferred, not seen in a recording. The rig has no pointer for a moment after a drop, and Kumori took that for mouse-look: it hid and locked the pointer until the next message.
+- Fix: `InputCore` keeps the pointer up through a gap right after a drop (see 06).
+- Avoid: "hidden" from the rig is not always a game asking for mouse-look.
+
+### PC: the pointer got stuck as the wrong one
+
+- What: going between a game and a browser on the rig left the pointer with an earlier shape.
+- Cause: pointer images are sent once. Those that came before the first picture were thrown away, and those that could not be read were not remembered. Later messages that only named them were ignored, so the shape before stayed up.
+- Fix: early messages are kept (`CursorInbox`), and a pointer that cannot be shown becomes the arrow.
+- Avoid: do not drop messages on the cursor channel, and do not ignore one that cannot be followed.
+
+### Desktop: the hand pointer showed as a question mark
+- Symptom: found by reading, not reported. The hand came out as "help", and "unavailable" as a hand.
+- Cause: the table of standard pointers missed id 11, a second arrow, so 12 and 13 were off by one.
+- Fix: the table in `desktop/app/js/cursor.js` has all 14.
+- Avoid: check tables of ids against NVIDIA's own client, also the entries that look redundant (see 04).
+
 ### Kumori Link never found the box again
 - Symptom: after the box restarted, or its app was closed and opened, Settings kept saying the box wasn't found until Kumori was restarted.
 - Cause: a receive error ended the receive loop and nothing started it again, and a connection kept the address the box had at first.

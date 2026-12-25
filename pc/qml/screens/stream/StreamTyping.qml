@@ -1,0 +1,92 @@
+import QtQuick
+import QtQuick.Effects
+import Kumori
+
+// Typing into the game from the menu: a sign-in, a chat line, a name. Send types it on the rig.
+FocusScope {
+    id: panel
+    signal closed()
+    property string sent
+    Component.onCompleted: { Nav.push(panel); swell.open = true; field.forceActiveFocus(Qt.OtherFocusReason); }
+    Component.onDestruction: Nav.pop(panel)
+    function leave() { swell.open = false; }
+    Keys.onEscapePressed: leave()
+    Keys.onBackPressed: leave()
+    function send(enter) {
+        const n = field.text.length;
+        if (!n) return;
+        App.typeText(field.text);
+        if (enter) App.tapKey(0x0d);
+        field.clear();
+        sent = "Typed " + n + (n === 1 ? " character" : " characters") + (enter ? " and pressed Enter" : "");
+        field.forceActiveFocus(Qt.OtherFocusReason);
+    }
+
+    Swell { id: swell; onGone: panel.closed() }
+    Shield { onOutside: panel.leave() }
+    Rectangle { anchors.fill: parent; color: "black"; opacity: 0.5 * swell.shown }
+    Item {
+        anchors.centerIn: parent
+        width: 1040
+        height: column.height + 112
+        opacity: swell.shown
+        scale: swell.grow
+        RectangularShadow { anchors.fill: parent; radius: 48; blur: 100; offset.y: 24; color: "#73000000" }
+        Glass { anchors.fill: parent; radius: 48; tint: 0.92 }
+        MouseArea { anchors.fill: parent }
+        Column {
+            id: column
+            x: 56
+            y: 56
+            width: parent.width - 112
+            Row {
+                spacing: 18
+                Icon { name: "keyboard"; size: 42; anchors.verticalCenter: parent.verticalCenter }
+                Words { text: "Type in the Game"; size: Theme.shelf; weight: Font.DemiBold }
+            }
+            Item {
+                width: 1 // a column leaves out what has no width
+                height: 48
+                Words { y: 8; text: panel.sent; size: Theme.callout - 3; color: Theme.secondary }
+            }
+            Rectangle {
+                width: parent.width
+                height: 88
+                radius: Theme.panelRadius
+                color: field.activeFocus ? "#33ffffff" : "#1affffff"
+                TextInput {
+                    id: field
+                    anchors { left: parent.left; right: parent.right; margins: 28; verticalCenter: parent.verticalCenter }
+                    activeFocusOnTab: true
+                    font.family: "Kumori Text"
+                    font.pixelSize: 31
+                    color: Theme.primary
+                    selectionColor: "#66ffffff"
+                    selectedTextColor: Theme.primary
+                    selectByMouse: true
+                    clip: true
+                    maximumLength: 1000
+                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                    Accessible.name: "Text to type"
+                    Keys.onReturnPressed: panel.send(true)
+                    Keys.onEnterPressed: panel.send(true)
+                    Words { visible: !field.text && !field.preeditText; text: "Text to type"; size: 31; color: Theme.tertiary; anchors.verticalCenter: parent.verticalCenter }
+                }
+            }
+            Item { width: 1; height: 28 }
+            Row {
+                spacing: 18
+                Action { text: "Send"; icon: "upload-simple"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(false) }
+                Action { text: "Send and Enter"; icon: "arrow-elbow-down-left"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(true) }
+            }
+            Words { topPadding: 32; bottomPadding: 14; text: "Keys"; size: Theme.caption; weight: Font.DemiBold; color: Theme.tertiary }
+            Row {
+                spacing: 14
+                Repeater {
+                    model: [["Enter", 0x0d], ["Backspace", 0x08], ["Tab", 0x09], ["Esc", 0x1b]]
+                    Action { required property var modelData; height: 68; text: modelData[0]; onClicked: { App.tapKey(modelData[1]); panel.sent = "Pressed " + modelData[0]; } }
+                }
+            }
+        }
+    }
+}

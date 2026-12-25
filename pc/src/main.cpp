@@ -1,0 +1,208 @@
+#include "stream/media/Hardware.h"
+#include "ui/Images.h"
+#include "ui/Shell.h"
+#include "ui/StreamPicture.h"
+#ifdef Q_OS_LINUX
+#include "ui/OneWindow.h"
+#endif
+
+#include <QCommandLineParser>
+#include <QDir>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QSurfaceFormat>
+#include <QTimer>
+
+#ifdef Q_OS_WIN
+#include <QStandardPaths>
+#include <QStyleHints>
+#include <QTime>
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+#endif
+
+using namespace Qt::StringLiterals;
+
+// A made-up stream in one of its states.
+static void showStream(kumori::Shell* shell, const QString& state)
+{
+    using Phase = kumori::Player::Phase;
+    auto* p = shell->player();
+    const kumori::Game g = shell->model()->hero();
+    kumori::StreamStats s;
+    s.width = 2560, s.height = 1440, s.targetFps = 120;
+    if (state == u"queue") p->showFixture(Phase::Queued, {}, 14, g, {}, false);
+    else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
+    else if (state == u"failed") p->showFixture(Phase::Ended, u"The rig stopped answering. Check your network and try again."_s, 0, g, s, true);
+    else if (state == u"waiting") p->showFixture(Phase::Starting, u"Preparing your rig"_s, 0, g, {}, false);
+    else {
+        s.fps = s.shownFps = 119.6, s.decodedFps = 120, s.refreshHz = 120, s.rttMs = 14, s.jitterMs = 0.8, s.decodeMs = 2.4, s.mbps = 48.2, s.lossPct = 0.02;
+        s.framesDropped = 3, s.packetsLost = 12, s.codec = u"AV1"_s, s.decoder = u"Hardware"_s, s.transport = u"Native"_s, s.audio = u"Stereo"_s;
+        p->showFixture(Phase::Live, {}, 0, g, s, false);
+        if (state == u"menu") p->setMenuOpen(true);
+        if (state == u"idle") p->showFixtureWarning(42, {});
+        if (state == u"behind") p->showFixtureWarning(-1, u"Only 74 of 120 fps is arriving, so your connection or the rig may be slow"_s);
+        if (state == u"notice") QTimer::singleShot(600, p, [p] { emit p->notice(u"1 h of playtime left this month"_s); });
+    }
+}
+
+#ifdef Q_OS_WIN
+// One Kumori at a time, as two would take the same stream from each other. The one that is open
+// comes to the front. The installer looks for the name as well.
+static constexpr const wchar_t* Here = L"app.kumori.Kumori";
+static bool alreadyOpen()
+{
+    CreateMutexW(nullptr, FALSE, Here); // goes away with the process
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    EnumWindows([](HWND w, LPARAM) -> BOOL {
+        if (!GetPropW(w, Here)) return TRUE;
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        return FALSE;
+    }, 0);
+    return true;
+}
+
+// A window's messages go nowhere on Windows, so they go to a file, and to the terminal if the app
+// was started from one. The run before this one is kept beside it.
+static FILE* logFile = nullptr;
+static void keepLog(QtMsgType type, const QMessageLogContext& context, const QString& text)
+{
+    // What was found out about the computer's hardware is nobody's to read by accident.
+    static constexpr const char* unkept[] = {"kumori.hardware", "kumori.picture", "kumori.decode"};
+    const bool keep = !context.category || std::ranges::none_of(unkept, [&](const char* c) { return std::string_view(context.category).starts_with(c); });
+    const QByteArray line = QTime::currentTime().toString(u"HH:mm:ss.zzz "_s).toLatin1() + qFormatLogMessage(type, context, text).toUtf8() + '\n';
+    for (FILE* to : {logFile, stderr}) {
+        if (!to || (to == logFile && !keep)) continue;
+        std::fwrite(line.constData(), 1, std::size_t(line.size()), to);
+        std::fflush(to);
+    }
+}
+static void openLog()
+{
+    const QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    folder.mkpath(u"."_s);
+    const QString now = folder.filePath(u"log.txt"_s), before = folder.filePath(u"log-before.txt"_s);
+    QFile::remove(before);
+    QFile::rename(now, before);
+    logFile = _wfopen(QDir::toNativeSeparators(now).toStdWString().c_str(), L"wb");
+    qInstallMessageHandler(keepLog);
+}
+
+// A title bar that belongs to the app: as dark as what is under it. Windows 10 knows only dark.
+static void dress(QWindow* window)
+{
+    const HWND w = reinterpret_cast<HWND>(window->winId());
+    const COLORREF behind = RGB(8, 8, 8);
+    DwmSetWindowAttribute(w, 35 /* DWMWA_CAPTION_COLOR */, &behind, sizeof behind);
+    DwmSetWindowAttribute(w, 34 /* DWMWA_BORDER_COLOR */, &behind, sizeof behind);
+    SetPropW(w, Here, HANDLE(1));
+}
+#endif
+
+int main(int argc, char** argv)
+{
+#ifdef Q_OS_WIN
+    // Run from a terminal, answers go there.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (!GetStdHandle(STD_OUTPUT_HANDLE)) std::freopen("CONOUT$", "w", stdout);
+        if (!GetStdHandle(STD_ERROR_HANDLE)) std::freopen("CONOUT$", "w", stderr);
+    }
+    if (std::none_of(argv, argv + argc, [](const char* a) { return !std::strncmp(a, "--fixtures", 10); }) && alreadyOpen()) return 0;
+    SetCurrentProcessExplicitAppUserModelID(L"app.kumori.Kumori");
+    // One frame waiting at most, as below for OpenGL. And a picture that arrives is drawn at once:
+    // Qt would let it wait for the screen's next refresh, and only then draw it for the one after.
+    for (const auto& [name, value] : {std::pair{"QT_D3D_MAX_FRAME_LATENCY", "1"}, {"QT_D3D_NO_VBLANK_THREAD", "1"}, {"QT_QPA_UPDATE_IDLE_TIME", "0"}})
+        if (!qEnvironmentVariableIsSet(name)) qputenv(name, value);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#endif
+#ifdef Q_OS_LINUX
+    // Decoded pictures are imported through EGL, so X11 needs it as well. Wayland always has it.
+    qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
+    // On X11 Qt lets 5 ms pass before each redraw it is asked for, which every new picture would
+    // wait out. The screen's own pace holds drawing back enough.
+    if (!qEnvironmentVariableIsSet("QT_QPA_UPDATE_IDLE_TIME")) qputenv("QT_QPA_UPDATE_IDLE_TIME", "0");
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+#endif
+    QGuiApplication::setApplicationName(u"kumori"_s);
+    QGuiApplication::setOrganizationName(u"kumori"_s);
+    QGuiApplication::setApplicationVersion(QStringLiteral(KUMORI_VERSION));
+    QGuiApplication::setDesktopFileName(u"app.kumori.Kumori"_s);
+#ifdef Q_OS_WIN
+    openLog();
+#endif
+
+    // One frame waiting at most, so what is on screen is the newest there is.
+    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+    format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+    format.setSwapInterval(1);
+    QSurfaceFormat::setDefaultFormat(format);
+
+    QGuiApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+    QGuiApplication::setWindowIcon(QIcon(u":/assets/icon.png"_s));
+    for (const QString& f : QDir(u":/assets/fonts"_s).entryList({u"*.ttf"_s})) QFontDatabase::addApplicationFont(u":/assets/fonts/"_s + f);
+    QFont font(u"Kumori Text"_s);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    QGuiApplication::setFont(font);
+
+    QCommandLineParser options;
+    options.addHelpOption();
+    options.addVersionOption();
+    const QCommandLineOption fixtures(u"fixtures"_s, u"Show made-up games, without an account or the network."_s, u"state"_s);
+    const QCommandLineOption page(u"page"_s, u"With --fixtures: the page to open."_s, u"page"_s);
+    const QCommandLineOption windowed(u"windowed"_s, u"Start in a window."_s, u"size"_s, u""_s);
+    options.addOptions({fixtures, page, windowed});
+    options.process(app);
+
+#ifdef Q_OS_LINUX
+    kumori::OneWindow one;
+    if (!options.isSet(fixtures) && one.handOver()) return 0;
+#endif
+
+    auto* shell = kumori::Shell::instance();
+    shell->setStartPage(options.value(page));
+    shell->setWindowed(options.value(windowed));
+    if (options.isSet(fixtures)) {
+        shell->setDemo();
+        shell->model()->useFixtures(options.value(fixtures));
+    }
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+
+    QQmlApplicationEngine engine;
+    kumori::installImages(&engine);
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app, [&](QObject* made) {
+        auto* window = qobject_cast<QQuickWindow*>(made);
+        if (!window) return;
+        shell->attach(window);
+#ifdef Q_OS_WIN
+        dress(window);
+#endif
+#ifdef Q_OS_LINUX
+        one.setWindow(window);
+#endif
+        QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
+            const auto g = kumori::StreamPicture::describe(window);
+            kumori::hardware::look();
+            QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.name, g.software); }, Qt::QueuedConnection);
+        }, Qt::DirectConnection);
+    });
+    engine.loadFromModule("Kumori", "Main");
+    if (!options.isSet(fixtures)) shell->model()->start();
+    else if (const auto parts = options.value(page).split(u'/'); parts.first() == u"stream") showStream(shell, parts.value(1));
+    return QGuiApplication::exec();
+}

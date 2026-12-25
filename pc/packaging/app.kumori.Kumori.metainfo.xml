@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.kumori.Kumori</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Kumori</name>
+  <summary>Play your GeForce NOW library</summary>
+  <developer id="io.github.miirys">
+    <name>miirys</name>
+  </developer>
+  <description>
+    <p>Kumori is an unofficial client for GeForce NOW. It shows your games as one library, starts them on NVIDIA's servers and streams them to this computer.</p>
+    <ul>
+      <li>Up to 4K, HEVC and AV1, decoded by the graphics card</li>
+      <li>Your own mouse pointer, in the shape the game asks for</li>
+      <li>Up to four controllers, with rumble</li>
+      <li>Stereo, 5.1 and 7.1 sound</li>
+    </ul>
+    <p>You need a GeForce NOW account. What it can stream depends on your membership. Kumori is not made or endorsed by NVIDIA.</p>
+  </description>
+  <launchable type="desktop-id">app.kumori.Kumori.desktop</launchable>
+  <url type="homepage">https://github.com/miirys/Kumori</url>
+  <url type="bugtracker">https://github.com/miirys/Kumori/issues</url>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>gamepad</control>
+  </supports>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <content_rating type="oars-1.1"/>
+</component>

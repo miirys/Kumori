@@ -1,0 +1,584 @@
+import QtQuick
+import QtQuick.Effects
+import Kumori
+
+// A game's page. Its words are already inside the picture as it leaves the tile, and ride out
+// with it; going back runs the same thing in reverse.
+Item {
+    id: page
+
+    property var game
+    property GameMotion motion
+    property GameStage stage
+    readonly property bool running: App.model.running.length > 0 && App.model.isRunning(game)
+    readonly property var mode: { App.settings.lines; App.settings.fps; running; return App.player.modeFor(game); }
+    readonly property bool hasShots: game.screenshots.length > 0
+    readonly property int infoSection: hasShots ? 1 : 0
+    readonly property real wide: Theme.w - 2 * Theme.safeX
+    readonly property real shotGap: 48
+    readonly property int shotColumns: Math.max(3, Math.round((wide + shotGap) / 620))
+    readonly property real column: (wide - shotGap * (shotColumns - 1)) / shotColumns
+    property bool leaving: false
+
+    // Opened from Home's banner, the page starts as the banner: its name, the line under it and
+    // Play lie exactly where they were, and grow into their places from there.
+    property var start: null
+    readonly property bool fromBanner: start !== null && motion.sinks && !App.reduced
+    readonly property real g: motion.grow
+    readonly property real ks: fromBanner ? 0.76 + 0.24 * g : 1
+    readonly property real tx: fromBanner ? (start.x - 0.76 * first.x) * (1 - g) : 0
+    readonly property real ty: fromBanner ? (start.y - 0.76 * (first.y + name.y)) * (1 - g) : 0
+    function late(from, over) { if (!fromBanner) return 1; const t = Math.max(0, Math.min(1, (g - from) / over)); return t * t * (3 - 2 * t); }
+
+    signal back()
+
+    Component.onCompleted: {
+        findBanner();
+        motion.open(Nav.held, start ? Qt.rect(0, 0, Theme.w, Theme.h) : stage.tile, hasShots ? [game.screenshots.length, 3] : [3]);
+        Nav.push(page);
+        play.forceActiveFocus();
+    }
+    Component.onDestruction: Nav.pop(page)
+
+    function findBanner() {
+        start = Nav.held.indexOf("hero|") === 0 && Nav.banner ? Nav.banner.frames(Nav.held.slice(5)) : null;
+        stage.shift = start ? start.scroll : 0;
+    }
+    function leave() {
+        if (leaving) return;
+        if (scroller.to > 1 && !App.mouse) { // first back up to the buttons
+            scroller.scrollTo(0, 0.55);
+            play.forceActiveFocus();
+            return;
+        }
+        leaving = true;
+        if (scroller.to > 0) { scroller.scrollTo(0, 0.4); motion.focusSection(-1); }
+        if (motion.sinks) findBanner();
+        const t = Nav.held && !motion.sinks ? Nav.tile(Nav.held) : null;
+        const seen = t && t.y + t.height / 2 > 0 && t.y + t.height / 2 < Theme.h;
+        if (!App.reduced && (motion.sinks ? start !== null : seen)) {
+            if (seen) stage.tile = t;
+            motion.close();
+        } else {
+            motion.fadeOut();
+        }
+    }
+    // Pressed while the page is still on its way out: it grows straight back from where it is.
+    function turnBack() {
+        if (!leaving) return false;
+        leaving = false;
+        motion.reopen();
+        play.forceActiveFocus();
+        return true;
+    }
+
+    Shield {}
+    Keys.onEscapePressed: leave()
+    Keys.onBackPressed: leave()
+    TapHandler { acceptedButtons: Qt.BackButton; onTapped: page.leave() }
+
+    // With the mouse there is no focus to follow, so the sections fill in as they scroll up.
+    Connections {
+        target: scroller
+        function onAtChanged() {
+            page.motion.scroll = scroller.at;
+            if (!App.mouse) return;
+            page.motion.focusSection(scroller.at < 24 ? -1 : scroller.at < scroller.most * 0.6 ? 0 : page.infoSection);
+        }
+    }
+
+    Item {
+        id: carrier
+        width: Theme.w
+        height: Theme.h
+        opacity: page.stage.spoken * (page.fromBanner ? 1 : page.motion.sinkWords) * page.motion.cover
+        visible: opacity > 0.001
+        // The first screen lives inside the picture's frame, at its scale.
+        transform: [
+            Scale { xScale: page.stage.k; yScale: page.stage.k },
+            Translate { x: page.stage.at.x; y: page.stage.at.y + page.stage.at.height - page.stage.k * Theme.h },
+            Scale { xScale: page.ks; yScale: page.ks },
+            Translate { x: page.tx; y: page.ty },
+            Scale {
+                origin.x: Theme.w / 2; origin.y: Theme.h / 2
+                xScale: App.reduced ? 1 : 1 - 0.035 * (1 - page.stage.spoken)
+                yScale: xScale
+            }
+        ]
+
+        Page {
+            id: scroller
+            anchors.fill: parent
+            current: true
+            headroom: 60
+            bottomSpace: 100
+            // Held inside the picture until it fills the window.
+            clip: page.stage.g < 1 && page.stage.fromTile
+
+            Item {
+                width: Theme.w
+                height: Theme.h - 178 // the next section peeks in under the buttons
+                Column {
+                    id: first
+                    x: Theme.safeX
+                    width: page.wide
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 30
+
+                    Ride {
+                        link: page.motion.links[GameMotion.Publisher]
+                        visible: page.game.publisher !== ""
+                        fade: page.late(0.3, 0.5)
+                        height: publisher.height + 14
+                        Words {
+                            id: publisher
+                            text: page.game.publisher.toUpperCase()
+                            size: Theme.caption
+                            weight: Font.DemiBold
+                            color: Theme.secondary
+                            font.letterSpacing: 3
+                        }
+                    }
+                    Ride {
+                        id: name
+                        link: page.motion.links[GameMotion.Title]
+                        width: parent.width
+                        height: title.height
+                        Words {
+                            id: title
+                            width: Math.min(1300, parent.width)
+                            text: page.game.title
+                            size: 100
+                            weight: Font.Bold
+                            font.letterSpacing: -2.5
+                            wrapMode: Text.WordWrap
+                            maximumLineCount: 2
+                            fontSizeMode: Text.Fit
+                            minimumPixelSize: 60
+                            height: Math.min(implicitHeight, 244)
+                            verticalAlignment: Text.AlignBottom
+                            lineHeight: 0.98
+                            Accessible.role: Accessible.Heading
+                        }
+                    }
+                    Item { width: 1; height: 22 }
+                    Ride {
+                        link: page.motion.links[GameMotion.Genres]
+                        height: 38
+                        Row {
+                            height: 38
+                            Words {
+                                id: genres
+                                visible: text !== ""
+                                text: page.game.genres.slice(0, 3).join(", ")
+                                size: Theme.callout - 2
+                                weight: Font.Medium
+                                color: Theme.secondary
+                                rightPadding: 20
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Repeater {
+                                model: [page.mode.lines, page.mode.fps + " FPS"]
+                                Item {
+                                    required property string modelData
+                                    required property int index
+                                    opacity: page.late(0.3, 0.5)
+                                    width: badge.width + 12
+                                    height: 38
+                                    Rectangle {
+                                        id: badge
+                                        width: note.implicitWidth + 20
+                                        height: 31
+                                        radius: 7
+                                        color: "#33ffffff"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        Words { id: note; anchors.centerIn: parent; text: modelData; size: 19; weight: Font.Bold; font.letterSpacing: 0.6; font.features: { "tnum": 1 } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Item { width: 1; height: 18; visible: page.game.summary !== "" }
+                    // Two lines, each on its own link.
+                    Item {
+                        id: summary
+                        width: 880
+                        height: lines[1] ? 82 : 41
+                        visible: page.game.summary !== ""
+                        FontMetrics { id: ruler; font.family: "Kumori Text"; font.pixelSize: Theme.body }
+                        // Where the first line ends: the last word that still fits.
+                        readonly property var lines: {
+                            if (ruler.font.pixelSize !== Theme.body) return ["", ""]; // not set up yet
+                            const text = page.game.summary, words = text.split(" ");
+                            let end = 0;
+                            for (let i = 0; i < words.length; ++i) {
+                                const next = end + words[i].length + (i ? 1 : 0);
+                                if (ruler.advanceWidth(text.slice(0, next)) > width) return [text.slice(0, end), text.slice(end).trim()];
+                                end = next;
+                            }
+                            return [text, ""];
+                        }
+                        Ride {
+                            link: page.motion.links[GameMotion.Line1]
+                            fade: page.late(0.45, 0.45)
+                            width: parent.width; height: 41
+                            Words { width: parent.width; text: summary.lines[0]; color: Theme.secondary }
+                        }
+                        Ride {
+                            y: 41
+                            link: page.motion.links[GameMotion.Line2]
+                            fade: page.late(0.45, 0.45)
+                            width: parent.width; height: 41
+                            Words { width: parent.width; text: summary.lines[1]; color: Theme.secondary }
+                        }
+                    }
+                    Item { width: 1; height: 38 }
+                    Row {
+                        id: bottom
+                        spacing: 42
+                        Ride {
+                            link: page.motion.links[GameMotion.Buttons]
+                            soft: false
+                            least: 0.02
+                            width: buttons.width
+                            height: buttons.height
+                            // One drop that splits into the row as it lands.
+                            Item {
+                                id: buttons
+                                readonly property real raw: App.reduced || page.fromBanner ? 1 : page.motion.morph
+                                // From the banner's Play to the page's, at its true size all the way.
+                                readonly property var from: page.fromBanner ? page.start.play : null
+                                function mix(a, b) { return a + (b - a) * page.g; }
+                                transform: [
+                                    Scale { xScale: 1 / page.ks; yScale: xScale },
+                                    Translate {
+                                        x: buttons.from ? (buttons.mix(buttons.from.x, first.x) - page.tx) / page.ks - first.x : 0
+                                        y: buttons.from ? (buttons.mix(buttons.from.y, first.y + bottom.y) - page.ty) / page.ks - first.y - bottom.y : 0
+                                    }
+                                ]
+                                readonly property real p: Math.max(0, Math.min(1, raw))
+                                readonly property real gap: 20
+                                height: from ? mix(from.height, 86) : 86
+                                width: play.full + (end.visible ? end.width + gap : 0) + (store.visible ? store.width + gap : 0) + tune.width + gap
+                                function place(item, before) {
+                                    const settled = play.full + gap + before;
+                                    const drop = height * 1.575 - item.width / 2;
+                                    return drop + (settled - drop) * raw;
+                                }
+                                Action {
+                                    id: play
+                                    readonly property real full: Math.max(190, implicitWidth)
+                                    z: lit ? 5 : 3
+                                    landing: true
+                                    icon: "play"
+                                    text: page.running ? "Resume" : "Play"
+                                    inset: 40
+                                    height: buttons.height
+                                    width: buttons.from ? buttons.mix(buttons.from.width, full) : 86 + (full - 86) * buttons.raw
+                                    clip: buttons.p < 1
+                                    onActiveFocusChanged: if (activeFocus) page.toButtons()
+                                    onClicked: if (!page.turnBack()) App.player.play(page.game)
+                                }
+                                Action {
+                                    id: end
+                                    visible: page.running
+                                    opacity: page.late(0.3, 0.5)
+                                    x: buttons.place(end, 0)
+                                    scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
+                                    icon: "stop"
+                                    text: "End Game"
+                                    danger: true
+                                    inset: 36
+                                    height: 86
+                                    onActiveFocusChanged: if (activeFocus) page.toButtons()
+                                    onClicked: if (!page.turnBack()) Nav.ask(page.game.title, () => App.player.quitRunning(page.game))
+                                }
+                                Action {
+                                    id: store
+                                    visible: page.game.stores > 1 && !page.running
+                                    opacity: page.late(0.3, 0.5)
+                                    x: buttons.place(store, 0)
+                                    scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
+                                    icon: "bag"
+                                    text: { App.settings.storeRevision; return App.settings.storeName(page.game); }
+                                    label: "Launch from " + text
+                                    inset: 36
+                                    height: 86
+                                    onActiveFocusChanged: if (activeFocus) page.toButtons()
+                                    onClicked: if (!page.turnBack()) App.settings.cycleStore(page.game)
+                                }
+                                Action {
+                                    id: tune
+                                    opacity: page.late(0.3, 0.5)
+                                    x: buttons.place(tune, (end.visible ? end.width + buttons.gap : 0) + (store.visible ? store.width + buttons.gap : 0))
+                                    scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
+                                    icon: "sliders-horizontal"
+                                    label: "Stream Settings"
+                                    inset: 26
+                                    width: 86
+                                    height: 86
+                                    onActiveFocusChanged: if (activeFocus) page.toButtons()
+                                    onClicked: if (!page.turnBack()) sheet.active = true
+                                }
+                            }
+                        }
+                        Ride {
+                            link: page.motion.links[GameMotion.Caption]
+                            fade: page.late(0.45, 0.45)
+                            soft: false
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: history.height
+                            Column {
+                                id: history
+                                spacing: 4
+                                Words {
+                                    text: page.running ? "Still running" : App.model.playedLine(page.game)
+                                    size: Theme.caption
+                                    weight: Font.DemiBold
+                                    color: "#e0ffffff"
+                                }
+                                Words {
+                                    text: { App.model.historyChecked; App.settings.storeRevision; return App.model.hoursLine(page.game); }
+                                    visible: text !== ""
+                                    size: Theme.detail
+                                    weight: Font.Medium
+                                    color: "#9affffff"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Below the first screen ----
+            Item {
+                width: Theme.w
+                height: lower.height + 34
+                readonly property var link: page.motion.links[GameMotion.Lower]
+                opacity: Math.max(0, Math.min(1, (link.q - 0.3) / 0.5)) * page.late(0.45, 0.45)
+                transform: Translate { y: page.motion.links[GameMotion.Lower].dy }
+                Column {
+                    id: lower
+                    x: Theme.safeX
+                    y: 34
+                    width: page.wide
+                    spacing: 44
+
+                    Column {
+                        visible: page.hasShots
+                        width: parent.width
+                        spacing: 34
+                        Reveal { motion: page.motion; section: 0; height: 36; width: 400; Words { text: "Screenshots"; size: Theme.body; weight: Font.Bold; color: Theme.secondary } }
+                        Item {
+                            id: shots
+                            width: parent.width
+                            height: page.column * 9 / 16
+                            property int current: 0
+                            activeFocusOnTab: true
+                            readonly property int count: page.game.screenshots.length
+                            readonly property real reach: Math.max(0, count * (page.column + page.shotGap) - page.shotGap - width)
+                            function landFrom(x, key) {
+                                let best = 0, least = 1e9;
+                                for (let i = 0; i < count; ++i) {
+                                    const d = Math.abs(Theme.safeX + i * (page.column + page.shotGap) - along.to - x / Theme.unit);
+                                    if (d < least) { least = d; best = i; }
+                                }
+                                go(best);
+                                return true;
+                            }
+                            function go(i) {
+                                current = i;
+                                show(i);
+                                strip.itemAt(i).shot.forceActiveFocus(Qt.OtherFocusReason);
+                            }
+                            function show(i) {
+                                const left = i * (page.column + page.shotGap);
+                                along.to = Math.max(0, Math.min(reach, Math.max(left + page.column - width, Math.min(along.to, left))));
+                            }
+                            Keys.onPressed: e => {
+                                if (e.key !== Qt.Key_Left && e.key !== Qt.Key_Right || App.mouse) return;
+                                e.accepted = true;
+                                const to = current + (e.key === Qt.Key_Left ? -1 : 1);
+                                if (to >= 0 && to < count) go(to);
+                            }
+                            Spring { id: along; response: App.reduced ? 0.09 : 0.46; near: 0.05 }
+                            WheelHandler {
+                                orientation: Qt.Horizontal
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                onWheel: e => along.to = Math.max(0, Math.min(shots.reach, along.to - (e.pixelDelta.x || e.angleDelta.x)))
+                            }
+                            Row {
+                                x: -along.value
+                                spacing: page.shotGap
+                                Repeater {
+                                    id: strip
+                                    model: page.game.screenshots
+                                    Reveal {
+                                        id: slot
+                                        required property int index
+                                        required property string modelData
+                                        readonly property alias shot: shot
+                                        motion: page.motion
+                                        section: 0
+                                        item: index
+                                        width: page.column
+                                        height: page.column * 9 / 16
+                                        z: shot.lit ? 1 : 0
+                                        Press {
+                                            id: shot
+                                            anchors.fill: parent
+                                            label: "Screenshot " + (slot.index + 1) + " of " + shots.count
+                                            activeFocusOnTab: false
+                                            onActiveFocusChanged: if (activeFocus) { shots.current = slot.index; page.near(0); if (!App.mouse) scroller.reveal(shots, 80, 60); }
+                                            onClicked: { viewer.start = slot.index; viewer.active = true; }
+                                            scale: 1 + (App.reduced ? 0 : 0.05 * rise.value - 0.03 * dip.value)
+                                            Spring { id: rise; to: shot.lit ? 1 : 0; response: 0.44; damping: 0.84 }
+                                            Spring { id: dip; to: shot.pressed ? 1 : 0; response: 0.2; damping: 1 }
+                                            RectangularShadow { anchors.fill: parent; radius: Theme.artRadius; blur: 60; offset.y: 18; color: Qt.rgba(0, 0, 0, 0.55 * rise.value); visible: rise.value > 0.01 }
+                                            Art { anchors.fill: parent; radius: Theme.artRadius; source: slot.modelData; empty: "#14ffffff"; drawn: page.column }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Focus reaches this far down so the page scrolls to it.
+                    FocusScope {
+                        id: info
+                        width: parent.width
+                        height: columns.height
+                        activeFocusOnTab: true
+                        onActiveFocusChanged: if (activeFocus) { page.near(page.infoSection); if (!App.mouse) scroller.scrollTo(scroller.most); }
+                        Row {
+                            id: columns
+                            spacing: page.shotGap
+                            readonly property real each: (page.wide - 2 * page.shotGap) / 3
+                            Reveal {
+                                visible: page.game.summary !== ""
+                                motion: page.motion; section: page.infoSection; item: 0
+                                width: columns.each; height: about.height
+                                Column {
+                                    id: about
+                                    width: parent.width
+                                    spacing: 16
+                                    Words { text: "About"; weight: Font.Bold; color: Theme.secondary }
+                                    Words { width: parent.width; text: page.game.summary; size: 28; color: Theme.secondary; wrapMode: Text.WordWrap; lineHeight: 1.2; elide: Text.ElideNone }
+                                }
+                            }
+                            Reveal {
+                                motion: page.motion; section: page.infoSection; item: 1
+                                width: columns.each; height: facts.height
+                                Facts {
+                                    id: facts
+                                    width: parent.width
+                                    title: "Information"
+                                    rows: [["Publisher", page.game.publisher], ["Genres", page.game.genres.join(", ")]]
+                                }
+                            }
+                            Reveal {
+                                motion: page.motion; section: page.infoSection; item: 2
+                                width: columns.each; height: service.height
+                                Facts {
+                                    id: service
+                                    width: parent.width
+                                    title: "On GeForce NOW"
+                                    rows: [
+                                        ["Launches from", (App.settings.storeRevision, App.settings.storeLine(page.game))],
+                                        ["Your stream", page.mode.lines + ", " + page.mode.fps + " fps" + (App.settings.codec === "auto" || page.running ? "" : ", " + ({ av1: "AV1", hevc: "HEVC", h264: "H.264" })[App.settings.codec])],
+                                        ["Last played", App.model.playedLine(page.game).replace(/^Played (.)/, (m, c) => c.toUpperCase())]
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // In the corners of the window, not of what is growing in it.
+        Item {
+        id: corners
+        width: Theme.w
+        height: Theme.h
+        transform: [
+            Translate { x: -page.tx; y: -page.ty },
+            Scale { xScale: 1 / page.ks; yScale: xScale }
+        ]
+        // What is left of this month's time.
+        Ride {
+            // Only on a page that fills the window, and out of the way of what scrolls up under it.
+            readonly property real near: Math.max(0, Math.min(1, (page.g - 0.6) / 0.35))
+            fade: (page.fromBanner ? page.late(0.45, 0.45) : App.reduced ? 1 : near * near * (3 - 2 * near)) * Math.max(0, 1 - scroller.at / 140)
+            link: page.motion.links[GameMotion.Hours]
+            visible: App.model.timeLeft !== "" && !App.model.unlimited
+            x: Theme.w - Theme.safeX - hours.width
+            y: 60
+            width: hours.width
+            height: hours.height
+            Row {
+                id: hours
+                spacing: 12
+                Icon { name: "clock"; size: 26; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
+                Words { text: App.model.timeLeft + " left this month"; size: Theme.detail; weight: Font.DemiBold; color: Theme.secondary; font.features: { "tnum": 1 } }
+            }
+        }
+        // A way back for the mouse, where a window's own would be.
+        Press {
+            id: backButton
+            x: 32
+            y: 32
+            width: 72
+            height: 72
+            label: "Back"
+            activeFocusOnTab: false
+            followsPointer: false
+            visible: opacity > 0
+            opacity: App.mouse && !page.leaving && page.motion.grow > 0.98 ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 160 } }
+            onClicked: page.leave()
+            Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: backButton.hovered ? "#fafafa" : scroller.at > 40 ? "#f21a1a1a" : "#66161616"; Behavior on color { ColorAnimation { duration: 110 } } }
+            Icon { anchors.centerIn: parent; name: "arrow-left"; size: 32; color: backButton.hovered ? Theme.ink : Theme.primary }
+        }
+        }
+    }
+
+    function toButtons() { motion.focusSection(-1); if (!App.mouse && scroller.to > 0.5) scroller.scrollTo(0, 0.55); }
+    function near(k) { if (!App.mouse) motion.focusSection(k); }
+
+    Loader {
+        id: sheet
+        active: false
+        anchors.fill: parent
+        sourceComponent: StreamSheet { onClosed: sheet.active = false }
+    }
+    Loader {
+        id: viewer
+        property int start: 0
+        active: false
+        anchors.fill: parent
+        sourceComponent: Screenshots {
+            urls: page.game.screenshots
+            index: viewer.start
+            onClosed: { const i = index; viewer.active = false; if (!App.mouse) shots.go(i); }
+        }
+    }
+
+    component Facts: Column {
+        id: facts
+        property string title
+        property var rows
+        spacing: 16
+        Words { text: facts.title; weight: Font.Bold; color: Theme.secondary }
+        Repeater {
+            model: facts.rows.filter(r => r[1])
+            Column {
+                required property var modelData
+                width: facts.width
+                spacing: 4
+                Words { text: modelData[0]; size: Theme.detail; weight: Font.DemiBold; color: Theme.tertiary }
+                Words { width: parent.width; text: modelData[1]; size: 28; weight: Font.DemiBold; wrapMode: Text.WordWrap }
+            }
+        }
+    }
+}

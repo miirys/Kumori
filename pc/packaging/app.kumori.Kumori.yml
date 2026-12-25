@@ -1,0 +1,80 @@
+# Built with: flatpak-builder --user --install-deps-from=flathub --repo=repo build-flatpak packaging/app.kumori.Kumori.yml
+id: app.kumori.Kumori
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+default-branch: stable
+command: kumori
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # The graphics card, and controllers with their rumble, motion and lights.
+  - --device=all
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.ScreenSaver
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /mkspecs
+  - '*.a'
+  - '*.la'
+modules:
+  - name: qtkeychain
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_WITH_QT6=ON
+      - -DBUILD_TRANSLATIONS=OFF
+      - -DBUILD_TEST_APPLICATION=OFF
+    sources:
+      - type: git
+        url: https://github.com/frankosterfeld/qtkeychain.git
+        tag: 0.17.0
+        commit: 85835a638c6598ecd712473c555360a29746aad1
+
+  - name: usrsctp
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -Dsctp_build_shared_lib=OFF
+      - -Dsctp_build_programs=OFF
+      - -Dsctp_werror=OFF
+    sources:
+      - type: git
+        url: https://github.com/sctplab/usrsctp.git
+        tag: 0.9.5.0
+        commit: 07f871bda23943c43c9e74cc54f25130459de830
+
+  - name: libdatachannel
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DUSE_SYSTEM_SRTP=ON
+      - -DNO_WEBSOCKET=ON
+      - -DNO_EXAMPLES=ON
+      - -DNO_TESTS=ON
+    sources:
+      - type: git
+        url: https://github.com/paullouisageneau/libdatachannel.git
+        tag: v0.25.0
+        commit: af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc
+
+  - name: kumori
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - build
+          - build-flatpak
+          - .flatpak-builder
+          - repo

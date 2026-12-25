@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Kumori
+GenericName=Cloud gaming
+Comment=Play your GeForce NOW library
+Exec=kumori
+Icon=app.kumori.Kumori
+Terminal=false
+Categories=Game;
+Keywords=GeForce NOW;GFN;cloud;games;stream;
+StartupNotify=true
+StartupWMClass=app.kumori.Kumori
+SingleMainWindow=true
+PrefersNonDefaultGPU=false

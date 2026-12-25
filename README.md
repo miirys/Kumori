@@ -39,9 +39,24 @@ Get the files from the [latest release](https://github.com/miirys/Kumori/release
 
 **Android TV:** this app is no longer developed. Its last release is [1.2.1](https://github.com/miirys/Kumori/releases/tag/v1.2.1).
 
-**Windows:** run the setup file, or unpack the zip and run `Kumori.exe`. The build is not signed, so SmartScreen warns you once. Choose More info, then Run anyway.
+**Windows 10 and 11:** run the setup file, or unpack the zip and run `kumori.exe`. The build is not signed, so SmartScreen asks once: choose More info, then Run anyway.
 
-**Linux:** `chmod +x Kumori-*.AppImage` and run it, or unpack the tar.gz and run `kumori`. The AppImage needs FUSE 2 (`libfuse2`).
+**NixOS:** add the flake and turn it on. This also sets up graphics acceleration and controllers.
+
+```nix
+{
+  inputs.kumori.url = "github:miirys/Kumori/v1.5.0?dir=pc";
+  # in your system's modules:
+  #   inputs.kumori.nixosModules.default
+  #   { programs.kumori.enable = true; }
+}
+```
+
+With Home Manager, use `homeModules.default` instead. To try it once: `nix run "github:miirys/Kumori/v1.5.0?dir=pc"`.
+
+**Other Linux distributions:** `flatpak install --user Kumori-*-linux-x86_64.flatpak`. A coding agent can do all of it for you: give it [this prompt](pc/packaging/linux-setup-prompt.md).
+
+The app in [`pc/`](pc) is the Apple TV app remade for a computer, with a native mouse pointer, hardware decoding, and streams up to 4K. It took the place of the old one in `desktop/`, whose last release is [1.2.1](https://github.com/miirys/Kumori/releases/tag/v1.2.1).
 
 ## Build
 
@@ -65,7 +80,18 @@ python3 scripts/build_nvst.py
 
 `build_nvst.py` builds the native library that 4K streams use. It finds the NDK through `ANDROID_HOME` or `local.properties`; pass the NDK path as the first argument if it is somewhere else. The Gradle release build stops if the library is missing.
 
-Linux and Windows need Node 22.
+The Linux and Windows app needs [Nix](https://nixos.org), or the libraries that `pc/CMakeLists.txt` looks for.
+
+```
+cd pc
+nix develop
+cmake -S . -B build -G Ninja && ninja -C build
+build/kumori
+```
+
+On Windows it builds with [MSYS2](https://www.msys2.org); the top of `pc/packaging/windows/setup.sh` has the commands.
+
+The older Linux and Windows app needs Node 22.
 
 ```
 cd desktop
