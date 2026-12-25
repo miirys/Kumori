@@ -228,7 +228,7 @@ struct MainView: View {
         let this = closes
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))
-            if detail == nil, closes == this, detailSource == source { detailSource = nil }
+            if detail == nil, closes == this { detailSource = nil }
         }
     }
 }
