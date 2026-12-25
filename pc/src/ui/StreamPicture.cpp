@@ -485,13 +485,14 @@ QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
     return node;
 }
 
-void StreamPicture::describe(QQuickWindow* window)
+Graphics StreamPicture::describe(QQuickWindow* window)
 {
     Graphics g;
     auto* context = static_cast<QOpenGLContext*>(window->rendererInterface()->getResource(window, QSGRendererInterface::OpenGLContextResource));
     if (context) {
         auto* gl = context->functions();
         const QByteArray vendor(reinterpret_cast<const char*>(gl->glGetString(GL_VENDOR))), renderer(reinterpret_cast<const char*>(gl->glGetString(GL_RENDERER)));
+        g.name = QString::fromUtf8(renderer);
         g.nvidia = vendor.contains("NVIDIA");
         g.software = renderer.contains("llvmpipe") || renderer.contains("softpipe") || renderer.contains("SWR");
 #ifdef Q_OS_LINUX
@@ -512,6 +513,7 @@ void StreamPicture::describe(QQuickWindow* window)
         qCInfo(pictureLog).noquote() << vendor << renderer << "dma-buf" << g.dmabuf << "node" << g.renderNode;
     }
     hardware::describe(g);
+    return g;
 }
 
 } // namespace kumori

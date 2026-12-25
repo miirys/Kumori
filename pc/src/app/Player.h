@@ -36,6 +36,10 @@ class Player : public QObject {
     Q_PROPERTY(QString rig READ rig NOTIFY statsChanged)
     Q_PROPERTY(QString shortfall READ shortfall NOTIFY shortfallChanged)
     Q_PROPERTY(double idleLeft READ idleLeft NOTIFY idleChanged)
+    // Seconds without input before the session ends, or -1 with the timer off.
+    Q_PROPERTY(double idleIn READ idleIn NOTIFY statsChanged)
+    Q_PROPERTY(bool timeLow READ timeLow NOTIFY statsChanged)
+    Q_PROPERTY(QSize asked READ asked NOTIFY statsChanged) // lines and frame rate of the stream on now
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY statsChanged)
     Q_PROPERTY(QString playedFor READ playedFor NOTIFY statsChanged)
     Q_PROPERTY(bool menuOpen READ menuOpen WRITE setMenuOpen NOTIFY menuChanged)
@@ -63,6 +67,9 @@ public:
     QString rig() const { return m_session.gpu; }
     QString shortfall() const { return m_shortfallWords; }
     double idleLeft() const { return m_idleLeft; }
+    double idleIn() const { return m_idle.on() ? m_idle.left(m_clock.elapsed() / 1000.0) : -1; }
+    bool timeLow() const;
+    QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
     bool menuOpen() const { return m_menuOpen; }

@@ -45,6 +45,7 @@ if(UNIX AND NOT APPLE)
     foreach(protocol
             stable/tablet/tablet-v2
             stable/viewporter/viewporter
+            unstable/idle-inhibit/idle-inhibit-unstable-v1
             staging/cursor-shape/cursor-shape-v1
             staging/pointer-warp/pointer-warp-v1
             unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1
@@ -60,7 +61,7 @@ if(UNIX AND NOT APPLE)
             COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${out}-protocol.c DEPENDS ${xml} VERBATIM)
         target_sources(kumori_input PRIVATE ${out}-client-protocol.h ${out}-protocol.c)
     endforeach()
-    target_include_directories(kumori_input PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/wayland)
+    target_include_directories(kumori_input PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/wayland)
 endif()
 
 # The account, the library, settings and the player's state.
@@ -86,7 +87,8 @@ target_link_libraries(kumori PRIVATE kumori_input Qt6::Quick Qt6::Qml Qt6::Svg Q
     Qt6::WebSockets QCoro::Core QCoro::Network qt6keychain
     SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::Crypto PkgConfig::MEDIA PkgConfig::QR)
 if(TARGET PkgConfig::LINUX_MEDIA)
-    target_link_libraries(kumori PRIVATE PkgConfig::LINUX_MEDIA)
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+    target_link_libraries(kumori PRIVATE PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus)
 endif()
 
 install(TARGETS kumori RUNTIME DESTINATION bin)

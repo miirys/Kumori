@@ -12,8 +12,30 @@
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSurfaceFormat>
+#include <QTimer>
 
 using namespace Qt::StringLiterals;
+
+// A made-up stream in one of its states.
+static void showStream(kumori::Shell* shell, const QString& state)
+{
+    using Phase = kumori::Player::Phase;
+    auto* p = shell->player();
+    const kumori::Game g = shell->model()->hero();
+    kumori::StreamStats s;
+    s.width = 2560, s.height = 1440, s.targetFps = 120;
+    if (state == u"queue") p->showFixture(Phase::Queued, {}, 14, g, {}, false);
+    else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
+    else if (state == u"failed") p->showFixture(Phase::Ended, u"The rig stopped answering. Check your network and try again."_s, 0, g, s, true);
+    else if (state == u"waiting") p->showFixture(Phase::Starting, u"Preparing your rig"_s, 0, g, {}, false);
+    else {
+        s.fps = s.shownFps = 119.6, s.decodedFps = 120, s.refreshHz = 120, s.rttMs = 14, s.jitterMs = 0.8, s.decodeMs = 2.4, s.mbps = 48.2, s.lossPct = 0.02;
+        s.framesDropped = 3, s.packetsLost = 12, s.codec = u"AV1"_s, s.decoder = u"Hardware"_s, s.transport = u"Native"_s, s.audio = u"Stereo"_s;
+        p->showFixture(Phase::Live, {}, 0, g, s, false);
+        if (state == u"menu") p->setMenuOpen(true);
+        if (state == u"notice") QTimer::singleShot(600, p, [p] { emit p->notice(u"1 h of playtime left this month"_s); });
+    }
+}
 
 int main(int argc, char** argv)
 {
@@ -53,7 +75,11 @@ int main(int argc, char** argv)
     auto* shell = kumori::Shell::instance();
     shell->setStartPage(options.value(page));
     shell->setWindowed(options.value(windowed));
-    if (options.isSet(fixtures)) shell->model()->useFixtures(options.value(fixtures));
+    if (options.isSet(fixtures)) {
+        shell->setDemo();
+        shell->model()->useFixtures(options.value(fixtures));
+    }
+    QGuiApplication::setQuitOnLastWindowClosed(false);
 
     QQmlApplicationEngine engine;
     kumori::installImages(&engine);
@@ -62,9 +88,14 @@ int main(int argc, char** argv)
         auto* window = qobject_cast<QQuickWindow*>(made);
         if (!window) return;
         shell->attach(window);
-        QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window] { kumori::StreamPicture::describe(window); }, Qt::DirectConnection);
+        QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
+            const auto g = kumori::StreamPicture::describe(window);
+            kumori::hardware::look();
+            QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.name, g.software); }, Qt::QueuedConnection);
+        }, Qt::DirectConnection);
     });
     engine.loadFromModule("Kumori", "Main");
     if (!options.isSet(fixtures)) shell->model()->start();
+    else if (const auto parts = options.value(page).split(u'/'); parts.first() == u"stream") showStream(shell, parts.value(1));
     return QGuiApplication::exec();
 }

@@ -589,6 +589,12 @@ QString Player::timeLeft() const
     return !s ? QString() : std::isinf(*s) ? u"Unlimited"_s : playtime::label(*s);
 }
 
+bool Player::timeLow() const
+{
+    const auto s = m_app->secondsLeft(m_liveSince);
+    return s && *s < 3600;
+}
+
 QString Player::playedFor() const { return m_liveSince.isValid() ? playtime::label(double(m_liveSince.secsTo(QDateTime::currentDateTimeUtc()))) : QString(); }
 
 void Player::setMenuOpen(bool open)
