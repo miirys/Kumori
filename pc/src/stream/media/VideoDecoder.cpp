@@ -55,7 +55,7 @@ static AVPixelFormat pickFormat(AVCodecContext* c, const AVPixelFormat* offered)
 }
 
 // Decodes on the card the window is drawn with, where that is known.
-static AVBufferRef* makeDevice(const hardware::Way& way)
+static AVBufferRef* makeDevice(const hardware::Way& way, [[maybe_unused]] bool inPlace)
 {
     AVBufferRef* made = nullptr;
 #ifdef Q_OS_WIN
@@ -65,7 +65,7 @@ static AVBufferRef* makeDevice(const hardware::Way& way)
         d3d->device = device; // released with the context
         // Intel's chips can draw a picture from where it was decoded. The others get a copy on the
         // card, because sampling a decoder's texture is slow or wrong with some of their drivers.
-        if (hardware::graphics().dmabuf) d3d->BindFlags |= D3D11_BIND_SHADER_RESOURCE;
+        if (inPlace) d3d->BindFlags |= D3D11_BIND_SHADER_RESOURCE;
         if (av_hwdevice_ctx_init(made) < 0) av_buffer_unref(&made);
         return made;
     }
@@ -136,7 +136,7 @@ bool VideoDecoder::open()
                 m_context->thread_count = 1;
                 m_context->extra_hw_frames = 6;
                 if (deviceType(way.decode) != AV_HWDEVICE_TYPE_NONE) {
-                    m_context->hw_device_ctx = makeDevice(way);
+                    m_context->hw_device_ctx = makeDevice(way, inPlace());
                     ready = m_context->hw_device_ctx;
 #ifdef Q_OS_WIN
                     if (ready) m_device = static_cast<AVD3D11VADeviceContext*>(reinterpret_cast<AVHWDeviceContext*>(m_context->hw_device_ctx->data)->hwctx)->device;
@@ -180,12 +180,21 @@ VideoDecoder::Device VideoDecoder::deviceState() const
     return Device::Fine;
 }
 
+// Whether the window draws straight from what a Direct3D decoder filled.
+bool VideoDecoder::inPlace() const
+{
+    return m_ways[m_way].decode == Decode::D3d11 && !m_apart && hardware::graphics().dmabuf;
+}
+
 void VideoDecoder::nextWay()
 {
-    qCInfo(decodeLog).noquote() << "leaving" << decodeName(m_ways[m_way].decode);
+    const bool apart = inPlace();
+    qCInfo(decodeLog).noquote() << "leaving" << decodeName(m_ways[m_way].decode) << (apart ? "in place" : "");
     shut();
+    // The same chip with a copy on the card is still far better than what comes after it.
+    if (apart) m_apart = true;
     // Software is the last resort, so it is opened again rather than given up.
-    if (m_way + 1 < m_ways.size()) ++m_way;
+    else if (m_way + 1 < m_ways.size()) ++m_way;
     m_errors = 0;
     std::scoped_lock hold(m_lock);
     m_needKey = true;
@@ -197,7 +206,10 @@ bool VideoDecoder::deliver(FramePtr frame)
         m_refusals = m_feed->refusals();
         // The window could not draw the picture where it lies. Read it back from now on; if even
         // that is refused, this way is of no use.
-        if (m_copy) return false;
+        if (m_copy || inPlace()) {
+            m_unwanted = true;
+            return false;
+        }
         m_copy = true;
         qCInfo(decodeLog) << "copying pictures";
     }
@@ -294,7 +306,6 @@ void VideoDecoder::run()
             m_errors = 0;
             continue;
         }
-        const bool copying = m_copy && m_feed->refusals() != m_refusals;
         {
             std::scoped_lock hold(m_lock);
             ++m_counters.failed;
@@ -302,7 +313,7 @@ void VideoDecoder::run()
         }
         // One broken picture is the network's doing. A fresh one that will not decode is this way
         // of decoding.
-        if ((unit.key && ++m_errors >= 2) || copying) nextWay();
+        if ((unit.key && ++m_errors >= 2) || std::exchange(m_unwanted, false)) nextWay();
         else if (m_context) avcodec_flush_buffers(m_context);
         if (onKeyframeNeeded) onKeyframeNeeded();
     }
