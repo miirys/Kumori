@@ -24,6 +24,30 @@ extension TVColor {
                                         startPoint: .top, endPoint: .bottom)
 }
 
+private struct TVOnPlatterKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The row around this has focus, so it is dark text on a light platter.
+    var tvOnPlatter: Bool {
+        get { self[TVOnPlatterKey.self] }
+        set { self[TVOnPlatterKey.self] = newValue }
+    }
+}
+
+/// A row's value or detail, readable on the glass and on the platter. `.secondary` on a `Text`
+/// is always half of the text colour, 3.7:1 on the platter, whatever levels the row sets.
+struct TVRowSecondary: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.tvOnPlatter ? TVColor.inkSecondary : TVColor.tertiary
+    }
+}
+
+extension ShapeStyle where Self == TVRowSecondary {
+    static var rowSecondary: TVRowSecondary { TVRowSecondary() }
+}
+
 private struct TVGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     /// How much of the graphite tint lies over the blur. Lower lets more of what's behind

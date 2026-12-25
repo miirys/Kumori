@@ -135,9 +135,9 @@ The second half of the bug log: the interface, the account, library and settings
 
 ### Values faded on the focused Settings row
 - Symptom: under focus, a row's value and details were pale grey on the white platter, 3.7 to 1.
-- Cause: `.secondary` takes its shade from the row's one text colour, and no test looked at the result.
-- Fix: `SettingsRowStyle` names all three text levels for focus and for rest (`TVColor.inkSecondary`), and a unit test holds them to 4.5 to 1.
-- Avoid: a button style that swaps the text colour names the second and third levels too.
+- Cause: `.secondary` on a `Text` is half of the text colour, whatever second level the row sets with `foregroundStyle`. A first fix that only named the levels in `SettingsRowStyle` changed the chevrons and left the text as it was.
+- Fix: text in a row uses `.rowSecondary`, which knows whether it is on the platter (`TVRowSecondary`). A unit test holds the colour to 4.5 to 1.
+- Avoid: no `.secondary` on text inside a row. After a colour fix, measure the colour in a new screenshot.
 
 ### A game's picture stayed up with no words or buttons
 - Symptom: Back and then Select while a game's page was opening left only its art on screen. Nothing answered, and the next Back left the app.

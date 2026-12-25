@@ -281,7 +281,7 @@ struct DebugRow: View {
                 Text(title)
                 Spacer(minLength: TVTokens.group)
                 Text(value)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.rowSecondary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -305,14 +305,14 @@ struct LaunchLogPage: View {
                         Button {} label: {
                             HStack(alignment: .firstTextBaseline, spacing: TVTokens.group) {
                                 Text(String(format: "%.2f s", e.at))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.rowSecondary)
                                     .monospacedDigit()
                                     .frame(width: 130, alignment: .leading)
                                 Text(e.stage.label)
                                 Spacer(minLength: TVTokens.group)
                                 if !e.fields.isEmpty {
                                     Text(e.fields.text)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.rowSecondary)
                                         .monospacedDigit()
                                         .lineLimit(1)
                                         .truncationMode(.tail)
