@@ -206,6 +206,7 @@ actor NativeStreamNVST {
     private var udpKeyframeRequests = 0
     private var videoLiveness = NativeStreamVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
     private var didFinish = false
+    private var videoPorts = "none"
     private var muted: Bool
 
     init(options: NativeStreamOptions,
@@ -346,6 +347,7 @@ actor NativeStreamNVST {
         let descriptor = reserver?.takeMjolnirDescriptor() ?? -1
         let receiver = try NvstMjolnirReceiver(handoff: handoff, sendsReceiverReports: false, existingDescriptor: descriptor)
         self.receiver = receiver
+        videoPorts = "\(handoff.mjolnirUDPPort ?? handoff.clientUDPPort) to \(handoff.videoPeerPort)"
         receiver.onAccessUnit = { unit in pipeline.submit(unit) }
         receiver.onRecoveryNeeded = { [weak self] _ in Task { await self?.requestKeyframe() } }
         receiver.onRetransmissionWanted = { sequences in pipeline.requestRetransmission(of: sequences) }
@@ -634,12 +636,27 @@ actor NativeStreamNVST {
         bundle?.setRemoteAudioMuted(muted)
     }
 
+    /// What reached each socket, for every try. A stream without a picture can then
+    /// be told apart from the log alone: nothing arrived, it couldn't be read, or it wasn't decoded.
+    private func noteArrivals() {
+        guard let onDiagnostic else { return }
+        let socket = receiver?.inbound ?? NvstInboundCounters()
+        let read = receiver?.stats
+        let decoded = decoder?.decodedFrameCount ?? 0
+        let control = bundle?.isControlChannelOpen ?? false
+        let audio = bundle?.audioFormatLabel ?? "none"
+        onDiagnostic("try over: \(options.codec.rawValue) \(options.resolution)@\(options.fps), video port \(videoPorts)")
+        onDiagnostic("try over: video socket in=\(socket.total) rtp=\(socket.rtp) stunOk=\(socket.stunSuccessResponses) stunErr=\(socket.stunErrorResponses) punches=\(socket.punchesSent)")
+        onDiagnostic("try over: packets read=\(read?.authenticatedPackets ?? 0) frames=\(read?.framesEmitted ?? 0) decoded=\(decoded), bundle control=\(control) audio=\(audio)")
+    }
+
     /// Ends the stream and returns once the rig has been told. Also when a failure began the
     /// ending already: the next claim has to wait for that one just the same.
     func close() async {
         if let ending { await ending.value; return }
         guard !stopped else { return }
         stopped = true
+        noteArrivals()
         bundleGeneration &+= 1
         sampling?.cancel(); sampling = nil
         keepalive?.cancel(); keepalive = nil
