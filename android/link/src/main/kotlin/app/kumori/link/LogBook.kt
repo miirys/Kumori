@@ -5,6 +5,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Formats with plain digits and a point, whatever the box's language: the app's own words are English. */
+fun String.plain(vararg values: Any?): String = String.format(Locale.US, this, *values)
+
 /** Everything the app noticed, kept in memory for the log page. Newest last. */
 object LogBook {
     private const val MAX = 6000
@@ -23,7 +26,8 @@ object LogBook {
         android.util.Log.i("KumoriLink", "$tag $text")
     }
 
-    fun text(): String = synchronized(lines) { lines.joinToString("\n") }
+    /** Joined outside the lock: controller input logs too, and must not wait for thousands of lines. */
+    fun text(): String = synchronized(lines) { lines.toList() }.joinToString("\n")
 
     /**
      * The number of lines so far, and those after the first [from], for the page's live tail.
@@ -43,6 +47,6 @@ object LogBook {
 
     fun uptime(): String {
         val s = (SystemClock.elapsedRealtime() - started) / 1000
-        return "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
+        return "%d:%02d:%02d".plain(s / 3600, s / 60 % 60, s % 60)
     }
 }

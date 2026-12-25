@@ -77,6 +77,25 @@ class RelayTest {
         assertEquals(BuildConfig.VERSION_NAME, String(ByteArray(info.short.toInt()).also { info.get(it) }))
     }
 
+    @Test fun `a name too long for Bonjour is cut between characters`() {
+        val short = Relay.short("Kumori Link · " + "ü".repeat(60), 63)
+        assertTrue(short.toByteArray().size in 62..63)
+        assertTrue(short.endsWith("ü"))
+        assertEquals("Kumori Link · Box", Relay.short("Kumori Link · Box", 63))
+        assertEquals("a", Relay.short("a\uD83C\uDFAE", 4))
+    }
+
+    @Test fun `a relay started again counts on from where the last one was`() {
+        val before = tv(1)
+        relay.update(pad(0)); before.hello()
+        val last = before.next(Relay.STATE)!!.int
+        relay.stop(); pass(1000)
+        relay = Relay(RuntimeEnvironment.getApplication()).also { it.start("Test", port = 0) }
+        relay.update(pad(0))
+        val after = tv(1); after.hello()
+        assertTrue(after.next(Relay.STATE)!!.int > last)
+    }
+
     @Test fun `short and broken packets are ignored`() {
         val tv = tv(1)
         for (n in 0..8) for (type in 0..8) tv.send(type, ByteArray(n) { -1 })
