@@ -112,6 +112,10 @@ Item {
             }
             Words { visible: text !== ""; width: parent.width; text: App.player.shortfall; size: 19; color: stats.ink(1); wrapMode: Text.WordWrap }
             Lot {
+                title: "Rig"
+                rows: [["Graphics Card", App.player.rig || "Not given"]]
+            }
+            Lot {
                 title: "Frames"
                 rows: [["On Screen", stats.n(stats.s.fps, 1, " fps"), stats.slow], ["Decoded", stats.n(stats.s.decodedFps, 1, " fps")], ["Target", stats.s.targetFps + " fps"],
                     ["Display Refresh", stats.n(stats.s.refreshHz, 0, " Hz")], ["Frames Dropped", stats.n(stats.s.dropped, 0)]]

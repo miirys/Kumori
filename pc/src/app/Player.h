@@ -66,7 +66,7 @@ public:
     Game game() const { return m_game; }
     StreamStats stats() const { return m_stats; }
     QString modeText() const;
-    QString rig() const { return m_session.gpu; }
+    QString rig() const;
     QString shortfall() const { return m_shortfallWords; }
     double idleLeft() const { return m_idleLeft; }
     double idleIn() const { return m_idle.on() ? m_idle.left(m_clock.elapsed() / 1000.0) : -1; }

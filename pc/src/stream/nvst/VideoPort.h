@@ -29,13 +29,23 @@ public:
     void stop();
     void setRtt(double ms) { m_rtt = ms; }
     Pictures::Counters counters() const;
+    // What has come in, in numbers only: for the log, when no picture does.
+    struct Heard {
+        std::atomic<int> replies{0}, asks{0}, media{0}, locked{0}, strangers{0}, other{0};
+    };
+    const Heard& heard() const { return m_heard; }
 
 private:
     void run();
+    bool unlock(std::span<std::uint8_t> datagram, int& size);
 
     Udp m_socket;
     NvstDeal m_deal;
     srtp_ctx_t* m_srtp = nullptr;
+    // The same key with the other length of proof. A rig does not always say which one it uses, so
+    // until a packet has opened, both are tried.
+    srtp_ctx_t* m_spare = nullptr;
+    Heard m_heard;
     Pictures m_pictures;
     std::atomic<bool> m_quit{false}, m_punching{false};
     std::atomic<double> m_rtt{-1};

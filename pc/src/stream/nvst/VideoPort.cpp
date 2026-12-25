@@ -12,6 +12,7 @@ VideoPort::~VideoPort()
 {
     stop();
     if (m_srtp) srtp_dealloc(m_srtp);
+    if (m_spare) srtp_dealloc(m_spare);
 }
 
 void VideoPort::stop()
@@ -26,14 +27,17 @@ const char* VideoPort::listen(const NvstDeal& deal)
 {
     if (deal.videoKey.size() != 44) return "the key has the wrong length";
     m_deal = deal;
-    srtp_policy_t policy{};
-    if (deal.videoTag == 8) srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
-    else srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
-    policy.rtcp = policy.rtp;
-    policy.ssrc.type = ssrc_any_inbound;
-    policy.key = m_deal.videoKey.data();
-    policy.window_size = 4096; // packets sent again come long after their neighbours
-    if (!openSrtp(&m_srtp, policy)) return "srtp refused the key";
+    const auto with = [this](srtp_ctx_t** out, int tag) {
+        srtp_policy_t policy{};
+        if (tag == 8) srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
+        else srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
+        policy.rtcp = policy.rtp;
+        policy.ssrc.type = ssrc_any_inbound;
+        policy.key = m_deal.videoKey.data();
+        policy.window_size = 4096; // packets sent again come long after their neighbours
+        return openSrtp(out, policy);
+    };
+    if (!with(&m_srtp, deal.videoTag) || !with(&m_spare, deal.videoTag == 8 ? 16 : 8)) return "srtp refused the key";
     m_thread = std::thread([this] { run(); });
     return nullptr;
 }
@@ -42,6 +46,20 @@ Pictures::Counters VideoPort::counters() const
 {
     std::scoped_lock hold(m_lock);
     return m_counters;
+}
+
+bool VideoPort::unlock(std::span<std::uint8_t> datagram, int& size)
+{
+    if (!m_spare) return srtp_unprotect(m_srtp, datagram.data(), &size) == srtp_err_status_ok;
+    const Bytes before(datagram.begin(), datagram.end()); // a failed try can leave the packet changed
+    if (srtp_unprotect(m_srtp, datagram.data(), &size) != srtp_err_status_ok) {
+        std::ranges::copy(before, datagram.begin());
+        size = int(datagram.size());
+        if (srtp_unprotect(m_spare, datagram.data(), &size) != srtp_err_status_ok) return false;
+        std::swap(m_srtp, m_spare);
+    }
+    srtp_dealloc(std::exchange(m_spare, nullptr));
+    return true;
 }
 
 void VideoPort::run()
@@ -70,15 +88,28 @@ void VideoPort::run()
             Peer from;
             const auto datagram = m_socket.read(buffer, &from);
             if (datagram.empty()) break;
-            if (from.ip != m_deal.peers[0].ip) continue;
+            // Pictures may come from another address than the one that was named. The key says
+            // whether they are the rig's.
+            if (from.ip != m_deal.peers[0].ip) ++m_heard.strangers;
             if (datagram.size() >= 4 && std::memcmp(datagram.data(), "PING", 4) == 0) {
                 m_socket.send(View(reinterpret_cast<const std::uint8_t*>("PONG"), 4), from);
             } else if (stun::isMessage(datagram)) {
-                if (stun::isRequest(datagram)) m_socket.send(stun::answer(datagram, from, m_deal.localPassword), from);
+                if (stun::isRequest(datagram)) {
+                    ++m_heard.asks;
+                    m_socket.send(stun::answer(datagram, from, m_deal.localPassword), from);
+                } else {
+                    ++m_heard.replies;
+                }
             } else if (datagram.size() > 12 && datagram[0] >> 6 == 2) {
                 int size = int(datagram.size());
-                if (srtp_unprotect(m_srtp, datagram.data(), &size) != srtp_err_status_ok) continue;
+                ++m_heard.media;
+                if (!unlock(datagram, size)) {
+                    ++m_heard.locked;
+                    continue;
+                }
                 m_pictures.packet(View(datagram.data(), std::size_t(size)), Clock::now());
+            } else {
+                ++m_heard.other;
             }
         }
         now = Clock::now();
