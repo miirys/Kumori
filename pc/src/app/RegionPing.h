@@ -19,6 +19,9 @@ public:
     using QObject::QObject;
     QVariantList rows() const;
     bool running() const { return m_left > 0; }
+    // The address that answered fastest, or empty when none has yet.
+    QString nearest() const;
+    double msOf(const QString& name) const;
     Q_INVOKABLE void run(const QVariantList& regions);
 
 signals:

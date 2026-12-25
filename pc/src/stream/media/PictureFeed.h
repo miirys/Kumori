@@ -19,17 +19,24 @@ struct FreeFrame {
 };
 using FramePtr = std::unique_ptr<AVFrame, FreeFrame>;
 
-// Hands decoded pictures from the decoder to the window. When the display refreshes about as often
-// as the stream, two pictures that land in one refresh are shown one after the other, because
+// Hands decoded pictures from the decoder to the window. When the display refreshes at least as
+// often as the stream, two pictures that land in one refresh are shown one after the other, because
 // dropping the first makes the game stutter. That can hold a picture back by one refresh, and only
-// for as long as pictures keep coming in pairs. In every other case the newest one wins.
+// for as long as pictures keep coming in pairs. On a slower display the newest one wins.
 class PictureFeed {
 public:
-    // Called from any thread when there is a picture to draw.
-    void setWake(std::function<void()> wake)
+    // `wake` is called from any thread when there is a picture to draw, `tell` when the item that
+    // shows them has something to catch up on.
+    void setWake(std::function<void()> wake, std::function<void()> tell = {})
     {
         std::scoped_lock hold(m_lock);
         m_wake = std::move(wake);
+        m_tell = std::move(tell);
+    }
+    void tell()
+    {
+        std::scoped_lock hold(m_lock);
+        if (m_tell) m_tell();
     }
     // Called once, from the render thread, when the first picture of a stream is on screen.
     void setFirst(std::function<void()> first)
@@ -40,7 +47,7 @@ public:
     void setPace(double streamFps, double displayHz)
     {
         std::scoped_lock hold(m_lock);
-        m_deep = displayHz > streamFps * 0.97 && displayHz < streamFps * 1.5 ? 2 : 1;
+        m_deep = displayHz > streamFps * 0.97 ? 2 : 1;
         m_patience = int(displayHz / 3);
     }
 
@@ -109,7 +116,7 @@ private:
     mutable std::mutex m_lock;
     std::deque<FramePtr> m_waiting;
     int m_deep = 1, m_patience = 20, m_left = 0;
-    std::function<void()> m_wake, m_first;
+    std::function<void()> m_wake, m_tell, m_first;
     std::atomic<qint64> m_presented{0}, m_dropped{0};
     std::atomic<int> m_generation{0}, m_refused{0};
 };

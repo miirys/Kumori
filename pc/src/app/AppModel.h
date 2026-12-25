@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/RegionPing.h"
 #include "core/Settings.h"
 #include "gfn/Models.h"
 #include "gfn/Nvidia.h"
@@ -164,6 +165,8 @@ public:
     QString streamingBase() const { return m_base; }
     // Where to ask for a rig: the chosen location, or wherever the account is served from.
     QString place() const;
+    // The same, and then the service's own choice for when the nearest region cannot help.
+    QStringList places() const;
     void addPlayed(const Game& g, int seconds);
     QString deviceId() const { return m_deviceId; }
 
@@ -224,6 +227,8 @@ private:
 
     QString m_base, m_vpc;
     QList<Region> m_regions;
+    RegionPing m_distances;
+    QDateTime m_measuredAt;
     QList<Game> m_library;
     QList<Shelf> m_shelves;
     QList<ActiveSession> m_sessions, m_listed;

@@ -6,7 +6,11 @@
 #include <QHash>
 #include <QLoggingCategory>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
 #include <xkbcommon/xkbregistry.h>
+#endif
 
 #include <algorithm>
 #include <memory>
@@ -170,6 +174,7 @@ constexpr Entry kLayouts[] = {
     {"vn", "", "vi-VN"},
 };
 
+#ifndef Q_OS_WIN
 // Every layout this system has, by the full name keymaps carry.
 const QHash<QString, QString>& tagsByName()
 {
@@ -191,6 +196,7 @@ const QHash<QString, QString>& tagsByName()
     }();
     return table;
 }
+#endif
 
 } // namespace
 
@@ -203,6 +209,68 @@ std::string_view gfnKeyboardLayout(std::string_view layout, std::string_view var
         kLayouts, [&](const Entry& e) { return e.layout == layout && variant.starts_with(e.variant); });
     return hit == std::end(kLayouts) ? "en-US" : hit->tag;
 }
+
+std::string_view gfnKeyboardLayoutFor(std::string_view locale)
+{
+    // Names that are not the language's own, and layouts that are not their country's.
+    static constexpr std::pair<std::string_view, std::string_view> kOdd[] = {
+        {"es-ES", "es-ES_tradnl"}, {"ja-JP", "ja-106"}, {"es-MX", "es-MX"}, {"en-GB", "en-GB"},
+        {"nn-NO", "nb-NO"}, {"sr-Latn-RS", "sr-Latn-CS"},
+        {"sr-Cyrl-RS", "sr-Cyrl-CS"}, {"bs-Latn-BA", "hr-BA"},
+    };
+    // Keyboards that GeForce NOW and Windows call the same, and Linux has no name for.
+    static constexpr std::string_view kShared[] = {
+        "nl-BE", "cy-GB", "lb-LU", "kl-GL", "gn-PY", "nso-ZA", "iu-Latn-CA", "bs-Cyrl-BA", "zh-HK", "zh-MO", "zh-SG",
+    };
+    for (const auto& [from, to] : kOdd)
+        if (from == locale)
+            return to;
+    if (const auto shared = std::ranges::find(kShared, locale); shared != std::end(kShared))
+        return *shared;
+    const auto same = std::ranges::find(kLayouts, locale, &Entry::tag);
+    if (same != std::end(kLayouts))
+        return same->tag;
+    const auto language = locale.substr(0, locale.find('-'));
+    if (language == "en" || language.empty())
+        return "en-US";
+    if (language == "es") // the other countries' Spanish keyboard is the Latin American one
+        return "es-MX";
+    // A language's own country first: de-DE before de-CH for a de-LU.
+    std::string_view any;
+    for (const Entry& e : kLayouts) {
+        if (!e.tag.starts_with(language) || e.tag.size() <= language.size() || e.tag[language.size()] != '-')
+            continue;
+        if (any.empty())
+            any = e.tag;
+        const auto country = e.tag.substr(language.size() + 1);
+        if (country.size() == language.size() && std::ranges::equal(country, language, [](char a, char b) { return a == b - 'a' + 'A'; }))
+            return e.tag;
+    }
+    return any.empty() ? "en-US" : any;
+}
+
+#ifdef Q_OS_WIN
+
+QString keyboardLayout()
+{
+    // Eight hexadecimal digits. The last four say whose keyboard it is, whatever language is
+    // being typed on it.
+    wchar_t name[KL_NAMELENGTH] = {};
+    std::string_view tag = "en-US";
+    if (GetKeyboardLayoutNameW(name)) {
+        const LCID locale = LCID(std::wcstoul(name, nullptr, 16) & 0xffff);
+        wchar_t words[LOCALE_NAME_MAX_LENGTH] = {};
+        if (locale == 0x1009) // sold in Canada as the French one, filed under English
+            tag = "fr-CA";
+        else if (LCIDToLocaleName(locale, words, LOCALE_NAME_MAX_LENGTH, 0))
+            tag = gfnKeyboardLayoutFor(QString::fromWCharArray(words).toStdString());
+    }
+    const QString out = QString::fromLatin1(tag.data(), qsizetype(tag.size()));
+    qCInfo(lcLayout) << "keyboard layout" << QString::fromWCharArray(name) << "is" << out;
+    return out;
+}
+
+#else
 
 QString gfnKeyboardLayout(const QString& xkbName) { return tagsByName().value(xkbName, QStringLiteral("en-US")); }
 
@@ -217,5 +285,7 @@ QString keyboardLayout()
     qCInfo(lcLayout) << "keyboard layout" << name << "is" << tag;
     return tag;
 }
+
+#endif
 
 } // namespace kumori

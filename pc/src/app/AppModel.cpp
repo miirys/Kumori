@@ -81,7 +81,10 @@ void ShelfList::set(const QList<Shelf>& shelves)
 // ---- Start and sign-in ----
 
 AppModel::AppModel(Settings* settings, QObject* parent)
-    : QObject(parent), m_settings(settings), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming()) {}
+    : QObject(parent), m_settings(settings), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
+{
+    connect(&m_distances, &RegionPing::changed, this, [this] { if (!m_distances.running()) emit regionsChanged(); });
+}
 
 QString AppModel::signInAddress() const { return QString(m_challenge.uri).remove(u"https://"_s); }
 
@@ -424,7 +427,12 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
     m_vpc = info.vpcId;
     if (m_regions != info.regions) {
         m_regions = info.regions;
+        m_measuredAt = {};
         emit regionsChanged();
+    }
+    if (!m_measuredAt.isValid() || m_measuredAt.secsTo(now()) > 1800) {
+        m_measuredAt = now();
+        m_distances.run(regions());
     }
     // Side by side. One after another, each would add its own wait to the first screen.
     auto games = nvidia::library(token, m_vpc);
@@ -655,13 +663,22 @@ QStringList AppModel::running() const
 QString AppModel::place() const
 {
     for (const auto& r : m_regions) if (r.name == m_settings->region()) return r.url;
-    return m_base;
+    // Left to the service, a session can land far away. The nearest region is the one to ask.
+    const QString nearest = m_distances.nearest();
+    return nearest.isEmpty() ? m_base : nearest;
+}
+
+QStringList AppModel::places() const
+{
+    QStringList out{place()};
+    if (std::ranges::none_of(m_regions, [this](const Region& r) { return r.name == m_settings->region(); }) && out.first() != m_base) out << m_base;
+    return out;
 }
 
 QVariantList AppModel::regions() const
 {
     QVariantList out;
-    for (const auto& r : m_regions) out << QVariantMap{{u"name"_s, r.name}, {u"url"_s, r.url}};
+    for (const auto& r : m_regions) out << QVariantMap{{u"name"_s, r.name}, {u"url"_s, r.url}, {u"ms"_s, m_distances.msOf(r.name)}};
     return out;
 }
 

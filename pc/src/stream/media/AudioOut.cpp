@@ -7,7 +7,7 @@
 
 namespace kumori {
 
-static constexpr int Rate = 48000, LongestPacket = 5760;
+static constexpr int Rate = 48000, LongestPacket = 5760, SoftStart = 240;
 
 AudioLayout inSpeakerOrder(AudioLayout l)
 {
@@ -70,46 +70,48 @@ void AudioOut::decode(View payload, bool rescue)
                                                       payload.empty() || rescue ? m_frame : LongestPacket, rescue ? 1 : 0);
     if (samples <= 0) return;
     if (!rescue && !payload.empty()) m_frame = samples;
+    // After a silence the sound comes in over a few milliseconds. Starting at full height clicks.
+    for (int i = 0; i < samples && m_fade > 0; ++i, --m_fade) {
+        const float loud = 1.f - float(m_fade) / SoftStart;
+        for (int c = 0; c < m_layout.channels; ++c) m_samples[std::size_t(i * m_layout.channels + c)] *= loud;
+    }
     SDL_PutAudioStreamData(m_stream, m_samples.data(), samples * m_layout.channels * int(sizeof(float)));
+}
+
+double AudioOut::inHand() const { return double(SDL_GetAudioStreamQueued(m_stream)) / double(std::size_t(Rate * m_layout.channels) * sizeof(float)); }
+
+// Silence in front of the next packet, so that the one after it may be a little late.
+void AudioOut::fill()
+{
+    const std::vector<float> nothing(std::size_t(m_cushion.target() * Rate) * std::size_t(m_layout.channels));
+    SDL_PutAudioStreamData(m_stream, nothing.data(), int(nothing.size() * sizeof(float)));
+    m_fade = SoftStart;
 }
 
 void AudioOut::push(std::uint16_t sequence, View payload)
 {
     std::scoped_lock hold(m_lock);
     if (!m_decoder || !m_stream || payload.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
     if (m_last) {
         const auto ahead = std::int16_t(sequence - *m_last);
         if (ahead <= 0 && ahead > -200) return; // late or twice
+        const auto what = m_cushion.before(inHand(), std::chrono::duration<double>(now - m_lastAt).count());
+        if (what == SoundCushion::Do::StartOver) SDL_ClearAudioStream(m_stream);
+        if (what != SoundCushion::Do::Nothing) fill();
         // A short gap is filled in, the last part of it from what the next packet remembers.
         if (ahead > 1 && ahead <= 6) {
             for (int i = 1; i < ahead - 1; ++i) decode({}, false);
             decode(payload, true);
         }
     } else {
-        // A cushion to begin with, so the first uneven packet does not click.
-        std::fill(m_samples.begin(), m_samples.end(), 0.f);
-        SDL_PutAudioStreamData(m_stream, m_samples.data(), int(m_target * Rate) * m_layout.channels * int(sizeof(float)));
+        fill();
     }
     m_last = sequence;
+    m_lastAt = now;
     decode(payload, false);
-    steer();
-}
-
-void AudioOut::steer()
-{
-    const double queued = double(SDL_GetAudioStreamQueued(m_stream)) / (Rate * m_layout.channels * sizeof(float));
-    m_lowest = std::min(m_lowest, queued);
-    if (++m_sinceCheck * m_frame < Rate / 2) return;
-    // Twice a second: the least that was in hand says how much of it is needed.
-    if (m_lowest < 0.004) m_target = std::min(0.120, m_target + 0.010);
-    else if (m_lowest > 0.020) m_target = std::max(0.015, m_target - 0.001);
-    const double extra = queued - m_target;
-    float ratio = extra > 0.200 ? 1.f : extra > 0.040 ? 1.03f : extra > 0.012 ? 1.008f : extra < -0.012 ? 0.994f : 1.f;
-    // After a long stall there is a heap of old sound. Nobody wants to hear it late.
-    if (extra > 0.200) SDL_ClearAudioStream(m_stream);
-    if (ratio != m_ratio) SDL_SetAudioStreamFrequencyRatio(m_stream, m_ratio = ratio);
-    m_lowest = 1;
-    m_sinceCheck = 0;
+    m_cushion.after(double(m_frame) / Rate);
+    if (m_cushion.ratio() != m_ratio) SDL_SetAudioStreamFrequencyRatio(m_stream, m_ratio = m_cushion.ratio());
 }
 
 } // namespace kumori
