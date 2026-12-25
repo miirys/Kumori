@@ -241,6 +241,29 @@ void Shell::setMode(Mode m)
     emit modeChanged();
 }
 
+void Shell::setPointing(bool on)
+{
+    if (on == m_pointing) return;
+    m_pointing = on;
+    emit pointingChanged();
+}
+
+bool Shell::pointsAt(QQuickItem* item) const
+{
+    return item && m_window && item->contains(item->mapFromScene(m_window->mapFromGlobal(m_lastMouse)));
+}
+
+bool Shell::couch() const
+{
+    static const bool session = qgetenv("XDG_CURRENT_DESKTOP").toLower().contains("gamescope");
+    if (session) return true;
+    const auto* s = m_window ? m_window->screen() : nullptr;
+    if (!s) return false;
+    // From about 48 inches. The widest desk monitors are as broad, but far less tall.
+    const QSizeF mm = s->physicalSize();
+    return mm.width() >= 1050 && mm.height() >= 580;
+}
+
 void Shell::nudge()
 {
     m_idle.start();
@@ -267,14 +290,19 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
         if ((at - m_lastMouse).manhattanLength() >= 2) {
             m_lastMouse = at;
             setMode(Mode::Mouse);
+            setPointing(true);
             nudge();
         }
         break;
     }
     case QEvent::MouseButtonPress:
         m_shortcuts.stop();
-        [[fallthrough]];
+        setMode(Mode::Mouse);
+        setPointing(true);
+        nudge();
+        break;
     case QEvent::Wheel:
+        setPointing(false);
         setMode(Mode::Mouse);
         nudge();
         break;

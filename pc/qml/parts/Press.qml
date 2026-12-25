@@ -24,10 +24,9 @@ Item {
     Accessible.focused: activeFocus
     Accessible.onPressAction: clicked()
 
-    HoverHandler {
-        id: hover
-        onHoveredChanged: if (hovered && App.mouse && press.followsPointer) press.forceActiveFocus(Qt.MouseFocusReason)
-    }
+    HoverHandler { id: hover }
+    readonly property bool pointedAt: hover.hovered && App.mouse && App.pointing
+    onPointedAtChanged: if (pointedAt && followsPointer) forceActiveFocus(Qt.MouseFocusReason)
     TapHandler {
         id: tap
         gesturePolicy: TapHandler.ReleaseWithinBounds

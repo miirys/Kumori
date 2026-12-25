@@ -9,11 +9,15 @@ Item {
     property var game
     property GameMotion motion
     property var tile: motion.origin // where the tile is now, on the way back
+    property real shift: 0 // how far Home was scrolled when its banner was opened
     property bool fromTile: tile.width > 0 && !motion.sinks
 
     readonly property real g: motion.grow
     readonly property real g1: Math.max(0, Math.min(1, g))
-    readonly property real shown: Math.max(0, Math.min(1, motion.presence))
+    // A page that comes and goes in place: the picture covers what is there first, and then come
+    // the words. Going, the words leave first. Two pages' words are never seen together.
+    readonly property real shown: Math.max(0, Math.min(1, motion.presence / 0.55))
+    readonly property real spoken: { const t = Math.max(0, Math.min(1, (motion.presence - 0.45) / 0.55)); return t * t * (3 - 2 * t); }
     readonly property rect at: fromTile
         ? Qt.rect(mix(tile.x, 0), mix(tile.y, 0), mix(tile.width, width), mix(tile.height, height))
         : Qt.rect(0, 0, width, height)
@@ -54,8 +58,10 @@ Item {
         readonly property real dim: 0.62 * Math.max(0, Math.min(1, stage.motion.below)) * stage.g1
         readonly property real scrolled: App.reduced ? 0 : Math.max(0, stage.motion.scroll)
         readonly property real zoom: App.reduced ? 0 : 0.12 * stage.motion.sinkZoom
-        readonly property real rise: ((App.reduced ? 0 : 32 * stage.motion.sinkZoom) + 0.22 * scrolled * stage.g1) / Theme.h
+        readonly property real rise: ((App.reduced ? 0 : 32 * stage.motion.sinkZoom) + 0.22 * scrolled * stage.g1 + (stage.motion.sinks ? stage.shift * (1 - stage.g1) : 0)) / Theme.h
         readonly property real lean: 0.06 * Math.min(1, scrolled / 900)
+        // Home's banner is darker than an open page's picture, and it starts out as that.
+        readonly property real scrim: stage.motion.sinks ? 1 - stage.g1 : 0
         readonly property real keep: stage.motion.sinks ? stage.motion.sinkCover : 1
     }
     // The tile's own picture is there from the first frame; the full one covers it when it is in.

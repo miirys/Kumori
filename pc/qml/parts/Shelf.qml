@@ -119,14 +119,20 @@ Item {
         Repeater {
             id: cards
             model: shelf.count
+            // They can be made in any order, so each is joined to its neighbours as it comes.
+            onItemAdded: (i, item) => {
+                item.before = i > 0 ? itemAt(i - 1) : null;
+                const next = itemAt(i + 1);
+                if (next) next.before = item;
+            }
             Item {
                 id: slot
                 required property int index
-                readonly property Item before: index > 0 ? cards.itemAt(index - 1) : null
+                property Item before: null
                 readonly property var game: { shelf.revision; return shelf.games.at(shelf.first + index); }
                 readonly property alias card: loader.item
                 readonly property real about: Theme.safeX + index * shelf.pitch - slide.value
-                x: before ? before.x + before.width + shelf.gap : 0
+                x: before ? before.x + before.width + shelf.gap : index * shelf.pitch
                 width: card ? card.width : shelf.posterWidth
                 height: shelf.posterHeight
                 z: card ? card.z : 0

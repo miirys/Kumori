@@ -10,18 +10,32 @@ Item {
     readonly property bool on: phase !== Player.None
     readonly property bool live: phase === Player.Live
     readonly property bool waiting: phase === Player.Starting || phase === Player.Queued || phase === Player.Connecting
-    readonly property bool covers: opacity >= 1
+    // Up and still, so nothing under it needs drawing.
+    property bool covers: false
+    // What is on screen, which stays there while all of it dissolves into the page underneath.
+    property int face: Player.None
+    onPhaseChanged: if (phase !== Player.None) face = phase
+    // The window is changing size: the picture stays up until it has.
+    property bool held: false
     signal fullscreen()
     signal steered(var e)
 
     opacity: 0
     visible: opacity > 0
-    states: State { name: "on"; when: show.on; PropertyChanges { show.opacity: 1 } }
-    transitions: Transition { NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 280; easing.type: Easing.InOutQuad } }
+    states: State { name: "on"; when: show.on || show.held; PropertyChanges { show.opacity: 1 } }
+    transitions: [
+        Transition { to: "on"; NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 280; easing.type: Easing.InOutQuad } },
+        // First what was drawn over the game goes, then the game's last picture gives way to the page.
+        Transition { from: "on"; SequentialAnimation { PauseAnimation { duration: App.reduced ? 0 : 130 } NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 460; easing.type: Easing.InOutSine } } }
+    ]
+    onOpacityChanged: { covers = on && opacity >= 1; if (opacity === 0 && !on) { face = Player.None; menu.active = false; } }
+    // It fades as one picture. Piece by piece, each would show what lies behind it.
+    layer.enabled: opacity > 0 && opacity < 1
+    layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * Theme.ratio)), Math.max(1, Math.ceil(height * Theme.ratio)))
 
     onOnChanged: {
         if (on) { Nav.push(keys); take(); }
-        else Nav.pop(keys);
+        else { covers = false; Nav.popFrom(keys); }
     }
     onLiveChanged: if (live) take()
     function take() { if (!menu.on && live) keys.forceActiveFocus(Qt.OtherFocusReason); }
@@ -55,10 +69,12 @@ Item {
         }
         Loader {
             anchors.fill: parent
-            active: App.demo && show.live
+            active: App.demo && show.face === Player.Live
             sourceComponent: Image { source: App.player.game.hero; fillMode: Image.PreserveAspectCrop; sourceSize.width: 1920 }
         }
     }
+
+    MouseArea { anchors.fill: parent; z: 10; visible: !show.on; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: w => w.accepted = true }
 
     // Presses that were not the game's, whatever is on top.
     Item {
@@ -79,8 +95,8 @@ Item {
             }
         }
 
-        Fade { anchors.fill: parent; on: show.waiting; sourceComponent: StreamWaiting { } }
-        Fade { anchors.fill: parent; on: show.phase === Player.Ended; sourceComponent: StreamEnded { } }
+        Fade { anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; sourceComponent: StreamWaiting { } }
+        Fade { anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
 
         // ---- Over the game ----
         Item {
@@ -128,7 +144,13 @@ Item {
             readonly property bool on: show.live && App.player.menuOpen
             anchors.fill: parent
             active: false
-            onOnChanged: if (on) { active = true; item.open(); } else if (item) { item.close(); }
+            opacity: show.on ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 170; easing.type: Easing.OutQuad } }
+            layer.enabled: opacity < 1 && opacity > 0
+            layer.textureSize: Theme.pixels(width, height)
+            onOnChanged: if (on) { active = true; item.open(); } else Qt.callLater(shut)
+            // Left alone when the game is over with it: the menu goes with everything else.
+            function shut() { if (item && !on && show.on) item.close(); }
             sourceComponent: StreamMenu { source: screen; onGone: { menu.active = false; show.take(); } }
         }
     }

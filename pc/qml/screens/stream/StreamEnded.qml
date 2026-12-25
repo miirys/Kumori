@@ -21,6 +21,8 @@ FocusScope {
         (failed ? again : close).forceActiveFocus(Qt.OtherFocusReason);
     }
     Component.onDestruction: Nav.pop(page)
+    // The panel goes first, so its words never lie over the page's own.
+    Connections { target: App.player; function onPhaseChanged() { if (App.player.phase === Player.None) swell.open = false; } }
     Keys.onEscapePressed: App.player.dismiss()
     Keys.onBackPressed: App.player.dismiss()
 

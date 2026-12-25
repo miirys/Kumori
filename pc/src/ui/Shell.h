@@ -32,6 +32,11 @@ class Shell : public QObject {
     // The mouse moved last, rather than a key or a controller.
     Q_PROPERTY(bool mouse READ mouse NOTIFY modeChanged)
     Q_PROPERTY(bool pad READ pad NOTIFY modeChanged)
+    // The player moved the pointer themselves since the wheel last turned. What a scrolling page
+    // carries under a resting pointer was not pointed at.
+    Q_PROPERTY(bool pointing READ pointing NOTIFY pointingChanged)
+    // The window is on a television, or a session made for one, and is looked at from a couch.
+    Q_PROPERTY(bool couch READ couch NOTIFY screenChanged)
     // Someone has touched something in the last minute and the window is in front. Backgrounds hold
     // still otherwise, so an idle Kumori costs nothing.
     Q_PROPERTY(bool awake READ awake NOTIFY awakeChanged)
@@ -58,6 +63,8 @@ public:
     StreamInput* input() { return &m_input; }
     bool mouse() const { return m_mode == Mode::Mouse; }
     bool pad() const { return m_mode == Mode::Pad; }
+    bool pointing() const { return m_pointing; }
+    bool couch() const;
     bool awake() const { return m_awake; }
     bool reduced() const { return m_settings.reduceMotion(); }
     bool rich() const { return m_rich; }
@@ -84,6 +91,8 @@ public:
     Q_INVOKABLE bool move(QQuickItem* scope, int key);
     // The first thing in `scope` that takes focus.
     Q_INVOKABLE bool enter(QQuickItem* scope);
+    // Whether the pointer is inside `item` now, whatever may be lying over it.
+    Q_INVOKABLE bool pointsAt(QQuickItem* item) const;
     Q_INVOKABLE void openLink(const QUrl& url);
     Q_INVOKABLE void copy(const QString& text);
     Q_INVOKABLE QString icon(const QString& name) const;
@@ -99,6 +108,7 @@ public:
 
 signals:
     void modeChanged();
+    void pointingChanged();
     void awakeChanged();
     void reducedChanged();
     void richChanged();
@@ -114,6 +124,7 @@ private:
     enum class Mode { Mouse, Keys, Pad };
     Shell();
     void setMode(Mode m);
+    void setPointing(bool on);
     void share();
     void nudge();
     void sleepIfIdle();
@@ -128,7 +139,7 @@ private:
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;
     Awake m_screen;
-    bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false;
+    bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false, m_pointing = true;
     QTimer m_idle;
     QString m_startPage, m_windowed;
 };

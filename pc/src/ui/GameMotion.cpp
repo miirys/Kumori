@@ -33,7 +33,8 @@ double GameMotion::grow() const { return m_sinks ? clamp01((m_art.x - Sunk) / (1
 double GameMotion::sinkOpacity() const { return m_sinks ? smooth(grow() / Settled) : 1; }
 double GameMotion::sinkZoom() const { return m_sinks ? smooth((grow() - Settled) / (1 - Settled)) : 0; }
 double GameMotion::sinkCover() const { return m_sinks ? smooth((m_art.x - Sunk) / (0.4 - Sunk)) : 1; }
-double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) / 0.45) : 1; }
+// Over a tile the page's words are gone before the tile's own come up, so a name is never read twice.
+double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) / 0.45) : m_origin.isEmpty() || Frames::reduced ? 1 : smooth((m_art.x - 0.1) / 0.3); }
 
 // How much the picture hides the tile it grew from. At the tile it hides nothing, so the tile's
 // own words come up through the picture as it lands.
@@ -258,6 +259,14 @@ void GameMotion::measure()
             l.scaleY = 1 + stretch;
             l.blur = std::min(3.0, std::abs(lag) * 7 + std::abs(m_follow[i].v) * 0.0003);
             l.opacity = i == Lower ? clamp01((l.q - 0.3) / 0.5) : std::min(1.0, l.q * 2.2);
+            // These were on the banner already. They set off from there whole, and barely trail, so
+            // they land on it without a step.
+            if (m_sinks && (i == Title || i == Genres || i == Buttons)) {
+                l.opacity = 1;
+                l.dy = lag * 16 + (m_scroll - m_follow[i].x);
+                l.scaleX = l.scaleY = 1;
+                l.blur = std::min(3.0, std::abs(m_follow[i].v) * 0.0003);
+            }
         }
         emit l.moved();
     }

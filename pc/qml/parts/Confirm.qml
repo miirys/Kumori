@@ -44,7 +44,7 @@ FocusScope {
                 spacing: 20
                 anchors.horizontalCenter: parent.horizontalCenter
                 Action { id: cancel; text: "Cancel"; minimum: 264; height: 80; onClicked: dialog.leave() }
-                Action { text: dialog.yes; danger: true; minimum: 264; height: 80; onClicked: { if (dialog.done) return; dialog.done = true; dialog.agreed(); dialog.leave(); } }
+                Action { text: dialog.yes; danger: true; minimum: 264; height: 80; onClicked: { if (dialog.done) return; dialog.done = true; dialog.leave(); dialog.agreed(); /* which may take the dialog with it */ } }
             }
         }
     }
