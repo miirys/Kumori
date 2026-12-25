@@ -12,15 +12,14 @@ Column {
 
     Repeater {
         model: Math.ceil(rows.games.count / rows.columns)
-        Loader {
+        ShelfSlot {
             id: slot
             required property int index
             width: rows.width
             height: rows.rowHeight
-            readonly property real onPage: y + rows.y - (rows.page ? rows.page.at : 0)
-            active: onPage < Theme.h * 2 && onPage + height > -Theme.h
-            visible: onPage < Theme.h && onPage + height > 0 || item && item.activeFocus
+            at: rows.page ? rows.page.at - rows.y : 0
             sourceComponent: Shelf {
+                width: slot.width
                 games: rows.games
                 first: slot.index * rows.columns
                 most: rows.columns

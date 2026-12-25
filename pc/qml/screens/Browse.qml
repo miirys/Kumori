@@ -24,7 +24,7 @@ Item {
         tab = i;
         Nav.column = -1;
         Nav.scrolling = false;
-        entrance.restart();
+        tabs.upward = true;
         if (byHand && page) page.first();
     }
 
@@ -58,7 +58,16 @@ Item {
         release.restart();
     }
     // Focus finds its way back to the tile before it may close.
-    Timer { id: release; interval: 60; onTriggered: if (!gamePage.active) Nav.held = "" }
+    Timer {
+        id: release
+        interval: 60
+        onTriggered: {
+            if (gamePage.active) return;
+            const t = Nav.tiles[Nav.held];
+            if (t && t.back) t.back();
+            Nav.held = "";
+        }
+    }
 
     Ambient { anchors.fill: parent; visible: !growth.covers && !light.solid; covered: growth.covers || browse.settings || App.player.active }
     SettingsLight { id: light; anchors.fill: parent; shown: browse.settings; covered: growth.covers || App.player.active; readonly property bool solid: ground >= 1 }
@@ -72,24 +81,37 @@ Item {
         Item {
             id: content
             anchors.fill: parent
-            property real frost: 0
-            opacity: 1 - frost
-            layer.enabled: frost > 0.01 && App.rich && !App.reduced
-            layer.effect: MultiEffect { blurEnabled: true; blurMax: 40; blur: content.frost; autoPaddingEnabled: false }
-            NumberAnimation on frost { id: entrance; running: false; from: 1; to: 0; duration: App.reduced ? 90 : 420; easing.type: Easing.OutQuad }
-
+ 
             Repeater {
                 id: pages
                 model: ["Home", "Library", "Search", "SettingsPage"]
+                // The page on show leaves before the next one comes, so two are never seen through
+                // each other. Each fades as one picture, not piece by piece.
                 Loader {
+                    id: place
                     required property int index
                     required property string modelData
                     property bool seen: index === browse.tab
                     readonly property bool now: index === browse.tab
-                    onNowChanged: if (now) seen = true
+                    property real shown: 0
+                    Component.onCompleted: shown = now ? 1 : 0
+                    onNowChanged: {
+                        if (now) { seen = true; away.stop(); come.restart(); }
+                        else { come.stop(); away.restart(); }
+                    }
+                    SequentialAnimation {
+                        id: come
+                        PauseAnimation { duration: App.reduced ? 45 : 120 }
+                        NumberAnimation { target: place; property: "shown"; to: 1; duration: App.reduced ? 45 : 300; easing.type: Easing.OutCubic }
+                    }
+                    NumberAnimation { id: away; target: place; property: "shown"; to: 0; duration: App.reduced ? 45 : 120; easing.type: Easing.InQuad }
+                    opacity: shown
+                    enabled: now
+                    layer.enabled: shown > 0 && shown < 1
+                    layer.textureSize: Theme.pixels(width, height)
                     anchors.fill: parent
                     active: seen
-                    visible: now
+                    visible: now || shown > 0
                     source: modelData + ".qml"
                     Binding { target: item; property: "current"; value: now && !gamePage.active; when: item !== null }
                 }
@@ -102,20 +124,20 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             current: browse.tab
             z: 10
-            property bool near: false
+            readonly property bool near: edge.hovered && App.mouse
             property real last: 0
             property bool upward: true
             readonly property real at: browse.page && browse.page.at !== undefined ? browse.page.at : 0
             onAtChanged: { if (Math.abs(at - last) > 6) { upward = at < last; last = at; } }
-            shown: at < 60 || upward && App.mouse || near || activeFocus
+            shown: at < 60 || upward && App.mouse || near || pointed && App.mouse || activeFocus
             onChosen: i => browse.choose(i, App.mouse)
             // Down lands on the category on show, never somewhere in its page.
             Keys.onDownPressed: e => { if (browse.settings && browse.page) browse.page.first(); else e.accepted = false; }
             Item {
                 parent: under
                 width: under.width
-                height: 130
-                HoverHandler { onHoveredChanged: tabs.near = hovered && App.mouse }
+                height: 110
+                HoverHandler { id: edge }
             }
         }
     }

@@ -10,6 +10,13 @@ QtObject {
     property real w: 1920
     property real h: 1080
     readonly property real density: unit * ratio
+    // A layer is drawn at the size it has on screen. At any other its words turn soft while it
+    // moves and snap sharp when it lands.
+    function pixels(width, height) { return Qt.size(Math.max(1, Math.ceil(width * density)), Math.max(1, Math.ceil(height * density))); }
+    // Looked at from a couch, so things are as large as on a television.
+    property bool couch: false
+    // What of the first shelf shows under Home's banner.
+    function peek(row) { return couch ? 280 : Math.min(row, 280 + Math.max(0, h - 1080) * 1.2); }
 
     readonly property real safeX: 80
     readonly property real safeY: 60

@@ -15,9 +15,10 @@ Window {
     readonly property bool full: visibility === Window.FullScreen
 
     // The stage never has fewer points than a television. A window at a desk is read from closer
-    // than one, so there it shows more rather than larger.
+    // than one, so there a larger window shows more, and only slightly larger, full screen or not.
     readonly property real fit: Math.min(width / 1920, height / 1080)
-    readonly property real unit: Math.max(0.5, full ? fit : Math.min(fit, 0.8))
+    readonly property real unit: Math.max(0.5, App.couch ? fit : Math.min(fit, 0.8 + 0.25 * Math.max(0, fit - 0.8)))
+    Binding { target: Theme; property: "couch"; value: App.couch }
     Binding { target: Theme; property: "unit"; value: window.unit }
     Binding { target: Theme; property: "ratio"; value: window.Screen.devicePixelRatio }
     Binding { target: Theme; property: "w"; value: window.width / window.unit }
@@ -42,8 +43,13 @@ Window {
     readonly property bool playing: App.player.active
     onPlayingChanged: {
         if (playing && App.settings.fullscreen && !full && App.windowed === "") { wentFull = true; toggleFull(); }
-        else if (!playing && wentFull) { wentFull = false; if (full) toggleFull(); }
+        else if (!playing && wentFull) {
+            wentFull = false;
+            if (full) { stream.held = true; settled.restart(); toggleFull(); }
+        }
     }
+    // The window goes back to its size behind the last picture, which then gives way to the page.
+    Timer { id: settled; interval: 180; onTriggered: stream.held = false }
     // The first press asks, over a running game. The next one means it.
     property bool warned: false
     onClosing: e => {
@@ -57,7 +63,7 @@ Window {
 
     Item {
         id: stage
-        opacity: stream.covers ? 0 : 1 // not drawn under a game
+        visible: !stream.covers // nothing under a game draws or moves
         width: Theme.w
         height: Theme.h
         scale: window.unit

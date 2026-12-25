@@ -70,6 +70,28 @@ QList<Shelf> shelves()
     };
 }
 
+// As much as a player of many years has: a library of hundreds and Home many screens long.
+static QList<Game> manyGames()
+{
+    auto out = games();
+    for (int i = int(out.size()); i < 240; ++i) {
+        Game g = make("", "", i % 3 ? "STEAM" : "EPIC", i % 2 ? "Action" : "Strategy", i + 40, i < 40 ? 100 + i : -1, "One of many, to see how a long library behaves.");
+        g.id = u"many-%1"_s.arg(i);
+        g.title = u"Harbour %1"_s.arg(i);
+        g.variants.first().id = g.id + u"-v"_s;
+        out << g;
+    }
+    return out;
+}
+
+static QList<Shelf> manyShelves()
+{
+    auto out = shelves();
+    const auto all = manyGames();
+    for (int i = 0; i < 14; ++i) out << Shelf{u"many%1"_s.arg(i), u"Shelf %1"_s.arg(i + 1), all.mid(17 + i * 14, 24)};
+    return out;
+}
+
 QList<PlayedSession> sessions()
 {
     QList<PlayedSession> out;
@@ -115,9 +137,10 @@ void AppModel::useFixtures(const QString& state)
         m_membershipAt = QDateTime::currentDateTimeUtc();
         m_regions = {{u"EU Central"_s, u"https://eu-central.example"_s}, {u"EU West"_s, u"https://eu-west.example"_s}, {u"US East"_s, u"https://us-east.example"_s}, {u"US West"_s, u"https://us-west.example"_s}};
         if (state != u"empty") {
-            m_shelves = fixtures::shelves();
+            const bool many = state == u"many";
+            m_shelves = many ? fixtures::manyShelves() : fixtures::shelves();
             if (state == u"running") m_sessions = m_listed = {{u"s1"_s, u"tidebreaker-v"_s, 3, {}, {}}, {u"s2"_s, u"quiet-orbit-v"_s, 3, {}, {}}};
-            setLibrary(fixtures::games());
+            setLibrary(many ? fixtures::manyGames() : fixtures::games());
             m_history = PlayHistory::of(fixtures::sessions());
         }
         m_historyChecked = true;
