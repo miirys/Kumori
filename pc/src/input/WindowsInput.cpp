@@ -672,6 +672,9 @@ std::optional<LRESULT> WindowsInput::windowMessage(HWND window, UINT message, WP
         // Alt on its own would open the window's menu, which stops everything until it is closed.
         if (m_look.ours && (w & 0xfff0) == SC_KEYMENU)
             return 0;
+        // Alt+F4 is the game's, or a shortcut to end it. The window's own button still closes it.
+        if (m_look.ours && (w & 0xfff0) == SC_CLOSE && GetKeyState(VK_F4) < 0)
+            return 0;
         break;
     }
     return {};

@@ -15,7 +15,9 @@
 #include <QTimer>
 
 #ifdef Q_OS_WIN
+#include <QStandardPaths>
 #include <QStyleHints>
+#include <QTime>
 
 #include <windows.h>
 #include <dwmapi.h>
@@ -48,6 +50,29 @@ static void showStream(kumori::Shell* shell, const QString& state)
 }
 
 #ifdef Q_OS_WIN
+// A window's messages go nowhere on Windows, so they go to a file, and to the terminal if the app
+// was started from one. The run before this one is kept beside it.
+static FILE* logFile = nullptr;
+static void keepLog(QtMsgType type, const QMessageLogContext& context, const QString& text)
+{
+    const QByteArray line = QTime::currentTime().toString(u"HH:mm:ss.zzz "_s).toLatin1() + qFormatLogMessage(type, context, text).toUtf8() + '\n';
+    for (FILE* to : {logFile, stderr}) {
+        if (!to) continue;
+        std::fwrite(line.constData(), 1, std::size_t(line.size()), to);
+        std::fflush(to);
+    }
+}
+static void openLog()
+{
+    const QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    folder.mkpath(u"."_s);
+    const QString now = folder.filePath(u"log.txt"_s), before = folder.filePath(u"log-before.txt"_s);
+    QFile::remove(before);
+    QFile::rename(now, before);
+    logFile = _wfopen(QDir::toNativeSeparators(now).toStdWString().c_str(), L"wb");
+    qInstallMessageHandler(keepLog);
+}
+
 // A title bar that belongs to the app: as dark as what is under it. Windows 10 knows only dark.
 static void darken(QWindow* window)
 {
@@ -67,8 +92,10 @@ int main(int argc, char** argv)
         if (!GetStdHandle(STD_ERROR_HANDLE)) std::freopen("CONOUT$", "w", stderr);
     }
     SetCurrentProcessExplicitAppUserModelID(L"app.kumori.Kumori");
-    // One frame waiting at most, as below for OpenGL.
-    if (!qEnvironmentVariableIsSet("QT_D3D_MAX_FRAME_LATENCY")) qputenv("QT_D3D_MAX_FRAME_LATENCY", "1");
+    // One frame waiting at most, as below for OpenGL. And a picture that arrives is drawn at once:
+    // Qt would let it wait for the screen's next refresh, and only then draw it for the one after.
+    for (const auto& [name, value] : {std::pair{"QT_D3D_MAX_FRAME_LATENCY", "1"}, {"QT_D3D_NO_VBLANK_THREAD", "1"}, {"QT_QPA_UPDATE_IDLE_TIME", "0"}})
+        if (!qEnvironmentVariableIsSet(name)) qputenv(name, value);
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
 #endif
 #ifdef Q_OS_LINUX
@@ -80,6 +107,9 @@ int main(int argc, char** argv)
     QGuiApplication::setOrganizationName(u"kumori"_s);
     QGuiApplication::setApplicationVersion(QStringLiteral(KUMORI_VERSION));
     QGuiApplication::setDesktopFileName(u"app.kumori.Kumori"_s);
+#ifdef Q_OS_WIN
+    openLog();
+#endif
 
     // One frame waiting at most, so what is on screen is the newest there is.
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
