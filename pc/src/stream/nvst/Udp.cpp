@@ -3,6 +3,10 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -18,10 +22,19 @@ namespace kumori {
 using Handle = SOCKET;
 static void shut(Handle h) { closesocket(h); }
 static int waitOn(pollfd* p, int ms) { return WSAPoll(p, 1, ms); }
+static void startNetwork()
+{
+    static const int started = [] {
+        WSADATA about;
+        return WSAStartup(MAKEWORD(2, 2), &about);
+    }();
+    (void)started;
+}
 #else
 using Handle = int;
 static void shut(Handle h) { ::close(h); }
 static int waitOn(pollfd* p, int ms) { return ::poll(p, 1, ms); }
+static void startNetwork() {}
 #endif
 
 static sockaddr_in addressOf(const Peer& p)
@@ -47,12 +60,17 @@ Udp::~Udp()
 
 bool Udp::open(int receiveBuffer)
 {
+    startNetwork();
     const Handle h = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (std::intptr_t(h) == -1) return false;
     m_handle = std::intptr_t(h);
 #ifdef _WIN32
     u_long on = 1;
     ioctlsocket(h, FIONBIO, &on);
+    // Otherwise one datagram the other end was not ready for turns up as an error when reading.
+    BOOL report = FALSE;
+    DWORD written = 0;
+    WSAIoctl(h, SIO_UDP_CONNRESET, &report, sizeof report, nullptr, 0, &written, nullptr, nullptr);
 #else
     ::fcntl(h, F_SETFL, ::fcntl(h, F_GETFL) | O_NONBLOCK);
     ::fcntl(h, F_SETFD, FD_CLOEXEC);

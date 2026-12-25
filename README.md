@@ -37,9 +37,9 @@ Get the files from the [latest release](https://github.com/miirys/Kumori/release
 
 **Linux:** `chmod +x Kumori-*.AppImage` and run it, or unpack the tar.gz and run `kumori`. The AppImage needs FUSE 2 (`libfuse2`).
 
-### The new Linux app
+### The new app for Linux and Windows
 
-A new app for Linux is being built in [`pc/`](pc), and will take the place of the one above. It is the Apple TV app remade for a computer, with a native mouse pointer, hardware decoding, and streams up to 4K. It is new and has had little use yet. Windows follows.
+A new app for Linux and Windows is being built in [`pc/`](pc), and will take the place of the one above. It is the Apple TV app remade for a computer, with a native mouse pointer, hardware decoding, and streams up to 4K. It is new and has had little use yet.
 
 **NixOS:** add the flake and turn it on. This also sets up graphics acceleration and controllers.
 
@@ -55,6 +55,8 @@ A new app for Linux is being built in [`pc/`](pc), and will take the place of th
 With Home Manager, use `homeModules.default` instead. To try it once: `nix run "github:miirys/Kumori?dir=pc"`.
 
 **Other distributions:** download `kumori-flatpak` from the latest [PC build](https://github.com/miirys/Kumori/actions/workflows/pc.yml), unpack it, and run `flatpak install --user Kumori.flatpak`.
+
+**Windows 10 and 11:** download `kumori-windows` from the latest [PC build](https://github.com/miirys/Kumori/actions/workflows/pc.yml), unpack it, and run `Kumori-Setup.exe`. It is not signed, so SmartScreen asks once here as well.
 
 ## Build
 
@@ -85,6 +87,8 @@ nix develop
 cmake -S . -B build -G Ninja && ninja -C build
 build/kumori
 ```
+
+On Windows it builds with [MSYS2](https://www.msys2.org); the top of `pc/packaging/windows/setup.sh` has the commands.
 
 The older Linux and Windows app needs Node 22.
 
