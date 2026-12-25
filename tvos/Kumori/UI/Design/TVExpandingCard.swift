@@ -218,6 +218,8 @@ struct TVExpandingCard: View {
         .modifier(TakesFocusBack(
             focused: { focused },
             moved: { rowFocus?.wrappedValue.map { $0 != id } ?? false },
+            // Held open by its page again, so letting go for a moment doesn't start it closing.
+            release: { returned = false; focused = false },
             ask: { focused = true }))
         .onChange(of: focused) { _, now in
             if now { ambient?.show(backdrop ?? wide) }
