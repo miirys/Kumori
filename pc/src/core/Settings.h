@@ -30,6 +30,8 @@ class Settings : public QObject {
     Q_PROPERTY(bool dlssRays READ dlssRays WRITE setDlssRays NOTIFY changed)
     Q_PROPERTY(QString dlssFrames READ dlssFrames WRITE setDlssFrames NOTIFY changed)
     Q_PROPERTY(bool fullscreen READ fullscreen WRITE setFullscreen NOTIFY changed)
+    // Goes up when a game's store is changed.
+    Q_PROPERTY(int storeRevision READ storeRevision NOTIFY changed)
     Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
 
 public:
@@ -50,6 +52,8 @@ public:
     QString dlssFrames() const { return value("dlssFrames", QStringLiteral("game")).toString(); }
     bool fullscreen() const { return value("fullscreen", true).toBool(); }
     bool reduceMotion() const { return value("reduceMotion", false).toBool(); }
+
+    int storeRevision() const { return m_storeRevision; }
 
     void setLines(int v) { set("lines", v, true); }
     void setFps(int v) { set("fps", v, true); }
@@ -74,6 +78,8 @@ public:
     const Variant* variantFor(const Game& g) const;
     Q_INVOKABLE QString storeName(const kumori::Game& g) const;
     Q_INVOKABLE QString storeShortName(const kumori::Game& g) const;
+    // "Steam, also Epic Games Store".
+    Q_INVOKABLE QString storeLine(const kumori::Game& g) const;
     Q_INVOKABLE void cycleStore(const kumori::Game& g);
 
     DlssOverrides dlss() const;
@@ -93,6 +99,7 @@ signals:
 private:
     void set(const char* key, const QVariant& v, bool mode = false);
     QSettings m_store;
+    int m_storeRevision = 0;
 };
 
 } // namespace kumori

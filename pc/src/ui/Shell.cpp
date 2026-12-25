@@ -168,6 +168,11 @@ void Shell::setMode(Mode m)
     if (m == m_mode) return;
     m_mode = m;
     m_pads.setLeading(m == Mode::Pad);
+    // Out of the way while the keys or a controller steer. A stream looks after its own pointer.
+    if (m_window && m_player.phase() != Player::Phase::Live) {
+        if (m == Mode::Mouse) m_window->unsetCursor();
+        else m_window->setCursor(Qt::BlankCursor);
+    }
     emit modeChanged();
 }
 
@@ -207,6 +212,14 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
         nudge();
         break;
     case QEvent::KeyPress:
+        // Tab goes the way Down does, inside whatever is on top, instead of through everything.
+        if (const auto* k = static_cast<QKeyEvent*>(event); !m_fromPad && (k->key() == Qt::Key_Tab || k->key() == Qt::Key_Backtab) && !(k->modifiers() & ~Qt::ShiftModifier)) {
+            setMode(Mode::Keys);
+            nudge();
+            QKeyEvent on(QEvent::KeyPress, k->key() == Qt::Key_Tab ? Qt::Key_Down : Qt::Key_Up, Qt::NoModifier);
+            QCoreApplication::sendEvent(m_window, &on);
+            return true;
+        }
         if (!m_fromPad) {
             const int key = static_cast<QKeyEvent*>(event)->key();
             const bool steers = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Tab || key == Qt::Key_Backtab;
@@ -271,7 +284,20 @@ bool Shell::move(QQuickItem* scope, int key)
     // Whatever the focused thing sits in counts as where focus is.
     QQuickItem* holder = now;
     while (holder && std::find(all.begin(), all.end(), holder) == all.end()) holder = holder->parentItem();
-    if (!holder) return enter(scope);
+    // Focus was scrolled out of sight with the mouse, or what had it is gone: carry on from what
+    // the player is looking at.
+    const QRectF window(QPointF(0, 0), QSizeF(scope->window()->size()));
+    if (!holder || !window.intersects(onScreen(holder))) {
+        QQuickItem* top = nullptr;
+        for (auto* i : all) {
+            const QRectF r = onScreen(i);
+            if (r.top() < window.height() * 0.08 || r.bottom() > window.height()) continue;
+            if (!top || r.top() < onScreen(top).top() - 4) top = i;
+        }
+        if (!top) return enter(scope);
+        land(top, onScreen(top), Qt::Key_Down);
+        return true;
+    }
     const QRectF from = onScreen(now && now != scope ? now : holder);
     const QRectF row = onScreen(holder);
     const bool across = key == Qt::Key_Left || key == Qt::Key_Right;

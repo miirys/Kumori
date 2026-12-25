@@ -44,6 +44,7 @@ struct Game {
     Q_PROPERTY(QStringList screenshots MEMBER screenshots)
     Q_PROPERTY(QString line READ line)
     Q_PROPERTY(bool valid READ valid)
+    Q_PROPERTY(int stores READ stores)
 public:
     QString id;
     QString title;
@@ -61,6 +62,7 @@ public:
     static std::optional<Game> from(const J& j);
 
     bool valid() const { return !id.isEmpty(); }
+    int stores() const { return int(variants.size()); }
     // Portrait art; the wide picture at a card's size, a ninth of the pixels; and one small enough
     // for a row in a list.
     QString poster() const { return boxArt.isEmpty() ? banner : boxArt; }

@@ -1,0 +1,49 @@
+import QtQuick
+import Kumori
+
+// Anything that can be pressed, with the mouse, a key or a controller. It takes focus from the
+// pointer as it does from the arrows, so there is one highlight on screen, never two.
+Item {
+    id: press
+
+    property string label
+    property bool landing: false     // focus coming into its group lands here
+    property bool followsPointer: true
+    property alias hovered: hover.hovered
+    property alias pointer: hover.point
+    property bool keyed: false
+    readonly property bool pressed: tap.pressed || keyed
+    readonly property bool lit: activeFocus && (!App.mouse || hover.hovered)
+
+    signal clicked()
+
+    activeFocusOnTab: enabled && visible
+    Accessible.role: Accessible.Button
+    Accessible.name: label
+    Accessible.focusable: true
+    Accessible.focused: activeFocus
+    Accessible.onPressAction: clicked()
+
+    HoverHandler {
+        id: hover
+        onHoveredChanged: if (hovered && App.mouse && press.followsPointer) press.forceActiveFocus(Qt.MouseFocusReason)
+    }
+    TapHandler {
+        id: tap
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        onTapped: press.clicked()
+    }
+    Keys.onPressed: e => {
+        if (e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter && e.key !== Qt.Key_Space && e.key !== Qt.Key_Select) return;
+        e.accepted = true;
+        if (e.isAutoRepeat) return;
+        keyed = true;
+        clicked();
+    }
+    Keys.onReleased: e => {
+        if (e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter && e.key !== Qt.Key_Space && e.key !== Qt.Key_Select) return;
+        e.accepted = true;
+        keyed = false;
+    }
+    onActiveFocusChanged: if (!activeFocus) keyed = false
+}

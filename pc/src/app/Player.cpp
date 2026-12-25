@@ -146,6 +146,32 @@ std::optional<std::pair<Route, Mode>> Player::recall(const QString& id) const
     return std::pair(*route, m);
 }
 
+bool Player::modeAllowed(int lines, int fps) const
+{
+    if (lines > 1440 && fps > 120) return false;
+    const auto& m = m_app->membership();
+    if (!m || m->modes.isEmpty()) return true;
+    return std::ranges::any_of(m->modes, [&](const AllowedMode& a) { return a.height >= lines && a.fps >= fps; });
+}
+
+QString Player::modeNote(int lines, int fps) const
+{
+    if (lines > 1440 && fps > 120) return u"Up to 1440p"_s;
+    if (!modeAllowed(lines, fps)) return u"Not in your plan"_s;
+    const int hz = int(std::lround(m_displayHz));
+    if (fps > hz + 1) return u"Shown at %1 Hz"_s.arg(hz);
+    if (m_displaySize.height() < lines) return u"Shown at %1"_s.arg(linesName(m_displaySize.height()));
+    return {};
+}
+
+QVariantMap Player::modeFor(const Game& g) const
+{
+    if (const auto s = m_app->sessionFor(g)) {
+        if (const auto known = recall(s->sessionId)) return {{u"lines"_s, linesName(known->second.height)}, {u"fps"_s, known->second.fps}};
+    }
+    return {{u"lines"_s, linesName(m_settings->lines())}, {u"fps"_s, m_settings->fps()}};
+}
+
 // ---- Starting ----
 
 void Player::play(const Game& g)

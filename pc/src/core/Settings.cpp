@@ -44,6 +44,18 @@ QString Settings::storeShortName(const Game& g) const
     return v ? stores::shortLabel(v->store, g.publisher) : QString();
 }
 
+QString Settings::storeLine(const Game& g) const
+{
+    const QString chosen = storeName(g);
+    QStringList others;
+    for (const auto& v : g.variants) {
+        const QString name = stores::label(v.store, g.publisher);
+        if (name != chosen && !others.contains(name)) others << name;
+    }
+    others.sort();
+    return others.isEmpty() ? chosen : u"%1, also %2"_s.arg(chosen, others.join(u", "_s));
+}
+
 void Settings::cycleStore(const Game& g)
 {
     if (g.variants.size() < 2) return;
@@ -51,6 +63,7 @@ void Settings::cycleStore(const Game& g)
     int i = 0;
     while (i < g.variants.size() && &g.variants[i] != now) ++i;
     m_store.setValue(u"stores/"_s + g.id, g.variants[(i + 1) % g.variants.size()].id);
+    ++m_storeRevision;
     emit changed();
 }
 
