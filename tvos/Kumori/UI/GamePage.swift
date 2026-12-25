@@ -297,24 +297,31 @@ struct DetailView: View {
             // until something on the page has kept focus, however slowly the page comes up.
             var held = 0
             var waited = 0
+            // When Play was last asked for, in turns of the loop. Asking again while the focus
+            // engine is still working on it starts it over: asked every 50 ms, Play never got it.
+            var asked: Int?
             while held < 3 {
                 try? await Task.sleep(for: .milliseconds(50))
                 // A dialog, a sheet or a stream opened this early takes focus off the page too:
                 // asking then would go for a button underneath it, for as long as it is up.
                 if Task.isCancelled || leaving || tuning || confirming || viewing != nil || player?.active == true { return }
                 waited += 1
-                focusNote("page loop focus=\(focus ?? "nil") buttons=\(Double(active.motion.shown(.buttons)))")
                 if let focus, focus != Self.hold {
                     held += 1
-                } else {
-                    held = 0
-                    // The wait is only a backstop, in case the page's springs never get there.
-                    if active.motion.shown(.buttons) > 0.9 || waited > 40 {
-                        focus = "play"
-                    } else if focus == nil {
-                        focus = Self.hold
-                    }
+                    continue
                 }
+                held = 0
+#if DEBUG
+                let ready = FocusLog.early ? focus == Self.hold : active.motion.shown(.buttons) > 0.9
+#else
+                let ready = active.motion.shown(.buttons) > 0.9
+#endif
+                // The wait is only a backstop, in case the page's springs never get there.
+                guard ready || waited > 40 else { continue }
+                if let asked, waited - asked < 12 { continue }
+                asked = waited
+                focusNote("ask play focus=\(focus ?? "nil") buttons=\(Double(active.motion.shown(.buttons)))")
+                focus = "play"
             }
         }
         .onBack(perform: leave)
