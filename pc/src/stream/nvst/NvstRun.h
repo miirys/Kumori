@@ -18,7 +18,7 @@ public:
         std::function<void(bool bitmap, View payload)> cursor;
         std::function<void(View payload)> rumble;
         std::function<void(int seconds)> timeLeft;
-        std::function<void(bool paused)> ended;
+        std::function<void(std::uint32_t why)> ended;
         std::function<void(const char* why)> failed;
     };
 
@@ -42,6 +42,7 @@ private:
     using Clock = std::chrono::steady_clock;
 
     void greet();
+    const bool m_early; // ask for a picture right away
     void heard(std::uint16_t code, View payload);
     void wakeInput();
     void decoded(std::uint32_t bytes, double ms);

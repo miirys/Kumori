@@ -17,7 +17,10 @@ VideoPort::~VideoPort()
 
 void VideoPort::stop()
 {
-    m_quit = true;
+    {
+        std::scoped_lock hold(m_work);
+        m_quit = true;
+    }
     if (m_thread.joinable()) m_thread.join();
 }
 
@@ -48,6 +51,22 @@ Pictures::Counters VideoPort::counters() const
     return m_counters;
 }
 
+bool VideoPort::take(std::span<std::uint8_t> datagram)
+{
+    int size = int(datagram.size());
+    if (!unlock(datagram, size)) return false;
+    m_pictures.packet(View(datagram.data(), std::size_t(size)), Pictures::Clock::now());
+    return true;
+}
+
+bool VideoPort::offer(std::span<std::uint8_t> datagram)
+{
+    std::scoped_lock hold(m_work);
+    if (m_quit || !m_srtp || datagram.size() <= 12 || !take(datagram)) return false;
+    ++m_heard.shared;
+    return true;
+}
+
 bool VideoPort::unlock(std::span<std::uint8_t> datagram, int& size)
 {
     if (!m_spare) return srtp_unprotect(m_srtp, datagram.data(), &size) == srtp_err_status_ok;
@@ -68,13 +87,15 @@ void VideoPort::run()
     using Clock = Pictures::Clock;
     const std::string user = m_deal.videoUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 2048> buffer;
-    // Once a second the rig's other name is used from here as well, as the Apple TV app does.
-    const std::string second = m_deal.bundleUser + ":" + m_deal.localUser;
-    Clock::time_point punchAt{}, began{}, ticked{}, secondAt = Clock::now() + 1s;
+    Clock::time_point punchAt{}, began{}, ticked{};
     const auto ask = [this](const std::string& name, const Peer& to) { ++(m_socket.send(stun::request(name, m_deal.remotePassword), to) ? m_heard.sent : m_heard.unsent); };
     int punches = 0;
     while (!m_quit) {
-        m_socket.wait(m_pictures.waiting() ? 2 : 10);
+        const bool waiting = [this] {
+            std::scoped_lock hold(m_work);
+            return m_pictures.waiting();
+        }();
+        m_socket.wait(waiting ? 2 : 10);
         auto now = Clock::now();
         if (m_punching) {
             if (!punches) began = now;
@@ -84,10 +105,6 @@ void VideoPort::run()
                 for (const Peer& p : m_deal.peers) ask(user, p);
                 punchAt = now + (++punches < 5 ? 27ms : 100ms);
             }
-        }
-        if (now >= secondAt) {
-            ask(second, m_deal.peers[0]);
-            secondAt = now + 1s;
         }
         // Everything that has piled up, but never so long that the chasing below falls behind.
         for (int i = 0; i < 256; ++i) {
@@ -107,13 +124,9 @@ void VideoPort::run()
                     ++m_heard.replies;
                 }
             } else if (datagram.size() > 12 && datagram[0] >> 6 == 2) {
-                int size = int(datagram.size());
                 ++m_heard.media;
-                if (!unlock(datagram, size)) {
-                    ++m_heard.locked;
-                    continue;
-                }
-                m_pictures.packet(View(datagram.data(), std::size_t(size)), Clock::now());
+                std::scoped_lock hold(m_work);
+                if (!take(datagram)) ++m_heard.locked;
             } else {
                 ++m_heard.other;
             }
@@ -121,6 +134,7 @@ void VideoPort::run()
         now = Clock::now();
         if (now - ticked < 1ms) continue;
         ticked = now;
+        std::scoped_lock work(m_work);
         m_pictures.tick(now, m_rtt);
         std::scoped_lock hold(m_lock);
         m_counters = m_pictures.counters();

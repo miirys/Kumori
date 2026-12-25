@@ -194,4 +194,7 @@ if(BUILD_TESTING)
         add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
         target_link_libraries(${name} PRIVATE transports)
     endforeach()
+    # Going back to a running game, against pretend session services.
+    add_executable(session_test EXCLUDE_FROM_ALL tests/session_test.cpp)
+    target_link_libraries(session_test PRIVATE transports Qt6::Test)
 endif()

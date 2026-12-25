@@ -261,6 +261,8 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
 void Player::start(const Game& g)
 {
     m_resumed.reset();
+    m_pickedUp = false;
+    if (!m_waysTried) m_way = m_settings->value("nativeWay").toInt() % EngineConfig::Ways;
     m_claimed = false;
     m_route = Route::Web;
     m_fresh = false;
@@ -438,6 +440,8 @@ void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> i
 {
     if (!m_resumed || m_resumed->sessionId != a.sessionId) m_reflex = m_settings->reflex();
     m_resumed = a;
+    m_pickedUp = true;
+    if (!m_waysTried) m_way = m_settings->value("nativeWay").toInt() % EngineConfig::Ways;
     setPhase(Phase::Starting, a.status == 1 ? u"Waiting for your session"_s : u"Taking over your session"_s);
     begin(g, [this, a, instead](std::shared_ptr<Cloudmatch> cm, int run) -> QCoro::Task<CloudSession> {
         note(u"take over"_s);
@@ -508,7 +512,7 @@ void Player::connectTo(const CloudSession& s)
     c.displayHz = m_displayHz;
     c.muted = m_muted;
     c.feed = m_feed;
-    c.second = m_secondGo;
+    c.way = m_way;
     note(u"connect"_s, u"%1, %2"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s));
 
     auto* e = m_engine = StreamEngine::make(c, this);
@@ -547,6 +551,9 @@ void Player::goLive()
     m_liveSince = m_pictureSince = QDateTime::currentDateTimeUtc();
     if (!m_playingSince.isValid()) m_playingSince = m_liveSince;
     m_worked = std::pair(m_route, m_asked);
+    // The next game starts the way that worked.
+    if (m_route == Route::Native && m_settings->value("nativeWay").toInt() != m_way) m_settings->keep("nativeWay", m_way);
+    m_waysTried = 0;
     m_health.reset();
     m_lowSaid = false;
     m_shortfallWords.clear();
@@ -804,7 +811,18 @@ bool Player::fallBack(const QString& detail)
     note(u"native failed"_s, detail);
     const auto session = m_session;
     const Game g = m_game;
-    if (m_resumed && !m_fresh && !m_secondGo) {
+    // The rig is still there, so it is asked again, another way, before a new one is. Without a
+    // picture at one size there is none at another either.
+    const bool silent = m_answered || m_waysTried > 0;
+    if (silent && session.ready() && m_waysTried + 1 < EngineConfig::Ways) {
+        ++m_waysTried;
+        m_way = (m_way + 1) % EngineConfig::Ways;
+        stopEngine();
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
+    if (silent) m_settings->setNativeFailed(Build);
+    if (m_pickedUp && m_resumed) {
         const auto a = *m_resumed;
         const Mode tried = m_asked;
         m_noNative = true;
@@ -812,16 +830,6 @@ bool Player::fallBack(const QString& detail)
         afterPause(200, [this, a, g, tried] { resume(a, g, tried); });
         return true;
     }
-    // Without a picture at one size there is none at another either. The rig is still there, so it
-    // is asked once more, another way, before a new one is.
-    const bool silent = m_answered || m_secondGo;
-    if (silent && !m_secondGo && session.ready()) {
-        m_secondGo = true;
-        stopEngine();
-        reconnect(u"Trying another way"_s, m_asked);
-        return true;
-    }
-    if (silent) m_settings->setNativeFailed(Build);
     if (!silent && m_asked.height > 1440 && !m_nativeCeiling) m_nativeCeiling = 1440;
     else m_noNative = true;
     stopEngine();
@@ -1032,8 +1040,8 @@ void Player::finish()
     m_resumed.reset();
     m_route = Route::Web;
     m_asked = {};
-    m_fresh = m_claimed = m_safe = m_noNative = m_secondGo = m_everLive = m_answered = m_restarted = false;
-    m_nativeCeiling = 0;
+    m_fresh = m_claimed = m_safe = m_noNative = m_pickedUp = m_everLive = m_answered = m_restarted = false;
+    m_nativeCeiling = m_waysTried = 0;
     m_codecInstead.clear();
     m_pending.clear();
     m_warned.clear();

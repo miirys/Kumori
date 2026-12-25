@@ -60,6 +60,9 @@ struct Rig {
     std::vector<std::uint16_t> again;
     std::atomic<int> resent{0}, acks{0}, keys{0}, qos{0}, inputs{0}, pads{0}, reports{0}, punched{0}, wrongName{0};
     std::atomic<bool> control{false};
+    std::atomic<bool> shared{false}; // the pictures go to the bundle's socket
+
+    const Peer& pictures() const { return shared ? bundlePeer : videoPeer; }
 
     SSL_CTX* context = nullptr;
     std::string fingerprint;
@@ -273,9 +276,11 @@ struct Rig {
 
     void runVideo()
     {
-        const auto pictures = picturesOf(clip);
+        const auto coded = picturesOf(clip);
         srtp_policy_t policy{};
         // RIG=long locks the pictures with the longer proof and does not say so. RIG=silent sends none.
+        // RIG=shared sends them to the bundle's socket and says so, RIG=nameless does it without
+        // naming a place for them, and RIG=asked only when it was announced (WAY=2).
         if (qgetenv("RIG") == "long") srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
         else srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
         policy.rtcp = policy.rtp;
@@ -301,7 +306,7 @@ struct Rig {
                 return;
             }
             std::scoped_lock hold(lock);
-            port.send(packet, videoPeer);
+            port.send(packet, pictures());
             sent[s] = std::move(packet);
             if (sent.size() > 4000) sent.erase(sent.begin());
         };
@@ -311,17 +316,17 @@ struct Rig {
             {
                 std::scoped_lock hold(lock);
                 for (auto s : std::exchange(again, {})) if (const auto it = sent.find(s); it != sent.end()) {
-                    port.send(it->second, videoPeer);
+                    port.send(it->second, pictures());
                     ++resent;
                 }
             }
-            if (!playing || !videoPeer.port || qgetenv("RIG") == "silent") {
+            if (!playing || !pictures().port || qgetenv("RIG") == "silent") {
                 due = std::chrono::steady_clock::now();
                 continue;
             }
             if (std::chrono::steady_clock::now() < due) continue;
             due += 16667us;
-            const QByteArray picture = QByteArray(8, '\2') + pictures[(index - 1) % pictures.size()];
+            const QByteArray picture = QByteArray(8, '\2') + coded[(index - 1) % coded.size()];
             constexpr int Room = 1200;
             const int count = int((picture.size() + Room - 1) / Room), blocks = std::clamp((count + 99) / 100, 1, 4);
             std::uint32_t stamp = index * 1500;
@@ -382,18 +387,20 @@ static int serve(const QStringList& args)
             if (method != u"GET_PARAMETER") fprintf(stderr, "rig: %s\n", qPrintable(text.section(u"\r\n"_s, 0, 0)));
             if (method == u"DESCRIBE") {
                 more = "Session: abc;timeout=60\r\n";
-                body = "v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
+                body = QByteArray("v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.enableUnifiedSocket:") + (qgetenv("RIG") == "shared" ? "1" : "0") + "\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
                     + "\r\na=x-nv-general.iceUserNameFragmentV2:rigs\r\na=x-nv-general.icePasswordV2:" + QByteArray::fromStdString(Password)
                     + "\r\na=nv-audio-surround-opus-params: 64204123500;85306123457;\r\n;;\r\nm=video 0 RTP/AVP 96\r\na=control:streamid=video/0\r\n";
             } else if (method == u"SETUP") {
                 if (!text.contains(u"streamid=video/0/0"_s) || header("Session"_L1) != u"abc") code = 400;
-                more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=127.0.0.1\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
+                if (qgetenv("RIG") == "nameless") more = "Transport:\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
+                else more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=127.0.0.1\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
             } else if (method == u"ANNOUNCE") {
                 const auto value = [&](const char* name) { return text.section(u"a=x-nv-"_s + QLatin1StringView(name) + u':', 1, 1).section(u"\r\n"_s, 0, 0); };
                 const QByteArray key = QByteArray::fromHex(value("runtime.encryptionKey").toLatin1());
                 rig.key.assign(key.begin(), key.end());
                 rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
                 rig.user = value("general.iceUserNameFragmentV2").toStdString();
+                rig.shared = value("general.enableUnifiedSocket") == u"1" && !qgetenv("RIG").isEmpty();
                 fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
                         qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")));
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });
@@ -419,7 +426,7 @@ static int serve(const QStringList& args)
             }
         });
     });
-    printf("%d\n", int(server.serverPort()));
+    printf("%d %d\n", int(server.serverPort()), int(rig.port.port()));
     fflush(stdout);
     return QCoreApplication::exec();
 }
@@ -441,7 +448,8 @@ int main(int argc, char** argv)
     rig.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     rig.start(app.applicationFilePath(), {u"--serve"_s, args[1], dir.path(), args.value(3, u"0"_s), args.value(4, u"0"_s)});
     if (!rig.waitForReadyRead(5000)) return 3;
-    const auto port = QString::fromUtf8(rig.readLine()).trimmed();
+    const auto line = QString::fromUtf8(rig.readLine()).trimmed().split(u' ');
+    const auto port = line.first();
 
     hardware::describe({.name = u"none"_s, .software = true});
     hardware::look();
@@ -452,6 +460,8 @@ int main(int argc, char** argv)
     c.mode = {1280, 720, 60};
     c.codec = u"h264"_s;
     c.muted = true;
+    c.way = qEnvironmentVariableIntValue("WAY");
+    c.session.bundlePort = qEnvironmentVariableIsSet("RIG") ? line.value(1).toInt() : 0;
     c.feed = std::make_shared<PictureFeed>();
     int warnings = 0, rumbles = 0;
     bool ready = false, stopped = false;

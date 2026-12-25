@@ -24,6 +24,7 @@ struct CloudSession {
     QStringList signalingProtocols;
     QString mediaHost;
     int mediaPort = 0;
+    int bundlePort = 0; // the native route's, when the service names one
     QList<IceServer> ice;
     QString gpu;
     Mode mode;                 // zero when the service gave none

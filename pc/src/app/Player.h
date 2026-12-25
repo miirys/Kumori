@@ -200,7 +200,8 @@ private:
     bool m_reflex = true;
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
-    bool m_secondGo = false; // the native stream is being tried its other way
+    bool m_pickedUp = false; // the game was running before Play was pressed here
+    int m_way = 0, m_waysTried = 0; // how the native stream is started, see EngineConfig
     int m_nativeCeiling = 0;
     QString m_codecInstead;
     bool m_everLive = false, m_answered = false, m_restarted = false;
