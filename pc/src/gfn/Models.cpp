@@ -162,7 +162,9 @@ std::optional<ActiveSession> ActiveSession::from(const J& j, const QString& base
             break;
         }
     }
-    if (s.serverHost.isEmpty()) s.serverHost = j["sessionControlInfo"]["ip"].firstString();
+    const QString control = j["sessionControlInfo"]["ip"].firstString();
+    if (s.serverHost.isEmpty()) s.serverHost = control;
+    else if (!control.isEmpty()) s.hosts << control;
     return s;
 }
 
