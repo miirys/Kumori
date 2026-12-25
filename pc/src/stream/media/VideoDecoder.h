@@ -51,6 +51,8 @@ private:
     void nextWay();
     bool decode(const AccessUnit& unit);
     bool deliver(FramePtr frame);
+    enum class Device { Fine, Changed, Gone };
+    Device deviceState() const;
 
     const Codec m_codec;
     const QSize m_size;
@@ -59,6 +61,7 @@ private:
     std::size_t m_way = 0;
     bool m_copy = false;  // the driver would not share its pictures, so they are read back
     int m_refusals = 0, m_errors = 0;
+    void* m_device = nullptr; // on Windows, the one pictures are decoded on; only compared
     bool m_needKey = true;
 
     AVCodecContext* m_context = nullptr;

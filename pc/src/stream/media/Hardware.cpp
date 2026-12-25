@@ -18,6 +18,14 @@
 #include <va/va_drm.h>
 #endif
 
+#ifdef Q_OS_WIN
+#include <initguid.h>
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+#endif
+
 Q_LOGGING_CATEGORY(hardwareLog, "kumori.hardware")
 
 namespace kumori {
@@ -48,6 +56,9 @@ struct Findings {
     bool described = false, looked = false, looking = false;
     Graphics graphics;
     std::map<Codec, std::vector<Way>> ways;
+#ifdef Q_OS_WIN
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+#endif
 };
 Findings& found()
 {
@@ -149,6 +160,62 @@ std::map<Codec, std::vector<Way>> lookAround(const Graphics& g)
     return out;
 }
 
+#elif defined(Q_OS_WIN)
+
+using Microsoft::WRL::ComPtr;
+
+// D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, which is newer than some copies of the headers.
+constexpr GUID Av1Main{0xb8be4ccb, 0xcf53, 0x46ba, {0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a}};
+
+// Intel's graphics before the sixth generation decode HEVC partly with shaders: it works, but not
+// at the speed of a stream. They are the ones that stop short of this feature level.
+bool decodesWithShaders(ID3D11Device* device)
+{
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC about{};
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&about))) return false;
+    if (about.VendorId != 0x8086) return false;
+    static constexpr D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    D3D_FEATURE_LEVEL has = D3D_FEATURE_LEVEL_12_0;
+    ComPtr<ID3D11Device> trial;
+    D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, UINT(std::size(levels)), D3D11_SDK_VERSION, &trial, &has, nullptr);
+    return has < D3D_FEATURE_LEVEL_12_0;
+}
+
+std::map<Codec, std::vector<Way>> lookAround(const Graphics&)
+{
+    std::map<Codec, std::vector<Way>> out;
+    ComPtr<ID3D11Device> device;
+    device.Attach(hardware::device());
+    // Only where there is no window, as in the tests.
+    if (!device) D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+    ComPtr<ID3D11VideoDevice> video;
+    if (!device || FAILED(device.As(&video))) return out;
+    std::vector<GUID> offered(video->GetVideoDecoderProfileCount());
+    for (UINT i = 0; i < offered.size(); ++i) video->GetVideoDecoderProfile(i, &offered[i]);
+    const auto check = [&](Codec codec, std::initializer_list<GUID> profiles, bool slow) {
+        for (const GUID& profile : profiles) {
+            BOOL takes = FALSE;
+            if (std::ranges::find(offered, profile) == offered.end()) continue;
+            if (FAILED(video->CheckVideoDecoderFormat(&profile, DXGI_FORMAT_NV12, &takes)) || !takes) continue;
+            // There is no question for the largest size, only for one size at a time.
+            for (const QSize size : {QSize(8192, 4320), QSize(5120, 2880), QSize(4096, 2304), QSize(3840, 2160), QSize(2560, 1600), QSize(1920, 1088)}) {
+                const D3D11_VIDEO_DECODER_DESC wanted{profile, UINT(size.width()), UINT(size.height()), DXGI_FORMAT_NV12};
+                UINT ways = 0;
+                if (FAILED(video->GetVideoDecoderConfigCount(&wanted, &ways)) || !ways) continue;
+                out[codec].push_back({Decode::D3d11, {}, size, slow});
+                return;
+            }
+        }
+    };
+    check(Codec::H264, {D3D11_DECODER_PROFILE_H264_VLD_NOFGT}, false);
+    check(Codec::Hevc, {D3D11_DECODER_PROFILE_HEVC_VLD_MAIN}, decodesWithShaders(device.Get()));
+    check(Codec::Av1, {Av1Main}, false);
+    for (const auto& [codec, ways] : out) qCInfo(hardwareLog).noquote() << "D3D11" << codecName(codec) << ways.front().largest << (ways.front().slow ? "slow" : "");
+    return out;
+}
+
 #else
 
 std::map<Codec, std::vector<Way>> lookAround(const Graphics&) { return {}; }
@@ -176,6 +243,22 @@ void describe(const Graphics& g)
     f.changed.notify_all();
     qCInfo(hardwareLog) << "drawing on" << g.renderNode << "nvidia" << g.nvidia << "dmabuf" << g.dmabuf << "modifiers" << g.modifiers;
 }
+
+#ifdef Q_OS_WIN
+void setDevice(ID3D11Device* device)
+{
+    auto& f = found();
+    std::scoped_lock hold(f.lock);
+    f.device = device;
+}
+
+ID3D11Device* device()
+{
+    auto& f = found();
+    std::scoped_lock hold(f.lock);
+    return Microsoft::WRL::ComPtr<ID3D11Device>(f.device).Detach();
+}
+#endif
 
 void look()
 {
@@ -214,7 +297,7 @@ std::vector<Way> ways(Codec c)
 bool decodesInHardware(Codec c, QSize size)
 {
     for (const auto& w : ways(c)) {
-        if (w.decode == Decode::Software) continue;
+        if (w.decode == Decode::Software || w.slow) continue;
         if (size.isEmpty() || w.largest.isEmpty() || (size.width() <= w.largest.width() && size.height() <= w.largest.height())) return true;
     }
     return false;

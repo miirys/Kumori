@@ -6,8 +6,10 @@
 
 #include <QLoggingCategory>
 #include <QMatrix4x4>
+#ifndef Q_OS_WIN
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
+#endif
 #include <QQuickWindow>
 #include <QSGGeometryNode>
 #include <QSGMaterial>
@@ -33,6 +35,13 @@ extern "C" {
 #define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
 #endif
 #endif
+#ifdef Q_OS_WIN
+#include "ui/D3d11Planes.h"
+
+#include <d3d11_4.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+#endif
 
 Q_LOGGING_CATEGORY(pictureLog, "kumori.picture")
 
@@ -49,6 +58,7 @@ struct Look {
     QMatrix4x4 toRgb;
     QVector2D chromaShift;
     bool planar = false;
+    QVector4D within{1, 1, 0, 0}; // the part of the textures the picture fills, and the size of one dot
 };
 
 class PictureShader final : public QSGMaterialShader {
@@ -56,7 +66,12 @@ public:
     PictureShader()
     {
         setShaderFileName(VertexStage, u":/shaders/picture.vert.qsb"_s);
+#ifdef Q_OS_WIN
+        // Direct3D decoders keep their pictures in one texture of many layers.
+        setShaderFileName(FragmentStage, u":/shaders/picture-layer.frag.qsb"_s);
+#else
         setShaderFileName(FragmentStage, u":/shaders/picture.frag.qsb"_s);
+#endif
     }
     bool updateUniformData(RenderState& state, QSGMaterial* material, QSGMaterial*) override;
     void updateSampledImage(RenderState& state, int binding, QSGTexture** texture, QSGMaterial* material, QSGMaterial*) override;
@@ -83,6 +98,9 @@ bool PictureShader::updateUniformData(RenderState& state, QSGMaterial* material,
     std::memcpy(data + 64, look.toRgb.constData(), 64);
     const float rest[4] = {look.chromaShift.x(), look.chromaShift.y(), state.opacity(), look.planar ? 1.f : 0.f};
     std::memcpy(data + 128, rest, sizeof(rest));
+#ifdef Q_OS_WIN
+    std::memcpy(data + 144, &look.within, sizeof(look.within));
+#endif
     return true;
 }
 
@@ -110,7 +128,40 @@ QMatrix4x4 colours(const AVFrame& f, double scale)
                       0, 0, 0, 1);
 }
 
+// Colour samples sit on the left edge of their pair of pixels unless the stream says otherwise.
+QVector2D chromaShift(const AVFrame& f)
+{
+    return {f.chroma_location == AVCHROMA_LOC_CENTER ? 0.f : 0.5f / float(f.width), 0.f};
+}
+
 // ---- Getting a decoded picture into textures ----
+
+#ifdef Q_OS_WIN
+
+class Planes {
+public:
+    explicit Planes(QQuickWindow* window) : m_planes(window) {}
+    bool load(FramePtr frame, Look& look)
+    {
+        const auto placed = m_planes.put(*frame);
+        if (!placed) return false;
+        look.planes = placed->planes;
+        look.planar = placed->planar;
+        look.within = placed->within;
+        look.toRgb = colours(*frame, placed->scale);
+        look.chromaShift = chromaShift(*frame) * placed->within.x();
+        // The graphics card may still be reading the last picture when the next one is up.
+        m_before = std::move(m_now);
+        m_now = std::move(frame);
+        return true;
+    }
+
+private:
+    D3d11Planes m_planes;
+    FramePtr m_now, m_before;
+};
+
+#else
 
 class Planes {
 public:
@@ -158,9 +209,7 @@ public:
         }
         look.planes = {m_wrapped[0], m_wrapped[1], m_wrapped[look.planar ? 2 : 1]};
         look.toRgb = colours(*frame, scale);
-        // Colour samples sit on the left edge of their pair of pixels unless the stream says otherwise.
-        const bool centred = frame->chroma_location == AVCHROMA_LOC_CENTER;
-        look.chromaShift = {centred ? 0.f : 0.5f / float(size.width()), 0.f};
+        look.chromaShift = chromaShift(*frame);
         // The graphics card may still be reading the last picture when the next one is up.
         m_before = std::move(m_now);
         m_now = std::move(frame);
@@ -371,6 +420,8 @@ private:
     FramePtr m_now, m_before;
 };
 
+#endif
+
 class PictureNode final : public QSGGeometryNode {
 public:
     explicit PictureNode(QQuickWindow* window) : planes(window), m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
@@ -488,6 +539,26 @@ QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
 Graphics StreamPicture::describe(QQuickWindow* window)
 {
     Graphics g;
+#ifdef Q_OS_WIN
+    using Microsoft::WRL::ComPtr;
+    auto* device = static_cast<ID3D11Device*>(window->rendererInterface()->getResource(window, QSGRendererInterface::DeviceResource));
+    if (!device) return g;
+    // The decoder works on the same device from its own thread.
+    ComPtr<ID3D11Multithread> threads;
+    if (auto* context = static_cast<ID3D11DeviceContext*>(window->rendererInterface()->getResource(window, QSGRendererInterface::DeviceContextResource)); context && SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&threads)))) threads->SetMultithreadProtected(TRUE);
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIAdapter1> card;
+    DXGI_ADAPTER_DESC1 about{};
+    if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&card)) && SUCCEEDED(card->GetDesc1(&about))) {
+        g.name = QString::fromWCharArray(about.Description);
+        g.nvidia = about.VendorId == 0x10de;
+        g.software = about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE || about.VendorId == 0x1414;
+        g.dmabuf = about.VendorId == 0x8086 && !g.software;
+    }
+    qCInfo(pictureLog).noquote() << g.name << "drawn in place" << g.dmabuf;
+    hardware::setDevice(device);
+#else
     auto* context = static_cast<QOpenGLContext*>(window->rendererInterface()->getResource(window, QSGRendererInterface::OpenGLContextResource));
     if (context) {
         auto* gl = context->functions();
@@ -512,6 +583,7 @@ Graphics StreamPicture::describe(QQuickWindow* window)
 #endif
         qCInfo(pictureLog).noquote() << vendor << renderer << "dma-buf" << g.dmabuf << "node" << g.renderNode;
     }
+#endif
     hardware::describe(g);
     return g;
 }

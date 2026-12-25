@@ -53,10 +53,13 @@ std::uint16_t modifiersOf(Qt::KeyboardModifiers m)
     return mods;
 }
 
-std::uint16_t placeOf(quint32 scanCode, [[maybe_unused]] quint32 virtualKey)
+// The key as the stream's input knows it: the letter the player's layout puts on it if there is one,
+// else its place.
+std::uint16_t keyOf(quint32 scanCode, int key)
 {
+    if (key >= Qt::Key_A && key <= Qt::Key_Z) return std::uint16_t(key - Qt::Key_A + 'A');
 #ifdef Q_OS_WIN
-    return std::uint16_t(virtualKey);
+    return keyFromLinux(linuxFromScan(std::uint8_t(scanCode), scanCode & 0x100));
 #else
     return keyFromLinux(scanCode >= 8 ? scanCode - 8 : 0);
 #endif
@@ -103,7 +106,11 @@ QString Shortcuts::keys(int id) const
         if (s.modifiers & ModCtrl) out += u"Ctrl+"_s;
         if (s.modifiers & ModAlt) out += u"Alt+"_s;
         if (s.modifiers & ModShift) out += u"Shift+"_s;
+#ifdef Q_OS_WIN
+        if (s.modifiers & ModMeta) out += u"Win+"_s;
+#else
         if (s.modifiers & ModMeta) out += u"Super+"_s;
+#endif
         return out + keyName(s.vk);
     }
     return {};
@@ -130,9 +137,9 @@ void Shortcuts::reset()
     emit changed();
 }
 
-int Shortcuts::which(int scanCode, int modifiers) const
+int Shortcuts::which(int scanCode, int key, int modifiers) const
 {
-    const auto vk = placeOf(quint32(scanCode), 0);
+    const auto vk = keyOf(quint32(scanCode), key);
     const auto mods = modifiersOf(Qt::KeyboardModifiers(modifiers));
     for (const auto& s : m_table) if (s.vk == vk && s.modifiers == mods) return int(s.action);
     return -1;
@@ -145,7 +152,7 @@ bool Shortcuts::caught(const QKeyEvent& e)
         stop();
         return true;
     }
-    const auto vk = placeOf(e.nativeScanCode(), e.nativeVirtualKey());
+    const auto vk = keyOf(e.nativeScanCode(), e.key());
     if (!vk || modifierOf(vk) || isLockKey(vk)) return true; // still on the way to the whole combination
     const auto mods = modifiersOf(e.modifiers());
     // A bare letter would be taken away from the game.
