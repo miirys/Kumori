@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - "tvos/**"
+      - ".github/workflows/tvos.yml"
   workflow_dispatch:
   workflow_call:
 
@@ -32,7 +33,7 @@ jobs:
       run:
         working-directory: tvos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Show Swift
@@ -44,11 +45,13 @@ jobs:
     name: Build IPA
     # Liquid Glass needs the tvOS 26 SDK or later, which comes with Xcode 26.
     runs-on: macos-26
+    # About five minutes, or half an hour when the native libraries are built too.
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: tvos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
@@ -71,7 +74,7 @@ jobs:
 
       - name: Cache native stream libraries
         id: nvst-libs
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: tvos/Frameworks
           key: nvst-libs-tvos-${{ hashFiles('tvos/scripts/build-nvst-libs.py') }}
@@ -134,7 +137,7 @@ jobs:
           cp -R build/Build/Products/Release-appletvos/Kumori.app Payload/
           zip -qry "Kumori-$version-tvos-unsigned.ipa" Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: kumori-tvos
           path: tvos/Kumori-*.ipa

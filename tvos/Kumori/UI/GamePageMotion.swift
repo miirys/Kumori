@@ -33,17 +33,24 @@ struct MotionSpring: Equatable {
         v = 0
     }
 
-    /// Twelve small steps a frame, so even the stiffest link (0.018 s) stays stable.
+    /// Moves by exactly `dt`, solved rather than added up in small steps. Added up, the
+    /// stiffest link (0.018 s) came apart whenever a frame ran long: one dropped frame while
+    /// the page scrolled threw its words hundreds of points away and back.
     mutating func step(_ dt: CGFloat) {
         if x == target && v == 0 { return }
-        let n = 12
-        let h = dt / CGFloat(n)
-        let k = pow(2 * .pi / response, 2)
-        let c = 4 * .pi * damping / response
-        for _ in 0..<n {
-            let a = -k * (x - target) - c * v
-            v += a * h
-            x += v * h
+        let w = 2 * .pi / response
+        let decay = exp(-damping * w * dt)
+        let away = x - target
+        if damping < 1 {
+            let wd = w * (1 - damping * damping).squareRoot()
+            let c = cos(wd * dt), s = sin(wd * dt)
+            let push = v + damping * w * away
+            x = target + decay * (away * c + push / wd * s)
+            v = decay * (v * c - (w * w * away + damping * w * v) / wd * s)
+        } else {
+            let push = v + w * away
+            x = target + decay * (away + push * dt)
+            v = decay * (v - w * push * dt)
         }
     }
 
@@ -102,6 +109,11 @@ final class GamePageMotion {
     /// banner's Details), not from a tile. Going back it sinks into that background, fading
     /// as it shrinks, rather than landing on top of it as a card and waiting to be caught.
     private(set) var sinks = false
+    /// Reduce Motion, as it was when the page opened.
+    @ObservationIgnored private var reduced = false
+    /// The page fills the screen and has come to rest, so nothing under it can be seen. The
+    /// moving backgrounds stop while this is on.
+    private(set) var covers = false
     @ObservationIgnored private var landed = false
     @ObservationIgnored private var scrollDown = true
     @ObservationIgnored private var focusSection = -1
@@ -112,7 +124,10 @@ final class GamePageMotion {
 
     private var ticker: FrameTicker {
         if let frames { return frames }
-        let t = FrameTicker { [weak self] stamp in self?.advance(at: stamp) ?? false }
+        let t = FrameTicker { [weak self] stamp in
+            self?.lastLinkFrame = CACurrentMediaTime()
+            return self?.advance(at: stamp) ?? false
+        }
         frames = t
         return t
     }
@@ -184,7 +199,6 @@ final class GamePageMotion {
     @discardableResult
     func advance(at stamp: CFTimeInterval? = nil) -> Bool {
         let now = stamp ?? CACurrentMediaTime()
-        if stamp != nil { lastLinkFrame = CACurrentMediaTime() }
         if lastTime == 0 || now - lastTime > 0.5 { lastTime = now - 1.0 / 60 }
         let dt = now - lastTime
         guard dt >= 0.004 else { return moving }
@@ -199,16 +213,34 @@ final class GamePageMotion {
     func pulse() {
         guard moving, CACurrentMediaTime() - lastLinkFrame > 0.05 else { return }
         advance()
-        ticker.start()
+        ticker.restart()
     }
 
     /// Starts frames if they aren't running.
     private func kick() {
         if !moving { moving = true }
-        // The link's first frame is on its way: the backstop has nothing to catch yet.
+        // Only when the link really starts. A page being scrolled comes through here every
+        // frame, and marking each one hid a stopped link from the backstop.
+        guard ticker.start() else { return }
+        // Its first frame is on its way, so the backstop has nothing to catch yet, and that
+        // frame moves by one frame's time, not by the time since the motion last ran.
         lastLinkFrame = CACurrentMediaTime()
-        ticker.start()
+        lastTime = 0
     }
+
+    /// How much the picture covers the tile it grew from: all of it once it has set off, and
+    /// none at the tile, so the tile's own words and shade come up through the picture as it
+    /// lands instead of popping on when it goes. Opening it follows the picture; closing, the
+    /// page's title, which gets home last, so the title is never there twice.
+    var cover: CGFloat {
+        guard !sinks, originFrame != nil else { return 1 }
+        let t = clamp01(max(art.x / 0.045, chain[ChainPiece.title.rawValue].x / 0.3))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// The tile the page grew from is completely behind the picture, so it needn't be drawn.
+    var hidesTile: Bool { artVisible && cover >= 1 && presence.x >= 1 }
+
     var glassProgress: CGFloat { chain[ChainPiece.buttons.rawValue].x }
 
     func link(_ p: ChainPiece) -> MotionSpring { chain[p.rawValue] }
@@ -218,6 +250,8 @@ final class GamePageMotion {
 
     /// The page comes up: out of `origin` when there is one, in place otherwise.
     func open(source: String?, origin: CGRect?, sections counts: [Int], reduced: Bool) {
+        self.reduced = reduced
+        uncover()
         sourceID = source
         originFrame = origin
         sinks = source?.hasPrefix("hero|") ?? false
@@ -232,13 +266,14 @@ final class GamePageMotion {
         sections = counts.map { Array(repeating: MotionSpring(0, 0.5, 0.9), count: $0 + 1) }
         tileCatch.snap(0)
         below.snap(0)
+        below.set(reduced ? Self.reducedFade : 0.6, 1)
         for i in scrollLinks.indices { scrollLinks[i].snap(0) }
         mode = .open
         if reduced {
             art.snap(1)
             for i in chain.indices { chain[i].snap(1) }
             morph.snap(1)
-            presence.set(0.12, 1)
+            presence.set(Self.reducedFade, 1)
             presence.snap(0)
             presence.target = 1
         } else {
@@ -252,8 +287,12 @@ final class GamePageMotion {
         kick()
     }
 
+    /// How far a piece of the first screen has come up, from 0 to about 1.
+    func shown(_ piece: ChainPiece) -> CGFloat { min(link(piece).x, presence.x) }
+
     /// Back: the page shrinks into the tile it came from, carrying its words.
     func close(then done: @escaping () -> Void) {
+        uncover()
         finished = done
         mode = .close
         // Sinking runs slower and without any overshoot. On the faster spring the page was
@@ -268,24 +307,36 @@ final class GamePageMotion {
     /// Turned around while leaving: the page grows back out from wherever it has got to,
     /// on the opening springs, as if it had never left.
     func reopen() {
+        uncover()
         finished = nil
         landed = false
         mode = .open
         artVisible = true
         if sinks { art.set(Self.sinkSpring.response, Self.sinkSpring.damping) } else { art.set(0.62, 0.88) }
         art.target = 1
-        presence.set(0.46, 1)
+        presence.set(reduced ? Self.reducedFade : 0.46, 1)
         presence.target = 1
         kick()
     }
 
+    /// The one fade left with Reduce Motion: done within a tenth of a second.
+    private static let reducedFade: CGFloat = 0.09
+
     /// Back with no tile to go to (or Reduce Motion): the page fades and sinks in place.
     func fadeOut(reduced: Bool, then done: @escaping () -> Void) {
+        uncover()
         finished = done
         mode = .fade
-        presence.set(reduced ? 0.12 : 0.46, 1)
+        self.reduced = reduced
+        presence.set(reduced ? Self.reducedFade : 0.46, 1)
         presence.target = 0
         kick()
+    }
+
+    /// Before the page starts to move, so the background is moving again by the first frame
+    /// that shows any of it.
+    private func uncover() {
+        if covers { covers = false }
     }
 
     func setScroll(_ y: CGFloat) {
@@ -303,6 +354,9 @@ final class GamePageMotion {
             let on = k >= 0 && j <= k + 1
             guard (springs[0].target == 1) != on else { continue }
             sections[j][0].target = on ? 1 : 0
+            // Only the latest move counts. Turned around quickly, an item still waiting from
+            // the last move fired after its own reversal, and stayed dim under focus.
+            pending.removeAll { $0.section == j }
             let n = springs.count - 1
             for i in 0..<n {
                 let start = on ? 0.05 + 0.055 * CGFloat(i) : 0.035 * CGFloat(n - 1 - i)
@@ -408,6 +462,9 @@ final class GamePageMotion {
             presence.snap(1)
         }
 
+        let covering = mode == .open && art.x == 1 && presence.x == 1
+        if covers != covering { covers = covering }
+
         // Only what changed, so views watching a spring at rest aren't redrawn.
         if self.art != art { self.art = art }
         if self.chain != chain { self.chain = chain }
@@ -434,20 +491,32 @@ final class GamePageMotion {
 /// Calls back once a display frame while there is anything to move.
 private final class FrameTicker: NSObject {
     private var link: CADisplayLink?
+    private var startedAt: CFTimeInterval = 0
     private let onFrame: (CFTimeInterval) -> Bool
 
     init(_ onFrame: @escaping (CFTimeInterval) -> Bool) {
         self.onFrame = onFrame
     }
 
-    func start() {
-        guard link == nil else { return }
+    /// Returns whether it had to be started.
+    @discardableResult
+    func start() -> Bool {
+        guard link == nil else { return false }
         let l = CADisplayLink(target: self, selector: #selector(frame(_:)))
         // Never below 60 a second, whatever the system would rather save power on.
         let top = Float(max(60, UIScreen.main.maximumFramesPerSecond))
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: top, preferred: top)
         l.add(to: .main, forMode: .common)
         link = l
+        startedAt = CACurrentMediaTime()
+        return true
+    }
+
+    /// Replaces a link that has gone quiet, giving each new one time for its first frame.
+    func restart() {
+        guard link == nil || CACurrentMediaTime() - startedAt > 0.25 else { return }
+        stop()
+        start()
     }
 
     func stop() {
@@ -490,11 +559,14 @@ struct ChainRide: ViewModifier {
     func body(content: Content) -> some View {
         let m = ChainMetrics(motion: motion, piece: piece, reduced: reduced)
         let opacity = piece == .lower ? clamp01((m.q - 0.3) / 0.5) : m.opacity
-        return content
-            .scaleEffect(x: m.scaleX, y: m.scaleY, anchor: .topLeading)
-            .offset(y: m.dy)
-            .blur(radius: blurs && m.blur > 0.15 ? m.blur : 0)
-            .opacity(max(floor, opacity))
+        let blur: CGFloat = blurs && m.blur > 0.15 ? m.blur : 0
+        let shown = Double(max(floor, opacity))
+        return content.animation(nil) { view in
+            view.scaleEffect(x: m.scaleX, y: m.scaleY, anchor: .topLeading)
+                .offset(y: m.dy)
+                .blur(radius: blur)
+                .opacity(shown)
+        }
     }
 }
 
@@ -514,7 +586,9 @@ struct ChainMetrics {
         let link = motion.link(piece)
         let sy = motion.scrollLink(piece)
         q = link.x
-        let lag = motion.g - link.x
+        // Against the driver itself. From the banner `g` runs behind it, and measured from
+        // that, words standing still in their chain were drawn low and soft.
+        let lag = motion.art.x - link.x
         let stretch = min(0.035, max(-0.025, lag * 0.18))
         dy = lag * 70 + (motion.scroll - sy.x)
         scaleX = 1 - abs(stretch) * 0.25
@@ -535,13 +609,22 @@ struct SectionReveal: ViewModifier {
     func body(content: Content) -> some View {
         let p = reduced ? 1 : (item.map { motion.reveal(section: section, item: $0) } ?? motion.revealHead(section: section))
         let c = clamp01(p)
-        return content
-            .saturation(item == nil ? 1 : c)
-            .brightness(item == nil ? 0 : -0.3 * (1 - c))
-            .blur(radius: item == nil ? 0 : 8 * pow(1 - c, 1.3))
-            .scaleEffect(item == nil ? 1 : lerp(0.96, 1, p))
-            .offset(y: (1 - p) * (item == nil ? 70 : 110))
-            .opacity(lerp(0.28, 1, c))
+        // Each worked out on its own line: in one expression the compiler gives up on it.
+        let heading = item == nil
+        let saturation: Double = heading ? 1 : Double(c)
+        let brightness: Double = heading ? 0 : -0.3 * Double(1 - c)
+        let blur: CGFloat = heading ? 0 : 8 * pow(1 - c, 1.3)
+        let scale: CGFloat = heading ? 1 : lerp(0.96, 1, p)
+        let drop: CGFloat = (1 - p) * (heading ? 70 : 110)
+        let opacity = Double(lerp(0.28, 1, c))
+        return content.animation(nil) { view in
+            view.saturation(saturation)
+                .brightness(brightness)
+                .blur(radius: blur)
+                .scaleEffect(scale)
+                .offset(y: drop)
+                .opacity(opacity)
+        }
     }
 }
 
@@ -561,24 +644,56 @@ struct StagePush: ViewModifier {
         var dx: CGFloat = 0
         var scale: CGFloat = 1
         var hidden = false
+        var ride: CGFloat = 0
+        var tile = CGRect.zero
         if let motion, !reduced {
             if source == motion.sourceID {
-                hidden = motion.artVisible
+                hidden = motion.hidesTile
                 scale = 1 + 0.1 * motion.tileCatch.x
-            } else if motion.artVisible, let o = motion.originFrame, let f = sources?.sources[source]?.frame,
+                if motion.artVisible, !motion.sinks, motion.cover < 1, let f = sources?.sources[source]?.frame {
+                    ride = motion.g
+                    tile = f
+                }
+            } else if motion.artVisible, !motion.sinks, let o = motion.originFrame, let f = sources?.sources[source]?.frame,
                       abs(f.midY - o.midY) < o.height / 2 {
                 // How many tiles away, in the same row.
                 let pitch = max(1, f.width + TVExpandingCard.gap)
                 let right = f.minX >= o.midX
                 let gap = right ? f.minX - o.maxX : o.minX - f.maxX
                 let d = 1 + max(0, ((gap - TVExpandingCard.gap) / pitch).rounded())
-                dx = (right ? 1 : -1) * 70 * clamp01(motion.g) / max(1, d * 0.7)
+                // A page fading out in place lets them back as it goes.
+                dx = (right ? 1 : -1) * 70 * clamp01(motion.g) * clamp01(motion.presence.x) / max(1, d * 0.7)
             }
         }
-        return content
-            .offset(x: dx)
-            .scaleEffect(scale)
-            .opacity(hidden ? 0 : 1)
+        let shown: Double = hidden ? 0 : 1
+        let placed = TileRide(g: ride, tile: tile).ignoredByLayout()
+        return content.animation(nil) { [dx, scale] view in
+            view.offset(x: dx)
+                .scaleEffect(scale)
+                .modifier(placed)
+                .opacity(shown)
+        }
+    }
+}
+
+/// While the picture dissolves into its tile it is still a little larger than the tile, so
+/// the tile is drawn at the picture's size and place. Left at its own size, everything in the
+/// two showed double, 25 points apart halfway through the dissolve. Outside layout, because
+/// the picture is going to wherever the tile is laid out.
+struct TileRide: GeometryEffect {
+    /// How far the picture is from the tile (0) to the full screen (1).
+    var g: CGFloat
+    /// The tile as drawn, in the window. It sits against its layout box's leading edge.
+    var tile: CGRect
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard g != 0, tile.width > 0 else { return ProjectionTransform() }
+        let screen = TVTokens.stage
+        let k = 1 + g * (screen.width / tile.width - 1)
+        let cx = tile.width / 2, cy = size.height / 2
+        let dx = g * (screen.width / 2 - tile.midX), dy = g * (screen.height / 2 - tile.midY)
+        return ProjectionTransform(CGAffineTransform(translationX: cx + dx, y: cy + dy)
+            .scaledBy(x: k, y: k).translatedBy(x: -cx, y: -cy))
     }
 }
 

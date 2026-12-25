@@ -81,6 +81,39 @@ enum NativeStreamKeyframeRecovery {
     }
 }
 
+/// How often the rig may be asked for a keyframe. One request in the window answers everything
+/// broken before its keyframe arrives, so the rest are dropped. A loss after that keyframe is a
+/// new one: dropping its request left the picture broken until something else asked.
+struct NativeStreamKeyframeThrottle {
+    enum Answer: Equatable { case send, wait(Double), no }
+    static let window = 0.25
+    private var lastAt: Double?
+    private var keyframesAtLast: UInt64 = 0
+    /// The keyframe count when the request put off was made.
+    private var waitingSince: UInt64?
+
+    mutating func ask(now: Double, keyframes: UInt64) -> Answer {
+        if let lastAt, now >= lastAt, now - lastAt < Self.window {
+            guard waitingSince == nil, keyframes > keyframesAtLast else { return .no }
+            waitingSince = keyframes
+            return .wait(Self.window - (now - lastAt))
+        }
+        lastAt = now
+        keyframesAtLast = keyframes
+        waitingSince = nil
+        return .send
+    }
+
+    /// The wait is over. Whether the request is still wanted: not when a keyframe came meanwhile.
+    mutating func due(now: Double, keyframes: UInt64) -> Bool {
+        defer { waitingSince = nil }
+        guard let waitingSince, keyframes == waitingSince else { return false }
+        lastAt = now
+        keyframesAtLast = keyframes
+        return true
+    }
+}
+
 /// One second of the running native stream, for the stats overlay and the log.
 struct NativeStreamNVSTSample: Sendable {
     let received: UInt64
@@ -103,6 +136,8 @@ struct NativeStreamNVSTSample: Sendable {
     /// When the counters above were read (`systemUptime`). Rates are worked out against this,
     /// not against when the sample reached the main actor, which wanders with its load.
     var sampledAt: Double?
+    /// What happened to controller input so far.
+    var input = InputStats()
 }
 
 /// What one native stream is set up with. Nothing here is a secret except `sessionID`, which
@@ -137,6 +172,8 @@ actor NativeStreamNVST {
     private let onProgress: @Sendable (NvstRtspStage) -> Void
     private let onDiagnostic: (@Sendable (String) -> Void)?
     private let onRumble: (@Sendable ([NvstHapticEvent]) -> Void)?
+    private let onInputReady: (@Sendable () -> Void)?
+    private let onTimeLeft: (@Sendable (Int) -> Void)?
     private let clock = NvstSessionClock()
     private var reserver: NvstLocalBundleReserver?
     private var rtsp: NvstRtspSession?
@@ -146,6 +183,8 @@ actor NativeStreamNVST {
     private var pipeline: NvstVideoPipeline?
     private let feedback = NvstFeedbackSender()
     private var stopped = false
+    /// The rig being told the stream is over, which a second `close()` waits for too.
+    private var ending: Task<Void, Never>?
     private var bundleGeneration: UInt64 = 0
     private var preparationError: Error?
     private var sampling: Task<Void, Never>?
@@ -155,17 +194,19 @@ actor NativeStreamNVST {
     private var gamepadSequences: [UInt16: UInt16] = [:]
     private var registeredBitmap: UInt16 = NvstGamepadPacket.connectedBitmap
     private var activatedInput = false
+    private var inputStats = InputStats()
     private var qosSequence: UInt32 = 0
     private var lastQosBytes: UInt64 = 0
     private var lastDelay: UInt32 = 0
     private var lastRtpStatsFrame: UInt64 = 0
     private var lastControlStatsAt: Date?
-    private var lastKeyframeRequestAt: Date?
+    private var keyframeThrottle = NativeStreamKeyframeThrottle()
     private var keyframeRequests = 0
     private var controlKeyframeRequests = 0
     private var udpKeyframeRequests = 0
     private var videoLiveness = NativeStreamVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
     private var didFinish = false
+    private var videoPorts = "none"
     private var muted: Bool
 
     init(options: NativeStreamOptions,
@@ -175,7 +216,9 @@ actor NativeStreamNVST {
          onTermination: @escaping @Sendable (NvstSeatTermination) -> Void,
          onProgress: @escaping @Sendable (NvstRtspStage) -> Void,
          onDiagnostic: (@Sendable (String) -> Void)? = nil,
-         onRumble: (@Sendable ([NvstHapticEvent]) -> Void)? = nil) {
+         onRumble: (@Sendable ([NvstHapticEvent]) -> Void)? = nil,
+         onInputReady: (@Sendable () -> Void)? = nil,
+         onTimeLeft: (@Sendable (Int) -> Void)? = nil) {
         self.options = options
         self.muted = options.muted
         self.onFrame = onFrame; self.onSample = onSample; self.onFailure = onFailure
@@ -183,6 +226,8 @@ actor NativeStreamNVST {
         self.onProgress = onProgress
         self.onDiagnostic = onDiagnostic
         self.onRumble = onRumble
+        self.onInputReady = onInputReady
+        self.onTimeLeft = onTimeLeft
     }
 
     func start() async throws {
@@ -253,6 +298,7 @@ actor NativeStreamNVST {
             nativeBundle.onAudioDiagnostic = { [onDiagnostic] message in onDiagnostic?("audio: \(message)") }
             // The game's rumble. Haptics are switched on with input (activateInput).
             nativeBundle.onHapticEvents = onRumble
+            nativeBundle.onSessionLimitUpdate = { [onTimeLeft] update in onTimeLeft?(update.remainingSeconds) }
             // Kumori sends no microphone.
             let identity = try await nativeBundle.prepare(microphone: nil, audioChannelCount: options.audioChannelCount,
                                                           seatAudioLayouts: seatAudioLayouts)
@@ -277,7 +323,7 @@ actor NativeStreamNVST {
         keepalive?.cancel(); keepalive = nil; qos?.cancel(); qos = nil
         feedback.stop(); activatedInput = false
         preparationError = nil; lastQosBytes = 0; lastDelay = 0; qosSequence = 0
-        lastKeyframeRequestAt = nil
+        keyframeThrottle = NativeStreamKeyframeThrottle()
         keyframeRequests = 0; controlKeyframeRequests = 0; udpKeyframeRequests = 0
         lastRtpStatsFrame = 0; lastControlStatsAt = nil; gamepadSequences.removeAll()
 
@@ -301,6 +347,7 @@ actor NativeStreamNVST {
         let descriptor = reserver?.takeMjolnirDescriptor() ?? -1
         let receiver = try NvstMjolnirReceiver(handoff: handoff, sendsReceiverReports: false, existingDescriptor: descriptor)
         self.receiver = receiver
+        videoPorts = "\(handoff.mjolnirUDPPort ?? handoff.clientUDPPort) to \(handoff.videoPeerPort)"
         receiver.onAccessUnit = { unit in pipeline.submit(unit) }
         receiver.onRecoveryNeeded = { [weak self] _ in Task { await self?.requestKeyframe() } }
         receiver.onRetransmissionWanted = { sequences in pipeline.requestRetransmission(of: sequences) }
@@ -324,6 +371,8 @@ actor NativeStreamNVST {
         _ = bundle?.sendControl(.windowStateChange())
         _ = bundle?.sendControl(.systemStateChange())
         requestKeyframe()
+        // The input version can arrive before this channel is open, and input waits for both.
+        activateInput()
         keepalive = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.sendKeepalive()
@@ -411,13 +460,19 @@ actor NativeStreamNVST {
         let haptics = NvstRemoteInput.framed(NvstRemoteInput.hapticsState(enabled: true),
             framing: .enveloped, sequence: inputSequence, timestampMicroseconds: clock.elapsedMicroseconds())
         _ = bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: haptics))
+        inputStats.version = bundle.inputProtocolVersion.map(Int.init)
+        onInputReady?()
     }
 
     /// One controller's state, as Kumori's pads report it: XInput buttons, triggers 0...255,
     /// sticks -32768...32767 with up positive. `connected` is the mask of every pad slot in use.
     @discardableResult
     func sendGamepad(slot: Int, connected: Int, buttons: Int, lt: Int, rt: Int, lx: Int, ly: Int, rx: Int, ry: Int) -> Bool {
-        guard !stopped, activatedInput, let bundle else { return false }
+        guard !stopped else { return false }
+        guard activatedInput, let bundle else {
+            inputStats.record(.drop(.notReady))
+            return false
+        }
         let mask = UInt16(truncatingIfNeeded: connected & 0x0f)
         let bitmap = mask | (mask << 8)
         if bitmap != registeredBitmap {
@@ -440,6 +495,9 @@ actor NativeStreamNVST {
             registeredBitmap = bitmap
             _ = bundle.sendControl(NvstInputActivation.deviceDescriptor(timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: registeredBitmap))
         }
+        // A pad that left has been let go above. Another report for it would name a pad the
+        // seat was just told is gone.
+        guard mask & UInt16(1 << (slot & 3)) != 0 else { return true }
         let index = UInt16(slot & 3)
         let seq = (gamepadSequences[index] ?? 0) &+ 1
         gamepadSequences[index] = seq
@@ -449,7 +507,9 @@ actor NativeStreamNVST {
             leftStickX: Int16(clamping: lx), leftStickY: Int16(clamping: ly),
             rightStickX: Int16(clamping: rx), rightStickY: Int16(clamping: ry),
             gamepadIndex: index, connectedBitmap: bitmap)
-        do { return bundle.sendInput(try pad.command.encoded) } catch { return false }
+        let sent = (try? pad.command.encoded).map { bundle.sendInput($0) } ?? false
+        inputStats.record(.partial, accepted: sent)
+        return sent
     }
 
     /// Relative mouse input, as Kumori's mouse mode reports it: a move, a wheel step (in
@@ -489,8 +549,27 @@ actor NativeStreamNVST {
     }
 
     func requestKeyframe() {
-        guard !stopped, lastKeyframeRequestAt.map({ Date().timeIntervalSince($0) >= 0.25 }) ?? true else { return }
-        lastKeyframeRequestAt = Date()
+        guard !stopped else { return }
+        switch keyframeThrottle.ask(now: ProcessInfo.processInfo.systemUptime, keyframes: keyframesSoFar) {
+        case .send: sendKeyframeRequest()
+        case .no: break
+        case .wait(let seconds):
+            let generation = bundleGeneration
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                await self?.ifCurrent(generation) { $0.sendLateKeyframeRequest() }
+            }
+        }
+    }
+
+    private var keyframesSoFar: UInt64 { receiver?.stats.keyframesEmitted ?? 0 }
+
+    private func sendLateKeyframeRequest() {
+        guard keyframeThrottle.due(now: ProcessInfo.processInfo.systemUptime, keyframes: keyframesSoFar) else { return }
+        sendKeyframeRequest()
+    }
+
+    private func sendKeyframeRequest() {
         keyframeRequests += 1
         let controlSent = NativeStreamKeyframeRecovery.request(
             sendControl: { bundle?.sendControl($0) ?? false },
@@ -516,7 +595,7 @@ actor NativeStreamNVST {
         case .failed:
             fail(bundle?.isControlChannelOpen == true
                 ? "Video stopped arriving from the rig."
-                : "The rig's control channel didn't connect.")
+                : "The rig\u{2019}s control channel didn\u{2019}t connect.")
             return
         }
         let counters = receiver.feedbackCounters
@@ -534,6 +613,7 @@ actor NativeStreamNVST {
         nvstSample.resendRequests = UInt64(stats.nack.requestsSent)
         nvstSample.failed = UInt64(decoder.failedFrameCount)
         nvstSample.sampledAt = sampledAt
+        nvstSample.input = inputStats
         onSample(nvstSample)
     }
 
@@ -556,9 +636,27 @@ actor NativeStreamNVST {
         bundle?.setRemoteAudioMuted(muted)
     }
 
+    /// What reached each socket, for every try. A stream without a picture can then
+    /// be told apart from the log alone: nothing arrived, it couldn't be read, or it wasn't decoded.
+    private func noteArrivals() {
+        guard let onDiagnostic else { return }
+        let socket = receiver?.inbound ?? NvstInboundCounters()
+        let read = receiver?.stats
+        let decoded = decoder?.decodedFrameCount ?? 0
+        let control = bundle?.isControlChannelOpen ?? false
+        let audio = bundle?.audioFormatLabel ?? "none"
+        onDiagnostic("try over: \(options.codec.rawValue) \(options.resolution)@\(options.fps), video port \(videoPorts)")
+        onDiagnostic("try over: video socket in=\(socket.total) rtp=\(socket.rtp) stunOk=\(socket.stunSuccessResponses) stunErr=\(socket.stunErrorResponses) punches=\(socket.punchesSent)")
+        onDiagnostic("try over: packets read=\(read?.authenticatedPackets ?? 0) frames=\(read?.framesEmitted ?? 0) decoded=\(decoded), bundle control=\(control) audio=\(audio)")
+    }
+
+    /// Ends the stream and returns once the rig has been told. Also when a failure began the
+    /// ending already: the next claim has to wait for that one just the same.
     func close() async {
+        if let ending { await ending.value; return }
         guard !stopped else { return }
         stopped = true
+        noteArrivals()
         bundleGeneration &+= 1
         sampling?.cancel(); sampling = nil
         keepalive?.cancel(); keepalive = nil
@@ -571,6 +669,9 @@ actor NativeStreamNVST {
         decoder?.invalidate(); decoder = nil
         reserver?.release(); reserver = nil
         let session = rtsp; rtsp = nil
-        await session?.release("Kumori native transport closed")
+        guard let session else { return }
+        let ending = Task { await session.release("Kumori native transport closed") }
+        self.ending = ending
+        await ending.value
     }
 }

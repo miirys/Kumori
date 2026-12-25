@@ -18,6 +18,9 @@ import Foundation
 /// its own queue. `completeHandshake(timeout:)` and `receive(timeout:)` drive the same state machine
 /// inline, which is how two endpoints are tested against each other on loopback sockets. A transport
 /// must use one or the other, never both.
+///
+/// Changed for Kumori: the socket is closed only once the receive loop has left it and no send is
+/// using it, the loop runs at the audio's priority, and its buffer is reused.
 public final class NvstDtlsTransport: @unchecked Sendable {
     public enum TransportError: LocalizedError, Equatable {
         case socketUnavailable(String)
@@ -80,8 +83,18 @@ public final class NvstDtlsTransport: @unchecked Sendable {
     private let peer: sockaddr_in
     private let lock = NSLock()
     private let handshakeLock = NSLock()
-    private let queue = DispatchQueue(label: "io.opencg.opennow.nvst.bundle-socket")
+    private let queue = DispatchQueue(label: "io.opencg.opennow.nvst.bundle-socket", qos: .userInteractive)
     private var isClosed = false
+    /// The receive loop is using the socket, so it closes it when it ends. Guarded by `lock`.
+    private var loopIsRunning = false
+    /// Held for each send and for the close. The number of a closed socket can already belong to
+    /// something else by the time a send on another thread uses it.
+    private let socketLock = NSLock()
+    private var socketIsOpen = true
+    private var closing: Bool { lock.withLock { isClosed } }
+    /// Touched only by the driver that reads the socket.
+    private var receiveBuffer = [UInt8](repeating: 0, count: 4096)
+    private var receiveTimeout: TimeInterval = -1
     private var hasReportedCompletion = false
     private var hasFailed = false
     private var nextPunchAt = DispatchTime.now()
@@ -137,7 +150,8 @@ public final class NvstDtlsTransport: @unchecked Sendable {
             // The route the punch opens is what lets the ClientHello be answered, so the handshake
             // is deliberately held back for the interval the official client uses.
             queue.asyncAfter(deadline: .now() + Self.clientHelloDelay) { [weak self] in
-                guard let self, !isClosed else { return }
+                guard let self, beginLoop() else { return }
+                defer { endLoop() }
                 do {
                     try advanceHandshake(received: nil)
                     runReceiveLoop()
@@ -176,10 +190,34 @@ public final class NvstDtlsTransport: @unchecked Sendable {
 
     public func close() {
         lock.lock()
-        let wasClosed = isClosed
+        let closesHere = !isClosed && !loopIsRunning
         isClosed = true
         lock.unlock()
-        guard !wasClosed else { return }
+        if closesHere { closeSocket() }
+    }
+
+    /// Claims the socket for the receive loop, or says no because the transport is closed.
+    private func beginLoop() -> Bool {
+        lock.withLock {
+            guard !isClosed else { return false }
+            loopIsRunning = true
+            return true
+        }
+    }
+
+    private func endLoop() {
+        lock.lock()
+        loopIsRunning = false
+        let closesHere = isClosed
+        lock.unlock()
+        if closesHere { closeSocket() }
+    }
+
+    private func closeSocket() {
+        socketLock.lock()
+        defer { socketLock.unlock() }
+        guard socketIsOpen else { return }
+        socketIsOpen = false
         Darwin.close(descriptor)
     }
 
@@ -218,7 +256,7 @@ public final class NvstDtlsTransport: @unchecked Sendable {
     // MARK: - Receive loop
 
     private func runReceiveLoop() {
-        while !isClosed {
+        while !closing {
             if failure() { return }
             // Retransmit on the DTLS clock even when nothing arrives: a lost flight is the common
             // case on a fresh NAT mapping and the timer is the only thing that recovers it.
@@ -344,6 +382,9 @@ public final class NvstDtlsTransport: @unchecked Sendable {
     // MARK: - Socket
 
     private func sendDatagram(_ datagram: Data) throws {
+        socketLock.lock()
+        defer { socketLock.unlock() }
+        guard socketIsOpen else { throw TransportError.sendFailed("the socket is closed") }
         let sent = datagram.withUnsafeBytes { bytes in
             withUnsafePointer(to: peer) { peerPointer in
                 peerPointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
@@ -357,13 +398,15 @@ public final class NvstDtlsTransport: @unchecked Sendable {
     }
 
     private func receiveDatagram(timeout: TimeInterval) throws -> Data? {
-        var wait = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - Double(Int(timeout))) * 1_000_000))
-        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        let read = buffer.withUnsafeMutableBytes { bytes in
+        if timeout != receiveTimeout {
+            var wait = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - Double(Int(timeout))) * 1_000_000))
+            setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+            receiveTimeout = timeout
+        }
+        let read = receiveBuffer.withUnsafeMutableBytes { bytes in
             recv(descriptor, bytes.baseAddress, bytes.count, 0)
         }
-        if read > 0 { return Data(buffer[0..<read]) }
+        if read > 0 { return Data(receiveBuffer[0..<read]) }
         if read == 0 { return nil }
         guard errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR else {
             throw TransportError.receiveFailed(String(cString: strerror(errno)))

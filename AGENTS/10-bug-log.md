@@ -1,6 +1,6 @@
-# 10. Bug log
+# 10. Bug log: launching, picture and input
 
-Bugs that cost real time, what caused them, and how they were fixed. Before you fix a bug, search this file: several of these came back more than once. When you fix a new one, add it here in the same shape, in the right section, newest at the bottom of its section.
+Bugs that cost real time, what caused them, and how they were fixed. Before you fix a bug, search this file: several of these came back more than once. When you fix a new one, add it here in the same shape, in the right section, newest at the bottom of its section. Bugs in the interface, the account and library, the local API, and memory and speed are in 16-bug-log-app.md.
 
 Entry shape:
 
@@ -43,6 +43,12 @@ Entry shape:
 - Cause: every resume asked as the TV client.
 - Fix: remember each session's route and mode (`Player.remember`, `Player.recall`), and resume with `adopt` at the session's own mode, as the client that mode needs.
 - Avoid: polls, claims and ends must always use the identity the session was created with.
+
+### A game left running could not be resumed
+- Symptom: "That session has ended" after Leave Game Running or after closing the app, while NVIDIA's own app could go back to the same game.
+- Cause: found in the code and in a log from the Windows app, which asked the same way. The rig answers 404 for a session its player has left, and Kumori stopped at the first 404. Statuses 4 to 6, a session that was left or is coming back, were also read as over.
+- Fix: every address that may know the session is asked, and 4 to 6 are waited out (`Cloudmatch.claim`, checked by `LeftSessionTests`). End Game had the same fault and took the rig's 404 for the end. Built, not yet tested on a TV.
+- Avoid: one server not knowing a session says nothing about the others.
 
 ### A picked up session sent no picture forever
 - Symptom: resuming a session sat on a black screen.
@@ -97,6 +103,46 @@ Entry shape:
 - Cause: the queue wanted to show an ad, which Kumori cannot play, and the flag was not read.
 - Fix: read the ads flag and say plainly that this membership's queue shows ads this app cannot play.
 - Avoid: read every flag the official client reads before a session goes live.
+
+### Reconnecting on a dead network hung for 20 seconds
+- Symptom: switching the resolution or trying again after the network dropped sat on "Switching to" or "Reconnecting".
+- Cause: the wait for the old stream's TEARDOWN raced it against a sleep in a task group, which returns only when every child has finished. The teardown itself waited out the full request timeout.
+- Fix: `BoundedWait`, and the teardown gives up after 2 seconds. A new game started later no longer waits at all.
+- Avoid: do not use a task group as a timeout around something that ignores cancellation.
+
+### The launch hung for 30 seconds when signaling dropped after the offer
+- Cause: the retry only covered a socket that closed before the offer, and the media only carries on by itself once the answer has gone out. In between, nothing happened until the picture's deadline.
+- Fix: `StreamEngine` ends the attempt at once if the socket closes before the answer was sent.
+
+### Every launch after End Game waited 30 seconds
+- Symptom: (found by reading the code) end a game, start another, and "Finishing your last session" stayed for half a minute, every time until the app was closed.
+- Cause: an ended session was only taken off `AppModel.ending` when ending it failed. After a normal end it stayed there.
+- Fix: `Player.endForSure` always finishes with `doneEnding` or `windingDown`. A session the server still lists stays off Home through a separate set.
+- Avoid: a set that holds something back needs a way out on every path, success included.
+
+### Cancel brought the waiting screen back
+- Symptom: Cancel in the queue closed the screen, then it came back and stayed on "Preparing your rig".
+- Cause: cancelling a task makes its request in flight fail like any other. The queue loop counted that as a missed poll and went on to set the session and the phase of a launch that was over.
+- Fix: every step of a launch checks for cancellation after a wait and before it changes the player (`Player.waitForSeat`, `giveBackIfCalledOff`, `ModeLadder.run`).
+- Avoid: a `catch` inside a cancellable loop has to look at `Task.isCancelled` before it carries on.
+
+### Play did nothing for some seconds after leaving a game
+- Symptom: Play or Resume right after leaving a 4K or 120 fps game showed nothing for up to five seconds.
+- Cause: the launch waits for the last native stream's teardown, and the player had no phase until that was over.
+- Fix: `Player.begin` sets the first waiting text before it waits for anything.
+- Avoid: a press has to change the screen at once, whatever the work behind it waits for.
+
+### A dropped connection came back in 1080p
+- Symptom: the network dropped during a 4K game, and Try Again reconnected at 1080p60.
+- Cause: any failure before a picture counted against the native route, a request that never left the Apple TV included.
+- Fix: only an answer from the session service starts the fallback. A route that has shown a picture in this launch is kept, and a mode change that fails goes back to the mode that played (`Player.lastLive`).
+- Avoid: ask what a failure says about the route before leaving the route.
+
+### Try Again asked for a session that was over
+- Symptom: "That session has ended", and the same after every Try Again.
+- Cause: the ended session was kept as the one to go back to.
+- Fix: `SessionError.gone` clears it, so Try Again starts the game fresh.
+- Avoid: when the service says a session is gone, forget it everywhere.
 
 ## Picture and display
 
@@ -154,11 +200,46 @@ Entry shape:
 - Fix: switch back only after the stream screen has gone, then refocus.
 - Avoid: never change display modes during a transition.
 
+### One socket leaked for every native stream
+- Cause: the video receiver's read source closed the socket in its cancel handler through a weak reference, and the receiver was usually gone by then. The sockets reserved for a second RTSP endpoint were dropped without closing as well.
+- Fix: the handler closes the descriptor itself when the receiver is gone, and a reservation closes its socket when it is released.
+- Avoid: a dispatch source's cancel handler must own what it closes.
+
+### A leftover OpenSSL error could end a healthy stream
+- Symptom: found by reading the code. Not seen on a TV.
+- Cause: OpenSSL keeps its errors in a queue per thread. `SSL_get_error` reads that queue, so an error left by anything else on the thread looked like the stream's own failure.
+- Fix: `NvstDtlsHandshake` clears the queue before each call to `SSL_read`, `SSL_write` and `SSL_do_handshake`.
+- Avoid: never call `SSL_get_error` without clearing the queue before the call it asks about.
+
+### The first frames of a new stream belonged to the old one
+- Cause: a decoder hands over a frame or two after its stream was closed. One of those restarted the frame pacer with nobody left to stop it, or counted as the next stream's first picture.
+- Fix: `PictureFeed` gives each stream a number and drops frames from any other.
+
+### A mute was lost after a reconnect
+- Cause: the native audio device is made only after the DTLS handshake, and a mute set before that went nowhere.
+- Fix: `NvstNativeBundle` keeps the mute and applies it when the device is made.
+
+### Loss after a keyframe left the picture broken
+- Cause: keyframe requests are limited to one each 0.25 seconds, and the rest were dropped, even for a loss that came after the keyframe the first one brought.
+- Fix: a request for a newer loss is put off to the end of that time instead (`NativeStreamKeyframeThrottle`).
+
 ### Audio clipped
 - Symptom: loud, distorted game audio.
 - Cause: WebRTC's audio source volume was set to 10 (a gain), about 20 dB too loud.
 - Fix: 1.0.
 - Avoid: check what a "volume" property's scale is before setting it.
+
+### A native stream went live before it had a picture
+- Symptom: a black screen that counted as playing, with no fallback.
+- Cause: a received frame was reported as a decoded one until the decoder had a count of its own.
+- Fix: `NativeEngine` reports the decoder's own count.
+- Avoid: only a decoded or shown frame means there is a picture.
+
+### The keyboard took the stream apart
+- Symptom: coming back from tvOS's keyboard, the game could be black or at another refresh rate.
+- Cause: a full screen keyboard makes the stream screen disappear, and that ran the same cleanup as leaving the stream.
+- Fix: `StreamController` cleans up only when it was sent away, and `StreamPresenter.hide` does it when the screen goes while covered.
+- Avoid: `viewDidDisappear` also means covered. Check which one it is.
 
 ## Input
 
@@ -173,6 +254,17 @@ Entry shape:
 - Cause: report sequence numbers restarted at 1, so the rig dropped them as older than its last one.
 - Fix: sequence numbers keep counting across reconnects, on both routes.
 - Avoid: never reset a counter the server compares against.
+
+### Native input never opened
+- Symptom: found by reading the code. A native stream could play while the controller did nothing in the game.
+- Cause: input needs both the rig's input version and an open control channel, and was only tried when the version arrived. Arriving first, it was never tried again.
+- Fix: it is tried again when the control channel opens.
+- Avoid: when something waits for two events, try it on both.
+
+### Playing with the sticks alone counted as idle
+- Symptom: the idle timer could end a session someone was playing.
+- Cause: each report was compared with the one before it, and a stick pushed slowly moves less than the margin between two reports.
+- Fix: `ActivityGate` compares with where the controller last counted as used.
 
 ### Holding Menu also paused the game
 - Symptom: opening Kumori's menu opened the game's pause menu too.
@@ -256,56 +348,76 @@ Entry shape:
 - Fix: the table in `desktop/app/js/cursor.js` has all 14.
 - Avoid: check tables of ids against NVIDIA's own client, also the entries that look redundant (see 04).
 
-## Interface
+### Kumori Link never found the box again
+- Symptom: after the box restarted, or its app was closed and opened, Settings kept saying the box wasn't found until Kumori was restarted.
+- Cause: a receive error ended the receive loop and nothing started it again, and a connection kept the address the box had at first.
+- Fix: a connection that failed or heard nothing for 8 seconds is replaced (`KumoriLink.tick`). Not yet seen on a device.
+- Avoid: never assume a UDP connection heals by itself.
 
-### Home jumped and the game page ended up shrunken with black borders
-- Symptom: opening or closing a game page made the screen jump; the page sometimes stopped at about two thirds size with rounded corners and black borders.
-- Cause: Home was scaled behind the page, and the motion had two frame drivers and no backstop.
-- Fix: Home only dims. One display link clock with a SwiftUI backstop (see 08).
-- Avoid: never scale the screen behind a page. This came back twice.
+### Two Apple TVs swapped the Link box every second
+- Cause: every HELLO from another session took the box, and both sent one a second.
+- Fix: a session that was replaced can't take it back until the new one is done (`Relay.hello`, with a test).
 
-### Ghost title through fades
-- Cause: a fallback text title sat under loaded art.
-- Fix: placeholders hide their name and panel once the picture is in memory.
+### Link's B did nothing on a tab shown for the second time
+- Cause: the action was registered only when the screen's frame changed, and it was the one from the first draw.
+- Fix: it is registered on appearing, and every update brings the newest action (`LinkBack.swift`).
 
-### Banner Details snapped back
-- Symptom: going back from the banner's Details, the picture sat on top for about 2 seconds, then the banner snapped on.
-- Fix: see 08, "The Home banner's Details".
+### Kumori Link crashed at start on Android 7
+- Cause: `Resources.getFont` and `ValueAnimator.areAnimatorsEnabled` need Android 8.
+- Fix: fonts come from assets and the animation setting is read directly. Not run on an Android 7 device.
+- Avoid: run `:link:lintDebug`. CI does now.
 
-### Blank game page with no way back
-- Cause: a page opened while the previous one was still being dismissed.
-- Fix: do not open a page while the last is dismissing, and take the picture away if the page never comes up.
+### Link stopped relaying after being opened twice
+- Cause: the old screen was destroyed after the new one started, and stopped the relay they share.
+- Fix: the relay has an owner, and only the owner stops it (`Link` in `LinkActivity.kt`, with a test).
 
-### End Game confirmation reported both End and Cancel
-- Cause: a 0.35 s fallback that ends the session when the dialog's dismissal is not reported cleared the confirmation, so the late dismissal also called cancel. Caught by the focus tests.
-- Fix: mark the presentation handled when the fallback ends it.
+### A Link controller stuck after leaving the app
+- Symptom: a button or stick held while opening another app stayed held on return.
+- Cause: Android sends no release to a window that lost focus.
+- Fix: every controller is let go when focus is lost.
 
-### Text 160 pt from the edge
-- Cause: `TVTokens.safeX` added inside a full screen view that already has the system safe area.
-- Fix: no extra inset outside `TVPage`.
+### Wrong title or missing hint in Kumori Link
+- Symptom: with a controller connected the hint never appeared, or the title stayed on the state before.
+- Cause: a label changed again during its fade compared against the text on screen instead of the one it was fading to.
+- Fix: `Label.say` keeps the text it wants (`LinkScreen.kt`, with a test).
 
-### Settings sidebar pushed Sign Out off the screen
-- Cause: a new row was added without checking the column's height.
-- Avoid: check every list at the largest text size.
+### Rumble kept running, or stopped too early, on a Link controller
+- Cause: packets were put at the front of the queue, so two that arrived together were handled in reverse.
+- Fix: packets are handled in order, and motors stop when the Apple TV leaves. Tested without a device only.
 
-### Search said "Nothing found" while loading
-- Cause: results started empty and errors were turned into an empty list.
-- Fix: loading, empty and error are separate states (`TVStatusView`).
+### A Kumori Link controller could not press Cancel
+- Symptom: while a 4K or 120 fps stream was connecting, a relayed controller did nothing on the waiting screen.
+- Cause: the game was given input from the moment the rig played, up to 30 seconds before a picture.
+- Fix: the game owns input from the first picture on.
+- Avoid: whoever is on screen owns input. Local and relayed controllers follow the same rule.
 
-### Screen saver blocked on the "stream stopped" screen
-- Cause: the idle timer was released only when the stream screen disappeared.
-- Fix: release it when the stream ends.
+### The first press after a stream was lost
+- Symptom: after a stream ended, or after another controller opened the menu, the first press on a relayed controller did nothing.
+- Cause: the whole first report counted as already held, the new press included.
+- Fix: `KumoriLink.navigate` adopts what was held before that report, then handles the report.
+- Avoid: adopt the old state, never the new one.
 
-## Local API and diagnostics
+### Link's B went back on the screen underneath
+- Symptom: on a game's page opened from Playtime, B on a Kumori Link controller moved Settings behind it and left the page open.
+- Cause: `LinkBack` took the smallest screen around the focused item, and the Settings pane is smaller than the page over it.
+- Fix: the newest screen whose frame holds the focus wins (`LinkBack.action(around:)`, checked by `LinkBackTests`).
+- Avoid: a covered screen stays registered. What is on top is what appeared last, not what is smallest.
 
-### The local API held connections and stalled the interface
-- Cause: a connection that never finished its request was held forever; an old listener's late cancel marked the new one stopped; `/log` walked every log line on the main actor.
-- Fix: idle connections are dropped, a replaced listener's late states are ignored, HEAD gets no body, the log is filtered in the store and read off the main thread.
+### Kumori Link asked for access to mice and headsets
+- Symptom: with a mouse, keyboard or headset dongle plugged in, Link asked to open it, and once allowed it showed a controller that wasn't there while the dongle stopped working.
+- Cause: any USB HID device that Android did not read as a gamepad was taken for a pad the box could not read, and the parser accepted a mouse's buttons and axes.
+- Fix: a device Android knows in any form is left alone, 8BitDo excepted, and the parser skips mouse, keyboard and media collections (`UsbPadDriver.kind`, `HidGamepad.parse`, with tests for the parser). Not yet seen on a device.
+- Avoid: check what Android already made of a device before claiming it.
 
-### An ended stream reported as live
-- Cause: `/stats` said live while the ended screen was up, and input counters read zero because they had moved.
-- Fix: report the last stream as ended, with its last counters.
+### Two permission dialogs for the first dongle plugged in
+- Cause: an empty list of known USB devices was read as "not looked yet", so on a box with nothing plugged in the system's own prompt and Link's both appeared.
+- Fix: not looked yet is null (`UsbPadDriver.present`). Not yet seen on a device.
+- Avoid: do not let empty stand for unknown.
 
-### Play history lines never reached the device log
-- Cause: they were logged below notice level.
-- Fix: every history request is kept and served at `/playtime`.
+### A Link controller dead after the box app was closed and opened at once
+- Cause: the packet count started from 1 again. Without a goodbye and within 1000 packets, the Apple TV took every packet for an old one.
+- Fix: the count starts from the box's uptime (`Relay.seq`, with a test). This also helps an Apple TV on an older version.
+
+### Kumori Link gave a phone's mobile address for its log page
+- Cause: the first network address was used, and on a phone that can be the mobile connection or a VPN.
+- Fix: only networks that carry Bonjour count, cable first, then Wi-Fi (`LinkActivity.interfaces`).

@@ -2,8 +2,6 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var player: Player
-    @EnvironmentObject private var settings: Settings
     @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
@@ -21,9 +19,41 @@ struct RootView: View {
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.loading)
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.signedIn)
         .task { await app.start() }
-        .onChange(of: player.active) { _, active in
-            if active { StreamPresenter.show(player: player, settings: settings, app: app) } else { StreamPresenter.hide() }
-        }
+        .background { StreamWatcher() }
+    }
+}
+
+/// Puts the stream's screen up and takes it away. On its own, because it watches the player,
+/// which changes several times a second during a stream: watched from the root, every one of
+/// those worked out the screens underneath again.
+private struct StreamWatcher: View {
+    @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var settings: Settings
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: player.active) { _, active in
+                if active { StreamPresenter.show(player: player, settings: settings, app: app) } else { StreamPresenter.hide() }
+            }
+            .onChange(of: player.phase == .live) { _, live in
+                // The picture covers everything now, and the stream needs the memory more.
+                if live { TVImageCache.shared.trim() }
+            }
+    }
+}
+
+private struct PlayerKey: EnvironmentKey {
+    static let defaultValue: Player? = nil
+}
+
+extension EnvironmentValues {
+    /// The player, to start or end a stream from a screen that shows nothing of it. Watching
+    /// it (`@EnvironmentObject`) redraws the screen several times a second during a stream.
+    var player: Player? {
+        get { self[PlayerKey.self] }
+        set { self[PlayerKey.self] = newValue }
     }
 }
 
@@ -46,6 +76,8 @@ struct MainView: View {
     @State private var closing = false
     /// A game opened while the last page was still being dismissed, to open next.
     @State private var queued: (Game, String)?
+    /// Pages closed so far, so the end of an earlier one can't let go of a later one's tile.
+    @State private var closes = 0
     /// The column focus is in on each page, so Up and Down go straight up and down.
     @State private var homeColumn = TVShelfColumn()
     @State private var libraryColumn = TVShelfColumn()
@@ -55,6 +87,7 @@ struct MainView: View {
     /// The blurred art behind every tab: the game that last had focus.
     @StateObject private var ambient = TVAmbient()
     @EnvironmentObject private var app: AppModel
+    @Environment(\.tvReduceMotion) private var reduced
     /// Where Search and Settings start. Only fixtures set these.
     private let searchText: String
     private let settingsPath: [SettingsRoute]
@@ -67,9 +100,7 @@ struct MainView: View {
 
     var body: some View {
         ZStack {
-            TVAmbientBackdrop(ambient: ambient)
-            // Settings sits on black with drifting light instead of a game's art.
-            TVGlowBackdrop(visible: tab == .settings)
+            MainBackground(ambient: ambient, settings: tab == .settings, motion: pageMotion)
             tabs
                 // Never scaled under a page: scaling the tab view made the whole screen
                 // jump and every tile resize as a page opened and closed (removed once
@@ -123,9 +154,36 @@ struct MainView: View {
                 .id(g.id)
                 .presentationBackground(.clear)
         }
+        .onChange(of: detail == nil) { _, gone in if gone { pageTakenDown() } }
+    }
+
+    /// Back pressed before focus has reached a new page goes to the system, which takes the page
+    /// down without asking it. Its picture is drawn here and stayed up: a game's art with no words
+    /// and no buttons, over a screen where Select did nothing. Sends the picture home instead.
+    private func pageTakenDown() {
+        // `closeDetail` clears both at once, so a picture still here was left behind.
+        guard detail == nil, let stage = gameStage else { return }
+        let finish: () -> Void = { if gameStage === stage { closeDetail() } }
+        if !reduced, let tile = stage.currentTile() {
+            stage.retarget(tile)
+            stage.motion.close(then: finish)
+        } else {
+            stage.motion.fadeOut(reduced: reduced, then: finish)
+        }
+        // The page may still have been arriving, and start its opening over this.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            finish()
+        }
     }
 
     private func open(_ g: Game, from source: String) {
+        // Play and then Details, quickly: the stream's screen is on its way up, and a page
+        // can't be presented under it. Only its picture came up, and stayed for seconds.
+        guard !StreamPresenter.isShowing else {
+            queued = nil
+            return
+        }
         // A page still closing can't be replaced yet: presenting while the last one is being
         // dismissed is dropped by the system, which left only the picture on screen, no words,
         // and nothing to press Back on.
@@ -145,13 +203,8 @@ struct MainView: View {
         // Backstop: if the page still hasn't come up, take its picture away again.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(2500))
-            guard gameStage === stage, !stage.presented else { return }
-            withTransaction(\.disablesAnimations, true) {
-                detail = nil
-                gameStage = nil
-                // Focus never left the tile, so it needn't be held open any longer.
-                if detailSource == source { detailSource = nil }
-            }
+            // The ordinary way out, which also opens a game picked in the meantime.
+            if gameStage === stage, !stage.presented { closeDetail() }
         }
     }
 
@@ -169,12 +222,29 @@ struct MainView: View {
                 open(next.0, from: next.1)
             }
         }
-        // Let focus land back on the tile before it may close.
-        let source = detailSource
+        // Let focus land back on the tile before it may close. By then the same game can have
+        // been opened and closed again, and the later close lets go of the tile instead.
+        closes += 1
+        let this = closes
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))
-            if detail == nil, detailSource == source { detailSource = nil }
+            if detail == nil, closes == this { detailSource = nil }
         }
+    }
+}
+
+/// What is behind the tabs. A view of its own, so the page's motion stopping and starting it
+/// redraws nothing else.
+private struct MainBackground: View {
+    let ambient: TVAmbient
+    /// Settings is the tab on screen.
+    let settings: Bool
+    let motion: GamePageMotion
+
+    var body: some View {
+        TVAmbientBackdrop(ambient: ambient, covered: motion.covers)
+        // Settings sits on black with drifting light instead of a game's art.
+        TVGlowBackdrop(visible: settings, covered: motion.covers)
     }
 }
 
@@ -212,7 +282,7 @@ struct SignInView: View {
                     .font(TVType.title)
                     .foregroundStyle(TVColor.primary)
                     .accessibilityAddTraits(.isHeader)
-                Text("Scan the code, or enter it at the address below.")
+                Text("Scan the QR code, or enter the code at the address below.")
                     .font(TVType.body)
                     .foregroundStyle(TVColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -233,7 +303,7 @@ struct SignInView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, TVTokens.safeX)
-        .animation(reduced ? nil : TVMotion.artFade, value: app.challenge?.userCode)
+        .animation(TVMotion.artFade(reduced: reduced), value: app.challenge?.userCode)
         .onAppear { app.beginSignIn() }
     }
 
@@ -306,12 +376,14 @@ struct SignInView: View {
 }
 
 enum QRCode {
+    private static let context = CIContext()
+
     static func image(_ text: String) -> UIImage? {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(Data(text.utf8), forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
         guard let out = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
-              let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+              let cg = context.createCGImage(out, from: out.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
 }

@@ -36,19 +36,11 @@ final class Gamepads {
     /// Called when someone really uses a controller: a button, a trigger or a stick moved
     /// past a small margin. Also while Kumori's menu is open. Drives the idle timer.
     var onActivity: (() -> Void)?
-    private var lastSeen: [ObjectIdentifier: PadReport] = [:]
+    private var activity: [ObjectIdentifier: ActivityGate] = [:]
 
     private func noteActivity(_ id: ObjectIdentifier, _ r: PadReport?) {
         guard let r else { return }
-        defer { lastSeen[id] = r }
-        guard let before = lastSeen[id] else { return }
-        // Sticks rest a little off centre and drift; a deliberate push moves them far more.
-        let margin = 4000
-        let moved = r.buttons != before.buttons
-            || abs(r.lt - before.lt) > 20 || abs(r.rt - before.rt) > 20
-            || abs(r.lx - before.lx) > margin || abs(r.ly - before.ly) > margin
-            || abs(r.rx - before.rx) > margin || abs(r.ry - before.ry) > margin
-        if moved { onActivity?() }
+        if activity[id, default: ActivityGate()].moved(r) { onActivity?() }
     }
 
     /// While Kumori's own menu is open the game sees every controller at rest. When the game
@@ -150,7 +142,7 @@ final class Gamepads {
         remotes = [:]
         remoteReports = [:]
         remoteMenuDown = [:]
-        lastSeen = [:]
+        activity = [:]
         slots.removeAll()
         paused = false
     }
@@ -256,6 +248,16 @@ final class Gamepads {
                 if let c { self?.menu(ObjectIdentifier(c), pressed) { [weak self, weak c] in if let c { self?.report(c) } } }
             }
         }
+        // Relayed controllers, the ones that found all four slots taken included: one of those
+        // plays as soon as somebody leaves.
+        for (boxSlot, pad) in remotes.sorted(by: { $0.key < $1.key }) where slots.slot(for: ObjectIdentifier(pad)) == nil {
+            guard let slot = slots.assign(ObjectIdentifier(pad)) else {
+                Self.log.notice("no free slot for Kumori Link pad \(boxSlot)")
+                continue
+            }
+            Self.log.notice("slot \(slot): Kumori Link pad \(boxSlot)")
+            onChange?(PadNotice.connected("Kumori Link", slot: slot))
+        }
         for c in all where c.extendedGamepad == nil {
             guard let micro = c.microGamepad else { continue }
             let id = ObjectIdentifier(c)
@@ -302,6 +304,8 @@ final class Gamepads {
         holdTimers.removeValue(forKey: id)?.invalidate()
         let gen = generation
         if pressed {
+            // A short press reaches the game as Start, and the idle warning says any button does.
+            onActivity?()
             g.press(at: clock(), paused: paused)
             holdTimers[id] = Timer.scheduledTimer(withTimeInterval: MenuGesture.hold, repeats: false) { [weak self] _ in
                 guard let self, self.generation == gen, var g = self.gestures[id] else { return }
@@ -334,6 +338,7 @@ final class Gamepads {
         holdTimers.removeValue(forKey: id)?.invalidate()
         pulseTimers.removeValue(forKey: id)?.invalidate()
         gestures[id] = nil
+        activity[id] = nil
     }
 
     private func holdBackHeldButtons() {
@@ -381,19 +386,14 @@ final class Gamepads {
         } else {
             pad = RemotePad()
             remotes[boxSlot] = pad
-            let id = ObjectIdentifier(pad)
-            remoteReports[id] = report
+            remoteReports[ObjectIdentifier(pad)] = report
             // The Siri Remote gives up its slot first, so the relayed pad is player 1.
             refresh(announce: false)
-            guard let slot = slots.assign(id) else {
-                Self.log.notice("no free slot for Kumori Link pad \(boxSlot)")
-                return
-            }
-            Self.log.notice("slot \(slot): Kumori Link pad \(boxSlot)")
-            onChange?(PadNotice.connected("Kumori Link", slot: slot))
         }
         let id = ObjectIdentifier(pad)
         remoteReports[id] = report
+        // All four players are taken. It waits for one to leave.
+        guard slots.slot(for: id) != nil else { return }
         let menuDown = report.buttons & InputEncoder.start != 0
         if menuDown != (remoteMenuDown[id] ?? false) {
             remoteMenuDown[id] = menuDown

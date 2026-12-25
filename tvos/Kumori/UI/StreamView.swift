@@ -14,6 +14,9 @@ enum StreamPresenter {
     /// The stream screen is up, or on its way up.
     static var isShowing: Bool { shown != nil }
 
+    /// `c` is the stream screen, and hasn't been sent away.
+    static func isCurrent(_ c: StreamController) -> Bool { shown === c }
+
     static func show(player: Player, settings: Settings, app: AppModel, tries: Int = 0) {
         guard shown == nil, player.active else { return }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -58,6 +61,8 @@ enum StreamPresenter {
         // above takes the screen down once it has arrived.
         if c.isBeingPresented { return }
         shown = nil
+        // Already off screen under the keyboard, it won't be told again that it left.
+        if c.viewIfLoaded?.window == nil { c.letGo() }
         // Ask the screen underneath. Asked of the stream itself while it had the keyboard or
         // the End Game question up, UIKit took down only that, and left the stream on screen
         // with nothing in it.
@@ -180,7 +185,13 @@ final class StreamController: GCEventViewController {
         var over = false
         if case .some(.ended) = player.phase { over = true }
         matchDisplay(player.phase != nil && !over)
+        // Back from under the keyboard: the controller goes to whoever had it.
+        let own = InputOwner.forStream(live: player.phase == .live, menuOpen: player.menuOpen) == .interface
+        if controllerUserInteractionEnabled != own { controllerUserInteractionEnabled = own }
     }
+
+    /// Something full screen, like tvOS's keyboard, is over the stream, which goes on under it.
+    private var covered: Bool { StreamPresenter.isCurrent(self) && presentedViewController != nil }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -193,11 +204,21 @@ final class StreamController: GCEventViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         controllerUserInteractionEnabled = true
+        // Only covered: the picture, the TV's mode and the screen saver stay as they are. Taking
+        // them down here left the game black, or at another refresh rate, once it was back.
+        guard !covered else { return }
+        letGo()
+        HDMIMode.streamScreenClosed()
+    }
+
+    /// Hands back the picture, the display criteria and the screen saver. Safe to do twice.
+    /// The 120 Hz mode goes back by itself: changed during a dismissal, it stalled the screen.
+    func letGo() {
         show(nil)
+        if player.screen === videoView.feed { player.screen = nil }
         heldDisplayManager?.preferredDisplayCriteria = nil
         matchedFps = nil
         Awake.shared.stream(false)
-        HDMIMode.streamScreenClosed()
     }
 
     private func show(_ t: LKRTCVideoTrack?) {
@@ -244,25 +265,27 @@ struct StreamOverlay: View {
 
     var body: some View {
         ZStack {
-            switch player.phase {
-            case .starting(let text), .connecting(let text):
-                StreamWaiting(stage: text, position: nil).transition(.opacity)
-            case .queued(let position):
-                StreamWaiting(stage: "Waiting for a free rig", position: position).transition(.opacity)
-            case .ended(let message, let error):
+            if let waiting {
+                StreamWaiting(stage: waiting.stage, position: waiting.position).transition(.opacity)
+            }
+            if case .ended(let message, let error) = player.phase {
                 StreamEnded(message: message, error: error).transition(.opacity)
-            case .live, .none:
-                EmptyView()
             }
             if player.phase == .live {
                 if settings.showStats && !player.menuOpen { StreamStatsLine().transition(.opacity) }
-                if let left = player.idleLeft, !player.menuOpen {
-                    StreamIdleWarning(secondsLeft: left)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let notice = player.notice, !player.menuOpen {
-                    StreamNotice(text: notice)
-                        .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                // Held at the bottom by a stack around them, so each is only as tall as itself
+                // and slides in by its own height. Framed to the screen, they came in from a
+                // whole screen away.
+                ZStack(alignment: .bottom) {
+                    if let left = player.idleLeft, !player.menuOpen {
+                        StreamIdleWarning(secondsLeft: left)
+                            .transition(reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    } else if let notice = player.notice, !player.menuOpen {
+                        StreamNotice(text: notice)
+                            .transition(reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 if player.menuOpen {
                     StreamMenu().transition(.asymmetric(
                         insertion: .identity,
@@ -280,13 +303,23 @@ struct StreamOverlay: View {
         .animation(TVMotion.panel(reduced: reduced), value: player.idleLeft == nil)
         .animation(TVMotion.panel(reduced: reduced), value: player.belowTarget)
     }
+
+    /// One waiting screen from Play to the picture. As separate screens for starting, queued
+    /// and connecting, every step faded the whole screen out and in again, dimming the art,
+    /// and took focus off Cancel.
+    private var waiting: (stage: String, position: Int?)? {
+        switch player.phase {
+        case .starting(let text), .connecting(let text): return (text, nil)
+        case .queued(let position): return ("Waiting for a free rig", position)
+        default: return nil
+        }
+    }
 }
 
 /// Two minutes before the idle timer ends a session: what will happen, when, and how to
 /// stop it. Any button on any controller does.
 private struct StreamIdleWarning: View {
     let secondsLeft: Double
-    @EnvironmentObject private var settings: Settings
     @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
@@ -294,8 +327,6 @@ private struct StreamIdleWarning: View {
             Image(systemName: "hourglass")
                 .font(.system(size: 44, weight: .semibold))
                 .foregroundStyle(TVColor.primary)
-                // Still with Reduce Motion on: the words and the countdown say it all.
-                .symbolEffect(.pulse, options: .repeating, isActive: !reduced)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Still playing?")
@@ -310,15 +341,15 @@ private struct StreamIdleWarning: View {
                 .font(.system(size: 54, weight: .bold).monospacedDigit())
                 .foregroundStyle(TVColor.primary)
                 .contentTransition(.numericText(countsDown: true))
-                .animation(.snappy, value: Int(secondsLeft))
+                .animation(reduced ? nil : .snappy, value: Int(secondsLeft))
         }
         .padding(.horizontal, 40)
         .padding(.vertical, 28)
-        .frame(maxWidth: 1180)
+        // As wide as its words: given a width, the glass ran on empty past both ends.
         .tvLiquidGlass(radius: 36)
         .shadow(color: .black.opacity(0.4), radius: 40, y: 20)
         .padding(.bottom, TVTokens.group)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .frame(maxWidth: .infinity)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("stream-idle-warning")
@@ -359,6 +390,7 @@ private struct StreamWaiting: View {
     /// Place in the queue, when GeForce NOW says.
     let position: Int?
     @EnvironmentObject private var player: Player
+    @Environment(\.tvReduceMotion) private var reduced
     @FocusState private var cancelFocused: Bool
 
     var body: some View {
@@ -372,10 +404,10 @@ private struct StreamWaiting: View {
                     .minimumScaleFactor(0.75)
                     .accessibilityAddTraits(.isHeader)
                 if let position {
-                    Text(position == 1 ? "You\u{2019}re next in the queue" : "Number \(position) in the queue")
+                    Text(position == 1 ? "You\u{2019}re next in the queue" : "Number \(position.formatted()) in the queue")
                         .font(TVType.shelf)
                         .foregroundStyle(TVColor.primary)
-                        .contentTransition(.numericText())
+                        .contentTransition(reduced ? .opacity : .numericText())
                         .accessibilityIdentifier("stream-queue-position")
                 }
                 HStack(spacing: TVTokens.medium) {
@@ -385,8 +417,8 @@ private struct StreamWaiting: View {
                         .foregroundStyle(TVColor.secondary)
                         .contentTransition(.opacity)
                         .id(stage)
-                        .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                                removal: .move(edge: .top).combined(with: .opacity)))
+                        .transition(reduced ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                                                     removal: .move(edge: .top).combined(with: .opacity)))
                         .accessibilityIdentifier("stream-stage")
                 }
                 Button { player.cancel() } label: { Label("Cancel", systemImage: "xmark") }
@@ -397,10 +429,9 @@ private struct StreamWaiting: View {
                     .padding(.top, TVTokens.small)
             }
             .frame(maxWidth: TVTokens.heroTextWidth, alignment: .leading)
-            // The system's 80 pt safe area already insets this screen; no second inset.
-            .padding(.bottom, TVTokens.safeY)
-            .animation(.spring(duration: 0.45, bounce: 0.1), value: stage)
-            .animation(.spring(duration: 0.45, bounce: 0.1), value: position)
+            // The system's safe area already insets this screen; no second inset.
+            .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.1), value: stage)
+            .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.1), value: position)
         }
         .defaultFocus($cancelFocused, true)
         .task {
@@ -422,6 +453,7 @@ private struct StreamEnded: View {
     let message: String
     let error: Bool
     @EnvironmentObject private var player: Player
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: String?
 
     var body: some View {
@@ -430,7 +462,7 @@ private struct StreamEnded: View {
             // One pane of glass in the middle of the game's art.
             VStack(spacing: 0) {
                 if !error {
-                    TVPowerGlyph(size: 88, tint: TVColor.primary)
+                    TVPowerGlyph(size: 88)
                         .padding(.bottom, 32)
                 }
                 if let title = player.game?.title {
@@ -453,28 +485,28 @@ private struct StreamEnded: View {
                     .accessibilityIdentifier("stream-ended-message")
                 if error, let t = player.trace {
                     // Enough to tell one failure from another in a photo of the screen.
-                    Text("\(t.lastGood?.label ?? "Play pressed"), \(String(format: "%.0f", t.elapsed)) s. Launch \(t.id). Build \(BuildInfo.current.display).")
+                    Text("Last step: \(t.lastGood?.label ?? "Play pressed"), \(String(format: "%.0f", t.elapsed)) s\nLaunch \(t.id), Kumori \(BuildInfo.current.display)")
                         .font(TVType.detail.monospacedDigit())
                         .foregroundStyle(TVColor.tertiary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 14)
                         .accessibilityIdentifier("stream-launch-trace")
                 }
-                HStack(spacing: 20) {
+                actions {
                     if error {
                         Button { player.retry() } label: { Label("Try Again", systemImage: "arrow.clockwise") }
                             .focused($focus, equals: "retry")
                             .accessibilityIdentifier("stream-retry")
                     }
                     if error, player.offerSafeRetry {
-                        Button { player.retrySafe() } label: { Text("Try 1080p60 H.264") }
+                        Button { player.retrySafe() } label: { Text("Try 1080p at 60 fps") }
                             .focused($focus, equals: "safe")
                             .accessibilityIdentifier("stream-retry-safe")
                     }
                     if error, player.holdsSession {
                         // The game may still be running in the cloud. End it in one press,
                         // rather than leaving it to block the next launch.
-                        Button(role: .destructive) { player.quit() } label: { Text("End Session") }
+                        Button(role: .destructive) { player.quit() } label: { Text("End Game") }
                             .buttonStyle(TVActionStyle(role: .destructive, shape: .capsule, alignment: .center))
                             .focused($focus, equals: "end")
                             .accessibilityIdentifier("stream-end-session")
@@ -484,7 +516,6 @@ private struct StreamEnded: View {
                         .accessibilityIdentifier("stream-close")
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, alignment: .center))
-                .fixedSize()
                 .padding(.top, 44)
                 .focusSection()
             }
@@ -509,6 +540,17 @@ private struct StreamEnded: View {
         }
         .onBack { player.dismiss() }
     }
+
+    /// The buttons side by side, or one under the other when all four are there or the text
+    /// is large: in one row they ran out past both sides of the glass. One layout that changes
+    /// shape, so a button never loses focus to a second copy of itself.
+    @ViewBuilder private func actions<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
+        let stacked = typeSize.isAccessibilitySize || (error && player.offerSafeRetry && player.holdsSession)
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 20))
+        layout { buttons() }
+            .frame(width: stacked ? 520 : nil)
+            .fixedSize(horizontal: !stacked, vertical: true)
+    }
 }
 
 /// The optional stats line, top trailing inside the safe area. Only measured values are
@@ -532,15 +574,16 @@ private struct StreamStatsLine: View {
             if settings.statsDetailed { detailed } else { compact }
             if let reason = flash, !settings.statsDetailed {
                 warning(reason)
-                    .transition(.asymmetric(
+                    .transition(reduced ? .opacity : .asymmetric(
                         insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.92, anchor: .topTrailing)),
                         removal: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .topTrailing))))
             }
         }
         .onChange(of: player.belowTarget) { _, now in
             guard let now, flash == nil else { return }
-            if let t = flashedAt, Date().timeIntervalSince(t) < 60 { return }
+            if let t = player.lowCardAt, Date().timeIntervalSince(t) < 60 { return }
             flashedAt = Date()
+            player.lowCardAt = flashedAt
             withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.5, dampingFraction: 0.78)) { flash = now }
         }
         .task(id: flashedAt) {
@@ -609,7 +652,7 @@ private struct StreamStatsLine: View {
 
     private func metric(_ value: String?, _ unit: String?, level: Int = 0, small: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: small ? 4 : 6) {
-            Text(value ?? "\u{2014}")
+            Text(value ?? "--")
                 .font((small ? TVType.caption : TVType.callout).weight(.semibold).monospacedDigit())
                 .foregroundStyle(Self.ink(level))
             if let unit {
@@ -629,23 +672,26 @@ private struct StreamStatsLine: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(s.fps.map { String(format: "%.0f", $0) } ?? "\u{2014}")
+                    Text(s.fps.map { String(format: "%.0f", $0) } ?? "--")
                         .font(.system(size: 46, weight: .bold).monospacedDigit())
                         .foregroundStyle(Self.ink(fpsLevel))
                         .contentTransition(.numericText())
-                        .animation(.snappy, value: s.fps.map { Int($0) })
+                        .animation(reduced ? nil : .snappy, value: s.fps.map { Int($0) })
                     Text("of \(target) FPS")
                         .font(Self.rowFont.weight(.semibold))
                         .foregroundStyle(TVColor.tertiary)
                 }
                 Spacer(minLength: 20)
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(s.width > 0 ? "\(s.width) \u{00D7} \(s.height)" : "Measuring")
+                    // Verbatim: a plain Text groups the digits, "2,560 \u{00D7} 1,440".
+                    Text(verbatim: s.width > 0 ? "\(s.width) \u{00D7} \(s.height)" : "Measuring")
                         .font(.system(size: 23, weight: .semibold).monospacedDigit())
                         .foregroundStyle(TVColor.primary)
-                    Text(Self.codecName(s.codec) ?? "Codec pending")
-                        .font(Self.rowFont)
-                        .foregroundStyle(TVColor.secondary)
+                    if let codec = s.codec {
+                        Text(CodecChoice.name(codec))
+                            .font(Self.rowFont)
+                            .foregroundStyle(TVColor.secondary)
+                    }
                 }
             }
             if let reason = player.belowTarget {
@@ -660,18 +706,18 @@ private struct StreamStatsLine: View {
                 row("Decoded", s.decodedFps.map { String(format: "%.1f fps", $0) })
                 row("Target", "\(target) fps")
                 row("TV Refresh", s.refreshHz.map { FrameHealth.hz($0) })
-                row("Dropped Here", s.framesDroppedHere.map { $0.formatted() })
+                row("Dropped on Apple TV", s.framesDroppedHere.map { $0.formatted() })
             }
             group("Network") {
                 row("Latency", s.rttMs.map { String(format: "%.0f ms", $0) }, level: latencyLevel)
                 row("Jitter", s.jitterMs.map { String(format: "%.1f ms", $0) })
                 row("Packets Lost", packetsLost, level: lossLevel)
-                if let resent = s.packetsResent { row("Packets Resent", resent.formatted()) }
-                row("Bandwidth", s.bitrateMbps.map { String(format: "%.1f Mbps", $0) })
+                if let resent = s.packetsResent { row("Resend Requests", resent.formatted()) }
+                row("Bitrate", s.bitrateMbps.map { String(format: "%.1f Mbps", $0) })
                 if let t = s.transport { row("Transport", t) }
             }
             group("Video") {
-                row("Codec", Self.codecName(s.codec))
+                row("Codec", s.codec.map(CodecChoice.name))
                 if let d = s.codecDetail { row("Format", d) }
                 if let hw = s.hardwareDecode { row("Decoder", hw ? "Hardware" : "Software") }
                 row("Decode Time", s.decodeMs.map { String(format: "%.1f ms", $0) },
@@ -705,9 +751,8 @@ private struct StreamStatsLine: View {
 
     private func group<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title.uppercased())
+            Text(title)
                 .font(.system(size: 15, weight: .semibold))
-                .tracking(1.4)
                 .foregroundStyle(TVColor.tertiary)
             VStack(alignment: .leading, spacing: 3) { rows() }
         }
@@ -717,7 +762,7 @@ private struct StreamStatsLine: View {
         HStack(alignment: .firstTextBaseline) {
             Text(name).foregroundStyle(TVColor.secondary)
             Spacer(minLength: 16)
-            Text(text ?? "\u{2014}")
+            Text(text ?? "--")
                 .foregroundStyle(Self.ink(level))
                 .lineLimit(1)
         }
@@ -732,17 +777,6 @@ private struct StreamStatsLine: View {
 
     private static func ink(_ level: Int) -> Color {
         level == 2 ? TVColor.danger : level == 1 ? Color(red: 1, green: 0.78, blue: 0.3) : TVColor.primary
-    }
-
-    /// The codec the stream negotiated, by its common name.
-    static func codecName(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        switch raw.uppercased() {
-        case "H265", "HEVC": return "HEVC (H.265)"
-        case "H264", "AVC": return "H.264"
-        case "AV1": return "AV1"
-        default: return raw
-        }
     }
 
     /// 1440 → "1440p", 2160 → "4K".
@@ -763,11 +797,13 @@ private struct StreamNotice: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, TVTokens.group)
             .padding(.vertical, TVTokens.medium)
+            // The same glass as everything else over the game, as wide as its words. The
+            // limit goes outside the glass, so a short notice isn't a long empty bar.
+            .tvLiquidGlass(radius: 28)
             .frame(maxWidth: 1100)
-            .tvSurface(.overlay, radius: 20)
             // Bottom centre: the stats line owns the top trailing corner.
             .padding(.bottom, TVTokens.group)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity)
             .allowsHitTesting(false)
             .accessibilityIdentifier("stream-notice")
             .task(id: text) {
@@ -787,6 +823,8 @@ struct StreamMenu: View {
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceTransparency) private var opaque
+    @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmEnd = false
     @State private var typing = false
     @State private var staged: StreamMode?
@@ -857,7 +895,7 @@ struct StreamMenu: View {
         }
         .ignoresSafeArea()
         .opacity(shown ? 1 : 0)
-        .animation(.easeOut(duration: 0.32), value: shown)
+        .animation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.32), value: shown)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -866,7 +904,8 @@ struct StreamMenu: View {
 
     private var gameColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let game = player.game {
+            // Large text needs the height: the picture goes, so every button stays on screen.
+            if let game = player.game, !typeSize.isAccessibilitySize {
                 TVArtwork(source: game.tvArt, title: game.title, shape: .landscape)
                     .frame(width: 352)
                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -953,7 +992,9 @@ struct StreamMenu: View {
 
             Group {
                 if let staged, staged != active {
-                    Button { player.changeMode(staged); self.staged = nil } label: {
+                    // `staged` stays as it is: clearing it here swapped the pressed button
+                    // for a line of text while the menu was still fading out.
+                    Button { player.changeMode(staged) } label: {
                         Label("Switch to \(staged.label)", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .buttonStyle(TVActionStyle(selected: true))
@@ -985,12 +1026,12 @@ struct StreamMenu: View {
                     .focused($focus, equals: "sound")
                     .accessibilityIdentifier("menu-sound")
                     Button { typing = true } label: {
-                        optionTile("Type in the Game", "keyboard", value: "Keyboard")
+                        optionTile("Type in the Game", "keyboard")
                     }
                     .focused($focus, equals: "type")
                     .accessibilityIdentifier("menu-type")
                     Button { player.refreshPicture() } label: {
-                        optionTile("Refresh Picture", "sparkles.tv", value: "New Frame")
+                        optionTile("Refresh Picture", "sparkles.tv")
                     }
                     .focused($focus, equals: "refresh")
                     .accessibilityIdentifier("menu-refresh")
@@ -1007,17 +1048,17 @@ struct StreamMenu: View {
 
     private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title.uppercased())
+            Text(title)
                 .font(TVType.detail.weight(.semibold))
-                .tracking(1.6)
                 .foregroundStyle(TVColor.tertiary)
                 .accessibilityAddTraits(.isHeader)
             content()
         }
     }
 
-    /// An option as a tile: the icon at the top, the name, and what it is set to now.
-    private func optionTile(_ title: String, _ icon: String, value: String) -> some View {
+    /// An option as a tile: the icon at the top, the name, and what it is set to now, for one
+    /// that has a setting.
+    private func optionTile(_ title: String, _ icon: String, value: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(systemName: icon)
                 .font(.system(size: 30, weight: .semibold))
@@ -1028,11 +1069,13 @@ struct StreamMenu: View {
                 .font(TVType.callout.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Text(value)
-                .font(TVType.detail)
-                .opacity(0.62)
-                .lineLimit(1)
-                .padding(.top, 2)
+            if let value {
+                Text(value)
+                    .font(TVType.detail)
+                    .opacity(0.62)
+                    .lineLimit(1)
+                    .padding(.top, 2)
+            }
         }
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1056,7 +1099,7 @@ struct StreamMenu: View {
 
     /// What is playing now.
     private func modeNote(_ active: StreamMode) -> String {
-        "Streaming at \(active.label)"
+        "Streaming in \(active.label)"
     }
 
     private static func duration(_ t: TimeInterval) -> String {
@@ -1078,14 +1121,8 @@ private struct StreamTimeCard: View {
                 cell("Time Left", player.timeLeft?.label ?? "Unavailable",
                      note: player.timeLeft?.unlimited == true ? "On your plan" : "This month",
                      low: (player.timeLeft.map { !$0.unlimited && $0.seconds < 3600 }) ?? false)
-                Rectangle()
-                    .fill(TVColor.primary.opacity(0.14))
-                    .frame(width: 1)
-                    .padding(.vertical, 6)
                 cell("Idle Timer", idleValue, note: idleNote, low: player.idleLeft != nil)
             }
-            // As tall as the words. The divider has no height of its own and stretched the
-            // card to whatever the column offered, leaving it half empty.
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 22)
             .frame(width: 600, alignment: .leading)

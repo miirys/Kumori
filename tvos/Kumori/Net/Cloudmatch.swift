@@ -68,6 +68,15 @@ struct SessionError: LocalizedError, ClassifiedRefusal {
     /// A server-side failure that another server or a smaller stream often avoids.
     var retryable: Bool { refusal == .server }
 
+    /// The session itself is over, so there is nothing left to connect to or to end.
+    var gone: Bool { http == 404 || statusCode == Self.ended }
+    /// Kumori's own code for a session whose listing says it has ended.
+    static let ended = -1
+
+    /// The service won't resume a session that nobody has left, as after a crash: it is still
+    /// running and there to be connected to.
+    var notPaused: Bool { detail?.uppercased().contains("NOT_PAUSED") == true }
+
     /// Worth asking again for a smaller stream: a server-side failure, or the server turning
     /// down the size that was asked for.
     var stepDown: Bool { refusal.stepsDown }
@@ -138,6 +147,8 @@ final class Cloudmatch {
     private var route = Route.tv
     /// Told the queue position while a session that is still queued is being followed.
     var onQueue: ((Int) -> Void)?
+    /// Told what each place answered while a session is being picked up. No addresses.
+    var onAnswer: ((TraceFields) -> Void)?
     /// The request the last claim actually sent. With `adopt` it is the session's own mode,
     /// not the one the caller passed, and the stream has to be set up for this one.
     private(set) var claimed: LaunchRequest?
@@ -171,7 +182,7 @@ final class Cloudmatch {
     }
 
     func create(base streamingBase: String, _ r: LaunchRequest) async throws -> CloudSession {
-        guard Int(r.appId) != nil else { throw SessionError(message: "This game can't be launched from here yet.") }
+        guard Int(r.appId) != nil else { throw SessionError(message: "Kumori can\u{2019}t start this game yet.") }
         route = r.route.wire
         let base = streamingBase.hasSuffix("/") ? String(streamingBase.dropLast()) : streamingBase
         let req = try HTTP.request(
@@ -184,8 +195,10 @@ final class Cloudmatch {
         return made
     }
 
-    private func get(_ base: String, _ id: String) async throws -> CloudSession {
-        var s = try parse(try await send(HTTP.request("\(base)/v2/session/\(id)", headers: headers(try await token(), origin: false))), base: base)
+    private func get(_ base: String, _ id: String, timeout: TimeInterval? = nil) async throws -> CloudSession {
+        var req = try HTTP.request("\(base)/v2/session/\(id)", headers: headers(try await token(), origin: false))
+        if let timeout { req.timeoutInterval = timeout }
+        var s = try parse(try await send(req), base: base)
         // Polls and claims keep the transport the session was asked for with.
         s.transport = route.transport
         return s
@@ -209,25 +222,30 @@ final class Cloudmatch {
     }
 
     /// Takes over a session running on another device (or left running here) and waits for its seat.
-    /// Picks up a running session for this device. With `adopt`, the session is asked for at
-    /// the size and rate it is already running at, whatever Settings say, and as the client
-    /// that size needs (the native client only when `allowNative`). A rig asked to resume at a
-    /// different mode than it runs can fail to come back.
+    /// With `adopt`, the session is asked for at the size and rate it is already running at,
+    /// whatever Settings say, and as the client that size needs (the native client only when
+    /// `allowNative`). A rig asked to resume at a different mode than it runs can fail to come
+    /// back.
     func claim(_ active: ActiveSession, _ request: LaunchRequest, adopt: Bool = false, allowNative: Bool = true) async throws -> CloudSession {
         var r = request
         route = r.route.wire
-        var host = active.serverHost ?? Self.host(of: active.streamingBase)
-        // The listing names the region's load balancer. Ask it for the rig itself first.
-        if Self.isZoneHost(host), let pre = try? await get("https://\(host)", active.sessionId), let ip = pre.serverIp { host = ip }
-        let base = "https://\(host)"
-        let current: CloudSession?
-        do {
-            current = try await get(base, active.sessionId)
-        } catch let e as SessionError where e.http == 404 {
-            throw SessionError(message: "That session has ended.", http: 404)
-        } catch {
-            if Task.isCancelled { throw error }
-            current = nil
+        let over = SessionError(message: "That session has ended.", http: 404)
+        // A rig forgets a session soon after its player has left, while the region still keeps
+        // it. So one place that doesn't know it says nothing: the next one is asked.
+        var bases = Self.bases(active)
+        let known = bases
+        var current: CloudSession?
+        for base in known where current == nil {
+            guard let found = try await look(base, active.sessionId) else { continue }
+            current = found
+            bases.removeAll { $0 == base }
+            bases.insert(base, at: 0)
+            // A region names the rig, and the rig is the one to talk to when it answers.
+            guard Self.isZoneHost(Self.host(of: base)), let ip = found.serverIp, !Self.isZoneHost(ip) else { continue }
+            let rig = "https://\(ip)"
+            guard !known.contains(rig), let onRig = try await look(rig, active.sessionId) else { continue }
+            current = onRig
+            bases.insert(rig, at: 0)
         }
         // A session still being set up or queued can't be resumed yet, only followed. Follow
         // it for as long as the queue takes, then claim it for this device.
@@ -237,47 +255,112 @@ final class Cloudmatch {
                 onQueue?(waiting.queuePosition ?? 0)
                 try await Task.sleep(nanoseconds: (waiting.queuePosition ?? 0) > 10 ? 4_000_000_000 : 1_500_000_000)
                 do {
-                    waiting = try await get(base, active.sessionId)
+                    waiting = try await get(bases[0], active.sessionId)
                     misses = 0
                 } catch let e as SessionError where e.http == 404 || e.statusCode != 0 {
-                    throw e.http == 404 ? SessionError(message: "That session has ended.", http: 404) : e
+                    throw e.http == 404 ? over : e
                 } catch {
                     if Task.isCancelled { throw error }
                     misses += 1
                     if misses > 20 { throw error }
                 }
             }
-            guard (1...3).contains(waiting.status) else { throw SessionError(message: "The session ended before it was ready.") }
+            guard Self.running.contains(waiting.status) else { throw SessionError(message: "The session ended before it was ready.") }
             if adopt { r = Self.adopting(r, waiting, allowNative: allowNative) }
         } else if adopt, let running = current {
             r = Self.adopting(r, running, allowNative: allowNative)
         }
         route = r.route.wire
         claimed = r
-        do {
-            var data = body(r, claim: true)
-            data["appId"] = Int(active.appId) ?? 0
-            let req = try HTTP.request(
-                "\(base)/v2/session/\(active.sessionId)?keyboardLayout=en-US&languageCode=en_US", method: "PUT",
-                headers: headers(try await token(), origin: true),
-                body: jsonData(["action": 2, "data": "RESUME", "sessionRequestData": data, "metaData": [Any]()] as [String: Any])
-            )
-            _ = try await send(req)
+        var data = body(r, claim: true)
+        data["appId"] = Int(active.appId) ?? 0
+        let ask = jsonData(["action": 2, "data": "RESUME", "sessionRequestData": data, "metaData": [Any]()] as [String: Any])
+        var taken: Int?
+        // The first answer that says more than "not known here", for the screen if all of them fail.
+        var refusal: Error?
+        for (i, base) in bases.enumerated() {
+            do {
+                _ = try await send(HTTP.request(
+                    "\(base)/v2/session/\(active.sessionId)?keyboardLayout=en-US&languageCode=en_US", method: "PUT",
+                    headers: headers(try await token(), origin: true), body: ask
+                ))
+                answered(asking: true, base, 200)
+                taken = i
+            } catch {
+                if Task.isCancelled { throw error }
+                let e = error as? SessionError
+                answered(asking: true, base, e?.http, e?.statusCode)
+                if e?.notPaused == true {
+                    taken = i
+                } else if e?.http != 404, refusal == nil {
+                    refusal = error
+                }
+            }
+            if taken != nil { break }
         }
+        guard var at = taken else { throw refusal ?? over }
+        var unknown = 0
+        var bare = 0
         for attempt in 0..<90 {
             if attempt > 0 { try await Task.sleep(nanoseconds: 1_000_000_000) }
             do {
-                let s = try await get(base, active.sessionId)
-                if s.ready { return s }
-                if !(1...3).contains(s.status) { throw SessionError(message: "That session has ended.", statusCode: -1) }
-            } catch let e as SessionError where e.http == 404 || e.statusCode != 0 {
-                // The session is gone. Waiting out the clock would not bring it back.
-                throw e.http == 404 ? SessionError(message: "That session has ended.", http: 404) : e
+                let s = try await get(bases[at], active.sessionId)
+                unknown = 0
+                if s.ready {
+                    // The rig can be back a moment before it says where the native stream is.
+                    if s.transport == .nvst, s.nativeEndpoints.isEmpty, bare < 20 {
+                        bare += 1
+                        continue
+                    }
+                    return s
+                }
+                if !Self.running.contains(s.status) { throw SessionError(message: over.message, statusCode: SessionError.ended) }
+            } catch let e as SessionError where e.http == 404 {
+                // The claim was taken, so a place that doesn't know the session yet gets a
+                // moment, and the next one is asked.
+                unknown += 1
+                if unknown >= 6 { throw over }
+                at = (at + 1) % bases.count
+            } catch let e as SessionError where e.statusCode != 0 {
+                // The session is gone, or refused. Waiting out the clock would not bring it back.
+                throw e
             } catch {
                 if Task.isCancelled { throw error }
             }
         }
-        throw SessionError(message: "The session didn't come back. It may have ended on the other device.")
+        throw SessionError(message: "The session didn\u{2019}t come back. It may have ended on the other device.")
+    }
+
+    /// The statuses of a session that isn't over. 4 and 5 are one its player has left, 6 is one
+    /// on its way back. It can stay 4 to 6 for a while after the claim.
+    private static let running = 1...6
+
+    /// The session as one place knows it, or nil when that place doesn't or can't be asked. A
+    /// rig that has been given back may not answer at all, so it isn't waited for long.
+    private func look(_ base: String, _ id: String) async throws -> CloudSession? {
+        do {
+            let s = try await get(base, id, timeout: 8)
+            answered(asking: false, base, 200, s.status)
+            return Self.running.contains(s.status) ? s : nil
+        } catch {
+            if Task.isCancelled { throw error }
+            let e = error as? SessionError
+            answered(asking: false, base, e?.http, e?.statusCode)
+            return nil
+        }
+    }
+
+    private func answered(asking: Bool, _ base: String, _ http: Int?, _ status: Int? = nil) {
+        let place: StaticString
+        switch (asking, Self.isZoneHost(Self.host(of: base))) {
+        case (true, true): place = "resume at the region"
+        case (true, false): place = "resume at the rig"
+        case (false, true): place = "look at the region"
+        case (false, false): place = "look at the rig"
+        }
+        let fields = TraceFields(http: http, status: status, note: place)
+        SessionLog.note(fields.text)
+        onAnswer?(fields)
     }
 
     /// The request for a session, at the mode the session itself reports.
@@ -307,19 +390,22 @@ final class Cloudmatch {
     }
 
     func stop(_ active: ActiveSession) async {
-        await end(id: active.sessionId, bases: Self.endBases(active))
+        await end(id: active.sessionId, bases: Self.bases(active))
     }
 
-    /// Where a listed session can be ended: the rig that owns it, then its region.
-    static func endBases(_ active: ActiveSession) -> [String] {
+    /// Every address that may know a listed session: the rig that owns it, then its regions.
+    static func bases(_ active: ActiveSession) -> [String] {
         var bases: [String] = []
-        if let h = active.serverHost, !h.isEmpty { bases.append("https://\(h)") }
-        bases.append("https://\(host(of: active.streamingBase))")
+        for h in [active.serverHost ?? ""] + active.hosts + [host(of: active.streamingBase)] where !h.isEmpty {
+            let base = "https://\(h)"
+            if !bases.contains(base) { bases.append(base) }
+        }
         return bases
     }
 
-    /// Ends a session, asking each base in turn until one takes it. A session the server no
-    /// longer knows counts as ended. True when it is gone.
+    /// Ends a session, asking each base in turn until one takes it. True when it is gone: one
+    /// took it, or none of them knows it. A single one that doesn't know it isn't enough, as a
+    /// rig forgets a session that its region still keeps.
     @discardableResult
     func end(id: String, bases: [String]) async -> Bool {
         guard let t = try? await token() else {
@@ -332,6 +418,8 @@ final class Cloudmatch {
         for r in [route, .native, .tv] where !identities.contains(r) { identities.append(r) }
         var tried = Set<String>()
         var n = 0
+        var unknown = false
+        var unsure = false
         for raw in bases {
             let base = raw.hasSuffix("/") ? String(raw.dropLast()) : raw
             guard !base.isEmpty, tried.insert(base).inserted else { continue }
@@ -344,16 +432,19 @@ final class Cloudmatch {
                     return true
                 } catch let e as SessionError {
                     if e.http == 404 {
-                        SessionLog.ended(step: "already gone, try \(n) as \(who.rawValue)", http: 404, ok: true)
-                        return true
+                        SessionLog.ended(step: "not known here, try \(n) as \(who.rawValue)", http: 404, ok: false)
+                        unknown = true
+                        break
                     }
+                    unsure = true
                     SessionLog.ended(step: "refused, try \(n) as \(who.rawValue) status \(e.statusCode)", http: e.http, ok: false)
                 } catch {
+                    unsure = true
                     SessionLog.ended(step: "\((error as NSError).domain) \((error as NSError).code), try \(n)", http: nil, ok: false)
                 }
             }
         }
-        return false
+        return unknown && !unsure
     }
 
     // MARK: Request body
@@ -466,13 +557,13 @@ final class Cloudmatch {
             if code > 1, !text.contains("Error") { text += " (Error \(code))" }
             throw SessionError(message: text, statusCode: code, http: http, detail: detail)
         }
-        guard j.exists else { throw SessionError(message: "The session service sent an unreadable answer.", http: http) }
+        guard j.exists else { throw SessionError(message: "GeForce NOW sent an answer Kumori couldn\u{2019}t read. Try again.", http: http) }
         return j
     }
 
     private func parse(_ j: J, base: String) throws -> CloudSession {
         let s = j["session"]
-        guard s.isObject else { throw SessionError(message: "The session service didn't describe the session.") }
+        guard s.isObject else { throw SessionError(message: "GeForce NOW sent an answer Kumori couldn\u{2019}t read. Try again.") }
         let conns = s["connectionInfo"].array
         func usage(_ c: J) -> Int { c["usage"].int ?? -1 }
         func path(_ c: J) -> String { c["resourcePath"].string ?? "" }
@@ -585,34 +676,36 @@ final class Cloudmatch {
     /// Plain reasons for the session service's status codes.
     static func message(_ code: Int, _ detail: String?, _ http: Int, _ unified: String?) -> String {
         switch code {
-        case 2: return "GeForce NOW refused the request."
+        case 2: return "GeForce NOW refused the request. Try again."
         case 7, 11, 50: return "Another game is already running on your account. Resume it or end it first."
-        case 10: return "Too many requests in a row. Wait a moment and try again."
-        case 13: return "You've used all the playtime your membership includes for now."
+        case 10: return "GeForce NOW is getting too many requests. Wait a moment and try again."
+        case 13: return "You\u{2019}ve used all the playtime in your membership."
         case 14, 15, 16, 17, 37, 38: return "Your sign-in has expired. Sign in again to continue."
-        case 18, 68: return "Your membership doesn't include this game or setting."
-        case 19, 20, 42: return "This game isn't available to stream right now."
-        case 23: return "Accept GeForce NOW's terms on another device first, then try again."
-        case 24, 56: return "GeForce NOW is under maintenance. Try again a little later."
-        case 25, 48: return "GeForce NOW isn't available right now. Try again a little later."
+        case 18, 68: return "Your membership doesn\u{2019}t include this game or setting."
+        case 19, 20, 42: return "This game isn\u{2019}t available to stream right now."
+        case 23: return "Accept GeForce NOW\u{2019}s terms on another device first, then try again."
+        case 24, 56: return "GeForce NOW is under maintenance. Try again later."
+        case 25, 48: return "GeForce NOW isn\u{2019}t available right now. Try again later."
         case 26, 27, 28: return "Steam needs you to sign in again. Launch the game once on another device to fix it."
-        case 29: return "Your Steam profile is private, so your games can't be checked."
-        case 30, 31, 32, 33, 45, 52, 53, 63: return "GeForce NOW isn't available in your region."
-        case 34: return "This session can't be resumed right now."
+        case 29: return "Your Steam profile is private, so your games can\u{2019}t be checked."
+        case 30, 31, 32, 33, 45, 52, 53, 63: return "GeForce NOW isn\u{2019}t available in your region."
+        case 34: return "This session can\u{2019}t be resumed right now."
         case 35: return "Verify your email address with NVIDIA first."
         case 41: return "This game is being updated. Try again in a few minutes."
         case 46: return "The session was taken over by another device."
         case 49: return "The session expired."
         case 51, 58, 59, 60: return "All rigs nearby are busy. Try again in a moment."
-        case 54, 55: return "Your region is temporarily paused for new sessions."
-        case 62: return "The queue is full right now. Try again a little later."
+        case 54, 55: return "GeForce NOW has paused new sessions in your region. Try again later."
+        case 62: return "The queue is full right now. Try again later."
         case 69: return "You left the queue."
         default:
-            if http == 401 || http == 403 { return "Your sign-in has expired. Sign in again to continue." }
+            if http == 401 { return "Your sign-in has expired. Sign in again to continue." }
             // Keep the raw code visible. It's what NVIDIA support and forums go by.
             var ref = unified.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
-            if ref == nil { ref = code > 0 ? "status \(code)" : (http > 0 ? "HTTP \(http)" : nil) }
-            return "GeForce NOW couldn't start the game." + (ref.map { " Error \($0)." } ?? "")
+            if ref == nil { ref = code > 0 ? "\(code)" : (http > 0 ? "\(http)" : nil) }
+            // A 403 comes after the sign-in was already renewed, so it isn't an expired one.
+            let what = http == 403 ? "GeForce NOW refused the request." : "GeForce NOW couldn\u{2019}t start the game."
+            return what + (ref.map { " Error \($0)." } ?? "")
         }
     }
 }

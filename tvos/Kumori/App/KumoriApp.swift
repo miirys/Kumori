@@ -2,18 +2,21 @@ import SwiftUI
 
 @main
 struct KumoriApp: App {
-    @StateObject private var settings: Settings
-    @StateObject private var app: AppModel
-    @StateObject private var player: Player
-    @StateObject private var controllers = ControllerCenter()
+    // Held, not watched. The player changes several times a second during a stream, and every
+    // change to a `StateObject` here worked the whole app out again. The views that show
+    // these watch them themselves.
+    @State private var settings: Settings
+    @State private var app: AppModel
+    @State private var player: Player
+    @State private var controllers = ControllerCenter()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let settings = Settings()
         let app = AppModel()
-        _settings = StateObject(wrappedValue: settings)
-        _app = StateObject(wrappedValue: app)
-        _player = StateObject(wrappedValue: Player(app: app, settings: settings))
+        _settings = State(initialValue: settings)
+        _app = State(initialValue: app)
+        _player = State(initialValue: Player(app: app, settings: settings))
         // Hands back the TV's own HDMI mode if the last run quit while holding 120 Hz.
         HDMIMode.start()
         TVGlowBackdrop.prewarm()
@@ -38,6 +41,7 @@ struct KumoriApp: App {
         // running in the cloud and shows up on Home to resume.
         .onChange(of: scenePhase) { _, now in
             if now == .background, player.active { player.background() }
+            if now == .active { Task { await app.cameBack() } }
         }
     }
 
@@ -47,6 +51,7 @@ struct KumoriApp: App {
             .environmentObject(app)
             .environmentObject(player)
             .environmentObject(controllers)
+            .environment(\.player, player)
             .preferredColorScheme(.dark)
             .tvAccessibilityBridge()
             // The local JSON API, on port 8090 for as long as Kumori is open.

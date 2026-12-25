@@ -45,12 +45,8 @@ enum TVTokens {
 
     // MARK: Components
 
-    static let rowHeight: CGFloat = 76
-    static let rowInsetX: CGFloat = 24
-    static let rowInsetY: CGFloat = 12
     static let heroHeight: CGFloat = 480
     static let heroTextWidth: CGFloat = 880
-    static let menuWidth: CGFloat = 720
     static let menuInset: CGFloat = 32
     static let dialogWidth: CGFloat = 860
 
@@ -154,9 +150,8 @@ enum TVType {
 
 // MARK: Colour
 
-/// Neutral chrome. The game artwork brings the colour; Kumori pink marks the few things that
-/// need to stand out (a running session, a live indicator). Every pair of text and background
-/// below clears WCAG AA (4.5:1) on the canvas and on the opaque panel.
+/// Neutral chrome: white and greys only. The game artwork brings the colour. Every pair of text
+/// and background below clears WCAG AA (4.5:1) on the canvas and on the opaque panel.
 enum TVColor {
     /// The page background: #080808.
     static let canvas = Color(white: 8.0 / 255)
@@ -170,10 +165,6 @@ enum TVColor {
     static let secondary = Color(white: 197.0 / 255)
     /// Tertiary text: #9A9A9A. 7.1:1 on canvas, 5.8:1 on panel. Never lower than this.
     static let tertiary = Color(white: 154.0 / 255)
-    /// Kumori pink #F27BA6, for state markers. 7.8:1 on canvas.
-    static let accent = Color(red: 0xF2 / 255, green: 0x7B / 255, blue: 0xA6 / 255)
-    /// Thin separators.
-    static let hairline = Color.white.opacity(0.12)
 
     /// The scrim behind text that sits on artwork: dark on the text side, nearly clear on the
     /// art side.

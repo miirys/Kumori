@@ -31,7 +31,7 @@ Lessons from the Android app:
 
 ## Desktop app (`desktop/`)
 
-An Electron app (Node 22) for Windows and Linux. `main.js` and `preload.js` are the Electron shell; `app/index.html`, `app/style.css` and `app/js/*.js` are the client: `api.js`, `cloudmatch.js`, `signaling.js`, `sdp.js`, `stream.js`, `player.js`, `input.js`, `cursor.js`, `state.js`, `ui.js`, `http.js`. `test/e2e.cjs` is the end to end test CI runs on both platforms.
+An Electron app (Node 22) for Windows and Linux. `main.js` and `preload.js` are the Electron shell; `app/index.html`, `app/style.css` and `app/js/*.js` are the client: `api.js`, `cloudmatch.js`, `signaling.js`, `sdp.js`, `stream.js`, `player.js`, `input.js`, `cursor.js`, `state.js`, `ui.js`, `http.js`. `test/e2e.cjs` is the end to end test CI runs on both platforms. Its stand-in rig draws and encodes video inside the app's own window, so keep that picture small and slow: at 720p and 60 fps a slow machine had no time left for the app, and clicks timed out after 30 seconds. Two copies can only run side by side with a different `XDG_CONFIG_HOME` each, because Kumori allows one instance.
 
 `desktop/app/js/input.js` is the reference encoder for mouse and keyboard records; the tvOS input tests check their bytes against it.
 
@@ -49,6 +49,8 @@ Lessons from the desktop work (some from the earlier Qt based Cloudlight desktop
 
 The Android helper that relays controllers to the Apple TV. See 06 for how it works and its lessons, and `docs/kumori-link-protocol.md` for the wire format.
 
-Files, under `android/link/src/main/kotlin/app/kumori/link`: `LinkActivity.kt` (the screen), `Relay.kt` (the UDP relay and Bonjour), `Pads.kt` (controller state, rest point learning, dead zone), `usb/` (the userspace USB driver for dongles the kernel does not know), `PadView.kt` (the live controller drawing), `LogServer.kt` and `LogBook.kt` (the log page on port 47821).
+Files, under `android/link/src/main/kotlin/app/kumori/link`: `LinkActivity.kt` (the screen), `Relay.kt` (the UDP relay and Bonjour), `Pads.kt` (controller state, rest point learning, dead zone), `Motors.kt` (rumble on a thread of its own), `usb/` (the userspace USB driver for dongles the kernel does not know), `PadView.kt` (the live controller drawing), `LogServer.kt` and `LogBook.kt` (the log page on port 47821).
 
-Its interface follows the same design rules as tvOS: black, monochrome, system style glass where available, no pills or outlines.
+Its interface follows the same design rules as tvOS: black, monochrome, system style glass where available, no pills or outlines. Its fonts are in `src/main/assets`, because Android 7 can't load them from resources.
+
+Tests are in `android/link/src/test` and need no device: `./gradlew :link:testDebugUnitTest` in `android/`. They run the relay over a real local socket and draw every state of the screen. `-Dlink.shots=<folder>` saves the pictures. Run `:link:lintDebug` too: it catches calls that older Android versions don't have. CI runs both.

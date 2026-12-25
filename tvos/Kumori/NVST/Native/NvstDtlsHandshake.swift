@@ -12,6 +12,9 @@ private let opennowAcceptAnyCertificate: @convention(c) (Int32, OpaquePointer?) 
 /// The handshake is fed received datagrams and returns the datagrams to send, so it can be driven
 /// from a test with no network at all. `NvstDtlsTransport` pumps the same state machine over the
 /// reserved UDP socket; everything hard to diagnose lives here where it is deterministic.
+///
+/// Changed for Kumori: OpenSSL's error queue is emptied before each call whose result is read back
+/// through `SSL_get_error`, and a context whose identity can't be applied is freed.
 public final class NvstDtlsHandshake: @unchecked Sendable {
     public enum Role {
         case client
@@ -73,7 +76,12 @@ public final class NvstDtlsHandshake: @unchecked Sendable {
             SSL_CTX_free(context)
             throw HandshakeError.srtpProfilesRejected
         }
-        try identity.apply(to: context)
+        do {
+            try identity.apply(to: context)
+        } catch {
+            SSL_CTX_free(context)
+            throw error
+        }
 
         guard let ssl = SSL_new(context) else {
             SSL_CTX_free(context)
@@ -146,6 +154,7 @@ public final class NvstDtlsHandshake: @unchecked Sendable {
     public func writeApplicationData(_ payload: Data) throws -> Data? {
         guard isConnected else { throw HandshakeError.notConnected }
         guard !payload.isEmpty else { return nil }
+        ERR_clear_error()
         let written = payload.withUnsafeBytes { SSL_write(ssl, $0.baseAddress, Int32($0.count)) }
         guard written > 0 else { throw HandshakeError.handshakeFailed(Self.lastErrorDescription()) }
         let pending = drain(writeBIO)
@@ -156,6 +165,9 @@ public final class NvstDtlsHandshake: @unchecked Sendable {
     public func readApplicationData() throws -> Data? {
         guard isConnected else { throw HandshakeError.notConnected }
         var buffer = [UInt8](repeating: 0, count: 4096)
+        // The queue belongs to the thread, not to this session. An error left in it by anything
+        // else turns "nothing to read yet" into a failure, and that ends the stream.
+        ERR_clear_error()
         let read = buffer.withUnsafeMutableBytes { SSL_read(ssl, $0.baseAddress, Int32($0.count)) }
         if read > 0 { return Data(buffer[0..<Int(read)]) }
         let error = SSL_get_error(ssl, read)
@@ -188,6 +200,7 @@ public final class NvstDtlsHandshake: @unchecked Sendable {
                 throw HandshakeError.handshakeFailed("could not feed an inbound datagram to DTLS")
             }
         }
+        ERR_clear_error()
         let result = SSL_do_handshake(ssl)
         if result == 1 {
             try completeHandshake()

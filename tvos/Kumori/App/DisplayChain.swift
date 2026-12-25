@@ -51,10 +51,10 @@ struct DisplayChain {
         if let c = current {
             if c.hz < 55 {
                 out.append(Finding(id: "output", title: "Apple TV Output", level: .warning, value: c.label,
-                                   detail: "Choose a 60 Hz format"))
+                                   detail: "Choose a 60 Hz format in the Apple TV\u{2019}s video settings"))
             } else if c.hdr {
                 out.append(Finding(id: "output", title: "Apple TV Output", level: .warning, value: c.label,
-                                   detail: "Use 4K SDR with Match Dynamic Range"))
+                                   detail: "Choose 4K SDR and turn on Match Dynamic Range"))
             } else {
                 out.append(Finding(id: "output", title: "Apple TV Output", level: .ok, value: c.label, detail: nil))
             }
@@ -65,7 +65,7 @@ struct DisplayChain {
 
         // 120 Hz.
         if modes == nil {
-            out.append(Finding(id: "120", title: "120 Hz", level: .unknown, value: "Can't read",
+            out.append(Finding(id: "120", title: "120 Hz", level: .unknown, value: "Unavailable",
                                detail: nil))
         } else if let best = fast(1440) ?? fast(1080) {
             let both = fast(1440) != nil && fast(1080) != nil
@@ -74,7 +74,7 @@ struct DisplayChain {
         } else {
             let top = fastest.map { FrameHealth.hz($0) } ?? "60 Hz"
             out.append(Finding(id: "120", title: "120 Hz", level: .blocked, value: "Up to \(top)",
-                               detail: "Set HDMI inputs to Enhanced, use a 48 Gbps cable"))
+                               detail: "Set your TV\u{2019}s HDMI input to Enhanced and use a 48 Gbps cable"))
         }
 
         // HDR.
@@ -86,10 +86,10 @@ struct DisplayChain {
             let names = [hdr10 ? "HDR10" : nil, dv ? "Dolby Vision" : nil].compactMap { $0 }.joined(separator: " and ")
             let top = hdrModes.max { ($0.height, $0.hz) < ($1.height, $1.hz) }
             out.append(Finding(id: "hdr", title: "HDR", level: .ok, value: names,
-                               detail: top.map { "Up to \($0.height >= 2160 ? "4K" : "\($0.height)p") at \(FrameHealth.hz($0.hz)) in HDR." }))
+                               detail: top.map { "Up to \($0.height >= 2160 ? "4K" : "\($0.height)p") at \(FrameHealth.hz($0.hz))" }))
         } else {
             out.append(Finding(id: "hdr", title: "HDR", level: .blocked, value: "Not offered",
-                               detail: "Set HDMI inputs to Enhanced"))
+                               detail: "Set your TV\u{2019}s HDMI input to Enhanced"))
         }
 
         // Match Content.
@@ -100,7 +100,7 @@ struct DisplayChain {
             out.append(Finding(id: "match", title: "Match Content", level: .warning, value: "Off",
                                detail: "Turn on Match Frame Rate"))
         case .none:
-            out.append(Finding(id: "match", title: "Match Content", level: .unknown, value: "Can't read", detail: nil))
+            out.append(Finding(id: "match", title: "Match Content", level: .unknown, value: "Unavailable", detail: nil))
         }
 
         // Where the signal goes.

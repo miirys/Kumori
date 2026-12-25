@@ -69,4 +69,13 @@ final class LaunchTraceTests: XCTestCase {
         for _ in 0..<(LaunchTrace.limit + 50) { t.record(.ice) }
         XCTAssertEqual(t.events.count, LaunchTrace.limit)
     }
+
+    /// WebRTC reports from several threads, so two can bring the same first news.
+    func testOnceIsOnceFromEveryThread() {
+        for _ in 0..<200 {
+            let t = LaunchTrace()
+            DispatchQueue.concurrentPerform(iterations: 8) { _ in t.once(.firstPackets) }
+            XCTAssertEqual(t.events.count, 1)
+        }
+    }
 }

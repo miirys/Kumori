@@ -11,7 +11,7 @@ you play.
 
 Kumori Link announces itself over Bonjour as `_kumorilink._udp` on UDP port **47820**, with TXT
 keys `v` (protocol version), `model` and `http` (log page port). The Apple TV browses for that
-type, or takes an IP typed by hand.
+type and remembers the box by its Bonjour name, so the box can change address.
 
 ## Packets
 
@@ -37,7 +37,7 @@ STATE body:
 
 | offset | size | field |
 |---|---|---|
-| 0 | 4 | sequence, rises by one for every STATE packet |
+| 0 | 4 | sequence, rises by one for every STATE packet, from the box's uptime in ms |
 | 4 | 8 | box clock, µs |
 | 12 | 1 | slot 0–3 |
 | 13 | 1 | bit mask of slots in use |
@@ -54,16 +54,28 @@ STATE body:
    answers each with INFO, then sends the current state of every controller.
 2. The box sends STATE the moment anything changes, on a thread of its own, without waiting for
    the next frame. It sends again anything that changed in the last 150 ms every 20 ms, so a
-   lost packet costs at most 20 ms, and everything every 500 ms.
+   lost packet costs at most 20 ms, and everything every 500 ms. The "left" state of a
+   controller is sent the same way for 150 ms.
 3. The receiver keeps the newest sequence per slot and drops anything older, except a sequence
-   more than 1000 behind, which means the box app restarted and counts from 1 again. Only the
+   more than 1000 behind, which means the box restarted. The box starts counting from its
+   uptime, so an app closed and opened again is never behind. Only the
    newest packet's slot mask is trusted: a controller missing from it has left, even if its
-   "left" packet (sent once) was lost. A slot not heard for 1.2 s is treated as let go (all
+   "left" packets were lost. A slot not heard for 1.2 s is treated as let go (all
    zero), and one not heard for 3.5 s as gone. BYE clears everything, sequences included.
-4. The box pings once a second; the Apple TV answers with PONG. The round trip shows on the
-   box and in its log.
-5. A box that hears nothing for 5 s stops sending. Only one Apple TV gets input at a time: the
-   last one to say HELLO.
+4. The box pings once a second; the Apple TV answers with PONG. The Apple TV pings too, and the
+   box answers only the one in use. The round trip shows on the box and in its log.
+5. A box that hears nothing for 5 s stops sending and stops the motors. With nobody listening
+   it sends nothing and lets Wi-Fi sleep.
+6. Only one Apple TV gets input at a time. A HELLO with a new session takes the box over. The
+   one it replaced gets BYE, and its session can't take the box back until the new one says
+   BYE or goes quiet, or two Apple TVs that are both on would swap the box every second.
+   Choosing the box again in Settings starts a new session.
+7. An Apple TV that hears nothing for 3 s lets every controller go, and after 8 s opens a new
+   connection by the box's name, with the same session.
+8. RUMBLE is taken only from the Apple TV in use. The newest one for a slot wins. Its motors
+   stop after the duration, on zero and zero, and when that Apple TV leaves.
+
+A packet with another protocol version is ignored on both ends.
 
 Packets are sent with DSCP EF (46), which puts them in Wi-Fi's voice queue.
 
@@ -75,3 +87,8 @@ Packets are sent with DSCP EF (46), which puts them in Wi-Fi's voice queue.
 ## Testing without an Apple TV
 
 `android/link/tools/fake_appletv.py <box ip>` says HELLO, prints every state and answers pings.
+With `--rumble` it also runs the motors of a controller while its A is held.
+
+The relay, the controller maths, the USB reports, the motors and every state of the screen have
+tests that need no device: `./gradlew :link:testDebugUnitTest` in `android/`. Add
+`-Dlink.shots=<folder>` to save a picture of each state.
