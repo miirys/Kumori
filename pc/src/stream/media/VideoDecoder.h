@@ -63,7 +63,7 @@ private:
     bool m_copy = false;  // the driver would not share its pictures, so they are read back
     bool m_apart = false; // Direct3D: decoded into textures of their own, not ones to draw from
     bool m_unwanted = false; // the window refused a picture that this way has no other form of
-    int m_refusals = 0, m_errors = 0;
+    int m_refusals = 0, m_errors = 0, m_silent = 0;
     void* m_device = nullptr; // on Windows, the one pictures are decoded on; only compared
     bool m_needKey = true;
 
