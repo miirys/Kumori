@@ -73,7 +73,7 @@ Window {
             anchors.fill: parent
             active: false
             z: 100
-            sourceComponent: EndDialog { game: ending.game; onEnded: { const f = ending.then; ending.then = null; if (f) f(); } onClosed: ending.active = false }
+            sourceComponent: EndDialog { game: ending.game; onAgreed: { const f = ending.then; ending.then = null; if (f) f(); } onClosed: ending.active = false }
         }
         Connections {
             target: Nav
