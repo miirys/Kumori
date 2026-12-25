@@ -10,6 +10,8 @@ import SwiftUI
 struct TVGlowBackdrop: View {
     /// Whether Settings is on screen. The light only moves while it is (and while it fades).
     let visible: Bool
+    /// A game's page covers all of it, so the light holds still.
+    var covered = false
     @Environment(\.tvReduceMotion) private var reduced
     /// The black ground, which hides the game art behind it.
     @State private var ground: Double = 0
@@ -33,7 +35,7 @@ struct TVGlowBackdrop: View {
             // dissolves into the other instead of the screen dipping to black between them.
             Color.black.opacity(ground)
             ZStack {
-                TimelineView(.animation(minimumInterval: nil, paused: !running || reduced)) { context in
+                TimelineView(.animation(minimumInterval: nil, paused: !running || reduced || covered)) { context in
                     let t = reduced ? Self.start : Self.start + context.date.timeIntervalSince(Self.epoch)
                         .truncatingRemainder(dividingBy: 20_000)
                     light(time: t)
@@ -61,7 +63,7 @@ struct TVGlowBackdrop: View {
             glow = 1
         }
         .onChange(of: visible) { _, now in
-            let fade = reduced ? 0.25 : 0.9
+            let fade = reduced ? 0.1 : 0.9
             if now {
                 running = true
                 withAnimation(.easeInOut(duration: fade)) { glow = 1 }

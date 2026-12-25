@@ -8,26 +8,27 @@ Nothing here is signed. The Apple TV build has to be sideloaded.
 
 ## New
 
-- Live stats: frames reaching the screen, decoder rate, target, the TV's refresh rate and dropped frames, with a warning that says why when the picture stays below its target
-- Play time: the in-game menu shows the hours left this month, and idle sessions end after 15, 30 or 60 minutes (or never), with a 2-minute warning first
-- Debug page: a display chain check for 120 Hz and HDR, Send Log with a QR code, and the local API address
-- Local API on port 8090 (read only, local network only, never returns tokens or email)
-- Settings › Controllers lists every connected controller with a live readout of its buttons and sticks
+- Live stats show the frame rate, the TV's refresh rate and dropped frames, and say why when the frame rate stays low
+- The in-game menu shows the hours you have left this month
+- Sessions without input end after 15, 30 or 60 minutes, or never. You get a warning 2 minutes before
+- A Debug page checks your TV and cables for 120 Hz and HDR, and can save a log to open on your phone
+- A local API on port 8090. It is read only, stays on your network and never returns sign-in details
+- The Controllers page in Settings lists every connected controller and shows its buttons and sticks live
 - Kumori Link: a controller plugged into an Android box can drive the Apple TV app and games
-- New parallax app icon and Top Shelf banner
-- Rebuilt screens: black theme, glass cards, a shorter Home banner, and a game page that opens out of its card
+- New app icon and Top Shelf banner
+- New black theme, a shorter Home banner, and a game page that opens out of its card
 
 ## Fixes
 
-- Game launch: a refused 120 fps mode now drops to 60 fps before dropping the resolution, and the stream uses the mode the service actually accepted
-- One deadline while waiting for the server's offer, so a slow server no longer gets cut off at 12 seconds
-- Each launch leaves a record that the error screen and Settings › About show, and a failed launch offers a one-tap retry at 1080p60
-- The display mode lookup that crashed 1.2.1 is guarded
-- Audio comes back after an interruption
-- Controllers hand off cleanly when a stream ends, a held stick is sent the moment the game is ready, and full left on a stick really is full left
-- Holding Menu opens the in-game menu without also pressing Start, and buttons still held when the menu closes don't reach the game
-- The in-game menu, stream notices and Settings notes no longer spill out of place
+- If a game won't start at 120 fps, Kumori tries 60 fps before it lowers the resolution
+- Slow servers get more than 12 seconds to start a game
+- When a game fails to start, the error screen says how far it got and can try again at 1080p and 60 fps
+- Pressing Play no longer crashes the app on some Apple TVs, as it did in 1.2.1
+- Sound comes back after an interruption
+- Controllers work in the menus again after a stream ends, and sticks reach all the way left
+- Holding Menu opens the in-game menu without also pressing Start in the game
+- Text in the in-game menu, notices and Settings no longer runs out of place
 
 ## Not tested
 
-The stream and controller fixes were checked by unit tests and Simulator UI tests in CI. Only part of them has been tried on a real Apple TV with a live GeForce NOW session.
+Only some of the stream and controller fixes have been tried on a real Apple TV with a GeForce NOW session.

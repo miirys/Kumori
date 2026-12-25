@@ -21,7 +21,7 @@ final class TVAmbient: ObservableObject {
     /// doesn't strobe the whole screen, and once its picture is ready.
     func show(_ source: TVArtworkSource) {
         pending?.cancel()
-        guard source != self.source, source != .missing else { return }
+        guard needs(source) else { return }
         pending = Task { [weak self] in
             try? await Task.sleep(for: TVAmbient.dwell)
             guard !Task.isCancelled else { return }
@@ -36,13 +36,18 @@ final class TVAmbient: ObservableObject {
     /// of a screen.
     func set(_ source: TVArtworkSource) {
         pending?.cancel()
-        guard source != self.source else { return }
+        guard source != self.source || needs(source) else { return }
         pending = Task { [weak self] in
             let image = await TVAmbient.load(source)
             guard !Task.isCancelled else { return }
             self?.image = image
             self?.source = source
         }
+    }
+
+    /// `source` isn't up, or its picture couldn't load last time.
+    private func needs(_ source: TVArtworkSource) -> Bool {
+        source != .missing && (source != self.source || image == nil)
     }
 
     /// Downloads (or reads from the shared cache), shrinks and frosts a picture, once, off
@@ -94,17 +99,23 @@ extension EnvironmentValues {
 /// canvas show through halfway, and the whole screen would dim and brighten on every move.
 struct TVAmbientBackdrop: View {
     @ObservedObject var ambient: TVAmbient
+    /// A game's page covers all of it, so the drift holds still.
+    var covered = false
     @Environment(\.tvReduceMotion) private var reduced
     @Environment(\.tvReduceTransparency) private var opaque
     @State private var layers: [AmbientLayer] = []
+    /// The latest picture asked for while three were still on their way.
+    @State private var waiting: AmbientLayer?
 
     var body: some View {
         ZStack {
             TVColor.canvas
             if !opaque {
                 ForEach(layers) { layer in
-                    TVAmbientArt(source: layer.source, image: layer.image, drifting: !reduced)
-                        .modifier(AmbientFadeIn(duration: reduced ? 0.1 : Self.fade))
+                    if let image = layer.image {
+                        AmbientDrift(image: image, drifting: !reduced, held: covered)
+                            .modifier(AmbientFadeIn(duration: reduced ? 0.1 : Self.fade))
+                    }
                 }
             }
             // The veil: dark enough that secondary text clears 4.5:1 on the brightest art,
@@ -124,23 +135,42 @@ struct TVAmbientBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { add(ambient.source) }
-        .onChange(of: ambient.source) { _, now in add(now) }
+        // Told by the picture, not by its game: a game whose picture couldn't load leaves the
+        // last one up, and its own comes in if a later try gets it.
+        .onAppear { if ambient.image != nil { add(ambient.source) } }
+        .onChange(of: ambient.image) { _, now in if now != nil { add(ambient.source) } }
     }
 
     /// How long a new picture takes to cover the old one.
     static let fade: Double = 1.1
 
     private func add(_ source: TVArtworkSource) {
-        guard source != .missing, layers.last?.source != source else { return }
+        guard source != .missing else { return }
+        guard layers.last?.source != source else {
+            waiting = nil
+            return
+        }
+        // At most three at once while focus is moving quickly, so nothing piles up. The next
+        // one waits for room: taking the oldest away early, while the ones over it were still
+        // half faded in, blinked the whole background darker.
         let layer = AmbientLayer(source: source, image: ambient.image)
+        guard layers.count < 3 else {
+            waiting = layer
+            return
+        }
+        cover(with: layer)
+    }
+
+    private func cover(with layer: AmbientLayer) {
         layers.append(layer)
-        // Older pictures go once the new one covers them. Keep at most three while focus
-        // is moving quickly, so nothing piles up.
-        if layers.count > 3 { layers.removeFirst(layers.count - 3) }
+        // Older pictures go once the new one covers them.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.fade + 0.1) {
             guard let index = layers.firstIndex(where: { $0.id == layer.id }) else { return }
             layers.removeFirst(index)
+            if let next = waiting {
+                waiting = nil
+                cover(with: next)
+            }
         }
     }
 }
@@ -162,44 +192,6 @@ private struct AmbientFadeIn: ViewModifier {
             .onAppear {
                 withAnimation(.easeInOut(duration: duration)) { shown = true }
             }
-    }
-}
-
-/// One game's art as frosted glass: the picture frosted once at load (`AmbientFrost`),
-/// scaled up to cover the screen and drifting very slowly. The drift is a Core Animation
-/// animation, so it runs on the system's render server and costs the app nothing per frame;
-/// as a SwiftUI animation it stepped every layer on the main thread sixty times a second,
-/// forever, behind every screen.
-private struct TVAmbientArt: View {
-    let source: TVArtworkSource
-    let image: UIImage?
-    let drifting: Bool
-    @State private var drift = false
-
-    private static let small = AmbientFrost.small
-    private static let cover = AmbientFrost.cover
-
-    var body: some View {
-        if let image {
-            AmbientDrift(image: image, drifting: drifting)
-        } else {
-            // Nothing frosted to show (the picture failed to load): draw what there is the
-            // old way, blurred live.
-            picture
-                .frame(width: Self.small.width, height: Self.small.height)
-                .clipped()
-                .blur(radius: 14, opaque: true)
-                .saturation(1.05)
-                .drawingGroup()
-                .scaleEffect(Self.cover * (drift ? 1.07 : 1))
-                .offset(x: drift ? -36 : 36, y: drift ? 14 : -14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .onAppear {
-                    guard drifting else { return }
-                    withAnimation(.easeInOut(duration: 28).repeatForever(autoreverses: true)) { drift = true }
-                }
-        }
     }
 }
 
@@ -238,18 +230,27 @@ enum AmbientFrost {
 }
 
 /// The frosted picture, covering its frame with room to drift, moved by Core Animation.
+///
+/// The drift is a Core Animation animation, so it runs on the system's render server and
+/// costs the app nothing per frame; as a SwiftUI animation it stepped every layer on the main
+/// thread sixty times a second, forever, behind every screen.
 private struct AmbientDrift: UIViewRepresentable {
     let image: UIImage
     let drifting: Bool
+    /// Stopped where it is. The screen is redrawn for as long as anything on it moves, seen
+    /// or not.
+    let held: Bool
 
     func makeUIView(context: Context) -> AmbientDriftView {
         let view = AmbientDriftView()
         view.show(image, drifting: drifting)
+        view.hold(held)
         return view
     }
 
     func updateUIView(_ view: AmbientDriftView, context: Context) {
         view.show(image, drifting: drifting)
+        view.hold(held)
     }
 }
 
@@ -285,6 +286,23 @@ final class AmbientDriftView: UIView {
         if drifting { start() } else { art.layer.removeAnimation(forKey: Self.key) }
     }
 
+    /// Freezes the drift where it is, or carries on from there.
+    func hold(_ hold: Bool) {
+        let layer = art.layer
+        guard hold != (layer.speed == 0) else { return }
+        if hold {
+            let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0
+            layer.timeOffset = now
+        } else {
+            let stopped = layer.timeOffset
+            layer.speed = 1
+            layer.timeOffset = 0
+            layer.beginTime = 0
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - stopped
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let small = AmbientFrost.small, cover = AmbientFrost.cover
@@ -314,15 +332,5 @@ final class AmbientDriftView: UIView {
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         a.isRemovedOnCompletion = false
         art.layer.add(a, forKey: Self.key)
-    }
-}
-
-private extension TVAmbientArt {
-    @ViewBuilder var picture: some View {
-        if let image {
-            Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
-        } else {
-            TVArtwork(source: source, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
-        }
     }
 }

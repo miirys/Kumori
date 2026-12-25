@@ -6,6 +6,7 @@ import SwiftUI
 struct StreamKeyboard: View {
     let close: () -> Void
     @EnvironmentObject private var player: Player
+    @Environment(\.tvReduceMotion) private var reduced
     @State private var text = ""
     @State private var sentNote: String?
     @FocusState private var focus: String?
@@ -20,13 +21,17 @@ struct StreamKeyboard: View {
                     .font(TVType.section)
                     .foregroundStyle(TVColor.primary)
                     .accessibilityAddTraits(.isHeader)
-                Text("Hold the mic button to dictate")
+                // What was just sent takes this line's place, rather than a line of its own at
+                // the bottom, which left the panel with an empty strip under the keys.
+                Text(sentNote ?? "Hold the mic button to dictate")
+                    .contentTransition(.opacity)
+                    .animation(reduced ? TVMotion.reducedFade : .easeOut(duration: 0.25), value: sentNote)
                     .font(TVType.callout)
                     .foregroundStyle(TVColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
 
-                TextField("Text, an email or a password", text: $text)
+                TextField("Text to type", text: $text)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($focus, equals: "field")
@@ -38,11 +43,14 @@ struct StreamKeyboard: View {
                         .focused($focus, equals: "send")
                         .accessibilityIdentifier("keyboard-send")
                     Button { send(enter: true) } label: { Label("Send and Enter", systemImage: "return") }
+                        .focused($focus, equals: "send-enter")
                         .accessibilityIdentifier("keyboard-send-enter")
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, alignment: .center))
                 .fixedSize()
-                .disabled(text.isEmpty)
+                // Sending empties the field. The pressed button stays enabled until focus is
+                // back on the field, or focus would fall out of the panel.
+                .disabled(text.isEmpty && focus?.hasPrefix("send") != true)
                 .padding(.top, 28)
                 .focusSection()
 
@@ -51,9 +59,11 @@ struct StreamKeyboard: View {
                     .foregroundStyle(TVColor.tertiary)
                     .padding(.top, 32)
                 HStack(spacing: 14) {
-                    Button { setCase(.lowercased) } label: { Label("all lowercase", systemImage: "textformat.size.smaller") }
+                    Button { setCase(.lowercased) } label: { Label("Lowercase", systemImage: "textformat.size.smaller") }
+                        .focused($focus, equals: "lowercase")
                         .accessibilityIdentifier("keyboard-lowercase")
-                    Button { setCase(.capitalizedFirst) } label: { Label("Capitalize first", systemImage: "textformat") }
+                    Button { setCase(.capitalizedFirst) } label: { Label("Capitalize First", systemImage: "textformat") }
+                        .focused($focus, equals: "capitalize")
                         .accessibilityIdentifier("keyboard-capitalize")
                 }
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 68, alignment: .center))
@@ -76,13 +86,6 @@ struct StreamKeyboard: View {
                 .fixedSize()
                 .padding(.top, 14)
                 .focusSection()
-
-                Text(sentNote ?? " ")
-                    .font(TVType.caption)
-                    .foregroundStyle(TVColor.tertiary)
-                    .contentTransition(.opacity)
-                    .animation(.easeOut(duration: 0.25), value: sentNote)
-                    .padding(.top, 24)
             }
             .padding(56)
             .frame(width: 1040, alignment: .leading)
@@ -90,6 +93,16 @@ struct StreamKeyboard: View {
             .shadow(color: .black.opacity(0.45), radius: 50, y: 24)
         }
         .defaultFocus($focus, "field")
+        .task {
+            // The menu underneath gives focus up in the same moment, so the field may not get
+            // it by itself, and with nothing focused Back would leave the app. Ask until
+            // something here has it.
+            for wait in [30, 150, 400] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled || focus != nil { return }
+                focus = "field"
+            }
+        }
         .onBack(perform: close)
     }
 
@@ -100,6 +113,7 @@ struct StreamKeyboard: View {
         } label: {
             Label(title, systemImage: icon)
         }
+        .focused($focus, equals: "key-\(title)")
         .accessibilityIdentifier("keyboard-key-\(title.lowercased())")
     }
 
@@ -126,9 +140,10 @@ struct StreamKeyboard: View {
         let typed = KeyText.keys(text).count
         player.typeText(text, enter: enter)
         text = ""
-        let what = typed == count ? "\(count) character\(count == 1 ? "" : "s")"
-            : "\(typed) of \(count) characters (the rest have no key on a US keyboard)"
-        sentNote = "Typed \(what)\(enter ? " and pressed Enter" : "")"
+        let entered = enter ? " and pressed Enter" : ""
+        sentNote = typed == count
+            ? "Typed \(count) \(count == 1 ? "character" : "characters")\(entered)"
+            : "Typed \(typed) of \(count) characters\(entered), as a US keyboard has no key for the rest"
         focus = "field"
     }
 }

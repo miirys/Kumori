@@ -1,7 +1,9 @@
 name: Desktop
 
 on:
+  # Pull requests run it; pushes only on main, so a PR branch doesn't build twice.
   push:
+    branches: [main]
     paths:
       - 'desktop/**'
       - '.github/workflows/desktop.yml'
@@ -29,11 +31,11 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -47,7 +49,7 @@ jobs:
       - name: End-to-end test
         run: KUMORI_BIN="$PWD/dist/linux-unpacked/kumori" xvfb-run -a npm run e2e
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: kumori-linux
           path: |
@@ -63,11 +65,11 @@ jobs:
         working-directory: desktop
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -80,7 +82,7 @@ jobs:
       - name: End-to-end test
         run: KUMORI_BIN="$PWD/dist/win-unpacked/Kumori.exe" npm run e2e
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: kumori-windows
           path: |

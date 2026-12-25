@@ -26,6 +26,8 @@ public final class NvstUdpPortReservation: @unchecked Sendable {
         self.port = port
     }
 
+    deinit { release() }
+
     public static func bindEphemeral() throws -> NvstUdpPortReservation {
         let socketDescriptor = socket(AF_INET, SOCK_DGRAM, 0)
         guard socketDescriptor >= 0 else { throw ReservationError.bind(String(cString: strerror(errno))) }
@@ -140,6 +142,8 @@ public final class NvstLocalBundleReserver: NvstBundleReserving, @unchecked Send
 
     private func store(bundle: NvstUdpPortReservation,
                        mjolnir: NvstUdpPortReservation) {
+        // A second endpoint reserves again. The first try's sockets go, unless one was taken.
+        release()
         lock.withLock {
             self.bundle = bundle
             self.mjolnir = mjolnir

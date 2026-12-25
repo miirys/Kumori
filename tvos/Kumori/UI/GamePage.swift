@@ -90,6 +90,7 @@ private struct SinkDissolve: ViewModifier {
 /// Draws a `GamePageStage`.
 struct GamePageStageView: View {
     @ObservedObject var stage: GamePageStage
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         let motion = stage.motion
@@ -99,7 +100,9 @@ struct GamePageStageView: View {
             let rect = f.rect.offsetBy(dx: -me.minX, dy: -me.minY)
             let g = clamp01(motion.g)
             let presence = clamp01(motion.presence.x)
-            let scroll = max(0, motion.scroll)
+            // With Reduce Motion the picture stays where it is: no lean and no parallax.
+            let scroll = reduced ? 0 : max(0, motion.scroll)
+            let zoom = reduced ? 0 : motion.sinkZoom
             let shape = RoundedRectangle(cornerRadius: f.radius, style: .continuous)
             ZStack {
                 // The screen behind goes dark as the picture grows over it, edge to edge
@@ -118,8 +121,8 @@ struct GamePageStageView: View {
                     }
                     // From the banner, the picture pushes in and rises as the page opens, and
                     // settles back the same way on Back, ending exactly where the banner draws it.
-                    .scaleEffect(1 + 0.12 * motion.sinkZoom, anchor: UnitPoint(x: 0.5, y: 0.3))
-                    .offset(y: -32 * motion.sinkZoom)
+                    .scaleEffect(1 + 0.12 * zoom, anchor: UnitPoint(x: 0.5, y: 0.3))
+                    .offset(y: -32 * zoom)
                     // The deepest layer: it drifts up at a fraction of the scroll and leans in.
                     .offset(y: -0.22 * scroll * g)
                     .scaleEffect(1 + 0.06 * clamp01(scroll / 900))
@@ -145,11 +148,12 @@ struct GamePageStageView: View {
                 }
                 .position(x: rect.midX, y: rect.midY)
                 // A page without a tile fades up with the grow instead.
-                .opacity(stage.origin == nil ? min(presence, g * 1.5) : presence)
+                .opacity(stage.origin == nil ? min(presence, g * 1.5) : presence * motion.cover)
             }
-            // Leaving in place, it sinks back a touch as it fades.
-            .scaleEffect(1 - 0.035 * (1 - presence))
             .opacity(motion.artVisible ? motion.sinkOpacity : 0)
+            // The springs place every frame. An animation started elsewhere in the same frame
+            // (a card, the background, focus) must not carry the picture along at its own pace.
+            .transaction { $0.animation = nil }
         }
         .ignoresSafeArea()
         .background { GamePageMotionPulse(motion: stage.motion) }
@@ -166,7 +170,9 @@ struct DetailView: View {
     let close: () -> Void
 
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var player: Player
+    @Environment(\.player) private var player
+    /// Redraws the hours played when a stream ends.
+    @ObservedObject private var history = StreamHistory.shared
     @EnvironmentObject private var settings: Settings
     @Environment(\.tvReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -178,9 +184,15 @@ struct DetailView: View {
     @State private var viewing: String?
     /// The screenshot last opened, so focus goes back to it when the viewer closes.
     @State private var lastViewed: String?
+    /// The screenshot stepped to in the viewer, until its card has focus. While it is set, no
+    /// other card takes focus: the system puts focus back on the one that opened the viewer,
+    /// over any request made as the viewer closes.
+    @State private var returning: String?
     /// Focus is below the first screen.
     @State private var below = false
     @FocusState private var focus: String?
+    /// Nothing on the page has had focus yet, and the page itself holds it.
+    @State private var holding = true
     /// The page's top left corner on screen, for carrying it inside the picture.
     @State private var pageOrigin: CGPoint = .zero
     @State private var opened = false
@@ -203,6 +215,20 @@ struct DetailView: View {
             if stage == nil { GamePageStageView(stage: ownStage) }
             Color.clear
                 .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { pageOrigin = $0 }
+            // A page with nothing focused never gets Back: the system took it, pulled the page
+            // down without asking and put focus on the tab bar. Play had no focus for the first
+            // second or two, so the page holds it itself from its first frame until the buttons
+            // are up. Select here only matters while the page is closing.
+            if holding {
+                Button { if leaving { turnBack() } } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(ClearButton())
+                .focusEffectDisabled()
+                .focused($focus, equals: Self.hold)
+                .accessibilityLabel(game.title)
+                .accessibilityIdentifier("detail-opening")
+            }
             ZStack(alignment: .topLeading) {
                 GeometryReader { geo in
                     ScrollViewReader { proxy in
@@ -215,6 +241,9 @@ struct DetailView: View {
                                     .id("top")
                                 details(width: geo.size.width, running: running)
                                     .modifier(ChainRide(motion: motion, piece: .lower, blurs: false))
+                                    .modifier(InsidePicture(
+                                        motion: motion,
+                                        bottom: active.screen.maxY - pageOrigin.y - max(600, geo.size.height - Self.peek)))
                                     .id("details")
                             }
                             // Where the page is scrolled to, for the words' scroll links and
@@ -229,13 +258,18 @@ struct DetailView: View {
                         .scrollClipDisabled()
                         .onChange(of: focus) { _, now in
                             // Nil is focus leaving the page (a dialog over it, or the page
-                            // closing), not focus going below: keep things as they were.
-                            guard let now else { return }
+                            // closing), not focus going below: keep things as they were. So
+                            // does focus on its way back to a screenshot, or held by the page.
+                            guard let now, now != Self.hold, returning == nil else { return }
+                            holding = false
+                            let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
                             motion.setFocusSection(section(for: now))
                             // Back on the buttons: the whole first screen again, not just
-                            // enough of it to show the focused one.
-                            guard Self.topFocus.contains(now) else { return }
+                            // enough of it to show the focused one. Only from further down:
+                            // Play taking focus as the page opens has nowhere to scroll to, and
+                            // an animation started then would run into the page's own.
+                            guard Self.topFocus.contains(now), away else { return }
                             withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.55, dampingFraction: 0.95)) {
                                 proxy.scrollTo("top", anchor: .top)
                             }
@@ -251,15 +285,40 @@ struct DetailView: View {
             .modifier(PageCarrier(stage: active, origin: pageOrigin))
         }
         .onAppear(perform: arrive)
-        .defaultFocus($focus, "play")
-        .task {
-            // The page arrives in a cover over the screen that opened it, and the focus
-            // engine may not take the default at once. Ask until Play has it, and stop as
-            // soon as anything on the page is focused.
-            for wait in [60, 250, 600] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                if focus != nil || leaving { return }
-                focus = "play"
+        // Taken down by the system on its way out: the screen underneath finishes the job, and
+        // the backstop in `leave` must not close the next page.
+        .onDisappear { if leaving { closed.cancel() } }
+        .defaultFocus($focus, landing)
+        // Again when a page that was closing is turned back around.
+        .task(id: leaving) {
+            guard !leaving else { return }
+            var held = 0
+            var waited = 0
+            while held < 3 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if Task.isCancelled || leaving { return }
+                // A dialog, a sheet or a stream opened this early takes focus off the page too:
+                // asking then would go for a button underneath it, for as long as it is up. The
+                // hold goes as well, or it would have focus afterwards with nothing to end it.
+                if tuning || confirming || viewing != nil || player?.active == true {
+                    holding = false
+                    return
+                }
+                waited += 1
+                if holding {
+                    // Not sooner: a double Select on a tile would start the game. The wait is a
+                    // backstop, in case the page's springs never get there.
+                    guard active.motion.shown(.buttons) > 0.9 || waited > 40 else { continue }
+                    // The hold has to go in the same step. With it still there, focus asked for
+                    // on Play stayed on the hold, however often it was asked.
+                    holding = false
+                    focus = "play"
+                } else if focus == nil || focus == Self.hold {
+                    held = 0
+                    focus = "play"
+                } else {
+                    held += 1
+                }
             }
         }
         .onBack(perform: leave)
@@ -267,17 +326,19 @@ struct DetailView: View {
             isPresented: $confirming, title: game.title,
             onCancel: { focus = "end" },
             onEnd: {
-                if let running { player.quit(running) }
+                if let running { player?.quit(running) }
                 focus = "play"
             }
         )
+        .onChange(of: viewing) { _, now in if now == nil { reopenLater() } }
         .fullScreenCover(isPresented: $tuning, onDismiss: { focus = "tune" }) {
-            GameStreamSettings { tuning = false }
+            // It draws its own way in and out, so the system adds none of its own on top.
+            GameStreamSettings { withTransaction(\.disablesAnimations, true) { tuning = false } }
                 .presentationBackground(.clear)
         }
         .fullScreenCover(item: Binding(get: { viewing.map(Shot.init) }, set: { viewing = $0?.url }),
-                         onDismiss: { if let s = lastViewed { focus = "shot|" + s } }) { shot in
-            ScreenshotViewer(urls: game.screenshots, start: shot.url, moved: { lastViewed = $0 }) { viewing = nil }
+                         onDismiss: returnToShot) { shot in
+            ScreenshotViewer(urls: game.screenshots, start: shot.url, moved: { lastViewed = $0; returning = $0 }) { viewing = nil }
                 .presentationBackground(.black)
         }
         // `.contain` first, so the identifier names the page and doesn't replace the
@@ -289,6 +350,8 @@ struct DetailView: View {
     private static let peek: CGFloat = 118
     private static let topFocus: Set<String> = ["play", "end", "store", "tune"]
     private static let scrollSpace = "gamePageScroll"
+    /// The page's own hold on focus while it opens.
+    private static let hold = "opening"
 
     /// The lower sections, in order: screenshots when there are any, then the text columns.
     private var sectionCounts: [Int] { game.screenshots.isEmpty ? [3] : [game.screenshots.count, 3] }
@@ -345,10 +408,10 @@ struct DetailView: View {
                     motion: motion, running: running != nil,
                     store: game.variants.count > 1 && running == nil ? storeName : nil,
                     focus: $focus,
-                    play: { if leaving { turnBack() } else { player.launch(game, session: nil) } },
+                    play: { if leaving { turnBack() } else { launch() } },
                     end: { if leaving { turnBack() } else { confirming = true } },
                     cycleStore: { if leaving { turnBack() } else { settings.cycleStore(for: game) } },
-                    tune: { if leaving { turnBack() } else { tuning = true } }
+                    tune: { if leaving { turnBack() } else { withTransaction(\.disablesAnimations, true) { tuning = true } } }
                 )
                 // Glass is never blurred, and it keeps a faint presence while away so the
                 // focus engine always has Play to land on.
@@ -356,6 +419,10 @@ struct DetailView: View {
                 history(running: running)
                     .modifier(ChainRide(motion: motion, piece: .caption, blurs: false))
             }
+            // As wide as the page, so Up from any screenshot reaches the buttons, not only
+            // from the ones right under them.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
             .padding(.top, 38)
             .padding(.bottom, 30)
         }
@@ -451,22 +518,37 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     sectionTitle("Screenshots")
                         .modifier(SectionReveal(motion: motion, section: 0, item: nil))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: gutter) {
-                            ForEach(Array(game.screenshots.enumerated()), id: \.element) { i, url in
-                                Button { lastViewed = url; viewing = url } label: {
-                                    TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
-                                        .frame(width: column, height: column * 9 / 16)
+                    ScrollViewReader { row in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: gutter) {
+                                ForEach(Array(game.screenshots.enumerated()), id: \.element) { i, url in
+                                    Button {
+                                        if leaving { turnBack() } else { lastViewed = url; viewing = url }
+                                    } label: {
+                                        TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
+                                            .frame(width: column, height: column * 9 / 16)
+                                            // The system squares off a card that can't take
+                                            // focus: these are its own corners.
+                                            .clipShape(RoundedRectangle(cornerRadius: waits(url) ? 20 : 0, style: .continuous))
+                                    }
+                                    .buttonStyle(.card)
+                                    .focused($focus, equals: "shot|" + url)
+                                    .disabled(waits(url))
+                                    .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
+                                    .accessibilityIdentifier("detail-shot-\(i + 1)")
+                                    .modifier(SectionReveal(motion: motion, section: 0, item: i))
                                 }
-                                .buttonStyle(.card)
-                                .focused($focus, equals: "shot|" + url)
-                                .accessibilityLabel("Screenshot")
-                                .modifier(SectionReveal(motion: motion, section: 0, item: i))
                             }
+                            .padding(.vertical, 24)
                         }
-                        .padding(.vertical, 24)
+                        .scrollClipDisabled()
+                        // The row follows the viewer. Its cards are only made near the edge of
+                        // the screen, and one that doesn't exist yet can't take focus when the
+                        // viewer closes on it.
+                        .onChange(of: lastViewed) { _, now in
+                            if viewing != nil, let now { row.scrollTo(now) }
+                        }
                     }
-                    .scrollClipDisabled()
                     .focusSection()
                 }
             }
@@ -485,18 +567,18 @@ struct DetailView: View {
                 }
                 infoColumn(column, "Information", [
                     ("Publisher", game.publisher),
-                    ("Genres", game.genres.isEmpty ? nil : game.genres.map(Game.genreLabel).joined(separator: ", ")),
+                    ("Genres", game.genres.isEmpty ? nil : game.genres.joined(separator: ", ")),
                 ])
                 .modifier(SectionReveal(motion: motion, section: info, item: 1))
                 infoColumn(column, "On GeForce NOW", [
                     ("Launches from", storeLine),
                     ("Your stream", stream),
-                    ("Last played", app.lastPlayed(game) == nil ? nil : lastPlayed),
+                    ("Last played", app.lastPlayed(game).map { Self.ago($0, sentence: true) }),
                 ])
                 .modifier(SectionReveal(motion: motion, section: info, item: 2))
             }
             // Focusable, so the remote can reach this far down and the page scrolls to it.
-            .focusable()
+            .focusable(returning == nil)
             .focused($focus, equals: "info")
         }
         .padding(.top, 34)
@@ -525,9 +607,8 @@ struct DetailView: View {
             sectionTitle(title)
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(row.name.uppercased())
+                    Text(row.name)
                         .font(TVType.detail.weight(.semibold))
-                        .tracking(1.2)
                         .foregroundStyle(TVColor.tertiary)
                     Text(row.value)
                         .font(TVType.callout.weight(.semibold))
@@ -569,12 +650,20 @@ struct DetailView: View {
 
     /// "Action, Adventure, RPG". The store is on the caption by the buttons instead.
     private var facts: [String] {
-        game.genres.prefix(3).map(Game.genreLabel)
+        Array(game.genres.prefix(3))
     }
 
     private var lastPlayed: String {
         guard let date = app.lastPlayed(game) else { return "Not played yet" }
-        return "Played " + date.formatted(.relative(presentation: .named, unitsStyle: .wide))
+        return "Played " + Self.ago(date, sentence: false)
+    }
+
+    /// "yesterday", "3 weeks ago". The last minute, and a clock a little behind NVIDIA's,
+    /// read "just now", never "in 20 seconds".
+    private static func ago(_ date: Date, sentence: Bool) -> String {
+        let words = Date().timeIntervalSince(date) < 60
+            ? "just now" : date.formatted(.relative(presentation: .named, unitsStyle: .wide))
+        return sentence ? words.prefix(1).uppercased() + words.dropFirst() : words
     }
 
     /// "142 hours on Steam": time played on GeForce NOW, on the store
@@ -582,7 +671,7 @@ struct DetailView: View {
     /// hasn't been streamed here.
     private var playedLine: String? {
         let ids = Set([game.id] + game.variants.map(\.id))
-        let here = StreamHistory.shared.records.reduce(0) { $0 + ($1.gameId.map { ids.contains($0) } == true ? $1.seconds : 0) }
+        let here = history.records.reduce(0) { $0 + ($1.gameId.map { ids.contains($0) } == true ? $1.seconds : 0) }
         // The account's own history (every device) when NVIDIA gives it; this Apple TV's
         // record otherwise.
         let account = app.secondsPlayed(game)
@@ -594,10 +683,48 @@ struct DetailView: View {
         let on = !fromHistory && seconds >= 60 ? " on this Apple TV" : (store.isEmpty ? "" : " on \(store)")
         if seconds >= 3600 {
             let h = seconds / 3600
-            return "\(h) \(h == 1 ? "hour" : "hours")\(on)"
+            return "\(h.formatted()) \(h == 1 ? "hour" : "hours")\(on)"
         }
-        if seconds >= 60 { return "\(seconds / 60) min\(on)" }
+        if seconds >= 60 {
+            let m = seconds / 60
+            return "\(m) \(m == 1 ? "minute" : "minutes")\(on)"
+        }
         return store.isEmpty ? nil : "On \(store)"
+    }
+
+    private func launch() { player?.launch(game, session: nil) }
+
+    /// A card that can't take focus yet, because it is going to another one.
+    private func waits(_ url: String) -> Bool { returning != nil && returning != url }
+
+    /// Where focus goes when nothing has asked for it.
+    private var landing: String { holding ? Self.hold : returning.map { "shot|" + $0 } ?? "play" }
+
+    /// Only a backstop, in case the viewer never reports that it has gone: the cards must not
+    /// stay closed to focus.
+    private func reopenLater() {
+        guard returning != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
+            if viewing == nil { returning = nil }
+        }
+    }
+
+    /// The viewer has gone: focus goes to the card of the screenshot it was on. The
+    /// other cards take focus again once that card has kept it past the system's own choice.
+    private func returnToShot() {
+        guard let shot = lastViewed else { return }
+        let card = "shot|" + shot
+        focus = card
+        guard returning != nil else { return }
+        Task { @MainActor in
+            var held = 0
+            while returning != nil, viewing == nil, held < 2 {
+                try? await Task.sleep(for: .milliseconds(100))
+                if focus == card { held += 1 } else { held = 0; focus = card }
+            }
+            if viewing == nil { returning = nil }
+        }
     }
 
     // MARK: Arriving and leaving
@@ -618,6 +745,7 @@ struct DetailView: View {
         guard !leaving else { return }
         // Back from the lower section goes up to the buttons first, as in Apple's TV app.
         if below {
+            returning = nil
             focus = "play"
             // If the focus engine doesn't take it, the next Back still closes the page.
             below = false
@@ -654,6 +782,11 @@ struct DetailView: View {
     }
 }
 
+/// Takes focus and Select, and draws nothing for either.
+private struct ClearButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
 /// Runs its closure once, however many times it is asked.
 private final class OneShot {
     private var done = false
@@ -672,6 +805,7 @@ private final class OneShot {
 private struct PageCarrier: ViewModifier {
     @ObservedObject var stage: GamePageStage
     let origin: CGPoint
+    @Environment(\.tvReduceMotion) private var reduced
 
     func body(content: Content) -> some View {
         let f = stage.artFrame()
@@ -681,11 +815,44 @@ private struct PageCarrier: ViewModifier {
         let bx = f.rect.minX - s * screen.minX
         let by = f.rect.maxY - s * screen.maxY
         let presence = clamp01(stage.motion.presence.x)
-        return content
-            .scaleEffect(s, anchor: .topLeading)
-            .offset(x: bx - origin.x * (1 - s), y: by - origin.y * (1 - s))
-            .opacity(presence * stage.motion.sinkWordsOpacity)
-            .scaleEffect(1 - 0.035 * (1 - presence))
+        // Each worked out on its own line: in one expression the compiler gives up on it.
+        let shift = CGSize(width: bx - origin.x * (1 - s), height: by - origin.y * (1 - s))
+        let opacity: CGFloat = presence * stage.motion.sinkWordsOpacity * max(0.02, stage.motion.cover)
+        // Leaving in place, the words sink back a touch as they fade. The picture only
+        // fades: shrunk with them, it showed the screen underneath around its edges.
+        let sink: CGFloat = reduced ? 1 : 1 - 0.035 * (1 - presence)
+        // Placed by the springs alone, whatever else is animating in the same frame.
+        return content.animation(nil) { view in
+            view.scaleEffect(s, anchor: .topLeading)
+                .offset(shift)
+                .opacity(Double(opacity))
+                .scaleEffect(sink)
+        }
+    }
+}
+
+/// Cuts the lower sections off at the picture's bottom edge while the page is smaller than
+/// the screen. They start just below the first screen, so on the way in and out they hung
+/// under the picture, over the tiles.
+private struct InsidePicture: ViewModifier {
+    let motion: GamePageMotion
+    /// How far below the sections' top the first screen ends, before any scrolling.
+    let bottom: CGFloat
+
+    func body(content: Content) -> some View {
+        // Nothing is cut once the page fills the screen, and the scroll isn't watched then.
+        let edge = motion.art.x < 1 ? bottom + motion.scroll : Self.far
+        content.clipShape(Above(edge: edge))
+    }
+
+    private static let far: CGFloat = 10_000
+
+    private struct Above: Shape {
+        let edge: CGFloat
+        func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: -InsidePicture.far, y: -InsidePicture.far,
+                        width: 2 * InsidePicture.far, height: max(0, InsidePicture.far + edge)))
+        }
     }
 }
 
@@ -916,9 +1083,9 @@ private struct GlassRowLayout: Layout {
     }
 }
 
-/// The page's glass: clear glass is only a hairline rim and a faint sheen; as it lands it
-/// frosts (blur and tint come up, the rim quietens, a specular line appears on top), and
-/// focus brings the white fill, the dark label and the lift, all scaled by the frost.
+/// The page's glass before tvOS 26: a clear sheen that frosts as it lands (blur and tint come
+/// up), with no line around it. Focus brings the white fill, the dark label and the lift, all
+/// scaled by the frost.
 private struct PageGlassStyle: ButtonStyle {
     var frost: CGFloat
 
@@ -932,12 +1099,12 @@ private struct PageGlassBody: View {
     let frost: CGFloat
     @Environment(\.isFocused) private var focused
     @Environment(\.tvReduceMotion) private var reduced
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.tvReduceTransparency) private var opaque
 
     var body: some View {
         let f: CGFloat = focused ? frost : 0
         let shape = Capsule(style: .continuous)
-        let tint = 0.06 + 0.12 * frost
+        let tint = 0.14 + 0.04 * frost
         configuration.label
             .labelStyle(.titleAndIcon)
             .lineLimit(1)
@@ -951,10 +1118,6 @@ private struct PageGlassBody: View {
                     }
                     shape.fill(LinearGradient(colors: [.white.opacity(tint + 0.05 * frost), .white.opacity(tint)],
                                               startPoint: .top, endPoint: .bottom))
-                    shape.strokeBorder(.white.opacity(lerp(0.55, 0.14, frost)), lineWidth: lerp(2, 1.2, frost))
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35 * frost), .clear],
-                                                      startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.18)),
-                                       lineWidth: 1.5)
                     shape.fill(Color(white: 0.94).opacity(0.93 * f))
                 }
             }
@@ -1009,6 +1172,7 @@ private struct ScreenshotViewer: View {
     let moved: (String) -> Void
     let close: () -> Void
     @State private var index: Int?
+    @Environment(\.tvReduceMotion) private var reduced
 
     private var current: String { urls.indices.contains(index ?? -1) ? urls[index!] : start }
 
@@ -1028,7 +1192,7 @@ private struct ScreenshotViewer: View {
             TVArtwork(source: TVArtworkSource(Self.full(current)), title: "", titleOnPlaceholder: false, fill: false, placeholder: false)
         }
         .id(current)
-        .transition(.opacity)
+        .transition(.tvCover(0.25))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .tvBackdropEntrance()
@@ -1042,7 +1206,7 @@ private struct ScreenshotViewer: View {
             default: return
             }
             guard urls.indices.contains(next) else { return }
-            withAnimation(.easeInOut(duration: 0.25)) { index = next }
+            withAnimation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25)) { index = next }
             moved(urls[next])
             prefetchNeighbours(of: next)
         }
@@ -1059,6 +1223,7 @@ private struct GameStreamSettings: View {
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.tvReduceTransparency) private var opaque
     @State private var shown = false
     @State private var closing = false
     /// The sheet opens on the resolution in use. With no Done button there is nothing the
@@ -1067,8 +1232,15 @@ private struct GameStreamSettings: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
-                .opacity(shown ? 1 : 0)
+            Group {
+                if opaque {
+                    Color.black.opacity(0.86)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                }
+            }
+            .ignoresSafeArea()
+            .opacity(shown ? 1 : 0)
             VStack(alignment: .leading, spacing: 34) {
                 Text("Stream Settings")
                     .font(TVType.title.weight(.bold))
@@ -1108,33 +1280,39 @@ private struct GameStreamSettings: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stream-settings-sheet")
         }
-        .defaultFocus($focused, "res-\(settings.mode.resolution.label)")
+        .defaultFocus($focused, landing)
         .onAppear { withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassIn) { shown = true } }
         .task {
             for wait in [60, 250, 600] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if focused != nil || closing { return }
-                focused = "res-\(settings.mode.resolution.label)"
+                focused = landing
             }
         }
         .onBack(perform: dismiss)
     }
 
+    /// The resolution in use, or the first one that can be chosen: a saved one the plan
+    /// doesn't include is a disabled button, which can't take focus.
+    private var landing: String {
+        func allowed(_ r: Resolution) -> Bool {
+            Self.mode(r, preferring: settings.mode.fps, membership: app.membership) != nil
+        }
+        let now = settings.mode.resolution
+        return "res-\((allowed(now) ? now : Resolution.allCases.first(where: allowed) ?? now).label)"
+    }
+
     private func dismiss() {
         guard !closing else { return }
         closing = true
-        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassOut) { shown = false }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(240))
-            close()
-        }
+        // Gone once the glass has, not after a set time that cut its last frames off.
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassOut) { shown = false } completion: { close() }
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title.uppercased())
+            Text(title)
                 .font(TVType.detail.weight(.semibold))
-                .tracking(1.6)
                 .foregroundStyle(TVColor.tertiary)
             HStack(spacing: 14) { content() }
         }

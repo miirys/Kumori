@@ -2,16 +2,26 @@ import SwiftUI
 
 // Settings › Debug's three tools: the HDMI chain check, Send Log and the local API.
 
-/// A finding's mark: a filled circle that says ok, a warning or blocked at a glance.
+/// A finding's mark: its shape says ok, a warning or blocked at a glance. In the row's own
+/// ink, so it stays readable on the white platter under focus.
 private struct FindingMark: View {
     let level: DisplayChain.Level
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 30, weight: .semibold))
-            .foregroundStyle(color)
+            .foregroundStyle(level == .warning || level == .blocked ? .primary : .secondary)
             .frame(width: 44)
-            .accessibilityLabel(level.rawValue)
+            .accessibilityLabel(words)
+    }
+
+    private var words: String {
+        switch level {
+        case .ok: return "OK"
+        case .warning: return "Warning"
+        case .blocked: return "Problem"
+        case .unknown: return "Unknown"
+        }
     }
 
     private var symbol: String {
@@ -20,15 +30,6 @@ private struct FindingMark: View {
         case .warning: return "exclamationmark.triangle.fill"
         case .blocked: return "xmark.octagon.fill"
         case .unknown: return "questionmark.circle"
-        }
-    }
-
-    private var color: Color {
-        switch level {
-        case .ok: return Color(red: 0.45, green: 0.86, blue: 0.6)
-        case .warning: return Color(red: 1, green: 0.78, blue: 0.3)
-        case .blocked: return TVColor.accent
-        case .unknown: return TVColor.tertiary
         }
     }
 }
@@ -46,12 +47,12 @@ private struct FindingRow: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(finding.title)
                         Spacer(minLength: TVTokens.group)
-                        Text(finding.value).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                        Text(finding.value).foregroundStyle(.rowSecondary).monospacedDigit().lineLimit(1)
                     }
                     if let detail = finding.detail {
                         Text(detail)
                             .font(TVType.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.rowSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -61,15 +62,26 @@ private struct FindingRow: View {
     }
 }
 
+/// What the display chain reads as. Held here so it is read once for the page and again after
+/// a test; as a plain default value it was read each time the page was redrawn.
+@MainActor
+private final class ChainReading: ObservableObject {
+    @Published private(set) var chain = DisplayChain.read()
+    func again() { chain = DisplayChain.read() }
+}
+
 /// Settings › Debug › Display Chain: whether 120 Hz and HDR get from the Apple TV through a
 /// receiver to the TV or projector, what is blocking them, and a live 120 Hz test.
 struct DisplayChainPage: View {
     @EnvironmentObject private var player: Player
     @StateObject private var probe = DisplayProbe()
-    @State private var chain = DisplayChain.read()
+    @StateObject private var reading = ChainReading()
     @State private var testing = false
     @State private var result: String?
     @State private var resultLevel = DisplayChain.Level.unknown
+    @Environment(\.tvReduceMotion) private var reduced
+
+    private var chain: DisplayChain { reading.chain }
 
     var body: some View {
         SettingsPage(symbol: "cable.connector", title: "Display Chain") {
@@ -92,7 +104,7 @@ struct DisplayChainPage: View {
                             Text(result).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduced ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
                 DebugRow("Refresh Now", probe.label)
             }
@@ -104,12 +116,23 @@ struct DisplayChainPage: View {
                 }
             }
         }
-        .onAppear {
+        .onAppear { probe.measure() }
+        .task {
+            // A test started before this page was left is still running, and reports to the
+            // page that started it. This one waits for the TV to be handed back. It used to
+            // wait for a report that never came, and said it was testing until left again.
+            guard HDMIMode.testing else { return }
+            testing = true
+            while HDMIMode.testing {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+            }
+            testing = false
+            reading.again()
             probe.measure()
-            if HDMIMode.testing { testing = true }
         }
         .onDisappear { probe.stop() }
-        .animation(.snappy, value: result)
+        .animation(reduced ? TVMotion.reducedFade : .snappy, value: result)
     }
 
     private func test() {
@@ -120,19 +143,20 @@ struct DisplayChainPage: View {
         result = nil
         HDMIMode.trial(hz: 120, seconds: 6, measure: { probe.measure() }) { mode in
             testing = false
-            chain = DisplayChain.read()
+            reading.again()
             guard let mode else {
                 resultLevel = .blocked
-                result = "No 120 Hz mode offered"
+                result = "Your TV doesn\u{2019}t offer 120 Hz"
                 return
             }
             let hz = probe.measuredHz
             if let hz, hz > 100 {
                 resultLevel = .ok
-                result = "Sent \(mode.width) \u{00D7} \(mode.height) at \(FrameHealth.hz(hz))"
+                result = "\(FrameHealth.hz(hz)) works at \(mode.width) \u{00D7} \(mode.height)"
             } else {
                 resultLevel = .warning
-                result = "Asked for \(mode.width) \u{00D7} \(mode.height) at 120 Hz, timed at \(hz.map { FrameHealth.hz($0) } ?? "unknown")"
+                result = hz.map { "Your TV was asked for 120 Hz but stayed at \(FrameHealth.hz($0))" }
+                    ?? "Your TV was asked for 120 Hz, but the rate couldn\u{2019}t be measured"
             }
             probe.measure()
         }
@@ -148,8 +172,9 @@ struct SendLogPage: View {
     @EnvironmentObject private var controllers: ControllerCenter
     @ObservedObject private var api = LocalAPI.shared
     @State private var saved: LogReport.Saved?
-    @State private var list = LogReport.saved()
+    @State private var list: [LogReport.Saved] = []
     @State private var working = false
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         SettingsPage(symbol: "doc.text", title: "Send Log") {
@@ -163,15 +188,7 @@ struct SendLogPage: View {
                 Section("Saved") {
                     VStack(alignment: .leading, spacing: 24) {
                         HStack(alignment: .center, spacing: 40) {
-                            if let url = address(saved), let qr = QRCode.image(url) {
-                                Image(uiImage: qr)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .frame(width: 260, height: 260)
-                                    .padding(16)
-                                    .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                    .accessibilityLabel("QR code for the report")
-                            }
+                            if let url = address(saved) { ReportCode(url: url) }
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Scan or open")
                                     .font(TVType.callout)
@@ -187,7 +204,7 @@ struct SendLogPage: View {
                         }
                     }
                     .padding(.vertical, 12)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .transition(reduced ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
                 }
             }
             if !list.isEmpty {
@@ -198,7 +215,8 @@ struct SendLogPage: View {
                 }
             }
         }
-        .animation(.spring(duration: 0.45, bounce: 0.2), value: saved?.name)
+        .animation(reduced ? TVMotion.reducedFade : .spring(duration: 0.45, bounce: 0.2), value: saved?.name)
+        .task { list = await Self.reports() }
     }
 
     private func address(_ s: LogReport.Saved) -> String? {
@@ -208,12 +226,35 @@ struct SendLogPage: View {
     private func send() {
         guard !working else { return }
         working = true
-        // Let the button show it's working before the report is gathered.
-        DispatchQueue.main.async {
-            saved = LogReport.save(APIReport(app: app, player: player, settings: settings, controllers: controllers))
-            list = LogReport.saved()
+        Task {
+            saved = await LogReport.save(APIReport(app: app, player: player, settings: settings, controllers: controllers))
+            list = await Self.reports()
             working = false
         }
+    }
+
+    private static func reports() async -> [LogReport.Saved] {
+        await Task.detached { LogReport.saved() }.value
+    }
+}
+
+/// The report's address as a QR code, drawn once per address.
+private struct ReportCode: View {
+    let url: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).interpolation(.none).resizable()
+            }
+        }
+        .frame(width: 260, height: 260)
+        .padding(16)
+        .background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .accessibilityElement()
+        .accessibilityLabel("QR code for the report")
+        .task(id: url) { image = QRCode.image(url) }
     }
 }
 
@@ -235,7 +276,7 @@ struct APIPage: View {
                     Button {} label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(e.path).font(TVType.body.monospaced())
-                            Text(e.what).font(TVType.caption).foregroundStyle(.secondary)
+                            Text(e.what).font(TVType.caption).foregroundStyle(.rowSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

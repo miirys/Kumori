@@ -9,6 +9,9 @@ struct Tokens: Codable {
     var id: String?
     var expiresAt: Date
     var client: String?
+    /// Who signed in. Renewing with the client token needs it, and a renewed sign-in doesn't
+    /// always bring an ID token to read it from again.
+    var user: String?
 
     /// The token GeForce NOW's services take: the ID token while it is valid, else the access token.
     var service: String {
@@ -21,11 +24,13 @@ struct Tokens: Codable {
     var canRenew: Bool { !(client ?? "").isEmpty || !(refresh ?? "").isEmpty }
 }
 
-struct Profile {
+struct Profile: Equatable {
     let userId: String
     let name: String
     let email: String?
     let tier: String?
+    /// The name is the start of the email address, because the account has no other.
+    var nameFromEmail = false
 }
 
 struct Provider {
@@ -54,7 +59,7 @@ struct AllowedMode: Hashable {
     let fps: Int
 }
 
-struct Membership {
+struct Membership: Equatable {
     let tier: String?
     let modes: [AllowedMode]
     let hoursLeft: Double?
@@ -67,7 +72,7 @@ struct Region: Identifiable, Hashable {
     var id: String { url }
 }
 
-struct Shelf: Identifiable {
+struct Shelf: Identifiable, Equatable {
     let id: String
     let title: String
     let games: [Game]
@@ -96,7 +101,7 @@ enum Nvidia {
     // MARK: Sign-in
 
     static func defaultProvider() async throws -> Provider {
-        let j = try await HTTP.json(HTTP.request(serviceUrls, headers: ["Accept": "application/json", "User-Agent": gfnUA]))
+        let j = try await HTTP.read(HTTP.request(serviceUrls, headers: ["Accept": "application/json", "User-Agent": gfnUA]))
         let info = j["gfnServiceInfo"]
         let wanted = info["defaultProvider"].string
         var fallback: Provider?
@@ -235,7 +240,8 @@ enum Nvidia {
             refresh: j["refresh_token"].string ?? old?.refresh,
             id: j["id_token"].string ?? keptId,
             expiresAt: Date().addingTimeInterval(TimeInterval(j["expires_in"].int ?? 86_400)),
-            client: j["client_token"].string ?? old?.client
+            client: j["client_token"].string ?? old?.client,
+            user: old?.user
         )
     }
 
@@ -256,8 +262,9 @@ enum Nvidia {
     static func profile(from token: String) -> Profile? {
         guard let j = jwtPayload(token), let sub = j["sub"].string else { return nil }
         let email = j["email"].string
-        let name = j["preferred_username"].string ?? email?.split(separator: "@").first.map(String.init) ?? "Player"
-        return Profile(userId: sub, name: name, email: email, tier: j["gfn_tier"].string.map(tierName))
+        let chosen = j["preferred_username"].string
+        let name = chosen ?? email?.split(separator: "@").first.map(String.init) ?? "Player"
+        return Profile(userId: sub, name: name, email: email, tier: j["gfn_tier"].string.map(tierName), nameFromEmail: chosen == nil && email != nil)
     }
 
     static func tierName(_ raw: String) -> String {
@@ -297,7 +304,7 @@ enum Nvidia {
             URLQueryItem(name: "vpcId", value: vpcId ?? "NP-AMS-08"),
             URLQueryItem(name: "userId", value: userId),
         ]
-        let j = try await HTTP.json(HTTP.request(c.url!.absoluteString, headers: [
+        let j = try await HTTP.read(HTTP.request(c.url!.absoluteString, headers: [
             "Authorization": "GFNJWT \(token)",
             "Accept": "application/json",
             "nv-client-id": lcarsClientId,
@@ -325,9 +332,9 @@ enum Nvidia {
 
     /// The streaming region the account is served from. The catalog is per region.
     static func serverInfo(streamingBase: String, token: String) async throws -> (vpcId: String, regions: [Region]) {
-        let j = try await HTTP.json(HTTP.request(streamingBase + "v2/serverInfo", headers: lcars(token)))
+        let j = try await HTTP.read(HTTP.request(streamingBase + "v2/serverInfo", headers: lcars(token)))
         guard let vpc = j["requestStatus"]["serverId"].string else {
-            throw APIError(message: "The server did not say which region you are in.")
+            throw APIError(message: "GeForce NOW didn\u{2019}t say which region you\u{2019}re in. Try again.")
         }
         var seen = Set<String>()
         var regions: [Region] = []
@@ -358,9 +365,9 @@ enum Nvidia {
         headers["Referer"] = "https://play.geforcenow.com/"
         headers["nv-browser-type"] = "CHROME"
         func run(_ q: String) async throws -> J {
-            let j = try await HTTP.json(HTTP.request(graphql, method: "POST", headers: headers, body: jsonData(["query": q, "variables": variables])))
+            let j = try await HTTP.read(HTTP.request(graphql, method: "POST", headers: headers, body: jsonData(["query": q, "variables": variables])))
             if !j["data"].isObject, let m = j["errors"][0]["message"].string { throw APIError(message: m, code: 400) }
-            guard j["data"].isObject else { throw APIError(message: "GeForce NOW sent an empty answer.") }
+            guard j["data"].isObject else { throw APIError(message: "GeForce NOW sent an empty answer. Try again.") }
             return j["data"]
         }
         do {
@@ -381,13 +388,18 @@ enum Nvidia {
         }
         """
         var games: [Game] = []
+        var seen = Set<String>()
         var cursor = ""
         for _ in 0..<pages {
             var vars: [String: Any] = ["vpcId": vpcId, "locale": "en_US", "sortString": sort, "fetchCount": count, "cursor": cursor, "filters": filters]
             if let search { vars["searchString"] = search }
             let a = try await query(token, q, vars)["apps"]
-            games += a["items"].array.compactMap(Game.init)
-            guard a["pageInfo"]["hasNextPage"].bool == true, let next = a["pageInfo"]["endCursor"].string else { break }
+            // A failed lookup answers `apps: null` beside its error. Read as no games, it
+            // told people with full libraries that they had nothing to play.
+            guard a.isObject else { throw APIError(message: "GeForce NOW sent an empty answer. Try again.") }
+            // A list that changes between two pages can hand the same game over twice.
+            games += a["items"].array.compactMap(Game.init).filter { seen.insert($0.id).inserted }
+            guard a["pageInfo"]["hasNextPage"].bool == true, let next = a["pageInfo"]["endCursor"].string, next != cursor else { break }
             cursor = next
         }
         return games
@@ -398,7 +410,9 @@ enum Nvidia {
             token, vpcId: vpcId,
             filters: ["variants": ["gfn": ["library": ["status": ["notEquals": "NOT_OWNED"]]]]],
             sort: "variants.gfn.library.lastPlayedDate:DESC,computedValues.libraryAddedDate:DESC,sortName:ASC",
-            pages: 12, count: 100
+            // Far more than anyone owns, so a big library isn't cut off (12 pages lost the rest
+            // after 1,200 games). The list ends by itself long before.
+            pages: 60, count: 100
         )
     }
 
@@ -417,6 +431,7 @@ enum Nvidia {
         }
         """
         let data = try await query(token, q, ["vpcId": vpcId, "locale": "en_US", "panelNames": ["MAIN"]])
+        guard data["panels"].raw is [Any] else { throw APIError(message: "GeForce NOW sent an empty answer. Try again.") }
         var out: [Shelf] = []
         for panel in data["panels"].array {
             for (i, s) in panel["sections"].array.enumerated() {
@@ -432,7 +447,7 @@ enum Nvidia {
 
     /// Sessions running for this account on any device, so they can be picked up here.
     static func activeSessions(streamingBase: String, token: String, deviceId: String) async throws -> [ActiveSession] {
-        let j = try await HTTP.json(HTTP.request(streamingBase + "v2/session", headers: [
+        let j = try await HTTP.read(HTTP.request(streamingBase + "v2/session", headers: [
             "User-Agent": bifrostUA,
             "Authorization": "GFNJWT \(token)",
             "Content-Type": "text/plain",

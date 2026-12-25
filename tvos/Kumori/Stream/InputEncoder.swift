@@ -138,6 +138,16 @@ final class InputEncoder {
         return single(d)
     }
 
+    // MARK: Rumble
+
+    /// Asks the server to send the game's rumble, or to stop. It sends none until asked.
+    func haptics(enabled: Bool) -> Data {
+        var d = Data()
+        d.le(UInt32(13))
+        d.be(UInt16(enabled ? 1 : 0))
+        return single(d)
+    }
+
     // MARK: Framing
 
     /// A lone event: [0x23][timestamp][0x22][record]. Bare before version 3.

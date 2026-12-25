@@ -20,17 +20,19 @@ Facts about the project:
 
 | Workflow | File | Runs on | What it does |
 | --- | --- | --- | --- |
-| Apple TV | `tvos.yml` | PRs touching `tvos/`, pushes to main | Launch logic tests on Linux (`swift test` on `tvos/Package.swift`), then Build IPA on macOS: an unsigned Release build packaged as `Kumori-<version>-tvos-unsigned.ipa`, uploaded as the `kumori-tvos` artifact |
+| Apple TV | `tvos.yml` | PRs touching `tvos/` or the workflow itself, pushes to main | Launch logic tests on Linux (`swift test` on `tvos/Package.swift`), then Build IPA on macOS: an unsigned Release build packaged as `Kumori-<version>-tvos-unsigned.ipa`, uploaded as the `kumori-tvos` artifact |
 | Apple TV Simulator | `tvos-simulator.yml` | PRs touching `tvos/` | Unit and UI tests on a tvOS simulator, fixture screenshots as the `kumori-tvos-captures` artifact. Takes around 25 minutes |
-| Apple TV input tests | `tvos-input.yml` | Changes to the input files | `swift test --package-path tvos/InputTests` |
-| Android | `android.yml` | Android changes | Rust library, Android APK, Kumori Link APK |
-| Desktop | `desktop.yml` | Desktop changes | Linux and Windows builds with an end to end test |
+| Apple TV input tests | `tvos-input.yml` | PRs and pushes to main that touch the input files | `swift test --package-path tvos/InputTests` |
+| Android | `android.yml` | PRs and pushes to main with Android changes | Rust library, Android APK, Kumori Link tests, lint and APK |
+| Desktop | `desktop.yml` | PRs and pushes to main with desktop changes | Linux and Windows builds with an end to end test |
 | Release | `release.yml` | Manual dispatch only | Checks versions, builds the chosen apps, creates the GitHub release |
 
 Things to know about CI:
 
 - Each workflow cancels an older run of itself on the same branch when a new commit is pushed. If you push twice quickly, the first build is cancelled. That is expected, not a failure.
+- To run one simulator test or class, start Apple TV Simulator by hand with `only` set, such as `KumoriUITests/AppFocusTests`. It takes about 13 minutes instead of 35, and its test log is kept even when it passes. It does not replace the full run.
 - The IPA is ready as soon as the Build IPA job is green. Testers do not need to wait for the simulator job. Point them at the Build IPA artifact the moment it exists.
+- A push to a branch without a pull request builds nothing. Open a draft pull request to get a build.
 - When a build fails, the "Errors" step prints the unique `error:` lines. Read those first.
 - A Swift file that compiles on Linux (Launch logic) but uses something Apple only, or the reverse, will fail one of the two jobs. Keep `Kumori/Launch` Foundation only.
 

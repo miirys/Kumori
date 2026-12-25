@@ -53,7 +53,7 @@ enum LaunchStage: String, Codable, CaseIterable {
         switch self {
         case .select: return "Play pressed"
         case .presented: return "Player shown"
-        case .presentFailed: return "Player couldn't be shown"
+        case .presentFailed: return "Player couldn\u{2019}t be shown"
         case .allocate: return "Asked for a rig"
         case .refused: return "Request refused"
         case .accepted: return "Rig accepted"
@@ -62,12 +62,12 @@ enum LaunchStage: String, Codable, CaseIterable {
         case .audioSession: return "Audio session"
         case .signalingOpen: return "Connected to the rig"
         case .signalingClosed: return "Rig connection closed"
-        case .signalingSendFailed: return "Couldn't send to the rig"
+        case .signalingSendFailed: return "Couldn\u{2019}t send to the rig"
         case .signalingRetry: return "Signed in again"
         case .nativeStep: return "Native stream step"
         case .nativePlay: return "Native stream started"
-        case .offer: return "Rig sent its offer"
-        case .answerSent: return "Answer sent"
+        case .offer: return "Rig answered"
+        case .answerSent: return "Reply sent"
         case .ice: return "Network path"
         case .peer: return "Media connection"
         case .videoTrack: return "Video track"
@@ -162,22 +162,26 @@ final class LaunchTrace {
     var events: [TraceEvent] { lock.withLock { list } }
 
     func record(_ stage: LaunchStage, _ fields: TraceFields = TraceFields()) {
+        add(stage, fields, again: true)
+    }
+
+    /// Records a stage only the first time it happens in this attempt.
+    @discardableResult
+    func once(_ stage: LaunchStage, _ fields: TraceFields = TraceFields()) -> Bool {
+        add(stage, fields, again: false)
+    }
+
+    @discardableResult
+    private func add(_ stage: LaunchStage, _ fields: TraceFields, again: Bool) -> Bool {
         let e = lock.withLock { () -> TraceEvent? in
-            guard list.count < Self.limit else { return nil }
+            guard list.count < Self.limit, again || !seen.contains(stage) else { return nil }
             let e = TraceEvent(at: max(0, clock() - started), stage: stage, fields: fields)
             list.append(e)
             seen.insert(stage)
             return e
         }
         if let e { Self.log(id, e) }
-    }
-
-    /// Records a stage only the first time it happens in this attempt.
-    @discardableResult
-    func once(_ stage: LaunchStage, _ fields: TraceFields = TraceFields()) -> Bool {
-        let fresh = lock.withLock { !seen.contains(stage) }
-        if fresh { record(stage, fields) }
-        return fresh
+        return e != nil
     }
 
     func has(_ stage: LaunchStage) -> Bool { lock.withLock { seen.contains(stage) } }
