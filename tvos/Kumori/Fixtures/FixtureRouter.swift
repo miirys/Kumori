@@ -127,7 +127,6 @@ struct FixtureRoot: View {
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("ready-" + config.name)
             }
-            if FocusLog.on { FocusLogView() }
             if !config.linkScript.isEmpty {
                 Text(link.trace.joined(separator: " | "))
                     .font(.system(size: 4))

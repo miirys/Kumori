@@ -385,37 +385,6 @@ final class AppFocusTests: XCTestCase {
         }
     }
 
-    /// Temporary: prints what the focus engine did for each way of taking focus back.
-    func testFocusLog() {
-        for way in ["switch", "remove"] {
-            let app = FixtureHarness.launch("app-library", ["-focusLog", "1", "-removeHold", way == "remove" ? "1" : "0"])
-            // First a page that opens and closes in its own time, for when Play gets focus.
-            for wait in [3.0, 3.0, 1.2] {
-                reachContent(app, prefix: "lockup-")
-                XCUIRemote.shared.press(.select)
-                Thread.sleep(forTimeInterval: wait)
-                XCUIRemote.shared.press(.menu)
-                Thread.sleep(forTimeInterval: 2.5)
-                let line = "FOCUS \(way) opened for \(wait) s: ends on \(focused(app))"
-                XCTContext.runActivity(named: line) { _ in }
-            }
-            for (n, presses) in [(0.0, [XCUIRemote.Button.menu]), (0.25, [.menu]), (0, [.menu, .menu]), (0, [.menu, .select])].enumerated() {
-                reachContent(app, prefix: "lockup-")
-                XCUIRemote.shared.press(.select)
-                Thread.sleep(forTimeInterval: presses.0)
-                for b in presses.1 { XCUIRemote.shared.press(b) }
-                Thread.sleep(forTimeInterval: 3.5)
-                let line = "FOCUS \(way) case \(n): ends on \(focused(app)) state \(app.state.rawValue)"
-                XCTContext.runActivity(named: line) { _ in }
-                if focused(app).hasPrefix("detail-") { closePage() }
-            }
-            Thread.sleep(forTimeInterval: 1.2)
-            let log = app.descendants(matching: .any)["focus-log"].label
-            for l in log.split(separator: "\n") { XCTContext.runActivity(named: "FOCUS \(way) \(l)") { _ in } }
-            app.terminate()
-        }
-    }
-
     // MARK: Helpers
 
     private func closePage() {

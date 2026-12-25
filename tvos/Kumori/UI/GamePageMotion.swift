@@ -552,7 +552,7 @@ struct ChainRide: ViewModifier {
     let motion: GamePageMotion
     let piece: ChainPiece
     var blurs = true
-    /// Kept faintly there, for the focus engine.
+    /// Kept faintly there, so the focus engine always has something to land on.
     var floor: CGFloat = 0
     @Environment(\.tvReduceMotion) private var reduced
 

@@ -423,19 +423,6 @@ final class LinkNavigator: ObservableObject {
             .joined(separator: " ")
     }
 
-#if DEBUG
-    static var focusedDescription: String {
-        guard let window = shared.window else { return "no window" }
-        guard let item = UIFocusSystem.focusSystem(for: window)?.focusedItem else { return "nil" }
-        var chain: [String] = []
-        var env = item.parentFocusEnvironment
-        while let e = env, chain.count < 40 { chain.append(String(String(describing: type(of: e)).prefix(26))); env = e.parentFocusEnvironment }
-        let keep = chain.filter { $0.contains("Tab") || $0.contains("Hosting") }.prefix(4).joined(separator: ">")
-        let f = frame(of: item, in: window).map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "no frame"
-        return "\(name(item).prefix(60)) \(f) in \(keep)"
-    }
-#endif
-
     /// The item's frame in window coordinates. SwiftUI's items aren't views: their frame is in
     /// the coordinate space of the nearest container above them.
     private static func frame(of item: UIFocusItem, in window: UIWindow) -> CGRect? {

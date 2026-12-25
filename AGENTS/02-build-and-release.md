@@ -30,6 +30,7 @@ Facts about the project:
 Things to know about CI:
 
 - Each workflow cancels an older run of itself on the same branch when a new commit is pushed. If you push twice quickly, the first build is cancelled. That is expected, not a failure.
+- To run one simulator test or class, start Apple TV Simulator by hand with `only` set, such as `KumoriUITests/AppFocusTests`. It takes about 13 minutes instead of 35, and its test log is kept even when it passes. It does not replace the full run.
 - The IPA is ready as soon as the Build IPA job is green. Testers do not need to wait for the simulator job. Point them at the Build IPA artifact the moment it exists.
 - A push to a branch without a pull request builds nothing. Open a draft pull request to get a build.
 - When a build fails, the "Errors" step prints the unique `error:` lines. Read those first.

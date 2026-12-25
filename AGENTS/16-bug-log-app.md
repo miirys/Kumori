@@ -48,10 +48,11 @@ The second half of the bug log: the interface, the account, library and settings
 
 ### Back while a game page was opening landed on the tab bar
 - Symptom: Select, then Back at once: the page went away, but focus was on the tab bar, so the next Select opened nothing and the next Back left the app.
-- Cause: a new page takes a moment to get focus. Until then the press goes to the card underneath, and from there to the tab view.
-- Fix: while a page is up, Back on the screens under it goes to the page (`gamePageBack`, `MainView.pageBack`). That alone was not enough: the system still chose the tab bar once the page had gone. So the card or button the page came from asks for focus back (`TakesFocusBack`), and after a page that never had focus it asks until focus has stayed.
-- A press while the page was going left the card's `FocusState` on with focus on the tab bar: the card stayed open and asking again did nothing. The check is against the focus engine (`LinkNavigator.focusedFrame`), and a stale state is turned off before it is turned on.
-- Avoid: a cover is not the only thing that can get a press while it comes up. Test Back at 0, 0.1, 0.25 and 0.5 s after Select (`testBackWhileOpeningEndsOnTheCard`).
+- Cause: the card gives up focus as the page comes up, and Play had none for the first second or two. With nothing focused the system takes Back itself, pulls the page down without asking it, and picks the tab bar.
+- Fix: the page holds focus from its first frame with a clear button (`detail-opening`) that goes away once the buttons are up and Play takes over (`DetailView.holding`). Back then always reaches the page.
+- Tried and dropped: catching Back on the screens underneath (it never arrived there), and asking for focus back on the card afterwards (it worked now and then).
+- Asking for Play while the clear button was still there did nothing, however often. It has to be removed in the same step.
+- Avoid: never show a screen with nothing focused, even for a moment. Test Back at 0, 0.1, 0.25 and 0.5 s after Select (`testBackWhileOpeningEndsOnTheCard`). Record what `UIFocusSystem` says before choosing a fix: three guesses here were wrong.
 
 ### End Game confirmation reported both End and Cancel
 - Cause: a 0.35 s fallback that ends the session when the dialog's dismissal is not reported cleared the confirmation, so the late dismissal also called cancel. Caught by the focus tests.
