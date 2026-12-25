@@ -76,6 +76,8 @@ The pointer on screen is always the system's own. The rig only decides what it l
 - Qt sends nothing when it believes its arrow is already up. Put the arrow back first, then hand over to Qt, or the game's pointer stays over the menu.
 - Qt hears each key too. `StreamInput` holds back every key that went to the game or was a shortcut, so the G of Ctrl+G does not also press something in the menu it opened.
 
+- `keyboardLayout()` in `KeyboardLayout.h` gives the player's layout as GeForce NOW names it, for the session request. It takes the active layout's name from the keymap and looks it up in the system's own list (libxkbregistry). The names are NVIDIA's and some are odd: Spanish is `es-ES_tradnl`, a Japanese 106 key board is `ja-106`. NVIDIA has none for Dvorak, Colemak, Bepo or Neo, so those get their language's normal layout.
+
 To try it without a stream, build and run the `pointer_lab` target. It opens a window with a pretend rig and takes commands on standard input; the top of `pc/tests/pointer_lab.cpp` lists them. `input_test` holds the byte sequences and the rules above.
 
 Checked with the pretend rig on KWin, sway, Xvfb and XWayland, at 100, 125, 150 and 200 percent. Not yet checked against a real rig, on GNOME's compositor, or with a physical mouse.

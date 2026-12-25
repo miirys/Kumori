@@ -5,6 +5,7 @@
 
 #include <QMargins>
 #include <QSize>
+#include <QString>
 
 #include <cstdint>
 #include <functional>
@@ -43,5 +44,10 @@ const char* const* themeNames(PointerShape shape);
 // Both take the toolkit's own connection. X11 opens a second one to the same server.
 std::unique_ptr<WindowInput> makeWaylandInput(void* display, InputCore::Events events, WindowInput::Hooks hooks);
 std::unique_ptr<WindowInput> makeX11Input(void* toolkitDisplay, InputCore::Events events, WindowInput::Hooks hooks);
+
+// XKB's name for the layout that is switched on, or empty. For the interface's thread, on the
+// toolkit's connection.
+QString waylandLayoutName(void* display);
+QString x11LayoutName(void* display);
 
 } // namespace kumori

@@ -4,10 +4,12 @@
 // game: "shape 0" hides the pointer, "shape 1 50 50" brings the arrow back at half the width and
 // height, "image FILE X Y" shows a picture with its hotspot, "menu 1" and "menu 0" open and close
 // the menu, "full 1" and "full 0" switch full screen, "grab 1" takes the desktop's shortcuts,
-// "stall 500" holds the interface up for half a second.
+// "stall 500" holds the interface up for half a second, "layout" prints the keyboard layout.
 
+#include "input/KeyboardLayout.h"
 #include "input/StreamInput.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -137,6 +139,11 @@ int main(int argc, char** argv)
                 input.setMenuOpen(words[1] == "1");
             } else if (words[0] == "grab" && words.size() > 1) {
                 input.setKeyboardGrab(words[1] == "1");
+            } else if (words[0] == "layout") {
+                QElapsedTimer took;
+                took.start();
+                const QByteArray tag = keyboardLayout().toLatin1();
+                std::printf("layout %s in %lld ms\n", tag.constData(), static_cast<long long>(took.elapsed()));
             } else if (words[0] == "stall" && words.size() > 1) {
                 QThread::msleep(words[1].toULong());
             } else if (words[0] == "full" && words.size() > 1) {
