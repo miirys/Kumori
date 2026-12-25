@@ -44,6 +44,12 @@ Entry shape:
 - Fix: remember each session's route and mode (`Player.remember`, `Player.recall`), and resume with `adopt` at the session's own mode, as the client that mode needs.
 - Avoid: polls, claims and ends must always use the identity the session was created with.
 
+### A game left running could not be resumed
+- Symptom: "That session has ended" after Leave Game Running or after closing the app, while NVIDIA's own app could go back to the same game.
+- Cause: found in the code and in a log from the Windows app, which asked the same way. The rig answers 404 for a session its player has left, and Kumori stopped at the first 404. Statuses 4 to 6, a session that was left or is coming back, were also read as over.
+- Fix: every address that may know the session is asked, and 4 to 6 are waited out (`Cloudmatch.claim`, checked by `LeftSessionTests`). End Game had the same fault and took the rig's 404 for the end. Built, not yet tested on a TV.
+- Avoid: one server not knowing a session says nothing about the others.
+
 ### A picked up session sent no picture forever
 - Symptom: resuming a session sat on a black screen.
 - Cause: some picked up sessions never send an offer.

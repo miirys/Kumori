@@ -101,6 +101,10 @@ Session status: 1 is setting up or queued, 2 is ready, 3 is streaming. Once a se
 
 - Remember how each session was started: route and mode (`Player.remember` and `Player.recall`). Resume it the same way. An earlier version resumed every session as the TV client, which capped a 4K or 120 fps session at 60 fps and gave wrong colours.
 - With `adopt`, ask for the size and rate the session is already running at, whatever Settings say, and as the client that size needs. A rig asked to resume at a different mode can fail to come back.
+- A 404 from one address does not mean the session is over. A rig forgets a session soon after its player leaves, while the region still lists it and NVIDIA's own app can go back to it. `Cloudmatch.claim` asks every address that may know it (`Cloudmatch.bases`: the rig, the control address, the regions), and only calls it ended when all of them say 404. `Cloudmatch.end` works the same way.
+- Status 4 and 5 are a session its player has left, 6 is one on its way back. None of them is over, and a session can stay in them for a while after the claim.
+- `SESSION_NOT_PAUSED` as the answer to a claim means nobody has left it, as after a crash. Connect to it. This comes from other open clients and has not been seen here yet.
+- A native session can be ready a moment before it lists its RTSPS address. The claim waits up to 20 seconds for it.
 - A session still queued or setting up can only be followed, not claimed. Follow it until it is ready, then claim it.
 - If a picked up session gives no picture within 40 seconds, end it once and start fresh at 1080p60. Do not loop.
 - While a stream is up, ignore Play or Resume presses that arrive from the browsing screens underneath (they can come through from a controller). The log line says "ignored Play/Resume".

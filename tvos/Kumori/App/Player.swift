@@ -229,7 +229,7 @@ final class Player: ObservableObject {
         menuOpen = false
         if let s, let cm {
             var bases = [s.controlBase]
-            if let r = resumed { bases += Cloudmatch.endBases(r) }
+            if let r = resumed { bases += Cloudmatch.bases(r) }
             bases += places().map(\.url)
             endForSure(s.id, cm, bases)
         } else if let r = resumed {
@@ -658,6 +658,7 @@ final class Player: ObservableObject {
                     self.phase = position > 0 ? .queued(position) : .starting("Waiting for your session")
                 }
             }
+            noteAnswers(cm)
             // Resume at the mode the session runs at, not the one in Settings: a rig asked to come
             // back at another size can fail to. Settings stay as they are for the next game.
             // The way and mode this TV started the session with, when it did: picked up any
@@ -668,7 +669,7 @@ final class Player: ObservableObject {
             // elsewhere adopts the mode its listing shows: adopting a known one too replaced
             // the remembered mode in the request with the listing's, while the stream and
             // the HDMI rate were then set up for the remembered one.
-            let s = try await cm.claim(a, claimRequest(a.appId, keep: known?.route, mode: known?.mode),
+            let s = try await cm.claim(placed(a), claimRequest(a.appId, keep: known?.route, mode: known?.mode),
                                        adopt: known == nil && !safeAttempt, allowNative: nativeAllowed)
             // What the claim really asked for wins over the session's listing, which can
             // still show an older mode, and over the request passed in, which adopting can
@@ -685,6 +686,23 @@ final class Player: ObservableObject {
             }
             trace?.record(.seatReady, TraceFields(width: s.width, height: s.height, fps: s.fps, note: "resume"))
             return s
+        }
+    }
+
+    /// The session with every region that may know it, for when its rig has forgotten it.
+    private func placed(_ a: ActiveSession) -> ActiveSession {
+        var a = a
+        a.hosts += (places().map(\.url) + [app.streamingBase]).map(Cloudmatch.host(of:))
+        return a
+    }
+
+    /// Puts what each place says about a session being picked up in this launch's log.
+    private func noteAnswers(_ cm: Cloudmatch) {
+        cm.onAnswer = { [weak self, weak cm] line in
+            Task { @MainActor in
+                guard let self, let cm, self.cloud === cm else { return }
+                self.trace?.record(.allocate, TraceFields(note: line))
+            }
         }
     }
 
@@ -1158,7 +1176,8 @@ final class Player: ObservableObject {
         let keep = route
         begin(game, step: step, again: true) { [self] cm in
             phase = .starting(step)
-            return try await cm.claim(a, claimRequest(appId, keep: keep, mode: mode))
+            noteAnswers(cm)
+            return try await cm.claim(placed(a), claimRequest(appId, keep: keep, mode: mode))
         }
     }
 
@@ -1276,7 +1295,7 @@ final class Player: ObservableObject {
         if requesting, let g { sweepOrphans(g, known: known) }
         if let s, let cm {
             var bases = [s.controlBase]
-            if let r = resumed { bases += Cloudmatch.endBases(r) }
+            if let r = resumed { bases += Cloudmatch.bases(r) }
             bases += places().map(\.url)
             endForSure(s.id, cm, bases)
         } else if let r = resumed {
@@ -1307,7 +1326,7 @@ final class Player: ObservableObject {
 
     /// Ends a session running elsewhere without opening it.
     func quit(_ a: ActiveSession) {
-        endForSure(a.sessionId, Cloudmatch { [app] force in try await app.serviceToken(force: force) }, Cloudmatch.endBases(a))
+        endForSure(a.sessionId, Cloudmatch { [app] force in try await app.serviceToken(force: force) }, Cloudmatch.bases(a))
     }
 
     /// Asks the server to end a session, then checks that it is gone, and asks again where
@@ -1327,7 +1346,7 @@ final class Player: ObservableObject {
                 await app.refreshSessions()
                 guard let still = app.listedSession(id) else { break }
                 // Still listed: ask where the list says it lives, then everywhere else again.
-                bases = Cloudmatch.endBases(still) + first
+                bases = Cloudmatch.bases(still) + first
             }
             // The server took the end and only lists it as winding down: keep it off Home.
             // Still queued, ready or streaming: show it again, so it can be ended once more.

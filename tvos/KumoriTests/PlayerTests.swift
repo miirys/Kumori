@@ -71,8 +71,86 @@ final class PlayerTests: XCTestCase {
         Player.remember("offline", route: .native, mode: (3840, 2160, 60))
         player.resume(ActiveSession(sessionId: "offline", appId: "100", base: "https://example.com/", host: "example.com"), game: game)
         try await wait { self.stopped }
-        // The session was looked at once and claimed once, as the native client only.
-        XCTAssertEqual(StubProtocol.count("/v2/session/offline"), 2)
+        // Both places were looked at once and claimed once, as the native client only.
+        XCTAssertEqual(StubProtocol.count("/v2/session/offline"), 4)
         XCTAssertTrue(player.holdsSession)
+    }
+}
+
+/// Picking up and ending a session that its rig has forgotten and its region still keeps.
+final class LeftSessionTests: XCTestCase {
+    private let left = ActiveSession(sessionId: "left", appId: "100", base: "https://eu.cloudmatchbeta.nvidiagrid.net/", host: "rig.example.com")
+    private let ask = LaunchRequest(appId: "100", width: 1920, height: 1080, fps: 60)
+
+    private final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [String] = []
+        func add(_ s: String) { lock.withLock { list.append(s) } }
+        func count(_ s: String) -> Int { lock.withLock { list.filter { $0 == s }.count } }
+    }
+
+    private static func session(_ status: Int) -> (Int, String) {
+        (200, #"{"requestStatus":{"statusCode":1},"session":{"sessionId":"left","status":\#(status)}}"#)
+    }
+
+    override func tearDown() { StubProtocol.install { _ in nil } }
+
+    /// The first 404 used to be the end of it: "That session has ended", for a game that NVIDIA's
+    /// own app could still go back to.
+    func testAGameItsRigForgotIsResumedThroughItsRegion() async throws {
+        let seen = Seen()
+        StubProtocol.install { r in
+            let place = r.url?.host == "rig.example.com" ? "rig" : "region"
+            seen.add("\(r.httpMethod ?? "") \(place)")
+            if place == "rig" { return (404, "{}") }
+            // Left, then on its way back, then ready.
+            let n = seen.count("GET region")
+            return Self.session(r.httpMethod == "PUT" || n < 2 ? 5 : n == 2 ? 6 : 2)
+        }
+        let s = try await Cloudmatch { _ in "t" }.claim(left, ask)
+        XCTAssertTrue(s.ready)
+        XCTAssertEqual(s.controlBase, "https://eu.cloudmatchbeta.nvidiagrid.net")
+        XCTAssertEqual(seen.count("PUT region"), 1)
+    }
+
+    /// After a crash the session still counts as playing, and the service won't resume it.
+    func testAGameNobodyLeftIsConnectedTo() async throws {
+        StubProtocol.install { r in
+            r.httpMethod == "PUT"
+                ? (400, #"{"requestStatus":{"statusCode":9,"statusDescription":"SESSION_NOT_PAUSED"}}"#)
+                : Self.session(3)
+        }
+        let s = try await Cloudmatch { _ in "t" }.claim(left, ask)
+        XCTAssertTrue(s.ready)
+    }
+
+    func testASessionNobodyKnowsHasEnded() async {
+        StubProtocol.install { _ in (404, "{}") }
+        do {
+            _ = try await Cloudmatch { _ in "t" }.claim(left, ask)
+            XCTFail("claimed a session that is over")
+        } catch {
+            XCTAssertEqual((error as? SessionError)?.gone, true)
+        }
+    }
+
+    /// End Game took the rig's 404 for the end, and the game went on running.
+    func testEndingAsksTheRegionToo() async {
+        let seen = Seen()
+        StubProtocol.install { r in
+            let rig = r.url?.host == "rig.example.com"
+            seen.add(rig ? "rig" : "region")
+            return rig ? (404, "{}") : Self.session(7)
+        }
+        let done = await Cloudmatch { _ in "t" }.end(id: "left", bases: Cloudmatch.bases(left))
+        XCTAssertTrue(done)
+        XCTAssertEqual(seen.count("region"), 1)
+    }
+
+    /// A place that can't be reached may still have the game.
+    func testAnEndNobodyConfirmedIsNotAnEnd() async {
+        StubProtocol.install { r in r.url?.host == "rig.example.com" ? (404, "{}") : nil }
+        let done = await Cloudmatch { _ in "t" }.end(id: "left", bases: Cloudmatch.bases(left))
+        XCTAssertFalse(done)
     }
 }
