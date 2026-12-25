@@ -208,7 +208,12 @@ void RtpVideo::packet(View rtp, Clock::time_point now)
             std::int64_t s = *transport;
             if (m_arrivalHighest) s = *m_arrivalHighest + std::int16_t(std::uint16_t(*transport) - std::uint16_t(*m_arrivalHighest));
             m_arrivalHighest = std::max(m_arrivalHighest.value_or(s), s);
-            m_arrivals.emplace(s, now);
+            // One from before all that is remembered says nothing the rig still wants to know.
+            const bool stale = m_arrivalNext && s < *m_arrivalNext && (m_arrivals.empty() || s < m_arrivals.begin()->first);
+            if (!stale) {
+                m_arrivals.emplace(s, now);
+                m_arrivalNext = std::min(m_arrivalNext.value_or(s), s);
+            }
         }
         const auto extend = [this](std::uint16_t s) { return m_highest ? *m_highest + std::int16_t(s - std::uint16_t(*m_highest)) : std::int64_t(s) + 65536; };
         ++m_counters.packets;
@@ -234,7 +239,7 @@ void RtpVideo::packet(View rtp, Clock::time_point now)
     for (auto& u : ready) m_onUnit(std::move(u));
 }
 
-void RtpVideo::store(std::int64_t s, std::uint32_t timestamp, bool marker, View payload, Clock::time_point now, bool)
+void RtpVideo::store(std::int64_t s, std::uint32_t timestamp, bool marker, View payload, Clock::time_point now, bool resent)
 {
     if (!m_highest) {
         m_highest = s;
@@ -255,7 +260,13 @@ void RtpVideo::store(std::int64_t s, std::uint32_t timestamp, bool marker, View 
         }
         m_highest = s;
     }
-    m_holes.erase(s);
+    if (const auto hole = m_holes.find(s); hole != m_holes.end()) {
+        if (resent && hole->second.asked == 1) {
+            const double ms = std::chrono::duration<double, std::milli>(now - hole->second.askedAt).count();
+            m_resendMs = m_resendMs < 0 ? ms : m_resendMs * 0.8 + ms * 0.2;
+        }
+        m_holes.erase(hole);
+    }
     m_waiting.emplace(s, Slot{Bytes(payload.begin(), payload.end()), timestamp, marker});
     drain(now);
 }
@@ -315,7 +326,9 @@ void RtpVideo::tick(Clock::time_point now, double rttMs)
     {
         std::scoped_lock hold(m_lock);
         if (!m_highest) return;
-        const auto rtt = std::chrono::microseconds(std::int64_t(std::clamp(rttMs > 0 ? rttMs : 40.0, 5.0, 300.0) * 1000));
+        // What the rig really took the last few times beats any other measure.
+        const double way = m_resendMs > 0 ? m_resendMs : rttMs > 0 ? rttMs : 40;
+        const auto rtt = std::chrono::microseconds(std::int64_t(std::clamp(way, 5.0, 300.0) * 1000));
         // Two chances for the packet to be sent again, and no longer than a player would notice.
         const auto patience = std::clamp<Clock::duration>(rtt * 5 / 2 + 20ms, 60ms, 250ms);
         while (!m_holes.empty() && now - m_holes.begin()->second.since > patience) giveUp(now);
@@ -405,12 +418,16 @@ void RtpVideo::sendReport(Clock::time_point now)
 void RtpVideo::sendArrivals(Clock::time_point now)
 {
     m_arrivalsAt = now;
-    while (!m_arrivals.empty()) {
-        const std::int64_t base = m_arrivals.begin()->first;
+    // A packet that came late is reported together with those after it, although they were in an
+    // earlier report. Left out, they would read as lost, and the rig would cut the bitrate.
+    while (m_arrivalNext) {
+        const auto start = m_arrivals.lower_bound(*m_arrivalNext);
+        if (start == m_arrivals.end()) break;
+        const std::int64_t base = start->first;
         const auto last = std::prev(m_arrivals.end())->first;
         const auto count = std::uint16_t(std::min<std::int64_t>(last - base + 1, 700));
         const auto ticks = [this](Clock::time_point t) { return std::chrono::duration_cast<std::chrono::microseconds>(t - m_epoch).count() / 250; };
-        const std::int64_t reference = ticks(m_arrivals.begin()->second) / 256; // 64 ms steps
+        const std::int64_t reference = ticks(start->second) / 256; // 64 ms steps
         std::int64_t at = reference * 256;
         std::vector<std::uint8_t> symbols(count, 0);
         Writer deltas;
@@ -422,8 +439,8 @@ void RtpVideo::sendArrivals(Clock::time_point now)
             symbols[i] = d >= 0 && d <= 255 ? 1 : 2;
             if (symbols[i] == 1) deltas.u8(std::uint8_t(d));
             else deltas.be(std::int16_t(d));
-            m_arrivals.erase(it);
         }
+        m_arrivalNext = base + count;
         Writer w;
         w.u8(0x80 | 15).u8(205).be(std::uint16_t(0)).be(OwnSsrc).be(m_ssrc).be(std::uint16_t(base)).be(count);
         w.u8(std::uint8_t(reference >> 16)).u8(std::uint8_t(reference >> 8)).u8(std::uint8_t(reference)).u8(m_arrivalCount++);
@@ -443,6 +460,7 @@ void RtpVideo::sendArrivals(Clock::time_point now)
         w[3] = std::uint8_t(words);
         m_send(w.take());
     }
+    while (!m_arrivals.empty() && m_arrivals.begin()->first < m_arrivalNext.value_or(0) && now - m_arrivals.begin()->second > 500ms) m_arrivals.erase(m_arrivals.begin());
 }
 
 void RtpVideo::sendBitrate()

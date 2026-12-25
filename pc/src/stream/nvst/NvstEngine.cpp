@@ -187,7 +187,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         co_await rtsps->open(endpoint, m_config.session.id);
         if (gone()) co_return refuse(u"called off"_s);
         step = 1;
-        auto a = co_await rtsps->ask("OPTIONS", m_address, m_common);
+        auto a = co_await rtsps->ask("OPTIONS", m_address, m_common, {}, 5000);
         if (gone()) co_return refuse(u"called off"_s);
         if (a.code != 200) co_return refuse(u"OPTIONS gave %1"_s.arg(a.code));
 

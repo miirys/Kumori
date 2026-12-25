@@ -10,6 +10,9 @@
 #include <QQuickWindow>
 #include <QTest>
 
+#include <chrono>
+#include <thread>
+
 extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/hwcontext.h>
@@ -109,6 +112,38 @@ private slots:
     {
         QFETCH(int, format);
         showsQuarters(picture(AVPixelFormat(format)));
+    }
+
+    // The interface does nothing for a quarter of a second, and the stream must not notice.
+    void whileTheInterfaceIsBusy()
+    {
+        showsQuarters(picture(AV_PIX_FMT_NV12));
+        const qint64 before = player.feed()->presented();
+        std::thread decoder([this] {
+            for (int i = 0; i < 12; ++i) {
+                player.feed()->offer(picture(AV_PIX_FMT_NV12));
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        });
+        decoder.join();
+        const qint64 drawn = player.feed()->presented() - before;
+        QVERIFY2(drawn >= 8, qPrintable(QStringLiteral("only %1 of 12 were drawn").arg(drawn)));
+    }
+
+    // A stream that is over leaves its last picture until it has been out of sight.
+    void lastPictureStays()
+    {
+        showsQuarters(picture(AV_PIX_FMT_NV12));
+        const auto corner = [this] { return window.grabWindow().pixelColor(8, 8); };
+        const QColor red = corner();
+        player.feed()->reset();
+        QTest::qWait(50);
+        QCOMPARE(corner(), red);
+        item.setVisible(false);
+        QTest::qWait(50);
+        item.setVisible(true);
+        QTest::qWait(50);
+        QVERIFY(corner() != red);
     }
 
 #ifdef Q_OS_WIN

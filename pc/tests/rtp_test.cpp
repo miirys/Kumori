@@ -1,0 +1,108 @@
+// Feeds the browser route's receiver packets in awkward orders and reads the reports it sends.
+
+#include "stream/webrtc/RtpVideo.h"
+
+#include <QTest>
+
+#include <map>
+
+using namespace kumori;
+using namespace std::chrono_literals;
+
+class RtpTest : public QObject {
+    Q_OBJECT
+
+    using Clock = RtpVideo::Clock;
+    static constexpr int Extension = 3;
+
+    // One packet of one picture, numbered both as video and for the arrival reports.
+    static Bytes packet(int n)
+    {
+        Writer w;
+        w.u8(0x90).u8(0x80 | 96).be(std::uint16_t(n)).be(std::uint32_t(n) * 1500).be(std::uint32_t(7));
+        w.be(std::uint16_t(0xbede)).be(std::uint16_t(1)).u8(Extension << 4 | 1).be(std::uint16_t(n)).u8(0);
+        w.u8(0x65).u8(0x88).u8(1);
+        return w.take();
+    }
+
+    // What an arrival report says of each packet in it.
+    static std::map<int, bool> read(const Bytes& b)
+    {
+        std::map<int, bool> out;
+        Reader r(b);
+        r.skip(12);
+        const int base = r.be<std::uint16_t>(), count = r.be<std::uint16_t>();
+        r.skip(4);
+        for (int i = 0; i < count; i += 7) {
+            const int chunk = r.be<std::uint16_t>();
+            for (int k = 0; k < 7 && i + k < count; ++k) out[base + i + k] = (chunk >> (12 - 2 * k)) & 3;
+        }
+        return out;
+    }
+
+private slots:
+    // A packet that comes after the report on its neighbours must not make them read as lost.
+    void lateArrivals()
+    {
+        std::vector<std::map<int, bool>> reports;
+        RtpVideo video({.codec = Codec::H264, .payload = 96, .feedbackExtension = Extension}, [](AccessUnit) {},
+                       [&](Bytes b) { if (b[1] == 205 && (b[0] & 31) == 15) reports.push_back(read(b)); });
+        auto now = Clock::now();
+        const auto come = [&](int n) { video.packet(packet(n), now += 1ms); };
+        const auto report = [&] { video.tick(now += 60ms, 20); };
+
+        for (int n = 100; n < 120; ++n) if (n != 105) come(n);
+        report();
+        QCOMPARE(reports.size(), 1u);
+        for (const auto& [n, here] : reports[0]) QCOMPARE(here, n != 105);
+
+        come(105);
+        for (int n = 120; n < 130; ++n) come(n);
+        report();
+        QCOMPARE(reports.size(), 2u);
+        QCOMPARE(reports[1].begin()->first, 105);
+        QCOMPARE(reports[1].rbegin()->first, 129);
+        for (const auto& [n, here] : reports[1]) QVERIFY2(here, qPrintable(QString::number(n)));
+
+        // Nothing new, nothing to say. And one that is far too late is passed over.
+        report();
+        QCOMPARE(reports.size(), 2u);
+        now += 700ms;
+        report();
+        come(101);
+        report();
+        QCOMPARE(reports.size(), 2u);
+        come(130);
+        report();
+        QCOMPARE(reports.size(), 3u);
+        QCOMPARE(reports[2].size(), 1u);
+    }
+
+    // The wait before asking again follows how long the rig really takes, whatever else is claimed.
+    void asksAgainInTime()
+    {
+        int asked = 0;
+        RtpVideo video({.codec = Codec::H264, .payload = 96, .resend = 97}, [](AccessUnit) {}, [&](Bytes b) { if (b[1] == 205 && (b[0] & 31) == 1) ++asked; });
+        auto now = Clock::now();
+        const auto again = [](int n) {
+            Bytes b = packet(n);
+            b[1] = 0x80 | 97;
+            b.insert(b.begin() + 20, {std::uint8_t(n >> 8), std::uint8_t(n)});
+            return b;
+        };
+        video.packet(packet(1), now);
+        video.packet(packet(3), now += 1ms);
+        video.tick(now += 4ms, 100);
+        QCOMPARE(asked, 1);
+        video.packet(again(2), now += 10ms);
+        video.packet(packet(5), now += 1ms);
+        video.tick(now += 4ms, 100);
+        QCOMPARE(asked, 2);
+        video.tick(now += 20ms, 100);
+        QCOMPARE(asked, 3);
+        QCOMPARE(video.counters().lost, 0);
+    }
+};
+
+QTEST_APPLESS_MAIN(RtpTest)
+#include "rtp_test.moc"

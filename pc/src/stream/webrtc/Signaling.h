@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHostAddress>
 #include <QJsonObject>
 #include <QTimer>
 #include <QWebSocket>
@@ -20,6 +21,9 @@ public:
     void sendAnswer(const QString& sdp, const QString& companion);
     void sendCandidate(const QString& candidate, const QString& mid);
     void askForKeyframe();
+    // Where the server is, while the socket is open.
+    QHostAddress server() const { return m_socket.peerAddress(); }
+    quint16 port() const { return m_socket.peerPort(); }
 
 signals:
     void opened();
