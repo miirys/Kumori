@@ -325,7 +325,9 @@ struct WaylandBackend::Wayland {
                     static_cast<Wayland*>(self)->wheel.fine += value;
             },
             .axis_relative_direction = [](void*, wl_pointer*, std::uint32_t, std::uint32_t) {},
+#ifdef WL_POINTER_WARP_SINCE_VERSION // only in newer copies of the protocol
             .warp = [](void*, wl_pointer*, wl_fixed_t, wl_fixed_t) {},
+#endif
         };
         wl_pointer_add_listener(pointer.get(), &listener, this);
         if (shapes)

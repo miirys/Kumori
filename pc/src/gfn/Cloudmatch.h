@@ -43,7 +43,10 @@ public:
     int statusCode() const { return m_status; }
     const QString& detail() const { return m_detail; }
     Refusal refusal() const { return classify(m_status, code(), m_detail); }
-    bool ended() const { return code() == 404; }
+    // Kumori's own status for a session whose listing says that it is over.
+    static constexpr int Over = -1;
+    // The session is no longer there: nothing left to connect to or to end.
+    bool ended() const { return code() == 404 || m_status == Over; }
 
 private:
     int m_status;

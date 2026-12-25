@@ -62,6 +62,20 @@ private:
     std::optional<double> m_since;
 };
 
+// The rig's own limit on one session. It repeats how long is left as it likes, so that is said once
+// at each mark, and not at all with more than an hour to go.
+struct SessionEnd {
+    static int minutes(int seconds) { return (seconds + 59) / 60; }
+    // The mark that has been reached, in minutes, or 0.
+    static int mark(int seconds)
+    {
+        if (seconds <= 0) return 0;
+        int out = 0;
+        for (const int m : {60, 30, 15, 10, 5, 2, 1}) if (minutes(seconds) <= m) out = m;
+        return out;
+    }
+};
+
 // How long since anyone touched anything, and when that ends the session.
 class IdleClock {
 public:
