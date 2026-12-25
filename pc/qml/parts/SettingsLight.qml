@@ -78,7 +78,7 @@ Item {
     Timer {
         interval: 33
         repeat: true
-        running: light.visible && !light.covered && !App.reduced && App.awake
+        running: App.rich && light.visible && !light.covered && !App.reduced && App.awake
         onTriggered: { silk.time = (silk.time + 0.033) % 20000; silk.place(); }
     }
     ShaderEffect {

@@ -3,6 +3,7 @@ id: app.kumori.Kumori
 runtime: org.kde.Platform
 runtime-version: '6.11'
 sdk: org.kde.Sdk
+default-branch: stable
 command: kumori
 finish-args:
   - --share=network
