@@ -90,6 +90,9 @@ endif()
 # The account, the library, settings and the player's state.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/gfn/*.cpp src/gfn/*.h src/app/*.cpp src/app/*.h
     src/pads/*.cpp src/pads/*.h src/ui/*.cpp src/ui/*.h src/stream/*.cpp src/stream/*.h src/stream/media/*.cpp src/stream/media/*.h src/stream/webrtc/*.cpp src/stream/webrtc/*.h src/stream/nvst/*.cpp src/stream/nvst/*.h)
+if(NOT UNIX OR APPLE)
+    list(FILTER CORE_SOURCES EXCLUDE REGEX "/OneWindow\\.")
+endif()
 
 qt_add_executable(kumori src/main.cpp ${CORE_SOURCES})
 target_include_directories(kumori PRIVATE src src/app src/core src/gfn src/stream src/stream/media src/pads src/ui)
@@ -158,6 +161,10 @@ if(BUILD_TESTING)
     add_executable(input_test tests/input_test.cpp)
     target_link_libraries(input_test PRIVATE kumori_input Qt6::Test)
     add_test(NAME input COMMAND input_test)
+    add_executable(pads_test tests/pads_test.cpp src/pads/Pads.cpp src/pads/PadSender.cpp src/pads/Pads.h)
+    target_include_directories(pads_test PRIVATE src src/pads src/stream)
+    target_link_libraries(pads_test PRIVATE Qt6::Test Qt6::Qml SDL3::SDL3)
+    add_test(NAME pads COMMAND pads_test)
     add_executable(pointer_lab EXCLUDE_FROM_ALL tests/pointer_lab.cpp)
     target_link_libraries(pointer_lab PRIVATE kumori_input Qt6::Quick)
     # What the window makes of a decoded picture. It draws with the app's own files.

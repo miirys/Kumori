@@ -25,7 +25,7 @@ Facts about the project:
 | Apple TV input tests | `tvos-input.yml` | Changes to the input files | `swift test --package-path tvos/InputTests` |
 | Android | `android.yml` | Android changes | Rust library, Android APK, Kumori Link APK |
 | Desktop | `desktop.yml` | Desktop changes | Linux and Windows builds with an end to end test |
-| PC | `pc.yml` | Changes to `pc/` | The Nix package with its tests, and the Flatpak as the `kumori-flatpak` artifact |
+| PC | `pc.yml` | Changes to `pc/` | The Nix package with its tests, the Flatpak as the `kumori-flatpak` artifact, and the Windows installer and zip as `kumori-windows` |
 | Release | `release.yml` | Manual dispatch only | Checks versions, builds the chosen apps, creates the GitHub release |
 
 Things to know about CI:

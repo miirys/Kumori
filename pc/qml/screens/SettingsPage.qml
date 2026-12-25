@@ -83,7 +83,8 @@ Item {
 
     Column {
         id: rail
-        x: Theme.safeX
+        // On a very wide window both stay together in the middle, so a row's value is near its name.
+        x: Math.max(Theme.safeX, (Theme.w - 2000) / 2)
         y: 140
         width: 460
         spacing: 24
@@ -158,7 +159,7 @@ Item {
         id: pane
         x: rail.x + rail.width + 40
         y: 140
-        width: Theme.w - Theme.safeX - x
+        width: Theme.w - rail.x - x
         height: Theme.h - y - Theme.safeY
         Keys.onPressed: e => {
             if (e.key === Qt.Key_Escape || e.key === Qt.Key_Back) {

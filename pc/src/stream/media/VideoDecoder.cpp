@@ -5,6 +5,7 @@
 #include <QLoggingCategory>
 
 #include <chrono>
+#include <utility>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -195,7 +196,7 @@ void VideoDecoder::nextWay()
     if (apart) m_apart = true;
     // Software is the last resort, so it is opened again rather than given up.
     else if (m_way + 1 < m_ways.size()) ++m_way;
-    m_errors = 0;
+    m_errors = m_silent = 0;
     std::scoped_lock hold(m_lock);
     m_needKey = true;
 }
@@ -263,7 +264,10 @@ bool VideoDecoder::decode(const AccessUnit& unit)
         }
         if (onDecoded) onDecoded(unit, ms);
     }
-    return any || m_ways[m_way].decode == Decode::V4l2 || m_codec == Codec::Av1;
+    // Some streams and drivers hold a picture or two back, which is no fault. One that takes a whole
+    // run of them and shows nothing is.
+    m_silent = any ? 0 : m_silent + 1;
+    return m_silent < 12;
 }
 
 void VideoDecoder::run()
@@ -306,6 +310,7 @@ void VideoDecoder::run()
             m_errors = 0;
             continue;
         }
+        const bool mute = std::exchange(m_silent, 0) >= 12;
         {
             std::scoped_lock hold(m_lock);
             ++m_counters.failed;
@@ -313,7 +318,7 @@ void VideoDecoder::run()
         }
         // One broken picture is the network's doing. A fresh one that will not decode is this way
         // of decoding.
-        if ((unit.key && ++m_errors >= 2) || std::exchange(m_unwanted, false)) nextWay();
+        if ((unit.key && ++m_errors >= 2) || std::exchange(m_unwanted, false) || mute) nextWay();
         else if (m_context) avcodec_flush_buffers(m_context);
         if (onKeyframeNeeded) onKeyframeNeeded();
     }
