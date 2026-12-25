@@ -85,7 +85,7 @@ QByteArray message(bool custom, int id, int x, int y, const QByteArray& file, co
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     Window window;
     window.setTitle("Pointer lab");
     window.setColor(QColor(40, 44, 60));
