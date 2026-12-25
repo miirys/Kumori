@@ -19,11 +19,6 @@ final class GamePageStage: ObservableObject {
     /// The page itself came up. The screen that opened it checks this, so a page that never
     /// appeared can't leave its picture over everything with nothing to press Back on.
     var presented = false
-    /// Back on the page itself, for a press that comes while focus is still on the tile. Set
-    /// while the page is up.
-    var back: (() -> Void)?
-    /// Something on the page has had focus.
-    var focused = false
     /// The whole screen, edge to edge, in the coordinates tiles are measured in (the
     /// window's). Never the stage view's own frame: that is laid out inside the TV's safe
     /// area, and a page grown to it stopped 80 points short of each side and 60 short of the
@@ -192,6 +187,8 @@ struct DetailView: View {
     /// Focus is below the first screen.
     @State private var below = false
     @FocusState private var focus: String?
+    /// Nothing on the page has had focus yet, and the page itself holds it.
+    @State private var holding = true
     /// The page's top left corner on screen, for carrying it inside the picture.
     @State private var pageOrigin: CGPoint = .zero
     @State private var opened = false
@@ -214,6 +211,20 @@ struct DetailView: View {
             if stage == nil { GamePageStageView(stage: ownStage) }
             Color.clear
                 .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { pageOrigin = $0 }
+            // The focus engine refuses Play until the page has all but arrived, and a page with nothing
+            // focused never gets Back: the system took it, pulled the page down without its
+            // closing animation and put focus on the tab bar. So the page holds focus itself
+            // until Play can take it. Select on it matters only while the page is closing.
+            if holding {
+                Button { if leaving { turnBack() } } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(ClearButton())
+                .focusEffectDisabled()
+                .focused($focus, equals: Self.hold)
+                .accessibilityLabel(game.title)
+                .accessibilityIdentifier("detail-opening")
+            }
             ZStack(alignment: .topLeading) {
                 GeometryReader { geo in
                     ScrollViewReader { proxy in
@@ -245,8 +256,8 @@ struct DetailView: View {
                             // Nil is focus leaving the page (a dialog over it, or the page
                             // closing), not focus going below: keep things as they were.
                             focusNote("page focus \(now ?? "nil")")
-                            guard let now else { return }
-                            stage?.focused = true
+                            guard let now, now != Self.hold else { return }
+                            holding = false
                             let away = below || motion.scroll > 0.5
                             below = !Self.topFocus.contains(now)
                             motion.setFocusSection(section(for: now))
@@ -273,44 +284,32 @@ struct DetailView: View {
         // Taken down by the system on its way out: the screen underneath finishes the job, and
         // the backstop in `leave` must not close the next page.
         .onDisappear { if leaving { closed.cancel() } }
-        .defaultFocus($focus, "play")
-        .task {
-            // The page arrives in a cover over the screen that opened it, and the focus
-            // engine takes nothing this faint: Play is all but clear until the page has grown.
-            // Ask until something on the page has kept focus. Three tries were not enough when
-            // the page came up slowly, and Play stood there without focus.
+        .defaultFocus($focus, holding ? Self.hold : "play")
+        // Again when a page that was closing is turned back around.
+        .task(id: leaving) {
+            guard !leaving else { return }
+            // The focus engine takes Play only once the page has all but arrived, so ask then:
+            // until something on the page has kept focus, however slowly the page comes up.
             var held = 0
-#if DEBUG
-            if FocusLog.on, FocusLog.page != "held" {
-                for i in 0..<30 {
-                    let tries = FocusLog.page == "tries"
-                    try? await Task.sleep(for: .milliseconds(tries ? [60, 250, 600][min(i, 2)] : 80))
-                    let shown = Double(active.motion.chain[ChainPiece.buttons.rawValue].x)
-                    focusNote("page loop focus=\(focus ?? "nil") buttons=\(shown) engine=\(LinkNavigator.focusedDescription.prefix(40))")
-                    if Task.isCancelled || leaving { return }
-                    if tries {
-                        if focus != nil || i > 2 { return }
-                        focus = "play"
-                    } else if focus != nil, LinkNavigator.focusedFrame != nil {
-                        held += 1
-                        if held > 2 { return }
-                    } else {
-                        held = 0
-                        if focus != nil { focus = nil; try? await Task.sleep(for: .milliseconds(20)) }
-                        if Task.isCancelled || leaving { return }
-                        focus = "play"
-                    }
-                }
-                return
-            }
-#endif
+            var waited = 0
             while held < 3 {
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(50))
                 // A dialog, a sheet or a stream opened this early takes focus off the page too:
                 // asking then would go for a button underneath it, for as long as it is up.
                 if Task.isCancelled || leaving || tuning || confirming || viewing != nil || player?.active == true { return }
-                focusNote("page loop focus=\(focus ?? "nil") buttons=\(Double(active.motion.chain[ChainPiece.buttons.rawValue].x))")
-                if focus == nil { held = 0; focus = "play" } else { held += 1 }
+                waited += 1
+                focusNote("page loop focus=\(focus ?? "nil") buttons=\(Double(active.motion.shown(.buttons)))")
+                if let focus, focus != Self.hold {
+                    held += 1
+                } else {
+                    held = 0
+                    // The wait is only a backstop, in case the page's springs never get there.
+                    if active.motion.shown(.buttons) > 0.9 || waited > 40 {
+                        focus = "play"
+                    } else if focus == nil {
+                        focus = Self.hold
+                    }
+                }
             }
         }
         .onBack(perform: leave)
@@ -341,6 +340,8 @@ struct DetailView: View {
     private static let peek: CGFloat = 118
     private static let topFocus: Set<String> = ["play", "end", "store", "tune"]
     private static let scrollSpace = "gamePageScroll"
+    /// The page's own hold on focus while it opens.
+    private static let hold = "opening"
 
     /// The lower sections, in order: screenshots when there are any, then the text columns.
     private var sectionCounts: [Int] { game.screenshots.isEmpty ? [3] : [game.screenshots.count, 3] }
@@ -403,7 +404,7 @@ struct DetailView: View {
                     tune: { if leaving { turnBack() } else { withTransaction(\.disablesAnimations, true) { tuning = true } } }
                 )
                 // Glass is never blurred, and it keeps a faint presence while away so the
-                // focus engine always has Play to land on.
+                // focus engine keeps Play while the page closes.
                 .modifier(ChainRide(motion: motion, piece: .buttons, blurs: false, floor: 0.02))
                 history(running: running)
                     .modifier(ChainRide(motion: motion, piece: .caption, blurs: false))
@@ -672,7 +673,6 @@ struct DetailView: View {
         focusNote("arrive")
         guard !opened, !leaving else { return }
         opened = true
-        self.stage?.back = leave
         stage.motion.open(source: stage.origin?.id, origin: stage.origin?.frame,
                           sections: sectionCounts, reduced: reduced)
     }
@@ -719,6 +719,11 @@ struct DetailView: View {
         active.motion.reopen()
         focus = "play"
     }
+}
+
+/// Takes focus and Select, and draws nothing for either.
+private struct ClearButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 /// Runs its closure once, however many times it is asked.

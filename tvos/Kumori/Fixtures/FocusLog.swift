@@ -13,10 +13,6 @@ import SwiftUI
 @MainActor final class FocusLog {
     static let shared = FocusLog()
     static let on = UserDefaults.standard.string(forKey: "focusLog") == "1"
-    /// Which way of taking focus back to try: none, state, engine.
-    static let way = UserDefaults.standard.string(forKey: "focusReturn") ?? "engine"
-    /// How a page asks for focus as it opens: tries (the old three), held, engine.
-    static let page = UserDefaults.standard.string(forKey: "pageFocus") ?? "held"
 
     private(set) var lines: [String] = []
     private let start = CACurrentMediaTime()

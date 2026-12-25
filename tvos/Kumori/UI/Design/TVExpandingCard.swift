@@ -215,14 +215,7 @@ struct TVExpandingCard: View {
         .buttonStyle(TVPlainCardStyle())
         .focused($focused)
         .modifier(RowFocus(binding: rowFocus, id: id))
-        .modifier(TakesFocusBack(
-            focused: { focused },
-            moved: { rowFocus?.wrappedValue.map { $0 != id } ?? false },
-            // Held open by its page again, so letting go for a moment doesn't start it closing.
-            release: { returned = false; focused = false },
-            ask: { focused = true }))
         .onChange(of: focused) { _, now in
-            focusNote("card \(id) focused=\(now) held=\(held)")
             if now { ambient?.show(backdrop ?? wide) }
             // A from a Kumori Link controller opens exactly this card.
             if now { LinkNavigator.shared.cardFocused(token, action) } else { LinkNavigator.shared.cardUnfocused(token) }

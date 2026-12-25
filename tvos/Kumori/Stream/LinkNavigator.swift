@@ -423,12 +423,6 @@ final class LinkNavigator: ObservableObject {
             .joined(separator: " ")
     }
 
-    /// Where focus is on screen, from the focus engine itself.
-    static var focusedFrame: CGRect? {
-        guard let window = shared.window, let item = UIFocusSystem.focusSystem(for: window)?.focusedItem else { return nil }
-        return frame(of: item, in: window)
-    }
-
 #if DEBUG
     static var focusedDescription: String {
         guard let window = shared.window else { return "no window" }

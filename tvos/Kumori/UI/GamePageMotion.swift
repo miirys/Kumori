@@ -287,6 +287,9 @@ final class GamePageMotion {
         kick()
     }
 
+    /// How far a piece of the first screen has come up, from 0 to about 1.
+    func shown(_ piece: ChainPiece) -> CGFloat { min(link(piece).x, presence.x) }
+
     /// Back: the page shrinks into the tile it came from, carrying its words.
     func close(then done: @escaping () -> Void) {
         uncover()
@@ -549,7 +552,7 @@ struct ChainRide: ViewModifier {
     let motion: GamePageMotion
     let piece: ChainPiece
     var blurs = true
-    /// Kept faintly there, so the focus engine always has something to land on.
+    /// Kept faintly there, for the focus engine.
     var floor: CGFloat = 0
     @Environment(\.tvReduceMotion) private var reduced
 
