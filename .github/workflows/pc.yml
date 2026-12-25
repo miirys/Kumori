@@ -95,8 +95,12 @@ jobs:
       - name: Get what it needs
         run: packaging/windows/setup.sh
 
+      # fxc turns the shaders into what Direct3D runs. Without it they are translated on the
+      # player's computer, the first time each one is drawn.
       - name: Build
         run: |
+          export PATH="$PATH:$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/10."*/x64 | sort -V | tail -1)"
+          command -v fxc
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build/deps")" -DKUMORI_COMMIT="${GITHUB_SHA::7}"
           ninja -C build all picture_test
 
