@@ -6,9 +6,10 @@ set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM windows+pe)
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL objdump)
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND "@CMAKE_OBJDUMP@")
 
-# The window, the picture formats that covers and icons come in, and encrypted connections.
+# The window, the picture formats that covers, icons and a game's pointers come in, and encrypted
+# connections.
 set(loaded
-    platforms/qwindows imageformats/qjpeg imageformats/qwebp imageformats/qsvg
+    platforms/qwindows imageformats/qico imageformats/qjpeg imageformats/qwebp imageformats/qsvg
     networkinformation/qnetworklistmanager tls/qopensslbackend)
 set(files)
 foreach(name ${loaded})
