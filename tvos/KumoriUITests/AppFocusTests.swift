@@ -327,6 +327,23 @@ final class AppFocusTests: XCTestCase {
         checkTabBar(app, "Back with no page up")
     }
 
+    /// The same from the banner's Details button, which takes focus back in its own way.
+    func testBackWhileOpeningFromTheBannerEndsOnDetails() {
+        let app = FixtureHarness.launch("app-home-running")
+        reachContent(app, prefix: "hero-")
+        for wait in [0, 0.25] {
+            FixtureHarness.press(.right)
+            check(app, is: "hero-details", "Right from Resume")
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: wait)
+            XCUIRemote.shared.press(.menu)
+            Thread.sleep(forTimeInterval: 2.5)
+            check(app, is: "hero-details", "Back \(wait) s after Details")
+            FixtureHarness.press(.left)
+            check(app, is: "hero-play", "Left from Details")
+        }
+    }
+
     // MARK: Helpers
 
     private func closePage() {

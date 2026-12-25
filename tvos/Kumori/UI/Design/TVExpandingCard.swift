@@ -215,6 +215,10 @@ struct TVExpandingCard: View {
         .buttonStyle(TVPlainCardStyle())
         .focused($focused)
         .modifier(RowFocus(binding: rowFocus, id: id))
+        .modifier(TakesFocusBack(
+            focused: { focused },
+            moved: { rowFocus?.wrappedValue.map { $0 != id } ?? false },
+            ask: { focused = true }))
         .onChange(of: focused) { _, now in
             if now { ambient?.show(backdrop ?? wide) }
             // A from a Kumori Link controller opens exactly this card.

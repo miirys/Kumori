@@ -232,6 +232,10 @@ struct HomeView: View {
                     .modifier(GlassButton(compact: true))
                     .fixedSize()
                     .focused($heroFocus, equals: .details)
+                    .modifier(TakesFocusBack(
+                        source: "hero|\(game.id)", focused: { heroFocus == .details },
+                        moved: { heroFocus != nil && heroFocus != .details },
+                        ask: { heroFocus = .details }))
                     .accessibilityIdentifier("hero-details")
                 }
                 if let session {

@@ -80,6 +80,8 @@ struct MainView: View {
     @State private var homeColumn = TVShelfColumn()
     @State private var libraryColumn = TVShelfColumn()
     @State private var searchColumn = TVShelfColumn()
+    /// Tells the tile a page came from to take focus back.
+    @State private var focusReturn: FocusReturn?
     /// Every tile's place on screen, for the page to grow from.
     @State private var zoomSources = TVZoomSources()
     /// The blurred art behind every tab: the game that last had focus.
@@ -147,6 +149,7 @@ struct MainView: View {
         .environment(\.gamePageMotion, pageMotion)
         .environment(\.openGamePage) { g in open(g, from: "") }
         .environment(\.gamePageBack, pageBack)
+        .environment(\.focusReturn, focusReturn)
         .fullScreenCover(item: $detail) { g in
             // The page draws its own arrival: it grows out of the tile that opened it, over
             // this screen, and shrinks back into that tile on Back. So the cover itself is
@@ -211,6 +214,7 @@ struct MainView: View {
         queued = nil
         let stage = GamePageStage(game: g, origin: zoomSources.sources[source], motion: pageMotion)
         withTransaction(\.disablesAnimations, true) {
+            focusReturn = nil
             detailSource = source
             gameStage = stage
             detail = g
@@ -230,9 +234,11 @@ struct MainView: View {
 
     private func closeDetail() {
         gameStage?.back = nil
+        let early = gameStage?.focused == false
         withTransaction(\.disablesAnimations, true) {
             detail = nil
             gameStage = nil
+            focusReturn = FocusReturn(early: early)
         }
         closing = true
         Task { @MainActor in
