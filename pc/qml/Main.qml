@@ -23,12 +23,41 @@ Window {
     Binding { target: Theme; property: "w"; value: window.width / window.unit }
     Binding { target: Theme; property: "h"; value: window.height / window.unit }
 
+    // Arrows nothing on the way up wanted: go to whatever is nearest.
+    function steer(e) {
+        if (e.key === Qt.Key_Left || e.key === Qt.Key_Right || e.key === Qt.Key_Up || e.key === Qt.Key_Down) {
+            e.accepted = true;
+            App.move(Nav.scope, e.key);
+        } else if (e.key === Qt.Key_F11) {
+            e.accepted = true;
+            toggleFull();
+        }
+    }
     function toggleFull() { visibility = full ? (wasMaximized ? Window.Maximized : Window.Windowed) : Window.FullScreen; }
     property bool wasMaximized: false
     onVisibilityChanged: v => { if (v === Window.Maximized) wasMaximized = true; else if (v === Window.Windowed) wasMaximized = false; }
 
+    // Full screen for a game, and back to how the window was after it.
+    property bool wentFull: false
+    readonly property bool playing: App.player.active
+    onPlayingChanged: {
+        if (playing && App.settings.fullscreen && !full && App.windowed === "") { wentFull = true; toggleFull(); }
+        else if (!playing && wentFull) { wentFull = false; if (full) toggleFull(); }
+    }
+    // The first press asks, over a running game. The next one means it.
+    property bool warned: false
+    onClosing: e => {
+        if (stream.live && !warned) { e.accepted = false; warned = true; stream.askEnd(); return; }
+        e.accepted = App.leaving();
+        if (e.accepted) Qt.exit(0);
+    }
+    Connections { target: App.player; function onMenuChanged() { if (!App.player.menuOpen) window.warned = false; } }
+
+    StreamLayer { id: stream; anchors.fill: parent; z: 2; onSteered: e => window.steer(e); onFullscreen: { window.wentFull = false; window.toggleFull(); } }
+
     Item {
         id: stage
+        opacity: stream.covers ? 0 : 1 // not drawn under a game
         width: Theme.w
         height: Theme.h
         scale: window.unit
@@ -36,16 +65,7 @@ Window {
         focus: true
         Component.onCompleted: Nav.scopeRoot = stage
 
-        // Arrows nothing on the way up wanted: go to whatever is nearest.
-        Keys.onPressed: e => {
-            if (e.key === Qt.Key_Left || e.key === Qt.Key_Right || e.key === Qt.Key_Up || e.key === Qt.Key_Down) {
-                e.accepted = true;
-                App.move(Nav.scope, e.key);
-            } else if (e.key === Qt.Key_F11) {
-                e.accepted = true;
-                window.toggleFull();
-            }
-        }
+        Keys.onPressed: e => window.steer(e)
 
         Loader {
             id: main

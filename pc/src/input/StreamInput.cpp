@@ -172,6 +172,12 @@ void StreamInput::typeText(const QString& text)
         m_input->post([input = m_input.get(), utf8 = text.toStdString()] { input->core().typeText(utf8); });
 }
 
+void StreamInput::tapKey(int vk)
+{
+    if (m_input)
+        m_input->post([input = m_input.get(), vk] { input->core().tap(std::uint16_t(vk)); });
+}
+
 void StreamInput::updateClipboard()
 {
     if (!m_input)

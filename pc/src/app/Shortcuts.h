@@ -32,6 +32,8 @@ public:
     Q_INVOKABLE void change(int id);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void reset();
+    // The shortcut these keys are, or -1. For presses that reach the interface instead of the game.
+    Q_INVOKABLE int which(int scanCode, int modifiers) const;
     // A key pressed while waiting. Returns whether it was taken.
     bool caught(const QKeyEvent& e);
 

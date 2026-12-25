@@ -94,6 +94,10 @@ const QHash<QString, Glyph>& glyphs()
 Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
 {
     m_player.setInput(&m_input);
+    connect(&m_input, &StreamInput::shortcut, this, [this](StreamInput::Shortcut s) { emit shortcut(int(s)); });
+    connect(&m_player, &Player::phaseChanged, this, &Shell::share);
+    connect(&m_player, &Player::menuChanged, this, &Shell::share);
+    connect(&m_player, &Player::linkChanged, this, &Shell::share);
     m_idle.setSingleShot(true);
     m_idle.setInterval(60000);
     connect(&m_idle, &QTimer::timeout, this, &Shell::sleepIfIdle);
@@ -143,6 +147,20 @@ Shell* Shell::create(QQmlEngine*, QJSEngine*)
     return instance();
 }
 
+void Shell::setGraphics(const QString& name, bool software)
+{
+    const auto plain = [this] {
+        if (!m_rich) return;
+        m_rich = false;
+        emit richChanged();
+    };
+    if (software || m_settings.value("plainFor").toString() == name) return plain();
+    Frames::shared().struggling = [this, name, plain] {
+        m_settings.keep("plainFor", name);
+        plain();
+    };
+}
+
 QString Shell::version() const { return QCoreApplication::applicationVersion(); }
 QString Shell::commit() const { return QStringLiteral(KUMORI_COMMIT); }
 QString Shell::system() const { return QSysInfo::prettyProductName(); }
@@ -183,6 +201,30 @@ void Shell::attach(QQuickWindow* window)
             sleepIfIdle();
         }
     });
+}
+
+// Who has the mouse and keyboard: the game while its picture is up, Kumori otherwise.
+void Shell::share()
+{
+    const bool live = m_player.phase() == Player::Phase::Live;
+    m_input.setMenuOpen(m_player.menuOpen());
+    m_input.setLink(live ? m_player.link() : nullptr);
+    m_screen.keep(m_window, m_player.active() && m_player.phase() != Player::Phase::Ended);
+    if (!live && m_window && m_mode != Mode::Mouse) m_window->setCursor(Qt::BlankCursor);
+}
+
+void Shell::placePicture(QQuickItem* item, const QRectF& picture, const QSize& size)
+{
+    if (item) m_input.setPicture(item->mapRectToScene(picture), size);
+}
+
+bool Shell::leaving()
+{
+    if (!m_player.active() && m_player.settled()) return true;
+    connect(&m_player, &Player::quitReady, qApp, [] { QCoreApplication::exit(0); });
+    if (m_window) m_window->hide();
+    m_player.shutDown();
+    return false;
 }
 
 void Shell::setMode(Mode m)
