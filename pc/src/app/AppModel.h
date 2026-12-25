@@ -87,6 +87,7 @@ class AppModel : public QObject {
     Q_PROPERTY(bool heroRunning READ heroRunning NOTIFY heroChanged)
     Q_PROPERTY(kumori::ShelfList* home READ home CONSTANT)
     Q_PROPERTY(kumori::GameList* library READ library CONSTANT)
+    Q_PROPERTY(kumori::GameList* recent READ recent CONSTANT)
     Q_PROPERTY(bool empty READ empty NOTIFY heroChanged)
     Q_PROPERTY(kumori::GameList* results READ results CONSTANT)
     Q_PROPERTY(QString searchState READ searchState NOTIFY searchChanged)
@@ -123,6 +124,7 @@ public:
     bool heroRunning() const { return !m_sessions.isEmpty(); }
     ShelfList* home() { return &m_home; }
     GameList* library() { return &m_sorted; }
+    GameList* recent() { return &m_recentList; }
     GameList* results() { return &m_results; }
     bool empty() const { return m_library.isEmpty() && m_shelves.isEmpty() && m_sessions.isEmpty(); }
     QString searchState() const { return m_searchState; }
@@ -235,6 +237,7 @@ private:
     QSet<QString> m_ending, m_ended;
     Game m_hero;
     ShelfList m_home;
+    GameList m_recentList{this};
     GameList m_sorted, m_results;
 
     QString m_searchState = QStringLiteral("idle");

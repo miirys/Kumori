@@ -15,27 +15,30 @@ Item {
         id: view
         anchors.fill: parent
         current: search.current
-        topSpace: 164
+        topSpace: 150
         spacing: Theme.group
 
+        // The title is typed straight onto the page, over a line as wide as what it finds.
         Press {
             id: box
             x: Theme.safeX
-            width: Math.min(1100, view.width - 2 * Theme.safeX)
-            height: 92
+            width: view.width - 2 * Theme.safeX
+            height: 104
             label: "Search games"
             activeFocusOnTab: false
             followsPointer: false
             onClicked: field.forceActiveFocus()
-            Rectangle { anchors.fill: parent; radius: Theme.panelRadius; color: field.activeFocus ? "#33ffffff" : box.hovered ? "#26ffffff" : "#1affffff"; Behavior on color { ColorAnimation { duration: 140 } } }
-            Icon { id: glass; x: 30; anchors.verticalCenter: parent.verticalCenter; name: "magnifying-glass"; size: 38; color: Theme.secondary }
+            HoverHandler { cursorShape: Qt.IBeamCursor }
+            Icon { id: glass; anchors.verticalCenter: field.verticalCenter; name: "magnifying-glass"; size: 50; color: field.text ? Theme.primary : Theme.secondary }
             TextInput {
                 id: field
-                anchors { left: glass.right; leftMargin: 22; right: clear.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                y: 8
+                anchors { left: glass.right; leftMargin: 26; right: clear.left; rightMargin: 16 }
                 activeFocusOnTab: true
                 font.family: "Kumori Display"
-                font.weight: Font.DemiBold
-                font.pixelSize: 38
+                font.weight: Font.Bold
+                font.pixelSize: Theme.title
+                font.letterSpacing: -0.8
                 color: Theme.primary
                 selectionColor: "#66ffffff"
                 selectedTextColor: Theme.primary
@@ -49,13 +52,12 @@ Item {
                 Keys.onEscapePressed: e => { if (text) text = ""; else e.accepted = false; }
                 Keys.onReturnPressed: App.move(Nav.scope, Qt.Key_Down)
                 Keys.onEnterPressed: App.move(Nav.scope, Qt.Key_Down)
-                Words { visible: !field.text && !field.preeditText; text: "Games"; size: 38; color: Theme.tertiary; anchors.verticalCenter: parent.verticalCenter }
+                Words { visible: !field.text && !field.preeditText; text: "Search by title"; size: Theme.title; weight: Font.Bold; font.letterSpacing: -0.8; color: "#80ffffff"; anchors.verticalCenter: parent.verticalCenter }
             }
             Press {
                 id: clear
                 anchors.right: parent.right
-                anchors.rightMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: field.verticalCenter
                 width: 64
                 height: 64
                 label: "Clear"
@@ -63,8 +65,16 @@ Item {
                 followsPointer: false
                 visible: field.text !== ""
                 onClicked: { field.clear(); field.forceActiveFocus(); }
-                Rectangle { anchors.fill: parent; radius: 16; color: clear.hovered ? "#33ffffff" : "transparent" }
-                Icon { anchors.centerIn: parent; name: "x"; size: 30; color: Theme.secondary }
+                HoverHandler { cursorShape: Qt.ArrowCursor }
+                Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: clear.hovered ? "#33ffffff" : "#1affffff"; Behavior on color { ColorAnimation { duration: 110 } } }
+                Icon { anchors.centerIn: parent; name: "x"; size: 28; color: Theme.primary }
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 2
+                color: field.activeFocus ? "#73ffffff" : box.hovered ? "#59ffffff" : "#33ffffff"
+                Behavior on color { ColorAnimation { duration: 140 } }
             }
         }
 
@@ -87,15 +97,14 @@ Item {
             visible: search.state_ === "searching" && App.model.results.count === 0
             Spinner { anchors.centerIn: parent }
         }
-        Words {
-            visible: search.state_ === "idle"
+        // Until something is typed: the games most likely to be looked for.
+        Item {
             width: view.width
-            topPadding: Theme.section
-            horizontalAlignment: Text.AlignHCenter
-            text: "Search by title"
-            color: Theme.tertiary
+            height: lately.height + Theme.group
+            visible: search.state_ === "idle" && App.model.recent.count > 0
+            Shelf { id: lately; y: Theme.group; width: parent.width; title: "Recently played"; games: App.model.recent; place: "lately"; page: view }
         }
-        Words { visible: rows.visible; x: Theme.safeX; topPadding: Theme.group; text: "Games"; size: Theme.shelf; Accessible.role: Accessible.Heading }
+        Words { visible: rows.visible; x: Theme.safeX; height: implicitHeight - Theme.medium; topPadding: Theme.group; text: "Games"; size: Theme.shelf; Accessible.role: Accessible.Heading }
         GameRows { id: rows; visible: App.model.results.count > 0 && (search.state_ === "found" || search.state_ === "searching"); width: view.width; games: App.model.results; place: "search"; page: view }
     }
 }
