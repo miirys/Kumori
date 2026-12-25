@@ -20,26 +20,43 @@ Item {
     readonly property real column: (wide - shotGap * (shotColumns - 1)) / shotColumns
     property bool leaving: false
 
+    // Opened from Home's banner, the page starts as the banner: its name, the line under it and
+    // Play lie exactly where they were, and grow into their places from there.
+    property var start: null
+    readonly property bool fromBanner: start !== null && motion.sinks && !App.reduced
+    readonly property real g: motion.grow
+    readonly property real ks: fromBanner ? 0.76 + 0.24 * g : 1
+    readonly property real tx: fromBanner ? (start.x - 0.76 * first.x) * (1 - g) : 0
+    readonly property real ty: fromBanner ? (start.y - 0.76 * (first.y + name.y)) * (1 - g) : 0
+    function late(from, over) { if (!fromBanner) return 1; const t = Math.max(0, Math.min(1, (g - from) / over)); return t * t * (3 - 2 * t); }
+
     signal back()
 
     Component.onCompleted: {
-        motion.open(Nav.held, stage.tile, hasShots ? [game.screenshots.length, 3] : [3]);
+        findBanner();
+        motion.open(Nav.held, start ? Qt.rect(0, 0, Theme.w, Theme.h) : stage.tile, hasShots ? [game.screenshots.length, 3] : [3]);
         Nav.push(page);
         play.forceActiveFocus();
     }
     Component.onDestruction: Nav.pop(page)
 
+    function findBanner() {
+        start = Nav.held.indexOf("hero|") === 0 && Nav.banner ? Nav.banner.frames(Nav.held.slice(5)) : null;
+        stage.shift = start ? start.scroll : 0;
+    }
     function leave() {
         if (leaving) return;
-        if (scroller.to > 1) { // first back up to the buttons
+        if (scroller.to > 1 && !App.mouse) { // first back up to the buttons
             scroller.scrollTo(0, 0.55);
             play.forceActiveFocus();
             return;
         }
         leaving = true;
+        if (scroller.to > 0) { scroller.scrollTo(0, 0.4); motion.focusSection(-1); }
+        if (motion.sinks) findBanner();
         const t = Nav.held && !motion.sinks ? Nav.tile(Nav.held) : null;
         const seen = t && t.y + t.height / 2 > 0 && t.y + t.height / 2 < Theme.h;
-        if (!App.reduced && (motion.sinks || seen)) {
+        if (!App.reduced && (motion.sinks ? start !== null : seen)) {
             if (seen) stage.tile = t;
             motion.close();
         } else {
@@ -55,7 +72,7 @@ Item {
         return true;
     }
 
-    Shield { onWheel: w => w.accepted = false }
+    Shield {}
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
     TapHandler { acceptedButtons: Qt.BackButton; onTapped: page.leave() }
@@ -74,15 +91,17 @@ Item {
         id: carrier
         width: Theme.w
         height: Theme.h
-        opacity: page.stage.shown * page.motion.sinkWords * page.motion.cover
+        opacity: page.stage.spoken * (page.fromBanner ? 1 : page.motion.sinkWords) * page.motion.cover
         visible: opacity > 0.001
         // The first screen lives inside the picture's frame, at its scale.
         transform: [
             Scale { xScale: page.stage.k; yScale: page.stage.k },
             Translate { x: page.stage.at.x; y: page.stage.at.y + page.stage.at.height - page.stage.k * Theme.h },
+            Scale { xScale: page.ks; yScale: page.ks },
+            Translate { x: page.tx; y: page.ty },
             Scale {
                 origin.x: Theme.w / 2; origin.y: Theme.h / 2
-                xScale: App.reduced ? 1 : 1 - 0.035 * (1 - page.stage.shown)
+                xScale: App.reduced ? 1 : 1 - 0.035 * (1 - page.stage.spoken)
                 yScale: xScale
             }
         ]
@@ -109,6 +128,7 @@ Item {
                     Ride {
                         link: page.motion.links[GameMotion.Publisher]
                         visible: page.game.publisher !== ""
+                        fade: page.late(0.3, 0.5)
                         height: publisher.height + 14
                         Words {
                             id: publisher
@@ -120,6 +140,7 @@ Item {
                         }
                     }
                     Ride {
+                        id: name
                         link: page.motion.links[GameMotion.Title]
                         width: parent.width
                         height: title.height
@@ -161,6 +182,7 @@ Item {
                                 Item {
                                     required property string modelData
                                     required property int index
+                                    opacity: page.late(0.3, 0.5)
                                     width: badge.width + 12
                                     height: 38
                                     Rectangle {
@@ -198,18 +220,21 @@ Item {
                         }
                         Ride {
                             link: page.motion.links[GameMotion.Line1]
+                            fade: page.late(0.45, 0.45)
                             width: parent.width; height: 41
                             Words { width: parent.width; text: summary.lines[0]; color: Theme.secondary }
                         }
                         Ride {
                             y: 41
                             link: page.motion.links[GameMotion.Line2]
+                            fade: page.late(0.45, 0.45)
                             width: parent.width; height: 41
                             Words { width: parent.width; text: summary.lines[1]; color: Theme.secondary }
                         }
                     }
                     Item { width: 1; height: 38 }
                     Row {
+                        id: bottom
                         spacing: 42
                         Ride {
                             link: page.motion.links[GameMotion.Buttons]
@@ -220,10 +245,20 @@ Item {
                             // One drop that splits into the row as it lands.
                             Item {
                                 id: buttons
-                                readonly property real raw: App.reduced ? 1 : page.motion.morph
+                                readonly property real raw: App.reduced || page.fromBanner ? 1 : page.motion.morph
+                                // From the banner's Play to the page's, at its true size all the way.
+                                readonly property var from: page.fromBanner ? page.start.play : null
+                                function mix(a, b) { return a + (b - a) * page.g; }
+                                transform: [
+                                    Scale { xScale: 1 / page.ks; yScale: xScale },
+                                    Translate {
+                                        x: buttons.from ? (buttons.mix(buttons.from.x, first.x) - page.tx) / page.ks - first.x : 0
+                                        y: buttons.from ? (buttons.mix(buttons.from.y, first.y + bottom.y) - page.ty) / page.ks - first.y - bottom.y : 0
+                                    }
+                                ]
                                 readonly property real p: Math.max(0, Math.min(1, raw))
                                 readonly property real gap: 20
-                                height: 86
+                                height: from ? mix(from.height, 86) : 86
                                 width: play.full + (end.visible ? end.width + gap : 0) + (store.visible ? store.width + gap : 0) + tune.width + gap
                                 function place(item, before) {
                                     const settled = play.full + gap + before;
@@ -238,8 +273,8 @@ Item {
                                     icon: "play"
                                     text: page.running ? "Resume" : "Play"
                                     inset: 40
-                                    height: 86
-                                    width: 86 + (full - 86) * buttons.raw
+                                    height: buttons.height
+                                    width: buttons.from ? buttons.mix(buttons.from.width, full) : 86 + (full - 86) * buttons.raw
                                     clip: buttons.p < 1
                                     onActiveFocusChanged: if (activeFocus) page.toButtons()
                                     onClicked: if (!page.turnBack()) App.player.play(page.game)
@@ -247,6 +282,7 @@ Item {
                                 Action {
                                     id: end
                                     visible: page.running
+                                    opacity: page.late(0.3, 0.5)
                                     x: buttons.place(end, 0)
                                     scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
                                     icon: "stop"
@@ -260,6 +296,7 @@ Item {
                                 Action {
                                     id: store
                                     visible: page.game.stores > 1 && !page.running
+                                    opacity: page.late(0.3, 0.5)
                                     x: buttons.place(store, 0)
                                     scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
                                     icon: "bag"
@@ -272,6 +309,7 @@ Item {
                                 }
                                 Action {
                                     id: tune
+                                    opacity: page.late(0.3, 0.5)
                                     x: buttons.place(tune, (end.visible ? end.width + buttons.gap : 0) + (store.visible ? store.width + buttons.gap : 0))
                                     scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
                                     icon: "sliders-horizontal"
@@ -286,6 +324,7 @@ Item {
                         }
                         Ride {
                             link: page.motion.links[GameMotion.Caption]
+                            fade: page.late(0.45, 0.45)
                             soft: false
                             anchors.verticalCenter: parent.verticalCenter
                             height: history.height
@@ -316,7 +355,7 @@ Item {
                 width: Theme.w
                 height: lower.height + 34
                 readonly property var link: page.motion.links[GameMotion.Lower]
-                opacity: Math.max(0, Math.min(1, (link.q - 0.3) / 0.5))
+                opacity: Math.max(0, Math.min(1, (link.q - 0.3) / 0.5)) * page.late(0.45, 0.45)
                 transform: Translate { y: page.motion.links[GameMotion.Lower].dy }
                 Column {
                     id: lower
@@ -457,8 +496,20 @@ Item {
             }
         }
 
+        // In the corners of the window, not of what is growing in it.
+        Item {
+        id: corners
+        width: Theme.w
+        height: Theme.h
+        transform: [
+            Translate { x: -page.tx; y: -page.ty },
+            Scale { xScale: 1 / page.ks; yScale: xScale }
+        ]
         // What is left of this month's time.
         Ride {
+            // Only on a page that fills the window, and out of the way of what scrolls up under it.
+            readonly property real near: Math.max(0, Math.min(1, (page.g - 0.6) / 0.35))
+            fade: (page.fromBanner ? page.late(0.45, 0.45) : App.reduced ? 1 : near * near * (3 - 2 * near)) * Math.max(0, 1 - scroller.at / 140)
             link: page.motion.links[GameMotion.Hours]
             visible: App.model.timeLeft !== "" && !App.model.unlimited
             x: Theme.w - Theme.safeX - hours.width
@@ -485,13 +536,13 @@ Item {
             visible: opacity > 0
             opacity: App.mouse && !page.leaving && page.motion.grow > 0.98 ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
-            onClicked: page.leaveNow()
-            Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: backButton.hovered ? "#fafafa" : "#66161616"; Behavior on color { ColorAnimation { duration: 110 } } }
+            onClicked: page.leave()
+            Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: backButton.hovered ? "#fafafa" : scroller.at > 40 ? "#f21a1a1a" : "#66161616"; Behavior on color { ColorAnimation { duration: 110 } } }
             Icon { anchors.centerIn: parent; name: "arrow-left"; size: 32; color: backButton.hovered ? Theme.ink : Theme.primary }
+        }
         }
     }
 
-    function leaveNow() { if (scroller.to > 1) scroller.jump(0); leave(); }
     function toButtons() { motion.focusSection(-1); if (!App.mouse && scroller.to > 0.5) scroller.scrollTo(0, 0.55); }
     function near(k) { if (!App.mouse) motion.focusSection(k); }
 

@@ -8,6 +8,8 @@ Item {
     readonly property var app: App.model
     readonly property var hero: app.hero
     readonly property bool ready: !app.empty
+    readonly property int columns: Math.max(5, Math.round((view.width - 2 * Theme.safeX + 36) / 256))
+    readonly property real shelfHeight: 45 + Theme.group + Math.round(Math.floor((view.width - 2 * Theme.safeX - 36 * (columns - 1)) / columns) * 1.5) + Theme.clearance + Theme.section
 
     function toTop() { view.scrollTo(0); }
     function first() { if (ready) play.forceActiveFocus(); else App.enter(home); }
@@ -44,11 +46,33 @@ Item {
         Item {
             id: banner
             width: view.width
-            height: Theme.h - 280
+            height: Theme.h - Theme.peek(home.shelfHeight + Theme.medium)
 
             // The banner's picture fills the window from the top, just as the game's page draws it,
             // so opening the page moves nothing. It steps back while another game is looked at.
-            HeroArt { width: parent.width; height: Theme.h; game: home.hero }
+            // While the page opens or closes, this one moves along with the page's.
+            HeroArt {
+                id: art
+                width: parent.width
+                height: Theme.h
+                game: home.hero
+                transform: [
+                    Scale { origin.x: art.width / 2; origin.y: art.height * 0.3; xScale: banner.opening ? 1 + 0.12 * Nav.motion.sinkZoom : 1; yScale: xScale },
+                    Translate { y: banner.opening ? view.at * Nav.motion.grow - 32 * Nav.motion.sinkZoom : 0 }
+                ]
+            }
+            // The page takes the name, the line under it and Play along from where they are here, so
+            // these are not drawn while it does. The rest makes way.
+            readonly property bool opening: Nav.motion !== null && Nav.motion.artVisible && Nav.motion.sinks && Nav.motion.source === "hero|" + home.hero.id && !App.reduced
+            readonly property real taken: opening ? 0 : 1
+            readonly property real aside: opening ? Math.max(0, 1 - Nav.motion.grow * 5) : 1
+            function frames(id) {
+                if (id !== home.hero.id) return null;
+                const t = name.mapToItem(Nav.scopeRoot, 0, 0), p = play.mapToItem(Nav.scopeRoot, play.width / 2, play.height / 2);
+                return { x: t.x, y: t.y, scroll: view.at, play: Qt.rect(p.x - play.width / 2, p.y - play.height / 2, play.width, play.height) };
+            }
+            Component.onCompleted: Nav.banner = banner
+            Component.onDestruction: if (Nav.banner === banner) Nav.banner = null
 
             Column {
                 x: Theme.safeX
@@ -56,23 +80,32 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: Theme.medium
                 spacing: Theme.medium
-                Words { visible: home.app.heroRunning; text: "Still running"; size: Theme.callout - 2; weight: Font.DemiBold; color: Theme.secondary }
+                Words { visible: home.app.heroRunning; opacity: banner.aside; text: "Still running"; size: Theme.callout - 2; weight: Font.DemiBold; color: Theme.secondary }
+                // The page's name at three quarters of its size, and otherwise the same.
                 Words {
-                    width: parent.width
+                    id: name
+                    opacity: banner.taken
+                    width: Math.min(1300, view.width - 2 * Theme.safeX) * 0.76
                     text: home.hero.valid ? home.hero.title : "A game on another device"
                     size: Theme.hero
                     weight: Font.Bold
+                    font.letterSpacing: -1.9
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
+                    fontSizeMode: Text.Fit
+                    minimumPixelSize: 46
+                    height: Math.min(implicitHeight, 185)
+                    verticalAlignment: Text.AlignBottom
                     lineHeight: 0.98
                     Accessible.role: Accessible.Heading
                 }
-                Words { visible: text !== ""; text: home.hero.line; size: Theme.detail; weight: Font.Medium; color: Theme.secondary }
+                Words { visible: text !== ""; opacity: banner.taken; text: home.hero.line; size: Theme.detail; weight: Font.Medium; color: Theme.secondary }
                 Row {
                     spacing: 20
                     topPadding: Theme.small
                     Action {
                         id: play
+                        opacity: banner.taken
                         landing: true
                         icon: "play"
                         text: home.app.heroRunning ? "Resume" : "Play"
@@ -82,6 +115,7 @@ Item {
                     }
                     Action {
                         visible: home.hero.valid
+                        opacity: banner.aside
                         icon: "info"
                         text: "Details"
                         onActiveFocusChanged: if (activeFocus) banner.show()
@@ -89,6 +123,7 @@ Item {
                     }
                     Action {
                         visible: home.app.heroRunning
+                        opacity: banner.aside
                         icon: "stop"
                         text: "End Game"
                         danger: true
@@ -102,7 +137,6 @@ Item {
                 Nav.column = -1;
                 if (!App.mouse) view.scrollTo(0);
             }
-            HoverHandler { onHoveredChanged: if (hovered && !Nav.scrolling && home.hero.valid && view.at < 10) Nav.backdrop = home.hero }
         }
 
         Item { width: 1; height: Theme.section }
@@ -125,29 +159,28 @@ Item {
 
         Repeater {
             model: home.app.home
-            Loader {
+            ShelfSlot {
                 id: slot
                 required property int index
                 required property string title
                 required property var games
                 width: view.width
-                height: 45 + Theme.group + Math.round(Math.floor((view.width - 2 * Theme.safeX - 36 * (columns - 1)) / columns) * 1.5) + Theme.clearance + Theme.section
-                readonly property int columns: Math.max(5, Math.round((view.width - 2 * Theme.safeX + 36) / 256))
-                readonly property real onPage: y - view.at
-                active: onPage < Theme.h * 2 && onPage + height > -Theme.h
-                visible: onPage < Theme.h && onPage + height > 0 || item && item.activeFocus
-                sourceComponent: Item {
-                    Shelf {
-                        width: parent.width
-                        title: slot.title
-                        games: slot.games
-                        place: "home" + slot.index
-                        page: view
-                    }
+                height: home.shelfHeight
+                at: view.at
+                sourceComponent: Shelf {
+                    width: slot.width
+                    title: slot.title
+                    games: slot.games
+                    place: "home" + slot.index
+                    page: view
                 }
             }
         }
     }
+    // With the mouse nothing holds focus, so the banner has its picture back as soon as it is on
+    // screen and no card is open.
+    readonly property bool bannerSeen: current && App.mouse && Nav.looked === "" && Nav.held === "" && view.at < banner.height * 0.6
+    Timer { interval: 300; running: home.bannerSeen && home.hero.valid && !(Nav.backdrop && Nav.backdrop.id === home.hero.id); onTriggered: Nav.backdrop = home.hero }
     onHeroChanged: if (hero.valid && (!Nav.backdrop || view.at < 10)) Nav.backdrop = hero
     Component.onCompleted: if (hero.valid && !Nav.backdrop) Nav.backdrop = hero
 }

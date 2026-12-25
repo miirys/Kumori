@@ -15,10 +15,14 @@ FocusScope {
     property int lines: 0
     property int fps: 0
     property int mbps: 0
-    readonly property bool restaged: lines !== playing.width || fps !== playing.height
-    readonly property bool staged: restaged || mbps !== App.player.bitrate
+    readonly property bool restaged: App.player.phase === Player.Live && (lines !== playing.width || fps !== playing.height)
+    readonly property bool staged: restaged || App.player.phase === Player.Live && mbps !== App.player.bitrate
     readonly property string picked: Name.lines(lines) + " at " + fps + " fps"
     property bool shown: false
+    // Stays as it was once the game is over, while the menu goes.
+    readonly property string counted: App.player.playedFor
+    property string played
+    onCountedChanged: if (counted) played = counted
 
     function open() {
         lines = Name.standard(playing.width);
@@ -96,7 +100,7 @@ FocusScope {
                 Art { anchors.fill: parent; radius: 20; source: App.player.game.valid ? App.player.game.card : "" }
             }
             Words { width: parent.width; topPadding: 30; text: App.player.game.valid ? App.player.game.title : "Game"; size: Theme.title; weight: Font.Bold; wrapMode: Text.WordWrap; maximumLineCount: 2; Accessible.role: Accessible.Heading }
-            Words { visible: text !== ""; topPadding: 8; text: App.player.playedFor ? "Playing for " + App.player.playedFor : ""; size: Theme.callout - 1; color: Theme.secondary }
+            Words { visible: text !== ""; topPadding: 8; text: menu.played ? "Playing for " + menu.played : ""; size: Theme.callout - 1; color: Theme.secondary }
             Item { width: 1; height: 28 }
             Rectangle {
                 width: parent.width

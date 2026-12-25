@@ -23,6 +23,8 @@ QtObject {
     // What tiles measure themselves against, and the game the background shows.
     property Item scopeRoot: null
     property var backdrop: null
+    property var banner: null // Home's: where its words are, for the page that grows out of them
+    property string looked: "" // the tile that is open now
 
     signal openGame(var game, string source)
     signal goTo(string place)
@@ -51,6 +53,17 @@ QtObject {
             else if (scope) App.enter(scope);
             return;
         }
+    }
+
+    // Takes away a layer together with whatever is still open on top of it.
+    function popFrom(layer) {
+        const at = layers.findIndex(l => l.layer === layer);
+        if (at < 0) return;
+        const was = layers[at];
+        layers = layers.slice(0, at);
+        scope = was.below;
+        if (was.back && was.back.visible) was.back.forceActiveFocus(Qt.OtherFocusReason);
+        else if (scope) App.enter(scope);
     }
 
     // A tile's frame on the stage as it is drawn, or null.
