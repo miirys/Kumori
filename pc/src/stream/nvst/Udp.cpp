@@ -84,11 +84,11 @@ bool Udp::open(int receiveBuffer)
     return true;
 }
 
-void Udp::send(View data, const Peer& to) const
+bool Udp::send(View data, const Peer& to) const
 {
     const sockaddr_in a = addressOf(to);
     // A datagram the network cannot take now is a lost one, and everything here copes with loss.
-    [[maybe_unused]] const auto sent = ::sendto(Handle(m_handle), reinterpret_cast<const char*>(data.data()), data.size(), 0, reinterpret_cast<const sockaddr*>(&a), sizeof a);
+    return ::sendto(Handle(m_handle), reinterpret_cast<const char*>(data.data()), data.size(), 0, reinterpret_cast<const sockaddr*>(&a), sizeof a) >= 0;
 }
 
 bool Udp::wait(int ms) const

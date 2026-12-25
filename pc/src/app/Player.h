@@ -163,7 +163,9 @@ private:
     QCoro::Task<void> endLoop(QString id, std::shared_ptr<Cloudmatch> cm, QStringList bases);
     QCoro::Task<void> sweep(Game g, QSet<QString> known);
     std::shared_ptr<Cloudmatch> newCloud();
-    void remember(const QString& id);
+    void remember(const CloudSession& s);
+    // With every address that may know the session.
+    ActiveSession placed(ActiveSession a) const;
     std::optional<std::pair<Route, Mode>> recall(const QString& id) const;
     void checkSettled();
 
@@ -198,6 +200,7 @@ private:
     bool m_reflex = true;
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
+    bool m_secondGo = false; // the native stream is being tried its other way
     int m_nativeCeiling = 0;
     QString m_codecInstead;
     bool m_everLive = false, m_answered = false, m_restarted = false;

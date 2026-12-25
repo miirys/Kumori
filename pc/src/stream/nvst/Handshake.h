@@ -39,6 +39,7 @@ QByteArray announcement(const Announced& a);
 
 // The rig's name for its second service is the first one's, counted up by one.
 std::string countUp(std::string hex);
+std::string countDown(std::string hex);
 // 12 bytes of salt made of the key's number.
 Bytes saltOf(std::uint32_t keyId);
 

@@ -32,7 +32,6 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     p.onPicture = [this](AccessUnit u) { m_decoder->submit(std::move(u)); };
     p.onMissing = [this](const std::vector<std::uint16_t>& missing) { askAgain(missing); };
     p.onKeyframeNeeded = [this] { askForKeyframe(); };
-    m_bundle.onOpen = [this](Bundle::Channel ch) { opened(ch); };
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
@@ -53,9 +52,12 @@ const char* NvstRun::start(const NvstDeal& deal)
 
 // ---- What the rig says ----
 
-void NvstRun::opened(Bundle::Channel c)
+// NVIDIA's app says hello after PLAY. The channel can be open sooner than that, and a rig that is
+// asked for a picture before it has a stream has nothing to give.
+void NvstRun::greet()
 {
-    if (c != Bundle::Control) return;
+    m_greeted = true;
+    constexpr auto c = Bundle::Control;
     m_bundle.command(c, Hello, three(0, 19, 0));
     m_bundle.command(c, HelloToo, three(0, 0, 0));
     m_bundle.command(c, WantKeyframe, Writer(2).le(std::uint16_t(0)));
@@ -114,7 +116,7 @@ void NvstRun::heard(std::uint16_t code, View payload)
 // The rig takes no input before it has had all of this, in this order.
 void NvstRun::wakeInput()
 {
-    if (m_awake || !m_version || !m_bundle.isOpen(Bundle::Control)) return;
+    if (m_awake || !m_version || !m_greeted) return;
     m_awake = true;
     const auto say = [this](std::uint16_t code, View payload) { m_bundle.command(Bundle::Control, code, payload); };
     const Bytes on{1};
@@ -186,7 +188,8 @@ void NvstRun::decoded(std::uint32_t bytes, double ms)
 void NvstRun::tick()
 {
     const auto now = Clock::now();
-    if (!m_bundle.isOpen(Bundle::Control)) return;
+    if (!m_played || !m_bundle.isOpen(Bundle::Control)) return;
+    if (!m_greeted) greet();
     if (now - m_pingAt >= 3s) {
         m_pingAt = now;
         m_bundle.command(Bundle::Control, Ping, Writer(4).le(std::uint32_t(m_pictures)));

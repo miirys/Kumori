@@ -23,7 +23,8 @@ public:
 
     bool open(int receiveBuffer);
     std::uint16_t port() const { return m_port; }
-    void send(View data, const Peer& to) const;
+    // Whether the network took it.
+    bool send(View data, const Peer& to) const;
     // Waits up to `ms` for something to read.
     bool wait(int ms) const;
     // One datagram, or nothing when none is waiting. The view is into `buffer`.
