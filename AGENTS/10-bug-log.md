@@ -363,3 +363,22 @@ Entry shape:
 - Cause: `LinkBack` took the smallest screen around the focused item, and the Settings pane is smaller than the page over it.
 - Fix: the newest screen whose frame holds the focus wins (`LinkBack.action(around:)`, checked by `LinkBackTests`).
 - Avoid: a covered screen stays registered. What is on top is what appeared last, not what is smallest.
+
+### Kumori Link asked for access to mice and headsets
+- Symptom: with a mouse, keyboard or headset dongle plugged in, Link asked to open it, and once allowed it showed a controller that wasn't there while the dongle stopped working.
+- Cause: any USB HID device that Android did not read as a gamepad was taken for a pad the box could not read, and the parser accepted a mouse's buttons and axes.
+- Fix: a device Android knows in any form is left alone, 8BitDo excepted, and the parser skips mouse, keyboard and media collections (`UsbPadDriver.kind`, `HidGamepad.parse`, with tests for the parser). Not yet seen on a device.
+- Avoid: check what Android already made of a device before claiming it.
+
+### Two permission dialogs for the first dongle plugged in
+- Cause: an empty list of known USB devices was read as "not looked yet", so on a box with nothing plugged in the system's own prompt and Link's both appeared.
+- Fix: not looked yet is null (`UsbPadDriver.present`). Not yet seen on a device.
+- Avoid: do not let empty stand for unknown.
+
+### A Link controller dead after the box app was closed and opened at once
+- Cause: the packet count started from 1 again. Without a goodbye and within 1000 packets, the Apple TV took every packet for an old one.
+- Fix: the count starts from the box's uptime (`Relay.seq`, with a test). This also helps an Apple TV on an older version.
+
+### Kumori Link gave a phone's mobile address for its log page
+- Cause: the first network address was used, and on a phone that can be the mobile connection or a VPN.
+- Fix: only networks that carry Bonjour count, cable first, then Wi-Fi (`LinkActivity.interfaces`).

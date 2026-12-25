@@ -37,7 +37,7 @@ STATE body:
 
 | offset | size | field |
 |---|---|---|
-| 0 | 4 | sequence, rises by one for every STATE packet |
+| 0 | 4 | sequence, rises by one for every STATE packet, from the box's uptime in ms |
 | 4 | 8 | box clock, µs |
 | 12 | 1 | slot 0–3 |
 | 13 | 1 | bit mask of slots in use |
@@ -57,7 +57,8 @@ STATE body:
    lost packet costs at most 20 ms, and everything every 500 ms. The "left" state of a
    controller is sent the same way for 150 ms.
 3. The receiver keeps the newest sequence per slot and drops anything older, except a sequence
-   more than 1000 behind, which means the box app restarted and counts from 1 again. Only the
+   more than 1000 behind, which means the box restarted. The box starts counting from its
+   uptime, so an app closed and opened again is never behind. Only the
    newest packet's slot mask is trusted: a controller missing from it has left, even if its
    "left" packets were lost. A slot not heard for 1.2 s is treated as let go (all
    zero), and one not heard for 3.5 s as gone. BYE clears everything, sequences included.
