@@ -27,9 +27,6 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
     private val last = LongArray(fields.size)
     private val seen = BooleanArray(fields.size)
 
-    val buttonCount = fields.count { it.page == PAGE_BUTTON }
-    val axisCount = fields.count { it.page == PAGE_DESKTOP && it.usage in U_X..U_RZ }
-
     fun decode(data: ByteArray, length: Int): PadState? {
         var offsetBits = 0
         var id = 0
@@ -143,6 +140,9 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
         private const val PAGE_DESKTOP = 0x01
         private const val PAGE_SIMULATION = 0x02
         private const val PAGE_BUTTON = 0x09
+        private const val PAGE_CONSUMER = 0x0C
+        /** Pointer, mouse, keyboard, keypad and system control. */
+        private val NOT_PADS = setOf(0x01, 0x02, 0x06, 0x07, 0x80)
         private const val U_X = 0x30
         private const val U_Y = 0x31
         private const val U_Z = 0x32
@@ -156,6 +156,15 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
         private const val U_DPAD_LEFT = 0x93
         private const val U_ACCELERATOR = 0xC4
         private const val U_BRAKE = 0xC5
+
+        /** The longest report read, in bits: far past any gamepad's. */
+        private const val MAX_BITS = 8192
+
+        /** True for an application collection that is a mouse, a keyboard, media keys or power keys. */
+        private fun notPad(globalPage: Int, usage: Int): Boolean {
+            val page = if (usage > 0xFFFF) usage ushr 16 else globalPage
+            return page == PAGE_CONSUMER || page == PAGE_DESKTOP && usage and 0xFFFF in NOT_PADS
+        }
 
         private fun bits(data: ByteArray, start: Int, size: Int, signed: Boolean): Long {
             var v = 0L
@@ -181,6 +190,11 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
             val offsets = HashMap<Int, Int>()
             val fields = ArrayList<Field>()
             var anyReportId = false
+            // Dongles often carry a mouse or keyboard beside the pad, and a mouse's X and Y would
+            // be taken for the left stick. How deep in collections this is, and how deep the one
+            // for something else began.
+            var depth = 0
+            var otherFrom = 0
             var i = 0
             while (i < length) {
                 val prefix = desc[i].toInt() and 0xFF
@@ -203,7 +217,10 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
                             val constant = u and 1L != 0L
                             val variable = u and 2L != 0L
                             val start = offsets[g.reportId] ?: 0
-                            if (!constant && variable) {
+                            // A report never holds this much. A broken descriptor can claim
+                            // billions of fields, and reading them all would hang the pad.
+                            if (g.size < 0 || g.count !in 0..MAX_BITS || start + g.size.toLong() * g.count > MAX_BITS) return null
+                            if (otherFrom == 0 && !constant && variable && g.size in 1..32) {
                                 for (n in 0 until g.count) {
                                     val usage = when {
                                         usages.isNotEmpty() -> usages[minOf(n, usages.size - 1)]
@@ -218,7 +235,18 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
                             offsets[g.reportId] = start + g.size * g.count
                             usages.clear(); usageMin = -1; usageMax = -1
                         }
-                        9, 11, 10, 12 -> { usages.clear(); usageMin = -1; usageMax = -1 }
+                        9, 11, 10, 12 -> {
+                            if (tag == 10) {
+                                depth++
+                                val application = u == 1L
+                                if (otherFrom == 0 && application && usages.firstOrNull()?.let { notPad(g.page, it) } == true) otherFrom = depth
+                            }
+                            if (tag == 12) {
+                                if (depth == otherFrom) otherFrom = 0
+                                if (depth > 0) depth--
+                            }
+                            usages.clear(); usageMin = -1; usageMax = -1
+                        }
                     }
                     1 -> when (tag) { // global
                         0 -> g.page = u.toInt()

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 // Settings (U07–U09), laid out for the whole screen the way the best TV apps do it: the
@@ -20,6 +21,9 @@ enum SettingsRoute: Hashable {
 enum SettingsFocus: Hashable {
     case rail(SettingsRoute)
     case row(SettingsRoute)
+    /// A row by position, on a page whose rows open nothing (Playtime, About). It names its
+    /// page: the one sliding out is still on screen while the next comes in.
+    case item(SettingsRoute, Int)
     /// A choice on a choice page, by position.
     case choice(Int)
 }
@@ -33,17 +37,18 @@ struct SettingsView: View {
     /// While a page slides in or out, focus briefly lands wherever the engine puts it; that
     /// mustn't count as choosing a category.
     @State private var settling = false
+    @State private var landing: Task<Void, Never>?
     @State private var startInPane: Bool
     @FocusState private var focus: SettingsFocus?
-    @Namespace private var pane
     /// The soft fill behind the category on show glides from one category to the next.
     @Namespace private var railGlide
-    @Environment(\.resetFocus) private var resetFocus
     @Environment(\.tvReduceMotion) private var reduced
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var controllers: ControllerCenter
-    @ObservedObject private var link = KumoriLink.shared
+    /// Controllers relayed by a connected Kumori Link box. Just the count, not the link itself:
+    /// it reports its round trip every second, and each report redrew all of Settings.
+    @State private var linkPads = 0
 
     @State private var signingOut = false
 
@@ -57,21 +62,19 @@ struct SettingsView: View {
         HStack(alignment: .top, spacing: SettingsMetrics.paneGap) {
             // Rows and breaks sized so all seven categories and Sign Out fit under the tab
             // bar: at the old sizes Playtime pushed Sign Out off the bottom of the screen.
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 24) {
                 rail
                 // On its own under the categories, where it's easy to find.
                 // A row like the categories above it, with the same platter under focus, set apart
-                // by a hairline, rather than a red pill that belonged to no other screen.
-                Rectangle()
-                    .fill(TVColor.hairline)
-                    .frame(height: 1)
-                    .padding(.horizontal, SettingsMetrics.railItemInset)
-                    .accessibilityHidden(true)
+                // by space, rather than a red pill that belonged to no other screen.
                 Button { signingOut = true } label: {
                     SettingsRailItem(title: "Sign Out", icon: "rectangle.portrait.and.arrow.right", value: nil)
                 }
                 .buttonStyle(SettingsRailStyle(selected: false, glide: railGlide))
                 .accessibilityIdentifier("settings-sign-out")
+                // The categories sit this far inside their glass; the same here lines the
+                // symbols and platters up.
+                .padding(.horizontal, SettingsMetrics.railInset)
             }
                 .frame(width: SettingsMetrics.railWidth, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -83,20 +86,20 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.paneRadius, style: .continuous))
                 .tvLiquidGlass(radius: SettingsMetrics.paneRadius)
-                .focusScope(pane)
                 .focusSection()
                 .onBack(perform: back)
         }
         .padding(.top, SettingsMetrics.top)
         // Down from the tab bar lands on the category on show, never somewhere in the pane.
         .defaultFocus($focus, .rail(category), priority: .userInitiated)
-        .environment(\.settingsNav, SettingsNav(open: open, focus: $focus, pane: pane))
+        .environment(\.settingsNav, SettingsNav(open: open, page: { [category] + path }, focus: $focus))
         .alert("Sign out of GeForce NOW?", isPresented: $signingOut) {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) { app.signOut() }
         } message: {
             Text("Games still running in the cloud keep running.")
         }
+        .onReceive(Self.linkPadCount) { linkPads = $0 }
         .onChange(of: focus) { _, now in
             guard case .rail(let route)? = now, route != category, !settling else { return }
             show(category: route)
@@ -108,7 +111,8 @@ struct SettingsView: View {
             for wait in [300, 300, 400] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if case .rail? = focus {} else if focus != nil { return }
-                enterPane()
+                // A choice page puts focus on its own choice.
+                if path.isEmpty { enterPane() }
             }
         }
     }
@@ -176,8 +180,12 @@ struct SettingsView: View {
         settings.mode.label
     }
 
+    private static let linkPadCount = KumoriLink.shared.$status
+        .combineLatest(KumoriLink.shared.$controllers) { $0 == .connected ? $1 : 0 }
+        .removeDuplicates()
+
     private var controllerSummary: String {
-        let names = (link.status == .connected ? Array(repeating: "Kumori Link", count: link.controllers) : [])
+        let names = Array(repeating: "Kumori Link", count: linkPads)
             + controllers.pads.filter { !$0.isRemote }.map(\.name)
         switch names.count {
         case 0: return "None connected"
@@ -209,13 +217,16 @@ struct SettingsView: View {
         }
     }
 
-    /// Select (or Right) on a category: into its page, on the first row that opens something.
+    /// Select on a category: into its page, on the first row that opens something, or the
+    /// first row. With one of its choice pages open, back to the category's own page, on the
+    /// row that opened it.
     private func enterPane() {
-        if let first = Self.firstRow[current] {
-            focus = .row(first)
-        } else {
-            resetFocus(in: pane)
+        if let opened = path.first {
+            change(.pop) { path = [] }
+            settle { focus = .row(opened) }
+            return
         }
+        focus = Self.firstRow[category].map { .row($0) } ?? .item(category, 0)
     }
 
     private func open(_ route: SettingsRoute) {
@@ -230,6 +241,10 @@ struct SettingsView: View {
     /// category's page to the category.
     private func back() {
         guard let last = path.last else {
+            // A second quick Back, while the choice page is still sliding out: its landing
+            // would pull focus back onto the row, and this press would be lost.
+            landing?.cancel()
+            settling = false
             focus = .rail(category)
             return
         }
@@ -250,12 +265,20 @@ struct SettingsView: View {
     /// the new page is there.
     private func settle(_ land: @escaping () -> Void) {
         settling = true
-        Task { @MainActor in
+        // Only the latest slide lands. Two quick presses ran two of these at once, and the
+        // first one pulled focus back to its own row and let categories change mid-slide.
+        landing?.cancel()
+        landing = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
+            if Task.isCancelled { return }
             land()
             try? await Task.sleep(for: .milliseconds(140))
-            land()
+            if Task.isCancelled { return }
+            // Again only if it didn't take. Someone already moving down the page from there
+            // was pulled back to the row they came from.
+            if case .row? = focus {} else { land() }
             try? await Task.sleep(for: .milliseconds(400))
+            if Task.isCancelled { return }
             settling = false
             // A move along the categories made while the page slid was held off: catch up, so
             // the page on show is always the category focus is on.
@@ -366,8 +389,9 @@ extension View {
 /// What a page inside the pane needs from Settings: a way to open another page, and focus.
 struct SettingsNav {
     let open: (SettingsRoute) -> Void
+    /// The category and the pages open inside it, now.
+    let page: () -> [SettingsRoute]
     let focus: FocusState<SettingsFocus?>.Binding
-    let pane: Namespace.ID
 }
 
 private struct SettingsNavKey: EnvironmentKey {
@@ -388,6 +412,7 @@ private struct SettingsRailItem: View {
     let title: String
     let icon: String
     let value: String?
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         HStack(spacing: 20) {
@@ -407,7 +432,7 @@ private struct SettingsRailItem: View {
                         .contentTransition(.interpolate)
                 }
             }
-            .animation(.smooth(duration: 0.35), value: value)
+            .animation(reduced ? nil : .smooth(duration: 0.35), value: value)
         }
     }
 }
@@ -540,8 +565,6 @@ enum SettingsMetrics {
     static let railGroupGap: CGFloat = 6
     /// Above every group after the first.
     static let railGroupBreak: CGFloat = 20
-    /// How much graphite lies over the blur on Settings' glass, so the light behind shows.
-    static let glassTint: Double = 0.58
     static let paneGap: CGFloat = 40
     static let paneRadius: CGFloat = 44
     static let paneInsetX: CGFloat = 64
@@ -614,7 +637,11 @@ private struct SettingsRowBody: View {
         let lifted = focused && !reduced
         configuration.label
             .font(TVType.body.weight(focused ? .semibold : .regular))
-            .foregroundStyle(focused ? TVColor.ink : TVColor.primary)
+            .foregroundStyle(focused ? TVColor.ink : TVColor.primary,
+                             focused ? TVColor.inkSecondary : TVColor.tertiary,
+                             focused ? TVColor.inkTertiary : Color(white: 0.36))
+            // For the text, which doesn't take its second level from the line above.
+            .environment(\.tvOnPlatter, focused)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowHeight, alignment: .leading)
             .padding(.horizontal, SettingsMetrics.platterOutset)
@@ -648,8 +675,13 @@ struct SettingsRowGlass: View {
             Color.clear.glassEffect(.regular, in: shape)
         } else {
             shape.fill(Color.white.opacity(opaque ? 0.1 : 0.07))
-                .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.07), .clear],
-                                                   startPoint: .top, endPoint: .center)))
+                .overlay {
+                    // Only where it stands in for glass. Opaque rows are flat.
+                    if !opaque {
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.07), .clear],
+                                                  startPoint: .top, endPoint: .center))
+                    }
+                }
         }
     }
 }
@@ -682,6 +714,7 @@ struct SettingsRow: View {
     var detail: String?
     /// For a row that opens another page.
     var chevron = false
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         HStack(spacing: TVTokens.group) {
@@ -691,15 +724,15 @@ struct SettingsRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                 if let detail {
-                    Text(detail).font(TVType.detail).foregroundStyle(.secondary)
+                    Text(detail).font(TVType.detail).foregroundStyle(.rowSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: TVTokens.group)
             if let value {
-                Text(value).foregroundStyle(.secondary).lineLimit(1)
+                Text(value).foregroundStyle(.rowSecondary).lineLimit(1)
                     .contentTransition(.interpolate)
-                    .animation(.smooth(duration: 0.3), value: value)
+                    .animation(reduced ? nil : .smooth(duration: 0.3), value: value)
             }
             if chevron {
                 Image(systemName: "chevron.forward")
@@ -771,7 +804,7 @@ struct ChoiceList<Value: Hashable>: View {
                             if let note = reason ?? detail(option) {
                                 Text(note)
                                     .font(TVType.callout)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.rowSecondary)
                                     .lineLimit(1)
                             }
                             Image(systemName: "checkmark")
@@ -790,8 +823,12 @@ struct ChoiceList<Value: Hashable>: View {
             // The choice in use has focus when the page opens. Asked a few times, because
             // the page is still sliding in and the focus engine may not take it at once.
             guard let nav, let target = landing else { return }
+            let mine = nav.page()
             for wait in [80, 160, 320, 400] {
                 try? await Task.sleep(for: .milliseconds(wait))
+                // Back was pressed already: this page is still sliding out, and asking now
+                // would pull focus into it.
+                if Task.isCancelled || nav.page() != mine { return }
                 if case .choice? = nav.focus.wrappedValue { return }
                 nav.focus.wrappedValue = .choice(target)
             }
@@ -861,14 +898,19 @@ private struct SettingsDestination: View {
         case .bitrate:
             ChoiceList(
                 symbol: "speedometer", title: "Bitrate",
-                options: Settings.bitrates, label: { "\($0) Mbps" },
-                selection: $settings.bitrateMbps
+                options: Settings.bitrates, label: Settings.bitrateLabel,
+                selection: $settings.bitrateChoice
             )
         case .region:
             ChoiceList(
                 symbol: "globe", title: "Server Location",
                 options: [""] + app.regions.map(\.name), label: { $0.isEmpty ? "Automatic" : $0 },
-                selection: $settings.region
+                // A saved location that is no longer offered streams as Automatic, so that is
+                // the choice in use.
+                selection: Binding(
+                    get: { app.regions.contains { $0.name == settings.region } ? settings.region : "" },
+                    set: { settings.region = $0 }
+                )
             )
         case .dlssModel:
             ChoiceList(symbol: "cpu", title: "DLSS Model", options: DlssModel.allCases, label: \.label,
@@ -898,8 +940,15 @@ private struct SettingsDestination: View {
             )
         case .audio:
             ChoiceList(
-                symbol: "hifispeaker", title: "Sound",
+                symbol: "hifispeaker", title: "Surround Sound",
                 options: AudioLayout.allCases, label: \.label,
+                // Only the native stream carries surround. 1080p at 60 fps and below come
+                // from the TV client's, in stereo.
+                detail: { layout in
+                    let m = settings.mode
+                    let native = NativeRequest.wanted(width: m.width, height: m.height, fps: m.fps)
+                    return !native && [.surround51, .surround71].contains(layout) ? "1440p or 120 fps" : nil
+                },
                 selection: $settings.audioLayout
             )
         case .displayChain:
@@ -926,7 +975,7 @@ private struct SettingsDestination: View {
                 link(.mode, "Resolution", value: settings.mode.resolution.label)
                 link(.fps, "Frame Rate", value: "\(settings.mode.fps) fps")
                 link(.codec, "Video Codec", value: settings.codec.label)
-                link(.bitrate, "Bitrate", value: "\(settings.bitrateMbps) Mbps")
+                link(.bitrate, "Bitrate", value: Settings.bitrateLabel(settings.bitrateChoice))
                 Button { settings.cycleStats() } label: {
                     SettingsRow(title: "Stats While Playing", value: settings.statsLabel)
                 }
@@ -934,7 +983,7 @@ private struct SettingsDestination: View {
                     .accessibilityIdentifier("settings-show-stats")
             }
             Section("Sound") {
-                link(.audio, "Surround", value: settings.audioLayout.label)
+                link(.audio, "Surround Sound", value: settings.audioLayout.label)
             }
             Section {
                 link(.idle, "End Idle Sessions", value: settings.idleMinutes > 0 ? "After \(IdleClock.label(settings.idleMinutes))" : "Off")
@@ -964,6 +1013,7 @@ private struct SettingsDestination: View {
         SettingsPage(symbol: "person.crop.circle", title: "Account") {
             Section("Profile") {
                 ValueRow(title: "Name", value: app.profile?.name ?? "Unavailable")
+                    .settingsFocus(.item(.account, 0))
                 if let email = app.profile?.email, !email.isEmpty {
                     ValueRow(title: "Email", value: email)
                 }
@@ -976,9 +1026,8 @@ private struct SettingsDestination: View {
                 }
             }
             Section("Library") {
-                ValueRow(title: "Games", value: "\(app.library.count)")
-                Button { Task { await app.load() } } label: { SettingsRow(title: "Reload Library", icon: "arrow.clockwise") }
-                    .accessibilityIdentifier("settings-reload")
+                ValueRow(title: "Games", value: app.library.count.formatted())
+                ReloadRow()
             }
         }
     }
@@ -992,8 +1041,7 @@ private struct SettingsDestination: View {
         guard let m = app.membership else { return "Unavailable" }
         if m.unlimited { return "Unlimited" }
         guard let h = m.hoursLeft else { return "Unavailable" }
-        // "12 h", "1 h 30 min", "20 min": the same words as the Playtime page. The old
-        // "%.0f hours" said "1 hours", and "0 hours" with twenty minutes still left.
+        // The same words as the Playtime page, the game page and the in-game menu.
         return PlaytimeFormat.left(hours: h)
     }
 
@@ -1004,8 +1052,8 @@ private struct SettingsDestination: View {
                 AboutHeader()
             }
             Section("Kumori") {
-                ValueRow(title: "Version", value: BuildInfo.current.version)
                 ValueRow(title: "Build", value: BuildInfo.current.build)
+                    .settingsFocus(.item(.about, 0))
                 ValueRow(title: "Commit", value: BuildInfo.current.commit)
             }
             Section("This Apple TV") {
@@ -1017,13 +1065,19 @@ private struct SettingsDestination: View {
             }
             Section("Service") {
                 ValueRow(title: "Streams From", value: "GeForce NOW")
-                ValueRow(title: "Server", value: settings.regionLabel(app.regions))
+                ValueRow(title: "Server Location", value: settings.regionLabel(app.regions))
             }
             Section("Legal") {
-                Text("Kumori is an independent app. It is not made, endorsed or supported by NVIDIA. GeForce NOW is a trademark of NVIDIA Corporation.")
-                    .font(TVType.caption)
-                    .foregroundStyle(TVColor.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                // A row, so the remote can reach it: as plain text under the last row it could
+                // stay below the edge with no way to scroll to it.
+                Button {} label: {
+                    Text("Kumori is an independent app. It is not made, endorsed or supported by NVIDIA. GeForce NOW is a trademark of NVIDIA Corporation.")
+                        .font(TVType.caption)
+                        .foregroundStyle(.rowSecondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("settings-legal")
             }
         }
     }
@@ -1037,6 +1091,40 @@ private struct ValueRow: View {
     var body: some View {
         Button {} label: { SettingsRow(title: title, value: value) }
             .accessibilityElement(children: .combine)
+    }
+}
+
+/// Reads the library again, and says how that went. Not disabled while it runs: a focused
+/// row turning disabled throws focus out of the page.
+private struct ReloadRow: View {
+    private enum Phase { case idle, running, done, failed }
+    @EnvironmentObject private var app: AppModel
+    @State private var phase = Phase.idle
+
+    var body: some View {
+        Button(action: reload) {
+            SettingsRow(title: "Reload Library", icon: "arrow.clockwise", value: note)
+        }
+        .accessibilityValue(note ?? "")
+        .accessibilityIdentifier("settings-reload")
+    }
+
+    private var note: String? {
+        switch phase {
+        case .idle: return nil
+        case .running: return "Reloading\u{2026}"
+        case .done: return "Up to date"
+        case .failed: return "Couldn\u{2019}t reload"
+        }
+    }
+
+    private func reload() {
+        guard phase != .running else { return }
+        phase = .running
+        Task { @MainActor in
+            await app.load()
+            phase = app.problem == nil ? .done : .failed
+        }
     }
 }
 
@@ -1115,15 +1203,5 @@ extension Settings {
         if region.isEmpty { return "Automatic" }
         if !regions.isEmpty, !regions.contains(where: { $0.name == region }) { return "Automatic" }
         return region
-    }
-}
-
-/// "1.3.0 (10300)", from the bundle.
-enum AppVersion {
-    static var display: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0.0"
-        let build = info?["CFBundleVersion"] as? String
-        return build.map { "\(version) (\($0))" } ?? version
     }
 }

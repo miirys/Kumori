@@ -29,7 +29,7 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
     private var closed = false
     private var task: URLSessionWebSocketTask?
     private var session: URLSession?
-    private var beat: Timer?
+    private var beat: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "kumori.signaling")
 
     init(url: String, sessionId: String, resolution: String, peerName: String, extraQuery: String = "", extraProtocols: [String] = [], attempt: Int = 1) {
@@ -42,7 +42,13 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
         self.attempt = attempt
     }
 
+    /// On this object's own queue, where `close()` runs too. A socket opened after the close
+    /// had nobody left to shut it, and its session kept this object with it.
     func connect() {
+        queue.async { if !self.closed { self.open() } }
+    }
+
+    private func open() {
         guard let address = SignIn.url(base: url, peerName: peerName, sessionId: sessionId, extraQuery: extraQuery), let u = URL(string: address) else {
             SignalingLog.note(attempt, "bad address \(SignalingLog.safe(url))")
             onClosed(.badAddress)
@@ -64,19 +70,19 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        // Closed while it was still opening: nothing here may start again.
+        guard !closed else { return }
         // The server must echo the session subprotocol; "none" here means it didn't take it.
         SignalingLog.note(attempt, "open, subprotocol \(`protocol`.map { $0.hasPrefix("x-nv-sessionid.") ? "x-nv-sessionid.…" : String($0.prefix(40)) } ?? "none")")
         // The rig only sends its offer once it has our peer information.
         sendPeerInfo("open")
-        DispatchQueue.main.async { [weak self] in
-            self?.beat = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self?.queue.async { self?.send(["hb": 1]) } }
-        }
+        startBeat()
         onOpen()
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         SignalingLog.note(attempt, "closed by server, code \(closeCode.rawValue), reason \(reason.flatMap { String(data: $0, encoding: .utf8) }?.prefix(60) ?? "none"), after \(received) messages")
-        finish(.socket(reason.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 } ?? "closed (\(closeCode.rawValue))"))
+        finish(.socket(reason.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 } ?? "code \(closeCode.rawValue)"))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -184,11 +190,20 @@ final class Signaling: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// The heartbeat starts and stops on this object's own queue, like everything else that
+    /// looks at `closed`, so it can't be started after the end.
+    private func startBeat() {
+        guard !closed, beat == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 5, repeating: 5)
+        t.setEventHandler { [weak self] in self?.send(["hb": 1]) }
+        t.resume()
+        beat = t
+    }
+
     private func stopBeat() {
-        DispatchQueue.main.async { [weak self] in
-            self?.beat?.invalidate()
-            self?.beat = nil
-        }
+        beat?.cancel()
+        beat = nil
     }
 
     private func finish(_ reason: SignalingClose) {

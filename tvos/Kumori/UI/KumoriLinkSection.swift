@@ -24,7 +24,7 @@ struct KumoriLinkSection: View {
                     .accessibilityIdentifier("link-forget")
             } else {
                 if link.found.isEmpty {
-                    Button {} label: { SettingsRow(title: link.searching ? "Searching\u{2026}" : "None Found") }
+                    Button {} label: { SettingsRow(title: link.searching ? "Searching\u{2026}" : "None found") }
                         .focused($focused, equals: "search")
                 } else {
                     ForEach(link.found) { b in
@@ -37,18 +37,28 @@ struct KumoriLinkSection: View {
         }
         .onAppear { if link.box == nil { link.search() } }
         .onDisappear { link.stopSearch() }
+        .onChange(of: link.found) { _, now in follow(now) }
         .onChange(of: link.box) { _, box in if box == nil { link.search() } else { link.stopSearch() } }
     }
 
     /// Puts focus on the first row of the section once its new rows are there.
     private func land() {
         Task { @MainActor in
-            for wait in [50, 150] {
+            for (i, wait) in [50, 150].enumerated() {
                 try? await Task.sleep(for: .milliseconds(wait))
+                // Asked again only if the first didn't take.
+                if i > 0, focused != nil { return }
                 if link.box != nil { focused = "box" }
                 else { focused = link.found.first.map { "found-\($0.name)" } ?? "search" }
             }
         }
+    }
+
+    /// The row under focus can go away as boxes come and go. Focus moves to one that is there.
+    private func follow(_ found: [KumoriLink.Box]) {
+        guard link.box == nil, let row = focused, row == "search" || row.hasPrefix("found-") else { return }
+        guard !found.contains(where: { row == "found-\($0.name)" }) else { return }
+        land()
     }
 
     private var status: String {
@@ -56,7 +66,7 @@ struct KumoriLinkSection: View {
         case .off: return "Off"
         case .connecting: return "Connecting\u{2026}"
         case .connected: return "Connected"
-        case .lost: return "Not Found"
+        case .lost: return "Not found"
         }
     }
 }

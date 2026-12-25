@@ -37,9 +37,18 @@ Fixes that made native streams smooth. Keep them:
 - When VideoToolbox rejects a frame and the decoder session is rebuilt, re-arm the "wait for the first keyframe" gate. Decoding delta frames into a fresh session with no reference frames put garbage on screen until the next keyframe.
 - Frame acks to the rig's frame pacer must take their frame number and counters inside the lock. Two decode completions once sent acks with the same frame number.
 - Before switching resolution or frame rate mid game, wait for the old native stream's RTSPS TEARDOWN (and a short settle) before claiming the session again. Otherwise the old stream's teardown tore down the new one.
+- That wait is bounded (`BoundedWait`), because on a dead network the teardown never ends. A task group with a sleep in it is not a bound: it waits for its other child too.
 - Native mouse input goes on the control channel. It was once not sent at all because the call was missing.
+- Everything sent to the native stream goes through one ordered queue in `NativeEngine`. Do not start a task for each controller report: tasks can overtake each other, and a release that lands before its press leaves the button held.
+- The parts of `NvstNativeBundle` are used from the transport's queue, the audio render thread and the driver at once. Read them through their properties, which take the lock, and stop or close them outside it.
+- Close a socket only when nothing can be reading or sending on it. The number of a closed socket is given to the next thing that opens one, in this app or in a library.
+- A native frame carries the number of the stream it came from (`PictureFeed.startPacing`). The decoder hands over a frame or two after its stream was closed, and those must not reach the next stream's screen.
 
 Native video formats are announced as "8bit_420", "10bit_420", "8bit_444" or "10bit_444". Audio channels are 2, 6 or 8. Sizes larger than a few megabytes per access unit occur on 4K keyframes at high bitrates. Size the reassembly limits for that, or big keyframes are dropped and requested again in a loop (this happened on Android).
+
+## The session limit
+
+The rig sends how long the session has left, on the control channel for native streams and as a message for WebRTC. It may repeat it, so Kumori says it once at each mark from 60 minutes down to 1 (`SessionEnd`). A native stream can also end with a pause: the session is still there, so the screen offers Try Again and End Session.
 
 ## Codecs
 
@@ -66,6 +75,8 @@ How `App/HDMIMode.swift` does it, and why:
 - The TV does not always take a mode, for example when the system is switching it out of HDR at the same moment. Look again after about 2.5 seconds, once it has re-synced, and ask again, up to 3 times.
 - While the TV re-syncs after a switch, it lists no modes for about a second. Do not read that as "no 120 Hz".
 - Pick the widest SDR mode at the stream's rate that is not wider than the stream. A 4K stream at 120 fps gets 1440p120, the largest 120 Hz mode the box offers.
+- Hold the 120 Hz mode through a reconnect to the same rig (`streamEnded(again:)`). Handing it back for those seconds blanked the TV twice.
+- Check the hand back as well as the switch. The TV can miss either.
 - Do not switch back while the stream screen is closing. A mode change during the dismissal stalled it, and the app sat on a frozen frame with nothing focused. Switch back once the stream screen has gone (`streamScreenClosed`), or after a few seconds if it stays up. After the TV re-syncs, make sure something on screen has focus again.
 
 The display chain matters. Some receivers and HDMI 2.0 links pass 1080p120 but not 1440p120. Settings has a 120 Hz test that holds the TV in a 120 Hz mode for a few seconds and times the real refresh rate (`DisplayProbe`). `DisplayChain` reads what the chain offers and explains what to change when 120 Hz or HDR is missing. When a player reports "120 fps but it looks like 60", check `refreshHz` in `/stats` and the chain in `/device` first.

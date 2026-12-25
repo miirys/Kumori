@@ -183,6 +183,60 @@ struct HeldButtonFilter {
     mutating func reset() { suppressed = 0 }
 }
 
+/// Tells a controller being used from one lying still. Each report is measured against where the
+/// controller was when it last counted as used, not against the report before it: a stick
+/// pushed over slowly moves only a little from one report to the next, and a session played
+/// with the sticks alone was ended as idle.
+struct ActivityGate {
+    private var rest: PadReport?
+
+    /// Sticks rest a little off centre and drift; a deliberate push moves them far more.
+    private static let stick = 4000
+    private static let trigger = 20
+
+    mutating func moved(_ r: PadReport) -> Bool {
+        guard let b = rest else { rest = r; return false }
+        let used = r.buttons != b.buttons
+            || max(abs(r.lt - b.lt), abs(r.rt - b.rt)) > Self.trigger
+            || max(abs(r.lx - b.lx), abs(r.ly - b.ly), abs(r.rx - b.rx), abs(r.ry - b.ry)) > Self.stick
+        if used { rest = r }
+        return used
+    }
+}
+
+/// One rumble for a player's controller: motor strengths 0...1, held for `seconds`.
+struct PadRumbleEvent: Equatable {
+    let slot: Int
+    /// The heavy motor.
+    let low: Double
+    /// The light motor.
+    let high: Double
+    let seconds: Double
+}
+
+/// The game's rumble on the WebRTC route's input channel. The records are the ones the native
+/// route carries (`NvstHapticEvent`): command 0x010b, then a kind, a byte count and that many
+/// bytes of records, all little-endian. Kind 1 is a pad and its two motors, kind 2 adds
+/// milliseconds; none given means one second. It has not been seen on this route yet, so a
+/// message is only taken when every length in it adds up.
+enum RumbleMessage {
+    static func parse(_ b: [UInt8]) -> [PadRumbleEvent]? {
+        func u16(_ at: Int) -> Int { Int(b[at]) | (Int(b[at + 1]) << 8) }
+        guard b.count >= 6, u16(0) == 0x010b else { return nil }
+        // On the native route the command is followed by the length of the rest.
+        let start = b.count >= 8 && u16(2) == b.count - 4 && u16(6) == b.count - 8 ? 4 : 2
+        let kind = u16(start), length = u16(start + 2), first = start + 4
+        let size = kind == 1 ? 6 : 8
+        guard kind == 1 || kind == 2, length == b.count - first, length % size == 0 else { return nil }
+        return stride(from: first, to: b.count, by: size).compactMap { at in
+            guard u16(at) < 4 else { return nil }
+            let ms = kind == 2 ? u16(at + 6) : 0
+            return PadRumbleEvent(slot: u16(at), low: Double(u16(at + 2)) / 65535, high: Double(u16(at + 4)) / 65535,
+                                  seconds: ms == 0 ? 1 : Double(ms) / 1000)
+        }
+    }
+}
+
 /// Who gets controller presses on the stream screen. Kumori's own screens (the waiting card,
 /// the menu, the ended card) take them through focus; the game takes them only while the
 /// picture is up and the menu is closed.
@@ -314,18 +368,18 @@ enum PadSummary: Equatable {
         case .noController: return "No game controller"
         case .ready(1): return "Controller ready"
         case .ready(let n): return "\(n) controllers ready"
-        case .limited(let name): return "\(name) isn't a full controller here"
+        case .limited(let name): return "\(name) isn\u{2019}t a full controller on Apple TV"
         }
     }
 
     var detail: String {
         switch self {
         case .noController:
-            return "The Siri Remote can play simple games. For everything else, pair a controller in Settings › Remotes and Devices › Bluetooth."
+            return "The Siri Remote can play simple games. For everything else, pair a controller in the Apple TV\u{2019}s Settings, under Remotes and Devices."
         case .ready:
-            return "Hold Menu (☰) during a game to open Kumori's menu. A short tap is the game's Start button."
+            return "Hold Menu during a game to open the Kumori menu. A short press is the game\u{2019}s Start button."
         case .limited:
-            return "tvOS didn't give it sticks and triggers, so games will only see a few buttons. Try an Xbox or PlayStation controller, or a model on 8BitDo's Apple list."
+            return "Games only see a few of its buttons. Try an Xbox or PlayStation controller, or another one made for Apple devices."
         }
     }
 }
@@ -334,16 +388,16 @@ enum PadSummary: Equatable {
 enum PadNotice {
     static func atStart(_ summary: PadSummary) -> String? {
         switch summary {
-        case .noController: return "No controller found. The Siri Remote works for simple games."
-        case .limited(let name): return "\(name) is connected without sticks and triggers. Games may not respond to it."
+        case .noController: return "No controller found, but the Siri Remote works for simple games"
+        case .limited(let name): return "\(name) has no sticks or triggers on Apple TV, so games may not respond to it"
         case .ready: return nil
         }
     }
 
     static func connected(_ name: String, slot: Int) -> String { "\(name) connected as player \(slot + 1)" }
     static func disconnected(_ name: String) -> String { "\(name) disconnected" }
-    static let pointerOn = "Mouse mode on. Left stick moves, right stick scrolls, A clicks, B right-clicks. Click both sticks to go back."
-    static let pointerOff = "Mouse mode off"
+    static let pointerOn = "Mouse mode is on: move with the left stick, click with A, and click both sticks to go back"
+    static let pointerOff = "Mouse mode is off"
 }
 
 /// What goes on the wire for one controller report, and on which channel.

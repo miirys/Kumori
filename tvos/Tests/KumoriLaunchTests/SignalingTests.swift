@@ -114,12 +114,12 @@ final class SignalingEnvelopeTests: XCTestCase {
 final class BuildInfoTests: XCTestCase {
     func testReadsVersionBuildAndCommit() {
         let b = BuildInfo(info: ["CFBundleShortVersionString": "1.3.1", "CFBundleVersion": "10301", "KumoriCommit": "1a2b3c4d5e6f"])
-        XCTAssertEqual(b.display, "1.3.1 (10301) · 1a2b3c4")
+        XCTAssertEqual(b.display, "1.3.1 (10301), commit 1a2b3c4")
     }
 
     func testLocalBuildSaysDev() {
         XCTAssertEqual(BuildInfo(info: ["KumoriCommit": "$(KUMORI_COMMIT)"]).commit, "dev")
-        XCTAssertEqual(BuildInfo(info: nil).display, "? (?) · dev")
+        XCTAssertEqual(BuildInfo(info: nil).display, "? (?), commit dev")
     }
 }
 

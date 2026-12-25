@@ -10,7 +10,7 @@ import VideoToolbox
 /// its size. That is the sample format VideoToolbox expects, less the temporal delimiters. The
 /// decoder is set up from the sequence header, which every key frame carries.
 final class AV1Decoder: NSObject, LKRTCVideoDecoder {
-    private var callback: ((LKRTCVideoFrame) -> Void)?
+    @Guarded private var callback: ((LKRTCVideoFrame) -> Void)?
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
     private var sequenceHeader = Data()
@@ -20,7 +20,7 @@ final class AV1Decoder: NSObject, LKRTCVideoDecoder {
     private static let error = -1
     private static let log = Logger(subsystem: "app.kumori.tv", category: "av1")
     /// How many decode failures have been logged, so a broken stream doesn't flood the log.
-    private var failuresLogged = 0
+    @Guarded private var failuresLogged = 0
     private var framesOut = 0
 
     func setCallback(_ callback: @escaping (LKRTCVideoFrame) -> Void) {

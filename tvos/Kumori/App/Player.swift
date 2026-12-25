@@ -35,6 +35,9 @@ final class Player: ObservableObject {
     }
     /// Set while the stream has stayed below its target for a few seconds, with why.
     @Published private(set) var belowTarget: BelowTargetReason?
+    /// When the stats overlay last showed its below-target card. Kept here because the overlay
+    /// leaves the screen while the menu is open, and forgot that it had just shown it.
+    var lowCardAt: Date?
     /// Seconds until the idle timer ends the session, while its warning is up.
     @Published private(set) var idleLeft: Double?
     private var health = FrameHealth()
@@ -59,6 +62,8 @@ final class Player: ObservableObject {
     private var native: NativeEngine?
     /// The last native stream's teardown, still on its way to the rig.
     private var nativeClosing: Task<Void, Never>?
+    /// When that teardown was done, on the system's uptime clock.
+    private var nativeClosedAt: Double?
     /// The on-screen video view's feed. The stream view hands it over; the native receiver
     /// draws into it directly, as a WebRTC track does.
     weak var screen: PictureFeed?
@@ -72,11 +77,21 @@ final class Player: ObservableObject {
     private var watchdog: Task<Void, Never>?
     private var lastResume: ActiveSession?
     private var liveSince: Date?
+    /// When this game's first picture came up. A reconnect or a mode change keeps it, so
+    /// "Playing for" in the menu doesn't start again from zero.
+    private var playingSince: Date?
+    /// The way and mode a picture last came up with in this launch. A reconnect that fails
+    /// says nothing against a way that has worked.
+    private var lastLive: (route: Route, mode: (width: Int, height: Int, fps: Int))?
+    /// A session the server said is over, though its list may still hold it for a moment.
+    private var goneId: String?
+    /// The mark the last "Your session ends in" notice was for.
+    private var endMark: Int?
 
     /// What the current (or last) launch did, step by step. Kept after it ends for About and
     /// the error screen.
     @Published private(set) var trace: LaunchTrace?
-    /// Set by "Try 1080p60 H.264": this launch asks for the mode every membership and route
+    /// Set by "Try 1080p at 60 fps": this launch asks for the mode every membership and route
     /// accepts, with the codec every Apple TV decodes. Settings are left as they are.
     @Published private(set) var safeAttempt = false
     /// Video frames handed to the on-screen renderer in this attempt.
@@ -118,13 +133,13 @@ final class Player: ObservableObject {
         }
         KumoriLink.shared.gameOwnsInput = { [weak self] in
             guard let self else { return false }
-            // A native stream is the game's from the moment the rig plays, even before the
-            // first picture counts as live: on 7a1adc8 the controller kept moving the screens
-            // behind the stream, which also cost the stream smoothness.
+            // The game's from the first picture on, even a moment before it counts as live: on
+            // 7a1adc8 the controller kept moving the screens behind the stream. Until there is a
+            // picture the waiting screen is up, and its Cancel has to answer this controller too.
             let streaming: Bool
             switch self.phase {
             case .live: streaming = true
-            case .connecting: streaming = self.framesShown > 0 || (self.native?.playing ?? false)
+            case .connecting: streaming = self.framesShown > 0
             default: streaming = false
             }
             return streaming && !self.menuOpen
@@ -181,7 +196,9 @@ final class Player: ObservableObject {
                 return
             }
             let warn = idle.warning(at: now)
-            idleLeft = warn ? idle.left(at: now) : nil
+            // Assigned only when it changes: every assignment redraws what watches the player.
+            let left = warn ? idle.left(at: now) : nil
+            if idleLeft != left { idleLeft = left }
         }
         // The membership's time: say so once at an hour left, and again at 15 minutes.
         if let left = timeLeft, !left.unlimited {
@@ -190,7 +207,7 @@ final class Player: ObservableObject {
                 // minutes left gets one notice, not the hour's and then the quarter's a second later.
                 warnedLeft.formUnion([60, 15].filter { left.seconds <= Double($0 * 60) })
                 if left.seconds > 0 {
-                    notice = "\(left.label) of play time left this month."
+                    notice = "\(left.label) of playtime left this month"
                 }
                 break
             }
@@ -212,7 +229,7 @@ final class Player: ObservableObject {
         menuOpen = false
         if let s, let cm {
             var bases = [s.controlBase]
-            if let r = resumed { bases += Cloudmatch.endBases(r) }
+            if let r = resumed { bases += Cloudmatch.bases(r) }
             bases += places().map(\.url)
             endForSure(s.id, cm, bases)
         } else if let r = resumed {
@@ -220,7 +237,7 @@ final class Player: ObservableObject {
         }
         session = nil
         lastResume = nil
-        phase = .ended("Ended after \(IdleClock.label(minutes)) idle", error: false)
+        phase = .ended("No input for \(IdleClock.label(minutes))", error: false)
     }
 
     /// Writes the stream that just stopped to the history, once.
@@ -261,7 +278,7 @@ final class Player: ObservableObject {
         return StreamMode.closest(height: h, fps: fps)
     }
 
-    var playingFor: TimeInterval? { liveSince.map { Date().timeIntervalSince($0) } }
+    var playingFor: TimeInterval? { liveSince.map { Date().timeIntervalSince(playingSince ?? $0) } }
 
     private func isEnded(_ p: Phase) -> Bool {
         if case .ended = p { return true }
@@ -297,7 +314,7 @@ final class Player: ObservableObject {
 
     /// Starts `g`, or picks up its session if one is already running for the account.
     func play(_ g: Game) {
-        if let running = app.session(for: g) {
+        if let running = app.session(for: g), running.sessionId != goneId {
             resume(running, game: g)
         } else {
             startFresh(g)
@@ -342,11 +359,12 @@ final class Player: ObservableObject {
         guard let best = modes.filter({ $0.height <= m.height && $0.fps <= fps }).max(by: { ($0.height, $0.fps) < ($1.height, $1.fps) }) else {
             return (m.width, m.height, fps)
         }
-        notice = "Playing at \(name(best.height, best.fps)), the most your \(mem.tier.map { "\($0) " } ?? "")membership includes."
+        notice = "Your \(mem.tier.map { "\($0) " } ?? "")membership goes up to \(name(best.height, best.fps))"
         return (best.width, best.height, best.fps)
     }
 
-    private func name(_ height: Int, _ fps: Int) -> String { "\(height >= 2160 ? "4K" : "\(height)p") at \(fps) fps" }
+    private func name(_ height: Int, _ fps: Int) -> String { "\(lines(height)) at \(fps) fps" }
+    private func lines(_ height: Int) -> String { height >= 2160 ? "4K" : "\(height)p" }
 
     /// Where to ask for a rig: the chosen location, or wherever the account is served from.
     private func places() -> [(name: String?, url: String)] {
@@ -366,7 +384,9 @@ final class Player: ObservableObject {
     func presented(_ ok: Bool) {
         trace?.record(ok ? .presented : .presentFailed)
         if !ok, phase != nil {
-            end("Kumori couldn't open the player. Try again.", error: true)
+            // Without a screen there is nothing to stream to, whichever way it is asked for.
+            job?.cancel()
+            end("Kumori couldn\u{2019}t open the player. Try again.", error: true, fallback: false)
         }
     }
 
@@ -382,13 +402,18 @@ final class Player: ObservableObject {
         }
     }
 
-    private func begin(_ g: Game?, _ obtain: @escaping @MainActor (Cloudmatch) async throws -> CloudSession) {
+    /// `step` is what the waiting screen says until `obtain` has something of its own to say.
+    /// `again` for a reconnect to the rig in hand.
+    private func begin(_ g: Game?, step: String, again: Bool = false, _ obtain: @escaping @MainActor (Cloudmatch) async throws -> CloudSession) {
         recordStream(endedBy: "switched", message: nil)
-        stopEngine()
+        stopEngine(again: again)
         job?.cancel()
         // A launch from the browsing screens starts a new record; a retry, reconnect or
         // fallback inside the player keeps adding to the one in hand.
         if trace == nil || phase == nil { newTrace() }
+        // Said at once: the last stream's teardown may be waited for first. With nothing on
+        // screen for those seconds, Play and Resume looked dead right after leaving a game.
+        phase = .starting(step)
         framesShown = 0
         game = g
         stats = StreamStats()
@@ -398,22 +423,21 @@ final class Player: ObservableObject {
         liveSince = nil
         let cm = Cloudmatch { [app] force in try await app.serviceToken(force: force) }
         cloud = cm
-        let closing = nativeClosing
-        nativeClosing = nil
         job = Task {
             do {
-                if let closing {
-                    // The old native stream's TEARDOWN must reach the rig before anything is
-                    // claimed again, or it lands after the claim and ends the new stream
-                    // (the in-game resolution and frame rate switch did exactly that). The
-                    // rig also needs a moment after it to let the seat go.
-                    await Self.awaitClosing(closing, seconds: 4)
-                    try await Task.sleep(nanoseconds: 1_500_000_000)
-                }
+                try await settleNative()
+                try Task.checkCancellation()
                 let s = try await obtain(cm)
                 if Task.isCancelled { return }
                 session = s
                 if let a = asked { Self.remember(s.id, route: route, mode: a) }
+                // The stream screen waits for the one before it to finish leaving, and a rig
+                // picked up again can be ready sooner than that.
+                var waited = 0
+                while s.transport == .nvst, screen == nil, waited < 25 {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                    waited += 1
+                }
                 connect(s)
             } catch {
                 // A request cancelled in flight throws URLError(.cancelled), not
@@ -421,7 +445,16 @@ final class Player: ObservableObject {
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
                 let e = error as? SessionError
                 trace?.record(.failed, TraceFields(http: e?.http, status: e?.statusCode, note: "before the rig was ready"))
-                end(error.localizedDescription, error: true)
+                if let e, e.gone, let over = lastResume {
+                    // Nothing is left to connect to or to end. Try Again starts the game fresh
+                    // instead of asking for the same session again.
+                    goneId = over.sessionId
+                    session = nil
+                    lastResume = nil
+                }
+                // Only an answer from the session service says anything about the way the rig
+                // was asked for. With the network down, asking another way only led to 1080p.
+                end(error.localizedDescription, error: true, fallback: e?.gone == false)
             }
         }
     }
@@ -435,37 +468,53 @@ final class Player: ObservableObject {
     static func remember(_ id: String, route: Route, mode: (width: Int, height: Int, fps: Int)) {
         guard !id.isEmpty else { return }
         var all = UserDefaults.standard.dictionary(forKey: modesKey) as? [String: String] ?? [:]
-        if all.count > 20 { all = [:] }
-        all[id] = "\(route.rawValue)|\(mode.width)|\(mode.height)|\(mode.fps)"
-        UserDefaults.standard.set(all, forKey: modesKey)
+        all[id] = "\(route.rawValue)|\(mode.width)|\(mode.height)|\(mode.fps)|\(Int(Date().timeIntervalSince1970))"
+        UserDefaults.standard.set(newest(all), forKey: modesKey)
+    }
+
+    /// The 20 sessions remembered last. Emptying the list when it was full also forgot the
+    /// session still running. An entry from before times were kept counts as the oldest.
+    nonisolated static func newest(_ all: [String: String], keep: Int = 20) -> [String: String] {
+        guard all.count > keep else { return all }
+        func time(_ entry: String) -> Int {
+            let p = entry.split(separator: "|")
+            return p.count == 5 ? Int(p[4]) ?? 0 : 0
+        }
+        return Dictionary(uniqueKeysWithValues: all.sorted { time($0.value) > time($1.value) }.prefix(keep).map { ($0.key, $0.value) })
     }
 
     static func recall(_ id: String) -> (route: Route, mode: (width: Int, height: Int, fps: Int))? {
         guard let s = (UserDefaults.standard.dictionary(forKey: modesKey) as? [String: String])?[id] else { return nil }
         let p = s.split(separator: "|").map(String.init)
-        guard p.count == 4, let r = Route(rawValue: p[0]), let w = Int(p[1]), let h = Int(p[2]), let f = Int(p[3]) else { return nil }
+        guard p.count == 4 || p.count == 5, let r = Route(rawValue: p[0]), let w = Int(p[1]), let h = Int(p[2]), let f = Int(p[3]) else { return nil }
         return (r, (w, h, f))
     }
 
-    /// Waits for a teardown, but never longer than `seconds`.
-    private nonisolated static func awaitClosing(_ closing: Task<Void, Never>, seconds: Double) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await closing.value }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
-            await group.next()
-            group.cancelAll()
-        }
+    /// The old native stream's TEARDOWN must reach the rig before anything is claimed again,
+    /// or it lands after the claim and ends the new stream (the in-game resolution and frame
+    /// rate switch did exactly that). The rig also needs a moment after it to let the seat go.
+    /// Neither is waited for longer than needed: a game started minutes after the last one
+    /// starts at once.
+    private func settleNative() async throws {
+        guard let closing = nativeClosing else { return }
+        await BoundedWait.finish(of: closing, within: 4)
+        let since = nativeClosedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+        if since < 1.5 { try await Task.sleep(nanoseconds: UInt64((1.5 - since) * 1_000_000_000)) }
+        if nativeClosing == closing { nativeClosing = nil }
     }
 
     private func startFresh(_ g: Game) {
         lastResume = nil
         claimed = false
+        lastLive = nil
+        playingSince = nil
+        endMark = nil
         launchKnown = Set(app.sessions.map(\.sessionId))
         if let old = session?.id { launchKnown.insert(old) }
         route = .web
         routeFresh = false
         let v = settings.variant(for: g)
-        begin(g) { [self] cm in
+        begin(g, step: app.isEnding ? "Finishing your last session" : "Requesting a rig") { [self] cm in
             // A session ended a moment ago still counts against the account until the server
             // lets it go, and a new one is refused meanwhile (7a1adc8: 403 right after End).
             var waited = 0
@@ -491,7 +540,7 @@ final class Player: ObservableObject {
                 if wantsNative {
                     // The native stream didn't work. The TV client gets 1080p at 60 fps at most.
                     let c = tvCap(t)
-                    pendingNote = "This is \(name(c.height, c.fps)), the most GeForce NOW gives the TV client. The native stream didn't start this time."
+                    pendingNote = "\(name(t.height, t.fps)) didn\u{2019}t start this time, so you\u{2019}re playing in \(name(c.height, c.fps))"
                     ask.width = c.width
                     ask.height = c.height
                     ask.fps = c.fps
@@ -499,16 +548,18 @@ final class Player: ObservableObject {
                 }
                 s = try await startWeb(cm, ask)
             }
-            if Task.isCancelled, let made = s {
-                // Called off while the request was on its way, but the rig was made anyway.
-                // Give it back, or it would block the next launch. A cancelled task can't
-                // send requests, so this goes in a task of its own.
-                Task { await cm.stop(base: made.controlBase, id: made.id) }
-                throw CancellationError()
-            }
             session = s
             return try await waitForSeat(cm, s!)
         }
+    }
+
+    /// Called off while the request was on its way, but the rig was made anyway: give it back,
+    /// or it would block the next launch. Checked before anything about the launch is noted,
+    /// as another one may have started meanwhile.
+    private func giveBackIfCalledOff(_ made: CloudSession, _ cm: Cloudmatch) throws {
+        guard Task.isCancelled else { return }
+        endForSure(made.id, cm, [made.controlBase] + places().map(\.url))
+        throw CancellationError()
     }
 
     /// Asks as the native client: 4K at 60 fps, then 1440p at 120 fps where the display
@@ -542,6 +593,7 @@ final class Player: ObservableObject {
                 },
                 onRung: { [self] mode, _ in phase = .starting("Trying \(name(mode.height, mode.fps))") }
             )
+            try giveBackIfCalledOff(s, cm)
             route = .native
             routeFresh = true
             nativeAudio = channels
@@ -549,9 +601,10 @@ final class Player: ObservableObject {
             askedHeight = got.height
             trace?.record(.accepted, TraceFields(width: got.width, height: got.height, fps: got.fps, n: rung, note: "as native client"))
             settings.note4k("Asked as the native client for \(name(got.height, got.fps)), got a rig")
-            if rung > 0 || got.height < base.height || got.fps < base.fps { pendingNote = "Playing at \(name(got.height, got.fps)). \(name(base.height, base.fps)) didn't start for this game." }
+            if rung > 0 || got.height < base.height || got.fps < base.fps { pendingNote = "\(name(base.height, base.fps)) didn\u{2019}t start for this game, so you\u{2019}re playing in \(name(got.height, got.fps))" }
             return s
         } catch let e as SessionError {
+            try Task.checkCancellation()
             if e.account { throw e }
             skipped.insert(.native)
             settings.note4k("Asked as the native client, refused: \(why ?? e.detail ?? e.message)")
@@ -582,37 +635,42 @@ final class Player: ObservableObject {
             },
             onRung: { [self] mode, _ in phase = .starting("Trying \(name(mode.height, mode.fps))") }
         )
+        try giveBackIfCalledOff(s, cm)
         route = .web
         asked = (got.width, got.height, got.fps)
         askedHeight = got.height
         trace?.record(.accepted, TraceFields(width: got.width, height: got.height, fps: got.fps, n: rung))
-        if rung > 0 { notice = "Playing at \(name(got.height, got.fps)). GeForce NOW wouldn't start \(name(ask.height, ask.fps)) for this game." }
+        if rung > 0 { notice = "\(name(ask.height, ask.fps)) didn\u{2019}t start for this game, so you\u{2019}re playing in \(name(got.height, got.fps))" }
         return s
     }
 
-    /// Takes over a session running elsewhere (or left running here).
-    func resume(_ a: ActiveSession, game g: Game?) {
+    /// Takes over a session running elsewhere (or left running here). `failed` is the mode it
+    /// was just asked for without a picture coming up, when this is the next way to try.
+    func resume(_ a: ActiveSession, game g: Game?, insteadOf failed: (width: Int, height: Int, fps: Int)? = nil) {
         lastResume = a
-        begin(g ?? app.game(for: a)) { [self] cm in
-            phase = .starting(a.status == 1 ? "Following your session" : "Taking over your session")
+        let step = a.status == 1 ? "Waiting for your session" : "Taking over your session"
+        begin(g ?? app.game(for: a), step: step) { [self] cm in
+            phase = .starting(step)
             trace?.record(.allocate, TraceFields(note: "resume"))
             cm.onQueue = { [weak self] position in
                 Task { @MainActor in
                     guard let self, self.cloud === cm, let p = self.phase, !self.isEnded(p), p != .live else { return }
-                    self.phase = position > 0 ? .queued(position) : .starting("Following your session")
+                    self.phase = position > 0 ? .queued(position) : .starting("Waiting for your session")
                 }
             }
+            noteAnswers(cm)
             // Resume at the mode the session runs at, not the one in Settings: a rig asked to come
             // back at another size can fail to. Settings stay as they are for the next game.
             // The way and mode this TV started the session with, when it did: picked up any
             // other way, the rig came back as the TV client at 60 fps in its colours.
-            let known = Self.recall(a.sessionId)
+            // The safe retry asks for 1080p at 60 fps, whatever the session was started with.
+            let known = safeAttempt ? nil : Self.recall(a.sessionId)
             // A session this TV started is claimed exactly as it was started. Only one from
             // elsewhere adopts the mode its listing shows: adopting a known one too replaced
             // the remembered mode in the request with the listing's, while the stream and
             // the HDMI rate were then set up for the remembered one.
-            let s = try await cm.claim(a, claimRequest(a.appId, keep: known?.route, mode: known?.mode),
-                                       adopt: known == nil, allowNative: nativeAllowed)
+            let s = try await cm.claim(placed(a), claimRequest(a.appId, keep: known?.route, mode: known?.mode),
+                                       adopt: known == nil && !safeAttempt, allowNative: nativeAllowed)
             // What the claim really asked for wins over the session's listing, which can
             // still show an older mode, and over the request passed in, which adopting can
             // replace (35067a9 set a session from another device up at the Settings mode).
@@ -622,10 +680,29 @@ final class Player: ObservableObject {
                 askedHeight = h
                 route = s.transport == .nvst ? .native : .web
                 let m = settings.mode
-                if m.height != h || m.fps != f { pendingNote = "This session runs at \(name(h, f)), so it was picked up at that. Your settings apply to the next game." }
+                if let failed, failed.height != h || failed.fps != f {
+                    pendingNote = "\(name(failed.height, failed.fps)) didn\u{2019}t start this time, so you\u{2019}re playing in \(name(h, f))"
+                } else if failed == nil, !safeAttempt, m.height != h || m.fps != f { pendingNote = "This game was started in \(name(h, f)) and stays that way until you start it again" }
             }
             trace?.record(.seatReady, TraceFields(width: s.width, height: s.height, fps: s.fps, note: "resume"))
             return s
+        }
+    }
+
+    /// The session with every region that may know it, for when its rig has forgotten it.
+    private func placed(_ a: ActiveSession) -> ActiveSession {
+        var a = a
+        a.hosts += (places().map(\.url) + [app.streamingBase]).map(Cloudmatch.host(of:))
+        return a
+    }
+
+    /// Puts what each place says about a session being picked up in this launch's log.
+    private func noteAnswers(_ cm: Cloudmatch) {
+        cm.onAnswer = { [weak self, weak cm] fields in
+            Task { @MainActor in
+                guard let self, let cm, self.cloud === cm else { return }
+                self.trace?.record(.allocate, fields)
+            }
         }
     }
 
@@ -656,7 +733,7 @@ final class Player: ObservableObject {
                 // A place in the queue that was asked for just now is given back. Left
                 // there, it would never start and would block every other launch.
                 if lastResume == nil { await cm.stop(base: s.controlBase, id: s.id) }
-                throw SessionError(message: "Your membership shows ads in the queue, which this app can't play. A paid membership skips them.")
+                throw SessionError(message: "Your membership shows ads in the queue, which this app can\u{2019}t play. A paid membership skips them.")
             }
             let q = s.queuePosition ?? 0
             if q > 0 { trace?.once(.queued, TraceFields(n: q)) }
@@ -669,9 +746,13 @@ final class Player: ObservableObject {
             } catch let e as SessionError where e.statusCode != 0 {
                 throw e
             } catch {
+                // Cancel stops the request in flight, which then fails like any other. Counted
+                // as a miss, it brought the waiting screen back after it had been left.
+                if Task.isCancelled { throw CancellationError() }
                 misses += 1
                 if misses > 20 { throw error }
             }
+            try Task.checkCancellation()
             session = s
         }
         trace?.record(.seatReady, TraceFields(width: s.width, height: s.height, fps: s.fps))
@@ -723,11 +804,8 @@ final class Player: ObservableObject {
                 self.inputStats = e.inputStats
             }
         }
-        e.onTimeWarning = { [weak self] left in
-            Task { @MainActor in
-                let mins = (left + 59) / 60
-                self?.notice = "Your session ends in \(mins) \(mins == 1 ? "minute" : "minutes")."
-            }
+        e.onTimeWarning = { [weak self, weak e] left in
+            Task { @MainActor in if let self, let e, self.engine === e { self.sessionEnds(in: left) } }
         }
         e.onFailed = { [weak self, weak e] message in
             Task { @MainActor in if let self, self.engine === e { self.end(message, error: true) } }
@@ -736,6 +814,11 @@ final class Player: ObservableObject {
             // The pre-offer clock belongs to the engine. From the offer on, give the picture
             // its own deadline.
             Task { @MainActor in if let self, let e, self.engine === e { self.armWatchdog(e, seconds: SignalingPolicy.standard.firstPicture) } }
+        }
+        e.onRumble = { [weak self, weak e] slot, low, high, seconds in
+            Task { @MainActor in
+                if let self, let e, self.engine === e { self.pads.rumble(slot: slot, low: low, high: high, seconds: seconds) }
+            }
         }
         engine = e
         pads.send = { [weak e] slot, connected, buttons, lt, rt, lx, ly, rx, ry in
@@ -749,7 +832,6 @@ final class Player: ObservableObject {
         // Controllers relayed by a Kumori Link box join like local ones.
         KumoriLink.shared.onReport = { [weak self] slot, report in self?.pads.remote(slot, report) }
         for (slot, report) in KumoriLink.shared.reports.sorted(by: { $0.key < $1.key }) { pads.remote(slot, report) }
-        if pendingNote == nil { pendingNote = Self.padNote() }
         e.start()
         // The engine ends a launch that gets no offer within its own budget. This is only a
         // backstop in case that never reports.
@@ -757,6 +839,13 @@ final class Player: ObservableObject {
         // not at all: one started as the PC client never sends a WebRTC offer (a45faa4 log,
         // 00:35 and 00:36: sign-in acknowledged, then nothing for 80 s). Give it 40 s.
         armWatchdog(e, seconds: lastResume != nil && !everLive ? 40 : SignalingPolicy.standard.preOffer + 10)
+    }
+
+    /// The rig said how long the session has left. Said once at each mark, as it may repeat it.
+    private func sessionEnds(in seconds: Int) {
+        guard let mark = SessionEnd.mark(seconds: seconds), mark < endMark ?? .max else { return }
+        endMark = mark
+        notice = SessionEnd.words(seconds: seconds)
     }
 
     /// If no picture arrives in time, say how far the video got instead of spinning forever.
@@ -781,11 +870,11 @@ final class Player: ObservableObject {
         let fps = (claimed ? asked?.fps : nil) ?? s.fps ?? asked?.fps ?? 60
         guard !s.nativeEndpoints.isEmpty else {
             trace?.record(.failed, TraceFields(note: "native session without an RTSPS endpoint"))
-            end("GeForce NOW gave this session no native stream address.", error: true)
+            end("The rig didn\u{2019}t say where to connect. Try again.", error: true, detail: "no native stream address")
             return
         }
         guard let screen else {
-            end("Kumori couldn't open the player. Try again.", error: true)
+            end("Kumori couldn\u{2019}t open the player. Try again.", error: true, fallback: false)
             return
         }
         let codec = Self.nativeCodec(safeAttempt ? .h264 : (codecOverride ?? settings.codec), fps: fps)
@@ -815,13 +904,27 @@ final class Player: ObservableObject {
             if n.playing { self.armNativeWatchdog(n, seconds: SignalingPolicy.standard.firstPicture) }
         }
         n.onStats = { [weak self, weak n] stats in
-            if let self, let n, self.native === n { self.update(stats) }
+            guard let self, let n, self.native === n else { return }
+            self.inputStats = n.input
+            self.update(stats)
+        }
+        // As on the other route: a stick already held shouldn't wait for the next report.
+        n.onInputReady = { [weak self, weak n] in
+            if let self, let n, self.native === n { self.pads.reportAll() }
         }
         n.onFailed = { [weak self, weak n] message in
-            if let self, let n, self.native === n { self.end("The native stream stopped: \(message)", error: true) }
+            if let self, let n, self.native === n {
+                // The receiver's own words ("RTSP SETUP failed: 454") are for the logs.
+                self.end(self.liveSince == nil ? "The stream didn\u{2019}t start. Try again in a moment." : "The connection to the rig was lost.",
+                         error: true, detail: "native: \(message)")
+            }
         }
-        n.onTerminated = { [weak self, weak n] message in
-            if let self, let n, self.native === n { self.end(message, error: self.liveSince == nil) }
+        n.onTerminated = { [weak self, weak n] message, paused in
+            // A paused session is still there to go back to, so its screen offers that.
+            if let self, let n, self.native === n { self.end(message, error: paused || self.liveSince == nil, fallback: !paused) }
+        }
+        n.onTimeLeft = { [weak self, weak n] left in
+            if let self, let n, self.native === n { self.sessionEnds(in: left) }
         }
         n.onRumble = { [weak self, weak n] slot, low, high, seconds in
             if let self, let n, self.native === n { self.pads.rumble(slot: slot, low: low, high: high, seconds: seconds) }
@@ -839,7 +942,6 @@ final class Player: ObservableObject {
         // Controllers relayed by a Kumori Link box join like local ones.
         KumoriLink.shared.onReport = { [weak self] slot, report in self?.pads.remote(slot, report) }
         for (slot, report) in KumoriLink.shared.reports.sorted(by: { $0.key < $1.key }) { pads.remote(slot, report) }
-        if pendingNote == nil { pendingNote = Self.padNote() }
         n.start()
         // The handshake has its own timeouts. This is the backstop for a rig that never answers.
         armNativeWatchdog(n, seconds: SignalingPolicy.standard.preOffer + 10)
@@ -870,9 +972,11 @@ final class Player: ObservableObject {
             let at = n.lastStage.map { "\($0.rawValue)" } ?? "before connecting"
             // The note is fixed text; the last step reached is in the log (NativeEngine).
             self.trace?.record(.failed, TraceFields(codec: n.codec, note: "native: no picture in time"))
-            self.end(n.playing
-                ? "The rig started the native stream, but no picture arrived. Packets: \(self.stats.packetsReceived), frames decoded: \(self.stats.framesDecoded)."
-                : "The native stream didn't get past \(at).", error: true)
+            self.end(n.playing ? "The rig started the stream, but no picture arrived. Try again."
+                               : "The stream didn\u{2019}t start. Try again in a moment.",
+                     error: true, detail: n.playing
+                         ? "native: no picture, \(self.stats.packetsReceived) packets, \(self.stats.framesDecoded) frames decoded"
+                         : "native: stopped at \(at)")
         }
     }
 
@@ -883,9 +987,13 @@ final class Player: ObservableObject {
         watchdog?.cancel()
         trace?.once(.live, TraceFields(width: stats.width > 0 ? stats.width : nil, height: stats.height > 0 ? stats.height : nil, codec: stats.codec))
         routeFresh = false
-        if let n = pendingNote { notice = n }
+        // The controller's note waits for the picture, so a launch that fails doesn't use up
+        // the one time the menu hint is shown, and anything about this launch comes first.
+        if let n = pendingNote { notice = n } else if notice == nil, let n = Self.padNote() { notice = n }
         pendingNote = nil
         if liveSince == nil { liveSince = Date() }
+        if playingSince == nil { playingSince = liveSince }
+        if let asked { lastLive = (route, asked) }
         everLive = true
         // A new picture: a new entry for the history, with its own numbers.
         liveStartedAt = Date()
@@ -895,12 +1003,13 @@ final class Player: ObservableObject {
         health.reset()
         belowTarget = nil
         lowNoticeShown = false
+        lowCardAt = nil
         StreamHistory.shared.clearSamples()
         startSafetyTimer()
         // The time left is counted down from a fresh number.
         Task { await app.refreshMembership() }
         // Puts the TV in 1440p or 1080p at 120 Hz for a 120 fps stream, where the box allows it.
-        HDMIMode.streamStarted(fps: streamFps, width: stats.width > 0 ? stats.width : settings.mode.width)
+        HDMIMode.streamStarted(fps: streamFps, width: stats.width > 0 ? stats.width : asked?.width ?? settings.mode.width)
     }
 
     private func update(_ incoming: StreamStats) {
@@ -940,7 +1049,7 @@ final class Player: ObservableObject {
            let session, session.ready {
             codecOverride = .hevc
             Self.log.error("av1 at \(self.streamFps, privacy: .public) fps: \(s.packetsReceived, privacy: .public) packets, no frames decoded; reconnecting with HEVC")
-            pendingNote = "AV1 didn't play at \(streamFps) fps on this Apple TV, so this game uses HEVC."
+            pendingNote = "AV1 didn\u{2019}t play at \(streamFps) fps on this Apple TV, so this game uses HEVC"
             reconnect(session, "Switching to HEVC", mode: asked)
             return
         }
@@ -948,7 +1057,7 @@ final class Player: ObservableObject {
         if phase == .live, !warnedHot, ProcessInfo.processInfo.thermalState == .critical {
             warnedHot = true
             Self.log.error("thermal state critical while streaming at \(self.streamFps, privacy: .public) fps, HDMI \(HDMIMode.currentLabel, privacy: .public)")
-            if notice == nil { notice = "Apple TV is running hot. Try 60 fps if it stutters." }
+            if notice == nil { notice = "Your Apple TV is running hot, so try 60 fps if the game stutters" }
         }
         // A few seconds in, compare the picture with what was asked for. A 4K way of asking
         // that really gave 4K is kept. One that gave less is not used again.
@@ -960,7 +1069,7 @@ final class Player: ObservableObject {
             // A running session can refuse to change size. Say so, so the menu and the
             // picture don't quietly disagree.
             if claimed, askedHeight > 0, notice == nil, abs(s.height - askedHeight) > askedHeight / 10 {
-                notice = "GeForce NOW kept this session at \(s.height)p. End the session and start the game again to play at \(askedHeight)p."
+                notice = "This game is still running in \(lines(s.height)), so end it and start it again to play in \(lines(askedHeight))"
             }
             return
         }
@@ -968,10 +1077,8 @@ final class Player: ObservableObject {
         settings.markRoute(route, worked: ok)
         settings.note4k("Asked as \(route.name) for \(askedHeight)p, playing at \(s.width) × \(s.height)")
         guard notice == nil else { return }
-        if !ok {
-            notice = "GeForce NOW is sending \(s.height)p to \(route.name) too. The next game will ask as the TV client."
-        } else if s.height < askedHeight - askedHeight / 10 {
-            notice = "GeForce NOW is sending \(s.height)p for this game, not \(askedHeight >= 2160 ? "4K" : "\(askedHeight)p")."
+        if !ok || s.height < askedHeight - askedHeight / 10 {
+            notice = "GeForce NOW is sending \(lines(s.height)) for this game, not \(lines(askedHeight))"
         }
     }
 
@@ -982,6 +1089,17 @@ final class Player: ObservableObject {
         let g = game
         let r = lastResume
         guard r != nil || (routeFresh && g != nil) else { return false }
+        // Reconnecting to a rig that has streamed this way already. After a drop the network is
+        // the likely cause, and the TV client's 1080p would be a worse picture for nothing. After
+        // a mode change, the mode that did play is the one to go back to.
+        if let last = lastLive, last.route == route {
+            guard let s = session, s.ready, let asked, asked != last.mode else { return false }
+            settings.note4k("\(name(asked.height, asked.fps)) didn\u{2019}t start on a running session: \(message)")
+            let back = name(last.mode.height, last.mode.fps)
+            pendingNote = "\(name(asked.height, asked.fps)) didn\u{2019}t start, so you\u{2019}re back in \(back)"
+            reconnect(s, "Going back to \(back)", mode: last.mode)
+            return true
+        }
         settings.note4k("\(route.name.prefix(1).uppercased() + route.name.dropFirst()) failed before the first picture: \(message)")
         let s = session
         let cm = cloud
@@ -1007,10 +1125,10 @@ final class Player: ObservableObject {
         route = .web
         routeFresh = false
         if let r, !fresh {
-            resume(r, game: g)
+            resume(r, game: g, insteadOf: asked)
             return true
         }
-        phase = .starting("Asking again as the TV client")
+        phase = .starting("Trying another way")
         job?.cancel()
         job = Task {
             if let s, let cm { await cm.stop(base: s.controlBase, id: s.id) }
@@ -1031,6 +1149,19 @@ final class Player: ObservableObject {
         settings.mode = m
         menuOpen = false
         guard let s = session, s.ready, let phase, !isEnded(phase) else { return }
+        pendingNote = nil
+        // A rig given to the TV client goes no higher than 1080p at 60 fps, so say what will.
+        if route == .web, NativeRequest.wanted(width: m.width, height: m.height, fps: min(m.fps, Capabilities.maxFps)),
+           !(nativeAllowed && settings.route4k == .native) {
+            let note = "To play in \(m.label), end this game and start it again"
+            if let now = playing, now.height == 1080, now.fps == 60 {
+                notice = note
+                return
+            }
+            pendingNote = note
+        }
+        // A mode picked by hand ends the safe retry, which only ever asks for 1080p at 60 fps.
+        safeAttempt = false
         reconnect(s, "Switching to \(m.label)")
     }
 
@@ -1043,11 +1174,10 @@ final class Player: ObservableObject {
         // Kept so a 4K way that fails here can still fall back to the web client.
         lastResume = a
         let keep = route
-        // Said at once: the old stream's teardown is waited for before the claim.
-        phase = .starting(step)
-        begin(game) { [self] cm in
+        begin(game, step: step, again: true) { [self] cm in
             phase = .starting(step)
-            return try await cm.claim(a, claimRequest(appId, keep: keep, mode: mode))
+            noteAnswers(cm)
+            return try await cm.claim(placed(a), claimRequest(appId, keep: keep, mode: mode))
         }
     }
 
@@ -1055,6 +1185,7 @@ final class Player: ObservableObject {
     /// fails, since every membership and route accepts it. Settings are left as they are.
     func retrySafe() {
         safeAttempt = true
+        pendingNote = nil
         trace?.record(.select, TraceFields(width: 1920, height: 1080, fps: 60, codec: "H264", note: "safe mode"))
         // The player screen stays up throughout, so there is nothing to dismiss and present again.
         if let s = session, s.ready {
@@ -1076,6 +1207,7 @@ final class Player: ObservableObject {
 
     func retry() {
         trace?.record(.select, TraceFields(note: "try again"))
+        pendingNote = nil
         if let s = session, s.ready {
             reconnect(s, "Reconnecting", mode: safeAttempt ? nil : asked)
         } else if let r = lastResume {
@@ -1163,7 +1295,7 @@ final class Player: ObservableObject {
         if requesting, let g { sweepOrphans(g, known: known) }
         if let s, let cm {
             var bases = [s.controlBase]
-            if let r = resumed { bases += Cloudmatch.endBases(r) }
+            if let r = resumed { bases += Cloudmatch.bases(r) }
             bases += places().map(\.url)
             endForSure(s.id, cm, bases)
         } else if let r = resumed {
@@ -1176,15 +1308,15 @@ final class Player: ObservableObject {
     /// Ends a session for `g` that turned up after a launch was called off mid-request: a rig
     /// the server made though nobody is waiting for it, which would use play time and block
     /// the next launch. Looked for twice, as a new session takes a moment to be listed. Not
-    /// while another launch is under way, so a game started again meanwhile is left alone.
+    /// once the same game was started again, as that launch may have picked it up.
     private func sweepOrphans(_ g: Game, known: Set<String>) {
         let ids = Set([g.id] + g.variants.map(\.id))
         Task { [weak self] in
             for seconds in [3, 8] as [UInt64] {
                 try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-                guard let self, self.phase == nil else { return }
+                guard let self, self.phase == nil || self.game?.id != g.id else { return }
                 await self.app.refreshSessions()
-                guard self.phase == nil else { return }
+                guard self.phase == nil || self.game?.id != g.id else { return }
                 for a in self.app.sessions where ids.contains(a.appId) && !known.contains(a.sessionId) {
                     self.quit(a)
                 }
@@ -1194,7 +1326,7 @@ final class Player: ObservableObject {
 
     /// Ends a session running elsewhere without opening it.
     func quit(_ a: ActiveSession) {
-        endForSure(a.sessionId, Cloudmatch { [app] force in try await app.serviceToken(force: force) }, Cloudmatch.endBases(a))
+        endForSure(a.sessionId, Cloudmatch { [app] force in try await app.serviceToken(force: force) }, Cloudmatch.bases(a))
     }
 
     /// Asks the server to end a session, then checks that it is gone, and asks again where
@@ -1214,29 +1346,36 @@ final class Player: ObservableObject {
                 await app.refreshSessions()
                 guard let still = app.listedSession(id) else { break }
                 // Still listed: ask where the list says it lives, then everywhere else again.
-                bases = Cloudmatch.endBases(still) + first
+                bases = Cloudmatch.bases(still) + first
             }
             // The server took the end and only lists it as winding down: keep it off Home.
             // Still queued, ready or streaming: show it again, so it can be ended once more.
-            if accepted, ![1, 2, 3].contains(app.listedSession(id)?.status ?? 0) { return }
+            // One it no longer lists at all is simply over.
+            if accepted, let left = app.listedSession(id), ![1, 2, 3].contains(left.status) {
+                app.windingDown(id)
+                return
+            }
             app.doneEnding(id)
         }
     }
 
     func dismiss() { finish() }
 
-    private func end(_ message: String, error: Bool) {
-        if error, fallBack(message) { return }
-        if error, restartSilentSession() { return }
+    /// `message` is what the screen says. `detail` is the exact cause, for the 4K log on the
+    /// Debug page and the stream history, when it isn't fit for the screen. `fallback` is false
+    /// where another way of asking couldn't help.
+    private func end(_ message: String, error: Bool, detail: String? = nil, fallback: Bool = true) {
+        if error, fallback, fallBack(detail ?? message) || restartSilentSession() { return }
         if error, trace?.events.last?.stage != .failed { trace?.record(.failed) }
-        recordStream(endedBy: error ? "error" : "ended", message: message)
+        recordStream(endedBy: error ? "error" : "ended", message: detail ?? message)
         // A rig asked for just now that never sent its offer won't send one later. Give it
         // back, so it doesn't use up play time or block the next launch, and so Try Again
         // asks for a new rig instead of signing in to the same silent one. A session picked
         // up from elsewhere is left alone: a game may be running on it.
         if error, lastResume == nil, !claimed, !(trace?.has(.offer) ?? false), !(trace?.has(.nativePlay) ?? false), let s = session, let cm = cloud {
             session = nil
-            Task { await cm.stop(base: s.controlBase, id: s.id) }
+            // Until it is really gone a new launch is refused, so Try Again waits for it.
+            endForSure(s.id, cm, [s.controlBase] + places().map(\.url))
         }
         stopEngine()
         menuOpen = false
@@ -1256,7 +1395,7 @@ final class Player: ObservableObject {
         settings.note4k("A running session sent no offer; it was ended and the game started fresh")
         stopEngine()
         session = nil
-        pendingNote = "The running session didn't answer, so it was ended and the game started again."
+        pendingNote = "The running session didn\u{2019}t answer, so Kumori ended it and started the game again"
         phase = .starting("Starting the game again")
         job?.cancel()
         job = Task {
@@ -1276,6 +1415,7 @@ final class Player: ObservableObject {
             Task { [app] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 await app.refreshMembership()
+                await app.refreshLibrary()
             }
         }
         stopSafetyTimer()
@@ -1294,6 +1434,12 @@ final class Player: ObservableObject {
         skipped = []
         pendingNote = nil
         liveSince = nil
+        playingSince = nil
+        lastLive = nil
+        goneId = nil
+        endMark = nil
+        // Muting is for the game on screen. The next one starts with its sound on.
+        if muted { muted = false }
         asked = nil
         claimed = false
         nativeMaxHeight = nil
@@ -1313,7 +1459,7 @@ final class Player: ObservableObject {
         let key = "kumori.menuHintShown"
         guard !UserDefaults.standard.bool(forKey: key) else { return nil }
         UserDefaults.standard.set(true, forKey: key)
-        return "Hold Menu (☰) on your controller to open Kumori's menu."
+        return "Hold Menu on your controller to open the Kumori menu"
     }
 
     /// The warning, the history's totals and the per-second samples.
@@ -1324,10 +1470,7 @@ final class Player: ObservableObject {
         if reason != belowTarget { belowTarget = reason }
         if let reason, !settings.showStats, !lowNoticeShown, notice == nil, now - (health.lowSince ?? now) >= 10 {
             lowNoticeShown = true
-            let rate = (s.shownFps ?? s.decodedFps).map { String(format: "%.0f", $0) } ?? "fewer"
-            let why = FrameHealth.words(reason, target: streamFps, shown: s.shownFps, decoded: s.decodedFps, refresh: s.refreshHz)
-            // One sentence: "Running at 80 of 120 fps because frames are coming in at ...".
-            notice = "Running at \(rate) of \(streamFps) fps because " + why.prefix(1).lowercased() + why.dropFirst()
+            notice = FrameHealth.words(reason, target: streamFps, shown: s.shownFps, decoded: s.decodedFps, refresh: s.refreshHz)
         }
         tally.add(fps: s.fps, rtt: s.rttMs, mbps: s.bitrateMbps, low: reason != nil, interval: lastTallyAt.map { now - $0 } ?? 0)
         lastTallyAt = now
@@ -1335,10 +1478,12 @@ final class Player: ObservableObject {
                                                 mbps: s.bitrateMbps, lossPct: s.lossPct, dropped: s.framesDroppedHere))
     }
 
-    private func stopEngine() {
+    /// `again` when the stream is connected once more right away, so the TV keeps the mode it
+    /// was put in rather than leaving it and coming back.
+    private func stopEngine(again: Bool = false) {
         stopSafetyTimer()
         feedSample = nil
-        HDMIMode.streamEnded()
+        HDMIMode.streamEnded(again: again)
         warnedHot = false
         watchdog?.cancel()
         if inputStats.ready || inputStats.sent > 0 { lastInput = inputStats }
@@ -1351,8 +1496,20 @@ final class Player: ObservableObject {
         engine = nil
         video = nil
         if let n = native {
-            nativeClosing = n.close()
             native = nil
+            nativeClosing = n.close()
+            nativeClosedAt = nil
+            if let closing = nativeClosing {
+                // Leaving with the Home button suspended the app before the rig was told, and
+                // it held the seat until it noticed by itself.
+                let grant = BackgroundGrant(name: "Close stream")
+                Task { [weak self] in
+                    await closing.value
+                    grant.finish()
+                    guard let self, self.nativeClosing == closing else { return }
+                    self.nativeClosedAt = ProcessInfo.processInfo.systemUptime
+                }
+            }
             screen?.onFirst = nil
             screen?.reset()
         }
@@ -1383,7 +1540,8 @@ private final class BackgroundGrant {
 extension Player {
     func applyFixture(phase: Phase?, game: Game?, stats: StreamStats = StreamStats(),
                       menuOpen: Bool = false, notice: String? = nil, liveFor: TimeInterval? = nil,
-                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil) {
+                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil,
+                      resumed: ActiveSession? = nil, idleLeft: Double? = nil) {
         self.lastStats = lastStats
         self.lastInput = lastInput
         self.phase = phase
@@ -1392,6 +1550,8 @@ extension Player {
         self.menuOpen = menuOpen
         self.notice = notice
         liveSince = liveFor.map { Date().addingTimeInterval(-$0) }
+        lastResume = resumed
+        self.idleLeft = idleLeft
     }
 }
 #endif

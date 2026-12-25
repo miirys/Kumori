@@ -63,17 +63,19 @@ public struct FrameHealth: Equatable {
         return shown == nil ? .arriving : .dropping
     }
 
-    /// One sentence for the overlay, with the numbers in it.
+    /// One sentence that stands on its own, on the stats card and in the notice, with the
+    /// numbers in it and where to look.
     public static func words(_ reason: BelowTargetReason, target: Int, shown: Double?, decoded: Double?, refresh: Double?) -> String {
         switch reason {
         case .display:
-            let hz = refresh.map { Self.hz($0) } ?? "a lower rate"
-            return "Your TV is set to \(hz), which keeps the stream under \(target) fps"
+            guard let refresh else { return "Your TV\u{2019}s refresh rate is too low for \(target) fps" }
+            return "Your TV is set to \(hz(refresh)), so the stream can\u{2019}t reach \(target) fps"
         case .arriving:
-            let got = decoded.map { String(format: "%.0f", $0) } ?? "fewer"
-            return "Frames are coming in at \(got) fps, so the connection or the cloud PC is falling behind"
+            let what = decoded.map { "Only \(String(format: "%.0f", $0)) of \(target) fps is arriving" } ?? "Not every frame is arriving"
+            return "\(what), so your connection or the rig may be slow"
         case .dropping:
-            return "Frames are arriving on time, but some are dropped before they reach the screen"
+            let what = shown.map { "shows \(String(format: "%.0f", $0)) of \(target) fps" } ?? "can\u{2019}t show every frame"
+            return "This Apple TV \(what), so try a lower resolution or frame rate"
         }
     }
 
@@ -81,6 +83,26 @@ public struct FrameHealth: Equatable {
     public static func hz(_ v: Double) -> String {
         abs(v - v.rounded()) < 0.05 ? "\(Int(v.rounded())) Hz" : String(format: "%.2f Hz", v)
     }
+}
+
+/// The rig's own limit on one session. It may repeat how long is left as often as it likes,
+/// so it is said once at each mark, and not at all while there is still over an hour to go.
+public enum SessionEnd {
+    /// In minutes.
+    static let marks = [60, 30, 15, 10, 5, 2, 1]
+
+    /// The mark `seconds` has reached, or nil when it says nothing worth a notice.
+    public static func mark(seconds: Int) -> Int? {
+        guard seconds > 0 else { return nil }
+        return marks.last { minutes(seconds) <= $0 }
+    }
+
+    public static func words(seconds: Int) -> String {
+        let m = minutes(seconds)
+        return "Your session ends in \(m) \(m == 1 ? "minute" : "minutes")"
+    }
+
+    private static func minutes(_ seconds: Int) -> Int { (seconds + 59) / 60 }
 }
 
 /// The idle timer: how long since anyone touched a controller, and when that ends the session.
@@ -146,12 +168,16 @@ public struct TimeLeft: Equatable {
         return TimeLeft(seconds: max(0, hours * 3600 - used), unlimited: false)
     }
 
-    /// "12 h 40 min", "86 h", "35 min", "Unlimited". A whole number of hours drops the
-    /// minutes rather than saying "86 h 0 min".
+    /// "86 h", "2 h 40 min", "35 min", "Under a minute", "None" or "Unlimited". Ten hours and
+    /// up drop the minutes, and so does a whole number of hours, rather than "2 h 0 min".
     public var label: String {
         if unlimited { return "Unlimited" }
-        let m = Int(seconds / 60)
+        let s = Int(seconds.rounded())
+        if s <= 0 { return "None" }
+        if s < 60 { return "Under a minute" }
+        let m = s / 60
         if m < 60 { return "\(m) min" }
+        if m >= 600 { return "\(m / 60) h" }
         return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min"
     }
 }

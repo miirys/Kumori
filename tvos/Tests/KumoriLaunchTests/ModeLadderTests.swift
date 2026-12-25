@@ -93,6 +93,25 @@ final class ModeLadderTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 
+    /// Cancel pressed while a mode was being refused: the next one is neither asked for nor
+    /// shown, or the waiting screen would come back after it was left.
+    func testACancelledLaunchStopsBeforeTheNextRung() async {
+        final class Count: @unchecked Sendable { var asked = 0; var rungs = 0 }
+        let count = Count()
+        let ladder = ModeLadder.candidates(for: m(1920, 1080, 120))
+        let launch = Task {
+            _ = try await ModeLadder.run(ladder, places: 1, attempt: { (_: ModeRequest, _: Int) async throws -> Seat in
+                count.asked += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw FakeRefusal(status: 18)
+            }, onRung: { _, _ in count.rungs += 1 })
+        }
+        let result = await launch.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(count.asked, 1)
+        XCTAssertEqual(count.rungs, 0)
+    }
+
     func testClassification() {
         XCTAssertEqual(Refusal.classify(statusCode: 18, http: 200, detail: nil), .mode)
         XCTAssertEqual(Refusal.classify(statusCode: 68, http: 200, detail: nil), .mode)

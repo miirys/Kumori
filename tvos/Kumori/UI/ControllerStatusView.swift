@@ -32,14 +32,17 @@ struct ControllerStatusView: View {
                                     icon: "gamecontroller", value: "Connected",
                                     detail: link.box?.name)
                     }
+                    .settingsFocus(.item(.controllers, linkSlots.firstIndex(of: slot) ?? 0))
                     .accessibilityIdentifier("controller-link-\(slot)")
                 }
                 if center.pads.isEmpty && linkPads == 0 {
-                    Button {} label: { SettingsRow(title: "None connected") }
+                    Button {} label: { SettingsRow(title: "None") }
+                        .settingsFocus(.item(.controllers, 0))
                 } else {
                     ForEach(center.pads) { pad in
                         // Focusable so the list can scroll to it; it does nothing when pressed.
                         Button {} label: { PadRow(pad: pad) }
+                            .settingsFocus(.item(.controllers, linkPads + (center.pads.firstIndex { $0.id == pad.id } ?? 0)))
                             .accessibilityIdentifier("controller-\(pad.id)")
                     }
                 }
@@ -62,7 +65,7 @@ struct ControllerStatusView: View {
 
             Section("In a Game") {
                 PairRow(brand: "Kumori Menu", how: "Hold Menu")
-                PairRow(brand: "Mouse", how: "Click both sticks")
+                PairRow(brand: "Mouse Mode", how: "Click both sticks")
             }
 
             Section {
@@ -184,7 +187,9 @@ private struct InputPicture: View {
     private func held(_ bit: Int) -> Bool { report.buttons & bit != 0 }
 
     private var pressed: String {
-        let down = Self.names.filter { held($0.1) }.map(\.0)
+        // The arrows are drawn as symbols, which VoiceOver doesn't read as directions.
+        let spoken = ["\u{2191}": "Up", "\u{2193}": "Down", "\u{2190}": "Left", "\u{2192}": "Right"]
+        let down = Self.names.filter { held($0.1) }.map { spoken[$0.0] ?? $0.0 }
         return down.isEmpty ? "Nothing pressed" : down.joined(separator: ", ")
     }
 }
@@ -209,7 +214,6 @@ private struct Stick: View {
                     .fill(Color.white)
                     .frame(width: dot, height: dot)
                     .scaleEffect(clicked ? 1.3 : 1)
-                    .shadow(color: .white.opacity(clicked ? 0.5 : 0.18), radius: clicked ? 16 : 8)
                     // Up on the stick is up on screen.
                     .offset(x: CGFloat(x) / 32768 * reach, y: -CGFloat(y) / 32768 * reach)
             }

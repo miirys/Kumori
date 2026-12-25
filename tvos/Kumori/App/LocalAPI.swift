@@ -27,7 +27,7 @@ final class LocalAPI: ObservableObject {
         ("/games/{id}", "One game"),
         ("/settings", "Every Kumori setting"),
         ("/account", "Plan, play time left, streaming modes"),
-        ("/playtime", "The play history requests and what NVIDIA answered (status and shape only)"),
+        ("/playtime", "The play history requests and how NVIDIA answered them"),
         ("/device", "This Apple TV, its display and the HDMI chain check"),
         ("/launch", "The last launch, step by step"),
         ("/input", "Controllers, Kumori Link and input counters"),
@@ -63,6 +63,12 @@ final class LocalAPI: ObservableObject {
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { LocalAPI.shared.listen() }
         }
+        // tvOS takes the port away from a suspended app without always saying so, and the
+        // server then read as running while nothing answered. So it is closed on the way out
+        // and opened again on the way back.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { LocalAPI.shared.close() }
+        }
     }
 
     /// "http://192.168.1.20:8090", or nil without a local address.
@@ -87,9 +93,15 @@ final class LocalAPI: ObservableObject {
             l.start(queue: queue)
             listener = l
         } catch {
-            problem = "Couldn't open port \(Self.port): \(error.localizedDescription)"
+            problem = "Couldn\u{2019}t open port \(Self.port): \(error.localizedDescription)"
             Self.log.error("api: \(self.problem ?? "", privacy: .public)")
         }
+    }
+
+    private func close() {
+        listener?.cancel()
+        listener = nil
+        running = false
     }
 
     private func changed(_ state: NWListener.State) {
@@ -100,11 +112,17 @@ final class LocalAPI: ObservableObject {
             Self.log.notice("api: listening on port \(Self.port, privacy: .public)")
         case .failed(let e):
             running = false
-            problem = "Stopped: \(e.localizedDescription)"
+            problem = "Stopped, trying again"
+            Self.log.error("api: stopped: \(e.localizedDescription, privacy: .public)")
             listener?.cancel()
             listener = nil
-            // Usually the network went away for a moment. Try again shortly.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { LocalAPI.shared.listen() } }
+            // Usually the network went away for a moment. Try again shortly, unless the app
+            // has gone to the background meanwhile: coming back opens it then.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                MainActor.assumeIsolated {
+                    if UIApplication.shared.applicationState != .background { LocalAPI.shared.listen() }
+                }
+            }
         case .cancelled:
             running = false
         default:
@@ -154,7 +172,8 @@ final class LocalAPI: ObservableObject {
         head += "Content-Type: \(type)\r\n"
         head += "Content-Length: \(body.count)\r\n"
         if status.hasPrefix("405") { head += "Allow: GET, HEAD\r\n" }
-        head += "Access-Control-Allow-Origin: *\r\n"
+        // No Access-Control-Allow-Origin: with it, any website open in a browser on this
+        // network could read what is played here and when.
         head += "Cache-Control: no-store\r\n"
         head += "Connection: close\r\n\r\n"
         // A HEAD answer has the length of the body it would have sent, and no body.
@@ -203,7 +222,9 @@ final class LocalAPI: ObservableObject {
         case "/sessions": return json(r.sessions)
         case "/history": return json(r.history)
         case "/games": return json(r.games)
-        case "/settings": return json(r.settingsJSON)
+        case "/settings":
+            settings.expireFailedRoutes()
+            return json(r.settingsJSON)
         case "/account": return json(r.account)
         case "/playtime": return json(["requests": Playtime.trace, "sessions": app.playSessions.count, "checked": app.playHistoryChecked] as [String: Any])
         case "/device": return json(r.device)
@@ -212,7 +233,7 @@ final class LocalAPI: ObservableObject {
         case "/log":
             // Reading the system log can take a while: off the main thread, so a request
             // during a stream doesn't stall the interface.
-            let top = LogReport.build(r, withLog: false)
+            let top = LogReport.build(r)
             let lines = await Task.detached(priority: .utility) { LogReport.logLines() }.value
             return text(top + "\n" + LogReport.logSection(lines))
         case "/logs": return json(["reports": LogReport.saved().map { ["name": $0.name, "bytes": $0.bytes, "savedAt": APIReport.iso($0.date), "path": "/logs/\($0.name)"] as [String: Any] }])
