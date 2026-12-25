@@ -698,10 +698,10 @@ final class Player: ObservableObject {
 
     /// Puts what each place says about a session being picked up in this launch's log.
     private func noteAnswers(_ cm: Cloudmatch) {
-        cm.onAnswer = { [weak self, weak cm] line in
+        cm.onAnswer = { [weak self, weak cm] fields in
             Task { @MainActor in
                 guard let self, let cm, self.cloud === cm else { return }
-                self.trace?.record(.allocate, TraceFields(note: line))
+                self.trace?.record(.allocate, fields)
             }
         }
     }

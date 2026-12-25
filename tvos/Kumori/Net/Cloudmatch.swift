@@ -148,7 +148,7 @@ final class Cloudmatch {
     /// Told the queue position while a session that is still queued is being followed.
     var onQueue: ((Int) -> Void)?
     /// Told what each place answered while a session is being picked up. No addresses.
-    var onAnswer: ((String) -> Void)?
+    var onAnswer: ((TraceFields) -> Void)?
     /// The request the last claim actually sent. With `adopt` it is the session's own mode,
     /// not the one the caller passed, and the stream has to be set up for this one.
     private(set) var claimed: LaunchRequest?
@@ -284,12 +284,12 @@ final class Cloudmatch {
                     "\(base)/v2/session/\(active.sessionId)?keyboardLayout=en-US&languageCode=en_US", method: "PUT",
                     headers: headers(try await token(), origin: true), body: ask
                 ))
-                answered("resume", base, 200)
+                answered(asking: true, base, 200)
                 taken = i
             } catch {
                 if Task.isCancelled { throw error }
                 let e = error as? SessionError
-                answered("resume", base, e?.http, e?.statusCode)
+                answered(asking: true, base, e?.http, e?.statusCode)
                 if e?.notPaused == true {
                     taken = i
                 } else if e?.http != 404, refusal == nil {
@@ -340,21 +340,27 @@ final class Cloudmatch {
     private func look(_ base: String, _ id: String) async throws -> CloudSession? {
         do {
             let s = try await get(base, id, timeout: 8)
-            answered("look", base, 200, s.status)
+            answered(asking: false, base, 200, s.status)
             return Self.running.contains(s.status) ? s : nil
         } catch {
             if Task.isCancelled { throw error }
             let e = error as? SessionError
-            answered("look", base, e?.http, e?.statusCode)
+            answered(asking: false, base, e?.http, e?.statusCode)
             return nil
         }
     }
 
-    private func answered(_ what: String, _ base: String, _ http: Int?, _ status: Int? = nil) {
-        let place = Self.isZoneHost(Self.host(of: base)) ? "region" : "rig"
-        let line = "\(what) at \(place): http \(http.map(String.init) ?? "-") status \(status.map(String.init) ?? "-")"
-        SessionLog.note(line)
-        onAnswer?(line)
+    private func answered(asking: Bool, _ base: String, _ http: Int?, _ status: Int? = nil) {
+        let place: StaticString
+        switch (asking, Self.isZoneHost(Self.host(of: base))) {
+        case (true, true): place = "resume at the region"
+        case (true, false): place = "resume at the rig"
+        case (false, true): place = "look at the region"
+        case (false, false): place = "look at the rig"
+        }
+        let fields = TraceFields(http: http, status: status, note: place)
+        SessionLog.note(fields.text)
+        onAnswer?(fields)
     }
 
     /// The request for a session, at the mode the session itself reports.
