@@ -252,7 +252,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         deal.videoKey = ours.key;
         const Bytes salt = nvst::saltOf(ours.keyId);
         deal.videoKey.insert(deal.videoKey.end(), salt.begin(), salt.end());
-        deal.videoTag = rig.tag;
+        deal.videoTag = m_proof = rig.tag;
         deal.localUser = ours.user = randomText(4).toStdString();
         deal.localPassword = ours.password = randomText(22).toStdString();
         const std::string payload = a.headers.value("x-nv-ping-payload").toStdString();
@@ -285,6 +285,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
             if (gone()) co_return refuse(u"called off"_s);
+            m_played = a.code;
             if (a.code != 200 && a.code != 455) co_return refuse(u"PLAY gave %1"_s.arg(a.code)); // 455: it is playing already
         }
         rtsps->keepAlive(m_address, m_common);
@@ -312,7 +313,15 @@ void NvstEngine::watch()
         return;
     }
     const qint64 quiet = m_sincePicture.elapsed();
-    if (quiet >= (m_live ? 20000 : 30000)) {
+    // A rig that means to send does so at once. Waiting longer only puts off the way that works.
+    if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : 5000)) {
+        const auto& h = m_run->video().heard();
+        const auto c = m_run->video().counters();
+        fail(u"The rig started the stream, but no video arrived."_s,
+             u"no picture: %1 media, %2 locked, %3 read, %4 replies, %5 asks, %6 other, %7 from elsewhere, proof %8, PLAY %9, control %10"_s
+                 .arg(h.media.load()).arg(h.locked.load()).arg(c.packets).arg(h.replies.load()).arg(h.asks.load()).arg(h.other.load()).arg(h.strangers.load())
+                 .arg(m_proof).arg(m_played).arg(m_run->bundle().isOpen(Bundle::Control) ? u"open"_s : u"closed"_s));
+    } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
         fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);
     } else if (quiet >= 1000) {

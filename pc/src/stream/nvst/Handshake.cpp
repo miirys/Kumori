@@ -128,7 +128,7 @@ static constexpr const char* Fixed =
     "vqos[0].drc.minAdaptiveQpThreshold:39 vqos[0].drc.qpMaxResThresholdAdj:6 vqos[0].drc.minRequiredBitrateCheckEnabled:1 "
     "vqos[0].drc.bitrateIirFilterFactor:128 vqos[0].grc.supported:1 vqos[0].grc.enable:7 vqos[0].grc.minAdaptiveQpThreshold:39 "
     "vqos[0].grc.qpMaxResThresholdAdj:4 vqos[0].cpm.flags:1 vqos[0].cpm.ignoreOutOfFocusWindowState:1 vqos[0].perfHistory.featureMask:3 "
-    "vqos[0].dfc.enable:0 vqos[0].dfc.adjustResAndFps:0 vqos[0].dfc.qpMinUpperLimit:39 vqos[0].dfc.qpMaxResThresholdAdj:6 "
+    "vqos[0].dfc.adjustResAndFps:0 vqos[0].dfc.qpMinUpperLimit:39 vqos[0].dfc.qpMaxResThresholdAdj:6 "
     "vqos[0].fec.repairMinPercent:0 vqos[0].bllFec.autoAdjustMinFecPercent:1 vqos[0].rl.enableWeightedBwe:0 vqos[0].rl.enableFeedback:0 "
     "vqos[0].enableEcn:1 vqos[0].adjustStreamingFpsDuringOutOfFocus:1 vqos[0].qec.framesWithInvalidRefThreshold:0 "
     "vqos[0].qec.consecutiveFrameLostThreshold:0 vqos[0].qec.packetLossConcealmentSetting:2 vqos[0].maxQosBolbStatsVersion:9 "
@@ -172,6 +172,7 @@ QByteArray announcement(const Announced& a)
     set("video[0].clientViewportWd", a.mode.width);
     set("video[0].clientViewportHt", a.mode.height);
     set("video[0].maxFPS", a.mode.fps);
+    set("vqos[0].dfc.enable", a.mode.fps > 60 ? 1 : 0);
     if (a.mode.fps > 60) {
         set("vqos[0].dfc.minTargetFps", 100);
         set("vqos[0].gfc.minTargetFps", 100);

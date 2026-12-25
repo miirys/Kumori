@@ -3,6 +3,7 @@
 #include "gfn/Launch.h"
 #include "gfn/Models.h"
 
+#include <QDateTime>
 #include <QObject>
 #include <QSettings>
 #include <QVariantMap>
@@ -43,6 +44,14 @@ public:
     int fps() const { return value("fps", 60).toInt(); }
     int bitrate() const { return value("bitrate", 0).toInt(); }
     bool reflex() const { return value("reflex", true).toBool(); }
+    // The version in which the native connection last brought no picture, and when.
+    QString nativeFailedIn() const { return value("nativeFailedIn").toString(); }
+    QDateTime nativeFailedAt() const { return value("nativeFailedAt").toDateTime(); }
+    void setNativeFailed(const QString& version)
+    {
+        keep("nativeFailedIn", version);
+        keep("nativeFailedAt", QDateTime::currentDateTimeUtc());
+    }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
     QString region() const { return value("region").toString(); }
     QString stats() const { return value("stats", QStringLiteral("off")).toString(); }

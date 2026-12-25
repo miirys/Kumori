@@ -18,6 +18,11 @@ using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 
+static const QString Build = QStringLiteral(KUMORI_VERSION " " KUMORI_COMMIT);
+
+// What the service calls a game that is being updated. It also says so for a moment when it is not.
+static constexpr int Updating = 41;
+
 static bool wantsNative(const Mode& m) { return m.height > 1080 || m.fps > 60 || m.width > 1920; }
 
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
@@ -286,6 +291,9 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
 
     CloudSession s;
     const bool native = wantsNative(t);
+    // Where the native connection brought no picture, it is left alone for a week or until the next
+    // version. Trying it costs a second rig every time.
+    if (m_settings->nativeFailedIn() == Build && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
     if (native && !m_noNative) {
         auto modes = ladder::native(t);
         if (m_nativeCeiling) modes.removeIf([&](const Mode& m) { return m.height > m_nativeCeiling; });
@@ -293,7 +301,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
         try {
             s = co_await tryLadder(cm, run, ask, modes);
         } catch (const SessionError& e) {
-            if (run != m_run || e.refusal() == Refusal::Account) throw;
+            if (run != m_run || e.refusal() == Refusal::Account || e.statusCode() == Updating) throw;
             m_noNative = true;
         }
     }
@@ -308,15 +316,24 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     co_return co_await waitForSeat(cm, run, s);
 }
 
+// The rig's graphics card, as a person would write it.
+QString Player::rig() const
+{
+    QString s = m_session.gpu;
+    return s.replace(u'_', u' ').simplified();
+}
+
 QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest ask, QList<Mode> modes)
 {
     const QStringList places = m_app->places();
     int at = 0;
     std::optional<SessionError> last;
+    int again = 0;
     for (int i = 0; i < modes.size(); ++i) {
         if (run != m_run) throw Cancelled();
         ask.mode = modes[i];
         if (last) setPhase(Phase::Starting, u"Trying %1"_s.arg(modeName(ask.mode)));
+        std::chrono::milliseconds extra{0};
         note(u"ask"_s, u"%1, %2"_s.arg(modeName(ask.mode), routeName(ask.route)));
         try {
             const auto s = co_await cm->create(places[at], ask);
@@ -336,7 +353,16 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
             if (run != m_run) throw Cancelled();
             note(u"refused"_s, u"status %1, http %2"_s.arg(e.statusCode()).arg(e.code()));
             last = e;
-            if (at + 1 < places.size() && elsewhere(e.refusal(), e.statusCode())) {
+            // Neither of these is about the size or the rate, and both tend to pass in seconds.
+            if (const bool updating = e.statusCode() == Updating; again < (updating ? 6 : e.code() >= 502 && e.code() <= 504 ? 2 : 0)) {
+                setPhase(Phase::Starting, updating ? u"Waiting for the game to finish updating"_s : u"Asking for a rig again"_s);
+                extra = 600ms + 500ms * again++;
+                at = (at + 1) % int(places.size());
+                --i;
+                last.reset();
+            } else if (updating) {
+                throw;
+            } else if (at + 1 < places.size() && elsewhere(e.refusal(), e.statusCode())) {
                 note(u"asking elsewhere"_s);
                 ++at;
                 --i;
@@ -346,7 +372,7 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
             }
         }
         // A quick run of requests is itself turned down.
-        co_await QCoro::sleepFor(400ms);
+        co_await QCoro::sleepFor(400ms + extra);
     }
     throw last ? *last : SessionError(u"GeForce NOW couldn\u2019t start the game."_s);
 }
@@ -378,7 +404,7 @@ QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, in
         if (run != m_run) throw Cancelled();
         m_session = s;
     }
-    note(u"rig ready"_s, s.mode.valid() ? modeName(s.mode) : QString());
+    note(u"rig ready"_s, u"%1, %2"_s.arg(s.mode.valid() ? modeName(s.mode) : QString(), s.gpu));
     co_return s;
 }
 
@@ -778,7 +804,10 @@ bool Player::fallBack(const QString& detail)
         afterPause(200, [this, a, g, tried] { resume(a, g, tried); });
         return true;
     }
-    if (m_asked.height > 1440 && !m_nativeCeiling) m_nativeCeiling = 1440;
+    // Without a picture at one size there is none at another either.
+    const bool silent = m_answered;
+    if (silent) m_settings->setNativeFailed(Build);
+    if (!silent && m_asked.height > 1440 && !m_nativeCeiling) m_nativeCeiling = 1440;
     else m_noNative = true;
     stopEngine();
     m_session = {};

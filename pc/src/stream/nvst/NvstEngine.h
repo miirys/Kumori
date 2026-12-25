@@ -56,6 +56,7 @@ private:
     QElapsedTimer m_sincePicture;
     qint64 m_seen = 0;
     bool m_live = false, m_over = false;
+    int m_proof = 0, m_played = 0; // for the log
     StatsMeter m_meter;
     QFuture<void> m_down; // the threads ending; needs no event loop
 };
