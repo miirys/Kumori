@@ -19,7 +19,9 @@ Item {
     default property alias content: column.data
     property alias column: column
 
-    onMovingChanged: if (current) Nav.scrolling = moving
+    readonly property bool carrying: current && moving
+    onCarryingChanged: Nav.scrolling = carrying
+    Component.onDestruction: if (carrying) Nav.scrolling = false
     onMostChanged: if (scroll.to > most) scroll.to = most
 
     function scrollTo(y, response) {
