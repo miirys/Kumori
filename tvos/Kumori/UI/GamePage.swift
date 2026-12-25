@@ -244,6 +244,7 @@ struct DetailView: View {
                         .onChange(of: focus) { _, now in
                             // Nil is focus leaving the page (a dialog over it, or the page
                             // closing), not focus going below: keep things as they were.
+                            focusNote("page focus \(now ?? "nil")")
                             guard let now else { return }
                             stage?.focused = true
                             let away = below || motion.scroll > 0.5
@@ -643,6 +644,7 @@ struct DetailView: View {
     private func arrive() {
         let stage = active
         stage.presented = true
+        focusNote("arrive")
         guard !opened, !leaving else { return }
         opened = true
         self.stage?.back = leave
@@ -654,6 +656,7 @@ struct DetailView: View {
     /// shrinks back into the tile it came from, where that tile is now, and the tile catches
     /// it. When the tile has gone or scrolled away, the page fades out in place instead.
     private func leave() {
+        focusNote("leave leaving=\(leaving) focus=\(focus ?? "nil")")
         guard !leaving else { return }
         // Back from the lower section goes up to the buttons first, as in Apple's TV app.
         if below {
