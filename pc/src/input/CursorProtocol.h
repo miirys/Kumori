@@ -36,6 +36,7 @@ struct PointerImage {
     QImage pixels;
     QPoint hotspot;
     double scale = 1; // display scale of the rig's desktop the image was made for
+    bool blank = false; // nothing in it can be seen
 };
 
 // One cursor message from the rig.
@@ -64,16 +65,15 @@ std::optional<CursorMessage> readBitmapCursor(std::span<const std::uint8_t> payl
 // What the pointer should be right now, after the messages so far.
 class CursorModel {
 public:
-    enum class Result {
-        Ignored, // unknown shape or an id that was never sent
-        Applied,
-    };
-
-    Result apply(const CursorMessage& message);
+    // A pointer that cannot be shown, for whatever reason, becomes the arrow. Keeping the one
+    // before it would leave the wrong pointer up until the next change.
+    void apply(const CursorMessage& message);
     void reset() { *this = {}; }
 
     // The game hid its pointer and wants raw movement.
     bool relative() const { return !m_image && m_shape == PointerShape::Hidden; }
+    // There is a pointer to be seen.
+    bool visible() const { return !relative() && !(m_image && m_image->blank); }
     PointerShape shape() const { return m_shape; }
     // The game's own pointer, or null when `shape` says it all.
     const PointerImage* image() const { return m_image; }
