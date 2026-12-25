@@ -518,6 +518,7 @@ std::unique_ptr<WindowInput> makeX11Input(void* toolkitDisplay, InputCore::Event
 QString x11LayoutName(void* toolkitDisplay)
 {
     auto* const display = static_cast<Display*>(toolkitDisplay);
+    if (!display) return {}; // drawn without a screen, as in tests
     XkbStateRec state{};
     XkbDescPtr keyboard = XkbAllocKeyboard();
     if (!keyboard)
