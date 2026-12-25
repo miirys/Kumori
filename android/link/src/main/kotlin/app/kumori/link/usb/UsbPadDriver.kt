@@ -29,6 +29,8 @@ class UsbPadDriver(
     private val context: Context,
     private val onState: (id: String, name: String, state: PadState) -> Unit,
     private val onGone: (id: String) -> Unit,
+    /** False while something, a dialog included, is over the app. */
+    private val inFront: () -> Boolean = { true },
 ) {
     private val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
     private val readers = ConcurrentHashMap<String, Reader>()
@@ -39,6 +41,9 @@ class UsbPadDriver(
     @Volatile private var started = false
 
     private val rescan = Runnable { if (started) scan() }
+
+    /** The system's own prompt never came: some boxes don't have one. Then Link asks. */
+    private val askAnyway = Runnable { if (started && inFront()) scan() }
 
     /**
      * Runs the motors of the pad with this key (as [onState] gave it): [low] is the heavy
@@ -96,6 +101,7 @@ class UsbPadDriver(
     fun stop() {
         started = false
         main.removeCallbacks(rescan)
+        main.removeCallbacks(askAnyway)
         try {
             context.unregisterReceiver(receiver)
         } catch (_: Throwable) {
@@ -121,6 +127,11 @@ class UsbPadDriver(
                 // they are plugged in while the app is running, which also grants permission.
                 // Asking as well would stack a second dialog on top of it.
                 val systemAsks = started && listed(dev, pick) && attachedLive(dev)
+                if (systemAsks) {
+                    LogBook.add("usb", "leaving ${dev.deviceName} to the system's prompt")
+                    main.removeCallbacks(askAnyway)
+                    main.postDelayed(askAnyway, PROMPT_MS)
+                }
                 if (ask && !systemAsks && asked.add(dev.deviceName)) {
                     val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                     val pi = PendingIntent.getBroadcast(
@@ -285,9 +296,12 @@ class UsbPadDriver(
             when (p.kind) {
                 Kind.XINPUT -> {
                     // Third-party 360 pads (8BitDo included) stay silent until the host sends
-                    // this vendor request, as Linux's xpad does.
+                    // this vendor request, as Linux's xpad does. Then a light for player 1, as every
+                    // host sends one: waiting for the pad's first report before sending any left
+                    // it to a pad that may itself be waiting for the host.
                     val buf = ByteArray(20)
                     c.controlTransfer(0xC1, 0x01, 0x0100, 0x0000, buf, buf.size, 200)
+                    p.outEp?.let { c.bulkTransfer(it, byteArrayOf(0x01, 0x03, 0x02), 3, 200) }
                 }
                 Kind.GIP -> p.outEp?.let { c.bulkTransfer(it, byteArrayOf(0x05, 0x20, 0x00, 0x01, 0x00), 5, 200) }
                 Kind.HID -> {
@@ -406,6 +420,8 @@ class UsbPadDriver(
 
     companion object {
         private const val ACTION_PERMISSION = "app.kumori.link.USB_PERMISSION"
+        /** How long the system gets to show its prompt. */
+        private const val PROMPT_MS = 2000L
         const val VENDOR_8BITDO = 0x2DC8
 
         private fun device(intent: Intent): UsbDevice? =

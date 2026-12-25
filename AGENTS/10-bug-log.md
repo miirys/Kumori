@@ -421,3 +421,9 @@ Entry shape:
 ### Kumori Link gave a phone's mobile address for its log page
 - Cause: the first network address was used, and on a phone that can be the mobile connection or a VPN.
 - Fix: only networks that carry Bonjour count, cable first, then Wi-Fi (`LinkActivity.interfaces`).
+
+### Kumori Link 0.3.2 didn't detect the 8BitDo dongle
+- Symptom: the USB driver was in the app, but a controller that worked with earlier versions never showed.
+- Cause: not confirmed on the box. Two changes since the last version seen working could do it. The player light was no longer sent when the dongle was opened, only after its first report, which a pad waiting for the host never sends. And a pad plugged in later was left to a system permission prompt that some boxes don't show.
+- Fix: the light is sent on opening again, and Link asks for permission itself when the system hasn't after 2 seconds (`UsbPadDriver`, checked by `UsbPadDriverTest` with this dongle's layout).
+- Avoid: do not change what is sent to a USB pad on opening without that pad at hand. A test can't say what its firmware waits for.
