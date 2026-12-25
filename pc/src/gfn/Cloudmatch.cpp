@@ -1,5 +1,7 @@
 #include "gfn/Cloudmatch.h"
 
+#include "input/KeyboardLayout.h"
+
 #include <QCoroTimer>
 #include <QRegularExpression>
 #include <QSet>
@@ -104,7 +106,7 @@ QCoro::Task<CloudSession> Cloudmatch::create(QString streamingBase, LaunchReques
     if (!number) throw SessionError(u"Kumori can\u2019t start this game yet."_s);
     m_route = r.route;
     const QString base = trimSlash(streamingBase);
-    auto req = request(base + u"/v2/session?keyboardLayout=en-US&languageCode=en_US"_s, "POST", co_await m_token(false), m_route, true);
+    auto req = request(base + u"/v2/session?keyboardLayout="_s + keyboardLayout() + u"&languageCode=en_US"_s, "POST", co_await m_token(false), m_route, true);
     req.body = QJsonDocument(QJsonObject{{u"sessionRequestData"_s, sessionBody(r, m_deviceId, false)}}).toJson(QJsonDocument::Compact);
     auto made = parse(co_await send(std::move(req)), base);
     made.transport = transportOf(m_route);
@@ -186,7 +188,7 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
     m_route = r.route;
     m_claimed = r;
     r.appId = active.appId;
-    auto req = request(base + u"/v2/session/"_s + active.sessionId + u"?keyboardLayout=en-US&languageCode=en_US"_s, "PUT", co_await m_token(false), m_route, true);
+    auto req = request(base + u"/v2/session/"_s + active.sessionId + u"?keyboardLayout="_s + keyboardLayout() + u"&languageCode=en_US"_s, "PUT", co_await m_token(false), m_route, true);
     req.body = QJsonDocument(QJsonObject{{u"action"_s, 2}, {u"data"_s, u"RESUME"_s}, {u"sessionRequestData"_s, sessionBody(r, m_deviceId, true)}, {u"metaData"_s, QJsonArray()}})
                    .toJson(QJsonDocument::Compact);
     co_await send(std::move(req));
