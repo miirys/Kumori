@@ -18,6 +18,7 @@ Item {
     scale: heading ? 1 : 0.96 + 0.04 * p
     transform: Translate { y: (1 - reveal.p) * (reveal.heading ? 70 : 110) }
     layer.enabled: !heading && c < 0.99 && App.rich
+    layer.textureSize: Theme.pixels(width, height)
     layer.effect: MultiEffect {
         blurEnabled: true
         blurMax: 16
