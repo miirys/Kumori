@@ -1,6 +1,7 @@
 #include "stream/nvst/Rtsps.h"
 
 #include <QHostAddress>
+#include <QLoggingCategory>
 #include <QNetworkProxy>
 #include <QNetworkRequest>
 #include <QSslConfiguration>
@@ -8,6 +9,16 @@
 namespace kumori {
 
 using namespace Qt::StringLiterals;
+
+static Q_LOGGING_CATEGORY(rtspsLog, "kumori.rtsps")
+
+// What a line looks like without what it says: every letter becomes an a and every digit a 9.
+static QByteArray shape(QByteArray line)
+{
+    line.truncate(60);
+    for (char& c : line) c = c >= '0' && c <= '9' ? '9' : (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ? 'a' : c > ' ' && c < 127 ? c : ' ';
+    return line;
+}
 
 static std::exception_ptr error(const char* why) { return std::make_exception_ptr(RtspsError(why)); }
 
@@ -84,15 +95,22 @@ void Rtsps::read(const QByteArray& chunk)
 {
     m_buffer += chunk;
     while (true) {
-        const auto head = m_buffer.indexOf("\r\n\r\n");
+        while (m_buffer.startsWith('\r') || m_buffer.startsWith('\n')) m_buffer.remove(0, 1);
+        auto head = m_buffer.indexOf("\r\n\r\n");
+        qsizetype gap = 4;
+        if (const auto bare = m_buffer.indexOf("\n\n"); bare >= 0 && (head < 0 || bare < head)) {
+            head = bare;
+            gap = 2;
+        }
         if (head < 0) {
             if (m_buffer.size() > (4 << 20)) fail("an answer without an end");
             return;
         }
         const auto lines = m_buffer.first(head).split('\n');
-        const auto status = lines[0].trimmed().split(' ');
+        const auto status = lines[0].simplified().split(' ');
+        const QByteArray version = status[0].toUpper();
         Answer a;
-        if (status.size() > 1 && status[0].startsWith("RTSP/")) a.code = status[1].toInt();
+        if (status.size() > 1 && (version.startsWith("RTSP/") || version.startsWith("HTTP/"))) a.code = status[1].toInt();
         for (const QByteArray& line : lines.sliced(1)) {
             const auto colon = line.indexOf(':');
             if (colon > 0) a.headers[line.first(colon).trimmed().toLower()] = line.sliced(colon + 1).trimmed();
@@ -102,9 +120,14 @@ void Rtsps::read(const QByteArray& chunk)
             fail("an answer that is too long");
             return;
         }
-        if (m_buffer.size() < head + 4 + length) return;
-        a.body = m_buffer.sliced(head + 4, length);
-        m_buffer.remove(0, head + 4 + length);
+        if (m_buffer.size() < head + gap + length) return;
+        a.body = m_buffer.sliced(head + gap, length);
+        m_buffer.remove(0, head + gap + length);
+        // Something the rig says by itself. The answer is still to come.
+        if (a.code == 0) {
+            qCInfo(rtspsLog).noquote() << "passed over" << shape(lines[0].trimmed()) << "with" << lines.size() - 1 << "headers and" << length << "bytes";
+            continue;
+        }
         // The answer to a question that was given up on.
         if (!m_waiting || (a.headers.contains("cseq") && a.headers["cseq"].toInt() < m_count)) continue;
         m_deadline.stop();

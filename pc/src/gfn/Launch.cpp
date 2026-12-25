@@ -137,7 +137,7 @@ QJsonObject sessionBody(const LaunchRequest& r, const QString& deviceId, bool cl
         {u"sdrHdrMode"_s, r.hdr ? 1 : 0}, {u"displayData"_s, native && !r.hdr ? null : QJsonValue(luminance)}, {u"hdr10PlusGamingData"_s, null}, {u"dpi"_s, 100},
     };
     QJsonObject features{
-        {u"reflex"_s, r.mode.fps >= 120},
+        {u"reflex"_s, r.reflex && r.mode.fps >= 120},
         // The service writes 8 and 10 bit as 0 and 1.
         {u"bitDepth"_s, r.tenBit || r.hdr ? 1 : 0},
         {u"cloudGsync"_s, false}, {u"enabledL4S"_s, false}, {u"trueHdr"_s, r.hdr}, {u"supportedHidDevices"_s, 0}, {u"profile"_s, 0},

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Window
 import Kumori
 
 // The in-game menu. The game goes on behind frosted glass; on the left what to do with it, on the
@@ -13,12 +14,16 @@ FocusScope {
     readonly property size playing: App.player.asked
     property int lines: 0
     property int fps: 0
-    readonly property bool staged: lines !== playing.width || fps !== playing.height
+    property int mbps: 0
+    readonly property bool restaged: lines !== playing.width || fps !== playing.height
+    readonly property bool staged: restaged || mbps !== App.player.bitrate
+    readonly property string picked: Name.lines(lines) + " at " + fps + " fps"
     property bool shown: false
 
     function open() {
         lines = Name.standard(playing.width);
         fps = playing.height;
+        mbps = App.player.bitrate;
         shown = true;
         Nav.push(menu);
         resume.forceActiveFocus(Qt.OtherFocusReason);
@@ -144,21 +149,44 @@ FocusScope {
                     onPicked: v => menu.fps = v
                 }
             }
+            Lot {
+                title: "Bitrate"
+                note: Name.bitrate(menu.mbps)
+                Row {
+                    spacing: 14
+                    Slide {
+                        width: 984 - 14 - auto.width
+                        label: "Bitrate, " + Name.bitrate(menu.mbps)
+                        from: 10; to: 100; step: 5
+                        value: menu.mbps || 50
+                        idle: menu.mbps === 0
+                        onMoved: v => menu.mbps = v
+                    }
+                    Action { id: auto; width: (984 - 14 * 3) / 4; height: 76; text: "Automatic"; selected: menu.mbps === 0; onClicked: menu.mbps = 0 }
+                }
+            }
             Item {
                 width: parent.width
                 height: 76
-                Words { visible: !menu.staged; anchors.verticalCenter: parent.verticalCenter; text: "Streaming in " + Name.lines(menu.lines) + " at " + menu.fps + " fps"; size: Theme.detail; color: Theme.tertiary }
-                Action { visible: menu.staged; width: parent.width; height: 76; selected: true; text: "Switch to " + Name.lines(menu.lines) + " at " + menu.fps + " fps"; icon: "arrows-clockwise"; onClicked: App.player.changeMode(menu.lines, menu.fps) }
+                Words { visible: !menu.staged; anchors.verticalCenter: parent.verticalCenter; text: "Streaming in " + menu.picked; size: Theme.detail; color: Theme.tertiary }
+                Action { visible: menu.staged; width: parent.width; height: 76; selected: true; text: menu.restaged ? "Switch to " + menu.picked : menu.mbps ? "Allow up to " + menu.mbps + " Mbps" : "Use the automatic bitrate"; icon: "arrows-clockwise"; onClicked: App.player.changeStream(menu.lines, menu.fps, menu.mbps) }
             }
             Lot {
                 title: "Options"
                 Grid {
-                    columns: 2
+                    columns: 3
                     spacing: 16
                     Tile { icon: "gauge"; title: "Stats"; value: Name.stats[menu.s.stats] ?? "Off"; onClicked: menu.s.cycleStats() }
                     Tile { icon: App.player.muted ? "speaker-slash" : "speaker-high"; title: "Sound"; value: App.player.muted ? "Off" : "On"; onClicked: App.player.muted = !App.player.muted }
                     Tile { id: type; icon: "keyboard"; title: "Type in the Game"; onClicked: typing.active = true }
+                    Tile {
+                        icon: "lightning"
+                        title: "NVIDIA Reflex"
+                        value: menu.playing.height < 120 ? "At 120 fps and up" : menu.s.reflex === App.player.reflex ? (menu.s.reflex ? "On" : "Off") : menu.s.reflex ? "On from the next launch" : "Off from the next launch"
+                        onClicked: menu.s.reflex = !menu.s.reflex
+                    }
                     Tile { icon: "television"; title: "Refresh Picture"; onClicked: { App.player.refreshPicture(); menu.leave(); } }
+                    Tile { icon: "frame-corners"; title: "Full Screen"; value: menu.Window.window?.full ? "On" : "Off"; onClicked: menu.Window.window.toggleFull() }
                 }
             }
         }
@@ -175,9 +203,14 @@ FocusScope {
     component Lot: Column {
         id: lot
         property string title
+        property string note
         spacing: 16
         width: parent.width
-        Words { text: lot.title; size: Theme.detail; weight: Font.DemiBold; color: Theme.tertiary; Accessible.role: Accessible.Heading }
+        Row {
+            spacing: 14
+            Words { text: lot.title; size: Theme.detail; weight: Font.DemiBold; color: Theme.tertiary; Accessible.role: Accessible.Heading }
+            Words { visible: text !== ""; text: lot.note; size: Theme.detail; color: Theme.secondary; font.features: ({ "tnum": 1 }) }
+        }
     }
     component Chips: Row {
         id: chips
@@ -224,7 +257,7 @@ FocusScope {
         property string value
         readonly property color ink: Theme.mix(Theme.primary, Theme.ink, platter.amount)
         label: title + (value ? ", " + value : "")
-        width: (984 - 16) / 2
+        width: (984 - 32) / 3
         height: 140
         z: lit ? 1 : 0
         scale: App.reduced ? 1 : 1 + 0.03 * lift.value - 0.03 * push.value
