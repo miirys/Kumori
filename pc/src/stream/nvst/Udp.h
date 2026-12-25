@@ -1,0 +1,37 @@
+#pragma once
+
+#include "stream/Bytes.h"
+
+#include <string>
+
+namespace kumori {
+
+struct Peer {
+    std::uint32_t ip = 0; // as it goes on the wire
+    std::uint16_t port = 0;
+    static Peer of(const std::string& address, std::uint16_t port);
+    bool valid() const { return ip && port; }
+};
+
+// A plain IPv4 socket for one stream. Sending is safe from any thread.
+class Udp {
+public:
+    Udp() = default;
+    ~Udp();
+    Udp(const Udp&) = delete;
+    Udp& operator=(const Udp&) = delete;
+
+    bool open(int receiveBuffer);
+    std::uint16_t port() const { return m_port; }
+    void send(View data, const Peer& to) const;
+    // Waits up to `ms` for something to read.
+    bool wait(int ms) const;
+    // One datagram, or nothing when none is waiting. The view is into `buffer`.
+    std::span<std::uint8_t> read(std::span<std::uint8_t> buffer, Peer* from = nullptr) const;
+
+private:
+    std::intptr_t m_handle = -1;
+    std::uint16_t m_port = 0;
+};
+
+} // namespace kumori

@@ -41,8 +41,8 @@ public:
 
     // The picture is broken and only a fresh one will mend it. Called on the decoder's thread.
     std::function<void()> onKeyframeNeeded;
-    // A picture was finished: its number and how long it took.
-    std::function<void(std::uint32_t frame, double milliseconds)> onDecoded;
+    // A picture was finished, and how long it took.
+    std::function<void(const AccessUnit& unit, double milliseconds)> onDecoded;
 
 private:
     void run();

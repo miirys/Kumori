@@ -20,6 +20,8 @@ struct AudioLayout {
     int channels = 2, streams = 1, coupled = 1;
     std::array<std::uint8_t, 8> mapping{0, 1, 0, 0, 0, 0, 0, 0};
 };
+// The same streams, with the speakers in the order sound devices here take them.
+AudioLayout inSpeakerOrder(AudioLayout layout);
 
 // Decodes the game's sound and plays it with as little waiting as the network allows. When packets
 // come unevenly it keeps a little more in hand, and it gives the time back by playing a hair faster

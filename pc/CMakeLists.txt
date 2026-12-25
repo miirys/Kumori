@@ -21,6 +21,10 @@ find_package(SDL3 REQUIRED CONFIG)
 find_package(LibDataChannel REQUIRED)
 find_package(OpenSSL REQUIRED)
 pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libavcodec libavutil opus)
+pkg_check_modules(SRTP REQUIRED IMPORTED_TARGET libsrtp2)
+# Its pkg-config file names a folder that is not there.
+find_path(USRSCTP_INCLUDE usrsctp.h REQUIRED)
+find_library(USRSCTP_LIBRARY NAMES libusrsctp.a usrsctp REQUIRED)
 pkg_check_modules(QR REQUIRED IMPORTED_TARGET libqrencode)
 if(UNIX AND NOT APPLE)
     pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET libva libva-drm libdrm egl gl ffnvcodec)
@@ -66,10 +70,11 @@ endif()
 
 # The account, the library, settings and the player's state.
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h src/gfn/*.cpp src/gfn/*.h src/app/*.cpp src/app/*.h
-    src/pads/*.cpp src/pads/*.h src/ui/*.cpp src/ui/*.h src/stream/*.cpp src/stream/*.h src/stream/media/*.cpp src/stream/media/*.h src/stream/webrtc/*.cpp src/stream/webrtc/*.h)
+    src/pads/*.cpp src/pads/*.h src/ui/*.cpp src/ui/*.h src/stream/*.cpp src/stream/*.h src/stream/media/*.cpp src/stream/media/*.h src/stream/webrtc/*.cpp src/stream/webrtc/*.h src/stream/nvst/*.cpp src/stream/nvst/*.h)
 
 qt_add_executable(kumori src/main.cpp ${CORE_SOURCES})
 target_include_directories(kumori PRIVATE src src/app src/core src/gfn src/stream src/stream/media src/pads src/ui)
+target_include_directories(kumori SYSTEM PRIVATE ${USRSCTP_INCLUDE})
 file(GLOB_RECURSE QML_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} qml/*.qml)
 foreach(file ${QML_SOURCES})
     get_filename_component(name ${file} NAME)
@@ -83,13 +88,17 @@ file(GLOB SHADERS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} shaders
 file(GLOB ASSETS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/fonts/*.ttf assets/*.png assets/*.svg)
 qt_add_resources(kumori assets PREFIX / FILES ${ASSETS})
 qt_add_shaders(kumori shaders PREFIX / BATCHABLE PRECOMPILE OPTIMIZED FILES ${SHADERS})
-target_link_libraries(kumori PRIVATE kumori_input Qt6::Quick Qt6::Qml Qt6::Svg Qt6::Network Qt6::Concurrent
+# Before libdatachannel, which exports the same names from the copy it carries.
+set(KUMORI_LIBRARIES ${USRSCTP_LIBRARY} kumori_input Qt6::Quick Qt6::Qml Qt6::Svg Qt6::Network Qt6::Concurrent
     Qt6::WebSockets QCoro::Core QCoro::Network qt6keychain
-    SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::Crypto PkgConfig::MEDIA PkgConfig::QR)
-if(TARGET PkgConfig::LINUX_MEDIA)
+    SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::SSL OpenSSL::Crypto PkgConfig::SRTP PkgConfig::MEDIA PkgConfig::QR)
+if(UNIX AND NOT APPLE)
     find_package(Qt6 REQUIRED COMPONENTS DBus)
-    target_link_libraries(kumori PRIVATE PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus)
+    list(APPEND KUMORI_LIBRARIES PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus
+        # That library keeps its state in globals, so the two copies must not find each other.
+        -Wl,--exclude-libs,libusrsctp.a)
 endif()
+target_link_libraries(kumori PRIVATE ${KUMORI_LIBRARIES})
 
 install(TARGETS kumori RUNTIME DESTINATION bin)
 
@@ -100,4 +109,10 @@ if(BUILD_TESTING)
     add_test(NAME input COMMAND input_test)
     add_executable(pointer_lab EXCLUDE_FROM_ALL tests/pointer_lab.cpp)
     target_link_libraries(pointer_lab PRIVATE kumori_input Qt6::Quick)
+    # The native route against a pretend rig. The transport files need nothing from the interface.
+    list(FILTER CORE_SOURCES INCLUDE REGEX "/src/(core|gfn|stream)/")
+    add_executable(rig EXCLUDE_FROM_ALL tests/rig.cpp ${CORE_SOURCES})
+    target_include_directories(rig PRIVATE src src/core src/gfn src/stream src/stream/media)
+    target_include_directories(rig SYSTEM PRIVATE ${USRSCTP_INCLUDE})
+    target_link_libraries(rig PRIVATE ${KUMORI_LIBRARIES})
 endif()

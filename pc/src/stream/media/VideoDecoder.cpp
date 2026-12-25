@@ -204,7 +204,7 @@ bool VideoDecoder::decode(const AccessUnit& unit)
             m_counters.milliseconds = m_counters.milliseconds < 0 ? ms : m_counters.milliseconds * 0.9 + ms * 0.1;
             m_counters.size = size;
         }
-        if (onDecoded) onDecoded(unit.frame, ms);
+        if (onDecoded) onDecoded(unit, ms);
     }
     return any || m_ways[m_way].decode == Decode::V4l2 || m_codec == Codec::Av1;
 }
