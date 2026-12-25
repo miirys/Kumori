@@ -9,6 +9,11 @@ extension TVColor {
     static let glassFill = Color(white: 0.075)
     /// Text on a focused platter. 17:1 on the platter.
     static let ink = Color(white: 0.07)
+    /// Values and details on a focused platter. 5:1 at its darkest. The system's own second
+    /// level of ink is 3.7:1.
+    static let inkSecondary = Color(white: 0.36)
+    /// Symbols on a focused platter that only decorate, such as a row's chevron.
+    static let inkTertiary = Color(white: 0.55)
     /// Ending something, on dark: #FF6B61, 6.9:1 on the glass.
     static let danger = Color(red: 1, green: 0x6B / 255, blue: 0x61 / 255)
     /// Ending something, on the light platter: #C4161C, 5.9:1 on the platter.

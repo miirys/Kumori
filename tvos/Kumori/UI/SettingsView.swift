@@ -633,7 +633,11 @@ private struct SettingsRowBody: View {
         let lifted = focused && !reduced
         configuration.label
             .font(TVType.body.weight(focused ? .semibold : .regular))
-            .foregroundStyle(focused ? TVColor.ink : TVColor.primary)
+            // Named for all three levels, so a value or a detail keeps its contrast on both the
+            // glass and the platter.
+            .foregroundStyle(focused ? TVColor.ink : TVColor.primary,
+                             focused ? TVColor.inkSecondary : TVColor.tertiary,
+                             focused ? TVColor.inkTertiary : Color(white: 0.36))
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowHeight, alignment: .leading)
             .padding(.horizontal, SettingsMetrics.platterOutset)

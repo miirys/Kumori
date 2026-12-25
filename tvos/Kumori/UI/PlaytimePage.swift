@@ -11,6 +11,8 @@ struct PlaytimePage: View {
     @State private var page = 0
     @State private var gamesPage = 0
     @State private var expanded: String?
+    /// The pager's arrows: -1 back, 1 on.
+    @FocusState private var arrow: Int?
 
     private static let perPage = 6
 
@@ -106,6 +108,7 @@ struct PlaytimePage: View {
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
                 .accessibilityLabel("Previous page")
+                .focused($arrow, equals: -1)
                 .accessibilityIdentifier("playtime-previous")
             Text("\(current + 1) of \(pages)")
                 .font(TVType.callout.weight(.semibold).monospacedDigit())
@@ -118,11 +121,15 @@ struct PlaytimePage: View {
                 .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
                 .fixedSize()
                 .accessibilityLabel("Next page")
+                .focused($arrow, equals: 1)
                 .accessibilityIdentifier("playtime-next")
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 18)
         .focusSection()
+        // Down from the list lands on the arrow that does something: on to the next page, or
+        // back from the last one.
+        .defaultFocus($arrow, current >= pages - 1 ? -1 : 1, priority: .userInitiated)
     }
 
     private var motion: Animation { reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9) }
@@ -342,7 +349,7 @@ private struct SessionRow: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(d.0)
                                 .font(TVType.detail.weight(.semibold))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                             Text(d.1)
                                 .font(TVType.callout.weight(.semibold))
                                 .lineLimit(1)

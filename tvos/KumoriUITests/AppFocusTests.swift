@@ -160,7 +160,7 @@ final class AppFocusTests: XCTestCase {
         enter(app, "settings-playtime")
         XCTAssertTrue(pressUntil(app, .down, times: 12) { $0.hasPrefix("playtime-") },
                       "Never reached the pager (ended on \(focused(app)))")
-        _ = pressUntil(app, .right, times: 1) { $0 == "playtime-next" }
+        check(app, is: "playtime-next", "Down onto the pager on the first page")
         for i in 1...3 {
             FixtureHarness.press(.select)
             Thread.sleep(forTimeInterval: 0.6)
