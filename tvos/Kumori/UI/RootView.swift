@@ -80,8 +80,6 @@ struct MainView: View {
     @State private var homeColumn = TVShelfColumn()
     @State private var libraryColumn = TVShelfColumn()
     @State private var searchColumn = TVShelfColumn()
-    /// Tells the tile a page came from to take focus back.
-    @State private var focusReturn: FocusReturn?
     /// Every tile's place on screen, for the page to grow from.
     @State private var zoomSources = TVZoomSources()
     /// The blurred art behind every tab: the game that last had focus.
@@ -127,29 +125,23 @@ struct MainView: View {
             HomeView(open: open, browse: { tab = .search })
                 .environment(\.tvShelfColumn, homeColumn)
                 .tvTabEntrance(active: tab == .home)
-                .onExitCommand(perform: pageBack)
                 .tabItem { Text("Home") }.tag(Tab.home)
             LibraryView(open: open, browse: { tab = .search })
                 .environment(\.tvShelfColumn, libraryColumn)
                 .tvTabEntrance(active: tab == .library)
-                .onExitCommand(perform: pageBack)
                 .tabItem { Text("Library") }.tag(Tab.library)
             SearchView(open: open, initialText: searchText)
                 .environment(\.tvShelfColumn, searchColumn)
                 .tvTabEntrance(active: tab == .search)
-                .onExitCommand(perform: pageBack)
                 .tabItem { Text("Search") }.tag(Tab.search)
             SettingsView(path: settingsPath)
                 .tvTabEntrance(active: tab == .settings)
-                .onExitCommand(perform: pageBack)
                 .tabItem { Text("Settings") }.tag(Tab.settings)
         }
         .environment(\.tvZoomSources, zoomSources)
         .environment(\.tvZoomHeldSource, detailSource)
         .environment(\.gamePageMotion, pageMotion)
         .environment(\.openGamePage) { g in open(g, from: "") }
-        .environment(\.gamePageBack, pageBack)
-        .environment(\.focusReturn, focusReturn)
         .fullScreenCover(item: $detail) { g in
             // The page draws its own arrival: it grows out of the tile that opened it, over
             // this screen, and shrinks back into that tile on Back. So the cover itself is
@@ -163,24 +155,6 @@ struct MainView: View {
         .onChange(of: detail == nil) { _, gone in if gone { pageTakenDown() } }
     }
 
-    /// What Back does under a page that is up, or on its way in or out; nil without one, which
-    /// leaves Back to the tab bar. For the first moments of a page focus is still on the tile
-    /// underneath, and the tab view took the press: the page went, and focus landed on the tab
-    /// bar, one Back from leaving the app.
-    private var pageBack: (() -> Void)? {
-        guard let stage = gameStage else { return nil }
-        return {
-            focusNote("pageBack detail=\(detail != nil) back=\(stage.back != nil)")
-            // Already going: nothing more to do, and nothing for the tab bar either.
-            guard detail != nil else { return }
-            if let back = stage.back {
-                back()
-            } else {
-                withTransaction(\.disablesAnimations, true) { detail = nil }
-            }
-        }
-    }
-
     /// Back pressed before focus has reached a new page goes to the system, which takes the page
     /// down without asking it. Its picture is drawn here and stayed up: a game's art with no words
     /// and no buttons, over a screen where Select did nothing. Sends the picture home instead.
@@ -188,7 +162,6 @@ struct MainView: View {
         // `closeDetail` clears both at once, so a picture still here was left behind.
         guard detail == nil, let stage = gameStage else { return }
         focusNote("pageTakenDown")
-        stage.back = nil
         let finish: () -> Void = { if gameStage === stage { closeDetail() } }
         if !reduced, let tile = stage.currentTile() {
             stage.retarget(tile)
@@ -217,7 +190,6 @@ struct MainView: View {
         focusNote("open \(source)")
         let stage = GamePageStage(game: g, origin: zoomSources.sources[source], motion: pageMotion)
         withTransaction(\.disablesAnimations, true) {
-            focusReturn = nil
             detailSource = source
             gameStage = stage
             detail = g
@@ -236,13 +208,10 @@ struct MainView: View {
     }
 
     private func closeDetail() {
-        gameStage?.back = nil
-        let early = gameStage?.focused == false
-        focusNote("closeDetail early=\(early) queued=\(queued != nil)")
+        focusNote("closeDetail queued=\(queued != nil)")
         withTransaction(\.disablesAnimations, true) {
             detail = nil
             gameStage = nil
-            focusReturn = FocusReturn(early: early)
         }
         closing = true
         Task { @MainActor in

@@ -43,7 +43,6 @@ struct SettingsView: View {
     /// The soft fill behind the category on show glides from one category to the next.
     @Namespace private var railGlide
     @Environment(\.tvReduceMotion) private var reduced
-    @Environment(\.gamePageBack) private var pageBack
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var controllers: ControllerCenter
@@ -241,10 +240,6 @@ struct SettingsView: View {
     /// Back inside the pane: out of a choice page to the row that opened it, or from a
     /// category's page to the category.
     private func back() {
-        if let pageBack {
-            pageBack()
-            return
-        }
         guard let last = path.last else {
             focus = .rail(category)
             return
