@@ -76,11 +76,14 @@ const jwt = () => {
     };
     rig.start = async () => {
       const pc = rig.pc = new RTCPeerConnection();
-      const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 });
+      // Small, and only 15 frames a second: the rig draws and encodes inside the app's own
+      // window. At 720p and 60 a slow machine had no time left for the app, and Playwright,
+      // which waits for two still frames before it clicks, ran out its 30 seconds.
+      const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
       const ctx = canvas.getContext('2d');
       let n = 0;
-      setInterval(() => { ctx.fillStyle = `hsl(${n++ % 360} 60% 40%)`; ctx.fillRect(0, 0, 1280, 720); }, 16);
-      for (const t of canvas.captureStream(60).getTracks()) pc.addTrack(t);
+      setInterval(() => { ctx.fillStyle = `hsl(${n++ % 360} 60% 40%)`; ctx.fillRect(0, 0, 320, 180); }, 66);
+      for (const t of canvas.captureStream(15).getTracks()) pc.addTrack(t);
       pc.createDataChannel('control_channel');
       pc.onicecandidate = (e) => { if (e.candidate) send(e.candidate.toJSON()); };
       pc.ondatachannel = ({ channel }) => {

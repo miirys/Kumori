@@ -273,7 +273,9 @@ struct DetailView: View {
             // soon as anything on the page is focused.
             for wait in [60, 250, 600] {
                 try? await Task.sleep(for: .milliseconds(wait))
-                if focus != nil || leaving { return }
+                // A dialog or a sheet opened this early takes focus off the page too: asking
+                // then went for a button underneath it.
+                if focus != nil || leaving || tuning || confirming || viewing != nil { return }
                 focus = "play"
             }
         }
@@ -467,22 +469,33 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     sectionTitle("Screenshots")
                         .modifier(SectionReveal(motion: motion, section: 0, item: nil))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: gutter) {
-                            ForEach(Array(game.screenshots.enumerated()), id: \.element) { i, url in
-                                Button { lastViewed = url; viewing = url } label: {
-                                    TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
-                                        .frame(width: column, height: column * 9 / 16)
+                    ScrollViewReader { row in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: gutter) {
+                                ForEach(Array(game.screenshots.enumerated()), id: \.element) { i, url in
+                                    Button {
+                                        if leaving { turnBack() } else { lastViewed = url; viewing = url }
+                                    } label: {
+                                        TVArtwork(source: TVArtworkSource(url), title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
+                                            .frame(width: column, height: column * 9 / 16)
+                                    }
+                                    .buttonStyle(.card)
+                                    .focused($focus, equals: "shot|" + url)
+                                    .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
+                                    .accessibilityIdentifier("detail-shot-\(i + 1)")
+                                    .modifier(SectionReveal(motion: motion, section: 0, item: i))
                                 }
-                                .buttonStyle(.card)
-                                .focused($focus, equals: "shot|" + url)
-                                .accessibilityLabel("Screenshot \(i + 1) of \(game.screenshots.count)")
-                                .modifier(SectionReveal(motion: motion, section: 0, item: i))
                             }
+                            .padding(.vertical, 24)
                         }
-                        .padding(.vertical, 24)
+                        .scrollClipDisabled()
+                        // The row follows the viewer. Its cards are only made near the edge of
+                        // the screen, and one that doesn't exist yet can't take focus when the
+                        // viewer closes on it.
+                        .onChange(of: lastViewed) { _, now in
+                            if viewing != nil, let now { row.scrollTo(now) }
+                        }
                     }
-                    .scrollClipDisabled()
                     .focusSection()
                 }
             }
@@ -1175,16 +1188,26 @@ private struct GameStreamSettings: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stream-settings-sheet")
         }
-        .defaultFocus($focused, "res-\(settings.mode.resolution.label)")
+        .defaultFocus($focused, landing)
         .onAppear { withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glassIn) { shown = true } }
         .task {
             for wait in [60, 250, 600] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if focused != nil || closing { return }
-                focused = "res-\(settings.mode.resolution.label)"
+                focused = landing
             }
         }
         .onBack(perform: dismiss)
+    }
+
+    /// The resolution in use, or the first one that can be chosen: a saved one the plan
+    /// doesn't include is a disabled button, which can't take focus.
+    private var landing: String {
+        func allowed(_ r: Resolution) -> Bool {
+            Self.mode(r, preferring: settings.mode.fps, membership: app.membership) != nil
+        }
+        let now = settings.mode.resolution
+        return "res-\((allowed(now) ? now : Resolution.allCases.first(where: allowed) ?? now).label)"
     }
 
     private func dismiss() {

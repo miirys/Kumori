@@ -241,6 +241,10 @@ struct SettingsView: View {
     /// category's page to the category.
     private func back() {
         guard let last = path.last else {
+            // A second quick Back, while the choice page is still sliding out: its landing
+            // would pull focus back onto the row, and this press would be lost.
+            landing?.cancel()
+            settling = false
             focus = .rail(category)
             return
         }
