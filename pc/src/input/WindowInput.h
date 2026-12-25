@@ -38,6 +38,12 @@ public:
     virtual void frameCommitted() {}
 };
 
+#ifdef Q_OS_WIN
+
+std::unique_ptr<WindowInput> makeWindowsInput(InputCore::Events events, WindowInput::Hooks hooks);
+
+#else
+
 // Names a pointer theme may have a shape under, best first, ending in a null.
 const char* const* themeNames(PointerShape shape);
 
@@ -49,5 +55,7 @@ std::unique_ptr<WindowInput> makeX11Input(void* toolkitDisplay, InputCore::Event
 // toolkit's connection.
 QString waylandLayoutName(void* display);
 QString x11LayoutName(void* display);
+
+#endif
 
 } // namespace kumori

@@ -17,6 +17,21 @@
 #include <QSurfaceFormat>
 #include <QTimer>
 
+#ifdef Q_OS_WIN
+#include <QStandardPaths>
+#include <QStyleHints>
+#include <QTime>
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+#endif
+
 using namespace Qt::StringLiterals;
 
 // A made-up stream in one of its states.
@@ -42,8 +57,76 @@ static void showStream(kumori::Shell* shell, const QString& state)
     }
 }
 
+#ifdef Q_OS_WIN
+// One Kumori at a time, as two would take the same stream from each other. The one that is open
+// comes to the front. The installer looks for the name as well.
+static constexpr const wchar_t* Here = L"app.kumori.Kumori";
+static bool alreadyOpen()
+{
+    CreateMutexW(nullptr, FALSE, Here); // goes away with the process
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    EnumWindows([](HWND w, LPARAM) -> BOOL {
+        if (!GetPropW(w, Here)) return TRUE;
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        return FALSE;
+    }, 0);
+    return true;
+}
+
+// A window's messages go nowhere on Windows, so they go to a file, and to the terminal if the app
+// was started from one. The run before this one is kept beside it.
+static FILE* logFile = nullptr;
+static void keepLog(QtMsgType type, const QMessageLogContext& context, const QString& text)
+{
+    // What was found out about the computer's hardware is nobody's to read by accident.
+    static constexpr const char* unkept[] = {"kumori.hardware", "kumori.picture", "kumori.decode"};
+    const bool keep = !context.category || std::ranges::none_of(unkept, [&](const char* c) { return std::string_view(context.category).starts_with(c); });
+    const QByteArray line = QTime::currentTime().toString(u"HH:mm:ss.zzz "_s).toLatin1() + qFormatLogMessage(type, context, text).toUtf8() + '\n';
+    for (FILE* to : {logFile, stderr}) {
+        if (!to || (to == logFile && !keep)) continue;
+        std::fwrite(line.constData(), 1, std::size_t(line.size()), to);
+        std::fflush(to);
+    }
+}
+static void openLog()
+{
+    const QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    folder.mkpath(u"."_s);
+    const QString now = folder.filePath(u"log.txt"_s), before = folder.filePath(u"log-before.txt"_s);
+    QFile::remove(before);
+    QFile::rename(now, before);
+    logFile = _wfopen(QDir::toNativeSeparators(now).toStdWString().c_str(), L"wb");
+    qInstallMessageHandler(keepLog);
+}
+
+// A title bar that belongs to the app: as dark as what is under it. Windows 10 knows only dark.
+static void dress(QWindow* window)
+{
+    const HWND w = reinterpret_cast<HWND>(window->winId());
+    const COLORREF behind = RGB(8, 8, 8);
+    DwmSetWindowAttribute(w, 35 /* DWMWA_CAPTION_COLOR */, &behind, sizeof behind);
+    DwmSetWindowAttribute(w, 34 /* DWMWA_BORDER_COLOR */, &behind, sizeof behind);
+    SetPropW(w, Here, HANDLE(1));
+}
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef Q_OS_WIN
+    // Run from a terminal, answers go there.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        if (!GetStdHandle(STD_OUTPUT_HANDLE)) std::freopen("CONOUT$", "w", stdout);
+        if (!GetStdHandle(STD_ERROR_HANDLE)) std::freopen("CONOUT$", "w", stderr);
+    }
+    if (std::none_of(argv, argv + argc, [](const char* a) { return !std::strncmp(a, "--fixtures", 10); }) && alreadyOpen()) return 0;
+    SetCurrentProcessExplicitAppUserModelID(L"app.kumori.Kumori");
+    // One frame waiting at most, as below for OpenGL. And a picture that arrives is drawn at once:
+    // Qt would let it wait for the screen's next refresh, and only then draw it for the one after.
+    for (const auto& [name, value] : {std::pair{"QT_D3D_MAX_FRAME_LATENCY", "1"}, {"QT_D3D_NO_VBLANK_THREAD", "1"}, {"QT_QPA_UPDATE_IDLE_TIME", "0"}})
+        if (!qEnvironmentVariableIsSet(name)) qputenv(name, value);
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#endif
 #ifdef Q_OS_LINUX
     // Decoded pictures are imported through EGL, so X11 needs it as well. Wayland always has it.
     qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
@@ -56,6 +139,9 @@ int main(int argc, char** argv)
     QGuiApplication::setOrganizationName(u"kumori"_s);
     QGuiApplication::setApplicationVersion(QStringLiteral(KUMORI_VERSION));
     QGuiApplication::setDesktopFileName(u"app.kumori.Kumori"_s);
+#ifdef Q_OS_WIN
+    openLog();
+#endif
 
     // One frame waiting at most, so what is on screen is the newest there is.
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
@@ -64,6 +150,9 @@ int main(int argc, char** argv)
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
     QGuiApplication::setWindowIcon(QIcon(u":/assets/icon.png"_s));
     for (const QString& f : QDir(u":/assets/fonts"_s).entryList({u"*.ttf"_s})) QFontDatabase::addApplicationFont(u":/assets/fonts/"_s + f);
     QFont font(u"Kumori Text"_s);
@@ -100,6 +189,9 @@ int main(int argc, char** argv)
         auto* window = qobject_cast<QQuickWindow*>(made);
         if (!window) return;
         shell->attach(window);
+#ifdef Q_OS_WIN
+        dress(window);
+#endif
 #ifdef Q_OS_LINUX
         one.setWindow(window);
 #endif

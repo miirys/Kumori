@@ -95,10 +95,14 @@ void StreamInput::attach(QQuickWindow* window)
                 QMetaObject::invokeMethod(this, [this] { if (m_window) m_window->update(); }, Qt::QueuedConnection);
             },
         };
+#ifdef Q_OS_WIN
+        m_input = makeWindowsInput(std::move(events), std::move(hooks));
+#else
         if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>())
             m_input = makeWaylandInput(wayland->display(), std::move(events), std::move(hooks));
         else if (auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>())
             m_input = makeX11Input(x11->display(), std::move(events), std::move(hooks));
+#endif
         if (!m_input) {
             qCWarning(lcInput) << "no mouse or keyboard for the stream on" << QGuiApplication::platformName();
             return;

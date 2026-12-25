@@ -485,6 +485,7 @@ int main(int argc, char** argv)
         t->start();
         e->close().then(&app, [&, t] {
             fprintf(stderr, "player: closed in %lld ms\n", t->elapsed());
+            mouse.stop(); // it speaks to the engine
             delete e;
             rig.waitForFinished(1500);
             app.quit();

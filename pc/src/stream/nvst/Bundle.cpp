@@ -1,5 +1,6 @@
 #include "stream/nvst/Bundle.h"
 
+#include "core/Thread.h"
 #include "stream/nvst/Srtp.h"
 #include "stream/nvst/Stun.h"
 
@@ -12,10 +13,6 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
-
-#ifdef __linux__
-#include <pthread.h>
-#endif
 
 namespace kumori {
 
@@ -220,9 +217,11 @@ bool Bundle::open()
         X509_gmtime_adj(X509_getm_notBefore(certificate), -3600);
         X509_gmtime_adj(X509_getm_notAfter(certificate), 60 * 60 * 24 * 30);
         X509_set_pubkey(certificate, key);
-        X509_NAME* const name = X509_get_subject_name(certificate);
+        X509_NAME* const name = X509_NAME_new();
         X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("WebRTC"), -1, -1, 0);
+        X509_set_subject_name(certificate, name);
         X509_set_issuer_name(certificate, name);
+        X509_NAME_free(name);
         good = X509_sign(certificate, key, EVP_sha256()) > 0 && SSL_CTX_use_certificate(m_context, certificate) == 1
             && SSL_CTX_use_PrivateKey(m_context, key) == 1 && SSL_CTX_set_tlsext_use_srtp(m_context, "SRTP_AEAD_AES_256_GCM:SRTP_AES128_CM_SHA1_80") == 0;
         m_fingerprint = fingerprintOf(certificate);
@@ -261,9 +260,7 @@ void Bundle::fail(const char* why)
 
 void Bundle::run()
 {
-#ifdef __linux__
-    pthread_setname_np(pthread_self(), "kumori-bundle");
-#endif
+    nameStreamThread("kumori-bundle");
     const std::string user = m_deal.bundleUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 4096> buffer;
     const auto began = Clock::now();
@@ -448,7 +445,7 @@ bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)
         how.sendv_prinfo.pr_policy = c->kind == 1 ? SCTP_PR_SCTP_RTX : SCTP_PR_SCTP_TTL;
         how.sendv_prinfo.pr_value = c->limit;
     }
-    return usrsctp_sendv(m_association, data.data(), data.size(), nullptr, 0, &how, sizeof how, SCTP_SENDV_SPA, 0) == ssize_t(data.size());
+    return usrsctp_sendv(m_association, data.data(), data.size(), nullptr, 0, &how, sizeof how, SCTP_SENDV_SPA, 0) == std::ptrdiff_t(data.size());
 }
 
 bool Bundle::send(Channel channel, View message) { return isOpen(channel) && put(channel, Binary, message); }
