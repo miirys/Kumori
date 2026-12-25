@@ -43,6 +43,25 @@ QString keyName(std::uint16_t vk)
     return names.value(vk, u"Key %1"_s.arg(vk));
 }
 
+std::uint16_t modifiersOf(Qt::KeyboardModifiers m)
+{
+    std::uint16_t mods = 0;
+    if (m & Qt::ControlModifier) mods |= ModCtrl;
+    if (m & Qt::AltModifier) mods |= ModAlt;
+    if (m & Qt::ShiftModifier) mods |= ModShift;
+    if (m & Qt::MetaModifier) mods |= ModMeta;
+    return mods;
+}
+
+std::uint16_t placeOf(quint32 scanCode, [[maybe_unused]] quint32 virtualKey)
+{
+#ifdef Q_OS_WIN
+    return std::uint16_t(virtualKey);
+#else
+    return keyFromLinux(scanCode >= 8 ? scanCode - 8 : 0);
+#endif
+}
+
 // GeForce NOW's own, without those for things Kumori doesn't do: they stay the game's.
 std::vector<StreamShortcut> standardTable()
 {
@@ -111,6 +130,14 @@ void Shortcuts::reset()
     emit changed();
 }
 
+int Shortcuts::which(int scanCode, int modifiers) const
+{
+    const auto vk = placeOf(quint32(scanCode), 0);
+    const auto mods = modifiersOf(Qt::KeyboardModifiers(modifiers));
+    for (const auto& s : m_table) if (s.vk == vk && s.modifiers == mods) return int(s.action);
+    return -1;
+}
+
 bool Shortcuts::caught(const QKeyEvent& e)
 {
     if (m_catching < 0) return false;
@@ -118,17 +145,9 @@ bool Shortcuts::caught(const QKeyEvent& e)
         stop();
         return true;
     }
-#ifdef Q_OS_WIN
-    const auto vk = std::uint16_t(e.nativeVirtualKey());
-#else
-    const auto vk = keyFromLinux(e.nativeScanCode() >= 8 ? e.nativeScanCode() - 8 : 0);
-#endif
+    const auto vk = placeOf(e.nativeScanCode(), e.nativeVirtualKey());
     if (!vk || modifierOf(vk) || isLockKey(vk)) return true; // still on the way to the whole combination
-    std::uint16_t mods = 0;
-    if (e.modifiers() & Qt::ControlModifier) mods |= ModCtrl;
-    if (e.modifiers() & Qt::AltModifier) mods |= ModAlt;
-    if (e.modifiers() & Qt::ShiftModifier) mods |= ModShift;
-    if (e.modifiers() & Qt::MetaModifier) mods |= ModMeta;
+    const auto mods = modifiersOf(e.modifiers());
     // A bare letter would be taken away from the game.
     if (!mods && !(vk >= 0x70 && vk <= 0x87)) return true;
     for (const auto& s : m_table) {

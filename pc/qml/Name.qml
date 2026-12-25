@@ -11,6 +11,9 @@ QtObject {
     readonly property var frames: ({ game: "Game's choice", recommended: "Recommended model", x3: "Dynamic, up to 3x", x4: "Dynamic, up to 4x" })
 
     function lines(n) { return n >= 2160 ? "4K" : n + "p"; }
+    // The usual name of the closest size: an ultrawide rig may draw 1430 lines.
+    function standard(n) { return [2160, 1440, 1080, 720].reduce((a, b) => Math.abs(b - n) < Math.abs(a - n) ? b : a); }
+    function nearest(n) { return lines(standard(n)); }
     function bitrate(n) { return n > 0 ? n + " Mbps" : "Automatic"; }
     function minutes(n) { return n <= 0 ? "Off" : n === 60 ? "1 hour" : n + " minutes"; }
     function region(name) { return App.model.regions.some(r => r.name === name) ? name : "Automatic"; }

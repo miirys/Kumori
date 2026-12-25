@@ -60,8 +60,8 @@ Item {
     // Focus finds its way back to the tile before it may close.
     Timer { id: release; interval: 60; onTriggered: if (!gamePage.active) Nav.held = "" }
 
-    Ambient { anchors.fill: parent; visible: !growth.covers && !light.solid; covered: growth.covers || browse.settings }
-    SettingsLight { id: light; anchors.fill: parent; shown: browse.settings; covered: growth.covers; readonly property bool solid: ground >= 1 }
+    Ambient { anchors.fill: parent; visible: !growth.covers && !light.solid; covered: growth.covers || browse.settings || App.player.active }
+    SettingsLight { id: light; anchors.fill: parent; shown: browse.settings; covered: growth.covers || App.player.active; readonly property bool solid: ground >= 1 }
 
     Item {
         id: under

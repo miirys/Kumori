@@ -6,6 +6,7 @@
 #include "core/Settings.h"
 #include "input/StreamInput.h"
 #include "pads/Pads.h"
+#include "ui/Awake.h"
 
 #include <QPointer>
 #include <QQuickItem>
@@ -67,7 +68,13 @@ public:
     QString refresh() const;
     QString startPage() const { return m_startPage; }
     QString windowed() const { return m_windowed; }
+    // Made-up games are on show, so a stream has only its game's art for a picture.
+    Q_PROPERTY(bool demo MEMBER m_demo CONSTANT)
+    void setDemo() { m_demo = true; }
     void setStartPage(const QString& p) { m_startPage = p; }
+    // Goes easy on a graphics card that can't keep up: the same screens, with plain fades where
+    // others blur.
+    void setGraphics(const QString& name, bool software);
     // "1600x900", or empty to go by the settings.
     void setWindowed(const QString& size) { m_windowed = size; }
 
@@ -81,6 +88,13 @@ public:
     Q_INVOKABLE void copy(const QString& text);
     Q_INVOKABLE QString icon(const QString& name) const;
     Q_INVOKABLE QString iconFont(const QString& name) const;
+    // Where the stream's picture is in the window, and the size the rig draws at.
+    Q_INVOKABLE void placePicture(QQuickItem* item, const QRectF& picture, const QSize& size);
+    Q_INVOKABLE void typeText(const QString& text) { m_input.typeText(text); }
+    Q_INVOKABLE void tapKey(int vk) { m_input.tapKey(vk); }
+    // The window is asked to close. False while a session still has to be dealt with; the app ends
+    // by itself once it has been.
+    Q_INVOKABLE bool leaving();
     Q_INVOKABLE void stay() { nudge(); }
 
 signals:
@@ -89,6 +103,8 @@ signals:
     void reducedChanged();
     void richChanged();
     void screenChanged();
+    // The stream's shortcuts, by StreamAction, wherever the keys were pressed.
+    void shortcut(int action);
     void scrolled(double dy);
 
 protected:
@@ -98,6 +114,7 @@ private:
     enum class Mode { Mouse, Keys, Pad };
     Shell();
     void setMode(Mode m);
+    void share();
     void nudge();
     void sleepIfIdle();
 
@@ -110,7 +127,8 @@ private:
     QPointer<QQuickWindow> m_window;
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;
-    bool m_awake = true, m_rich = true, m_fromPad = false;
+    Awake m_screen;
+    bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false;
     QTimer m_idle;
     QString m_startPage, m_windowed;
 };

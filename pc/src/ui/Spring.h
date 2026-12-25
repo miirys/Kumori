@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
 
+#include <functional>
 #include <vector>
 
 namespace kumori {
@@ -39,6 +40,8 @@ public:
     void setRefresh(double hz) { m_period = 1 / hz; }
     // With motion reduced a change is one quick fade.
     static bool reduced;
+    // Called once if what moves keeps missing its frames, second after second.
+    std::function<void()> struggling;
 
     int duration() const override { return -1; }
 
@@ -49,7 +52,9 @@ private:
     std::vector<Client*> m_clients;
     QElapsedTimer m_clock;
     double m_period = 1.0 / 60;
+    void judge(double dt);
     bool m_first = true, m_stepping = false;
+    int m_judged = 0, m_late = 0, m_strikes = 0;
 };
 
 // The same spring for the interface: set `to`, read `value`.

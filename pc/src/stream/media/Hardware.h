@@ -28,6 +28,7 @@ QString decodeName(Decode d);
 // What the window is drawn with. Filled in once by the render thread when the window first comes
 // up, because only it knows which graphics card the desktop picked.
 struct Graphics {
+    QString name;             // as the driver puts it
     QString renderNode;       // "/dev/dri/renderD128"; empty when the driver does not say
     bool nvidia = false;      // NVIDIA's own driver
     bool dmabuf = false;      // decoded pictures can be drawn where they lie

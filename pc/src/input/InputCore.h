@@ -49,6 +49,8 @@ public:
     void setCanPaste(bool can) { m_canPaste = can; }
     void setKeyboardGrab(bool on);
     void typeText(const std::string& utf8);
+    // One press and release, from the typing panel.
+    void tap(std::uint16_t vk);
     void cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes);
 
     // From the backend.

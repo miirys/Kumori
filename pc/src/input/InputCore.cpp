@@ -77,6 +77,14 @@ void InputCore::typeText(const std::string& utf8)
         m_rig->text(utf8);
 }
 
+void InputCore::tap(std::uint16_t vk)
+{
+    if (!m_rig || !m_rig->ready())
+        return;
+    m_rig->key(vk, 0, true);
+    m_rig->key(vk, 0, false);
+}
+
 void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes)
 {
     using Source = InputLink::CursorSource;

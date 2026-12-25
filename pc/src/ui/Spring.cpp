@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace kumori {
 
@@ -56,6 +57,7 @@ void Frames::updateCurrentTime(int)
         dt = double(m_clock.nsecsElapsed()) / 1e9;
         if (dt < m_period * 0.3) return;
         m_clock.start();
+        judge(dt);
         // Timers wake a little early or late, but pictures are shown a whole number of refreshes
         // apart, so that is what everything moves by.
         const double whole = std::round(dt / m_period);
@@ -68,6 +70,19 @@ void Frames::updateCurrentTime(int)
     m_stepping = false;
     std::erase(m_clients, nullptr);
     if (m_clients.empty()) stop();
+}
+
+// One busy moment, such as pictures loading, says nothing about the graphics card. Several long
+// stretches of movement in a row that each miss every fifth frame do.
+void Frames::judge(double dt)
+{
+    if (!struggling) return;
+    ++m_judged;
+    if (dt > m_period * 1.6 && dt > 1.0 / 90) ++m_late;
+    if (m_judged < 150) return;
+    m_strikes = m_late * 5 > m_judged ? m_strikes + 1 : 0;
+    m_judged = m_late = 0;
+    if (m_strikes >= 4) std::exchange(struggling, nullptr)();
 }
 
 void Spring::setTo(double v)

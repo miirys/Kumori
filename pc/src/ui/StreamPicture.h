@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/Player.h"
+#include "stream/media/Hardware.h"
 
 #include <QQuickItem>
 
@@ -31,7 +32,7 @@ public:
     QSize streamSize() const { return m_streamSize; }
 
     // Fills in what the window is drawn with. Called on the render thread as soon as it is known.
-    static void describe(QQuickWindow* window);
+    static Graphics describe(QQuickWindow* window);
 
 signals:
     void playerChanged();

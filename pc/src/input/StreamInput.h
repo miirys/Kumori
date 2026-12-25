@@ -74,6 +74,8 @@ public:
 
     // Types text into the game.
     void typeText(const QString& text);
+    // Presses one key in the game, by its Windows key code.
+    void tapKey(int vk);
 
     // Milliseconds on the steady clock of the last key, button or movement, for the idle clock.
     std::int64_t lastActivityMs() const { return m_lastActivityMs.load(std::memory_order_relaxed); }
