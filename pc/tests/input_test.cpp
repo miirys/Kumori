@@ -359,7 +359,8 @@ private slots:
     {
         for (const auto& [locale, tag] : {std::pair<const char*, const char*>
                  {"de-DE", "de-DE"}, {"de-CH", "de-CH"}, {"de-LU", "de-DE"}, {"es-ES", "es-ES_tradnl"}, {"es-AR", "es-MX"},
-                 {"ja-JP", "ja-106"}, {"en-GB", "en-GB"}, {"en-NZ", "en-US"}, {"fr-CA", "fr-CA"}, {"", "en-US"}})
+                 {"ja-JP", "ja-106"}, {"en-GB", "en-GB"}, {"en-NZ", "en-US"}, {"fr-CA", "fr-CA"}, {"nl-BE", "nl-BE"},
+                 {"nl-NL", "nl-NL"}, {"cy-GB", "cy-GB"}, {"iu-Latn-CA", "iu-Latn-CA"}, {"zh-HK", "zh-HK"}, {"zh-TW", "zh-TW"}, {"", "en-US"}})
             QCOMPARE(QString::fromUtf8(gfnKeyboardLayoutFor(locale)), QString(tag));
     }
 
