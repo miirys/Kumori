@@ -89,6 +89,11 @@ public:
     Q_INVOKABLE void dismiss();
     Q_INVOKABLE void changeMode(int lines, int fps);
     Q_INVOKABLE void refreshPicture();
+    // Whether the plan has this mode, and what to say beside it: "Not in your plan", "Shown at 60 Hz".
+    Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
+    Q_INVOKABLE QString modeNote(int lines, int fps) const;
+    // The picture a game will come up with: "4K", 120. One that is running keeps its own.
+    Q_INVOKABLE QVariantMap modeFor(const kumori::Game& g) const;
     // The window is closing. Emits `quitReady` once the session is dealt with.
     void shutDown();
     bool settled() const { return m_ending == 0 && !m_engine; }
