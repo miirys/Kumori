@@ -33,6 +33,8 @@ static void showStream(kumori::Shell* shell, const QString& state)
         s.framesDropped = 3, s.packetsLost = 12, s.codec = u"AV1"_s, s.decoder = u"Hardware"_s, s.transport = u"Native"_s, s.audio = u"Stereo"_s;
         p->showFixture(Phase::Live, {}, 0, g, s, false);
         if (state == u"menu") p->setMenuOpen(true);
+        if (state == u"idle") p->showFixtureWarning(42, {});
+        if (state == u"behind") p->showFixtureWarning(-1, u"Asked for 1440p at 120 fps, the rig sends 60"_s);
         if (state == u"notice") QTimer::singleShot(600, p, [p] { emit p->notice(u"1 h of playtime left this month"_s); });
     }
 }
