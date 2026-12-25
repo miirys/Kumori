@@ -17,12 +17,10 @@ object Btn {
     const val DOWN = 1 shl 12
     const val LEFT = 1 shl 13
     const val RIGHT = 1 shl 14
-    const val SHARE = 1 shl 15
 
     val names = listOf(
         A to "A", B to "B", X to "X", Y to "Y", LB to "LB", RB to "RB", VIEW to "View", MENU to "Menu",
         LS to "LS", RS to "RS", GUIDE to "Guide", UP to "Up", DOWN to "Down", LEFT to "Left", RIGHT to "Right",
-        SHARE to "Share",
     )
 
     fun describe(buttons: Int) = names.filter { buttons and it.first != 0 }.joinToString(" ") { it.second }
@@ -41,20 +39,7 @@ data class PadState(
     val lt: Float = 0f,
     val rt: Float = 0f,
 ) {
-    fun has(b: Int) = buttons and b != 0
-
     companion object {
         val Idle = PadState()
     }
 }
-
-/** A connected controller as the app sees it, for the controller settings page. */
-data class PadInfo(
-    val id: String,
-    val name: String,
-    val route: String,
-    val state: PadState,
-    val reportsPerSecond: Int,
-    /** Player number, from 0. */
-    val slot: Int = 0,
-)

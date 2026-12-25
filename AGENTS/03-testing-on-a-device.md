@@ -20,7 +20,7 @@ Lessons from sideloading:
 
 ## Reading the device log
 
-Kumori logs with `os.Logger`, subsystem `app.kumori.tv`. Categories in use: `api`, `av1`, `controller`, `hdmi`, `input`, `launch`, `link`, `native`, `picture`, `player`, `playtime`, `session`, `signaling`.
+Kumori logs with `os.Logger`, subsystem `app.kumori.tv`. Categories in use: `account`, `api`, `av1`, `controller`, `hdmi`, `input`, `launch`, `link`, `native`, `picture`, `player`, `playtime`, `session`, `signaling`.
 
 The important rule: tools that read the device log over the network (syslog relay, for example through plumesign or idevicesyslog) only receive lines at notice level and above. Info and debug lines never arrive. If you add a log line that a tester needs to see, log it with `.notice` or higher, and mark values `privacy: .public` where they are safe, or they show as `<private>`.
 
@@ -34,7 +34,9 @@ Rules the API follows. Keep them when you add to it:
 
 - GET only. It never changes state.
 - It answers only addresses on the local network (`LocalAPI.local`).
-- It never returns tokens, emails, session ids or other secrets.
+- It never returns tokens, emails, session ids, IP addresses or other secrets. An account without a name of its own goes by the start of its email, so `/account` leaves that name out.
+- It sends no `Access-Control-Allow-Origin`. With it, any website open in a browser on the same network could read the answers.
+- It closes when the app goes to the background and opens again when it comes back. tvOS can take the port from a suspended app without saying so.
 - Its JSON must be valid even when a number is NaN or infinite (a stat before the first frame, say). `JSONSerialization` refuses NaN, so one bad number would break the whole answer. `APIReport` turns every non finite number into null; route new values through it.
 
 Endpoints:
@@ -47,7 +49,7 @@ Endpoints:
 | `/stats/history` | The current stream, one sample a second, last 10 minutes |
 | `/session` | The game playing and how its stream was set up (native or WebRTC, mode asked and mode playing) |
 | `/sessions` | Games running in the cloud on this account |
-| `/history` | Past streams with their averages and how they ended (left, ended, idle, error, switched) |
+| `/history` | The last 300 streams on this Apple TV with their averages and how they ended (left, ended, idle, error, switched) |
 | `/games`, `/games/{id}` | The library: id, title, store, last played. Or one game |
 | `/settings` | Every Kumori setting |
 | `/account` | Plan, play time left, streaming modes the plan allows |

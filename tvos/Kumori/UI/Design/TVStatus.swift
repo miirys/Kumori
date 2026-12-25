@@ -17,7 +17,7 @@ struct TVStatusView<Actions: View>: View {
     let title: String
     var message: String?
     @ViewBuilder var actions: () -> Actions
-    @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: TVTokens.group) {
@@ -26,10 +26,8 @@ struct TVStatusView<Actions: View>: View {
                 ProgressView()
             case .empty:
                 Image(systemName: "square.stack.3d.up").font(TVType.section).foregroundStyle(TVColor.secondary)
-                    .symbolEffect(.pulse, options: .repeating, isActive: !reduced)
             case .error:
                 Image(systemName: "wifi.exclamationmark").font(TVType.section).foregroundStyle(TVColor.secondary)
-                    .symbolEffect(.variableColor.iterative, options: reduced ? .nonRepeating : .repeating, isActive: !reduced)
             }
             Text(title)
                 .font(TVType.section)
@@ -42,9 +40,16 @@ struct TVStatusView<Actions: View>: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: TVTokens.heroTextWidth)
             }
-            HStack(spacing: TVTokens.group) { actions() }
-                .padding(.top, TVTokens.small)
-                .focusSection()
+            // Left out when there is nothing to press: an empty row still took its spacing and
+            // sat the words above the middle of the panel.
+            if Actions.self != EmptyView.self {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: TVTokens.medium))
+                    : AnyLayout(HStackLayout(spacing: TVTokens.group))
+                layout { actions() }
+                    .padding(.top, TVTokens.small)
+                    .focusSection()
+            }
         }
         .padding(.horizontal, 64).padding(.vertical, 56)
         .frame(maxWidth: 1100)

@@ -83,6 +83,19 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-44-settings-pushed", "app-settings-stream", ["-select", "-settle"]),
         ("app-45-stream-menu-end", "app-stream-menu", ["-press", "down"]),
         ("app-46-library-focused", "app-library", ["-press", "down1"]),
+        ("app-47-stream-error-running", "app-stream-error-running", []),
+        ("app-48-stream-idle", "app-stream-idle", []),
+        ("app-49-stream-notice", "app-stream-notice", []),
+        ("app-50-stream-keyboard", "app-stream-keyboard", []),
+        ("app-51-settings-playtime", "app-settings-playtime", []),
+        ("app-52-stream-menu-large-text", "app-stream-menu", ["-typeSize", "ax3"]),
+        ("app-53-detail-large-text", "app-detail-running", ["-typeSize", "ax3"]),
+        ("app-54-settings-large-text", "app-settings-stream", ["-typeSize", "ax3"]),
+        ("app-55-stream-error-large-text", "app-stream-error-running", ["-typeSize", "ax3"]),
+        ("app-56-detail-opaque", "app-detail", ["-reduceTransparency", "1"]),
+        ("app-57-settings-opaque", "app-settings-stream", ["-reduceTransparency", "1"]),
+        ("app-58-stream-error-opaque", "app-stream-error", ["-reduceTransparency", "1"]),
+        ("app-59-stream-live-opaque", "app-stream-live", ["-reduceTransparency", "1"]),
     ]
 
     func testCaptureEveryAppScreen() {
@@ -131,6 +144,87 @@ final class ScreenCaptureTests: XCTestCase {
             FixtureHarness.capture("hero-\(i + 2)-closing", in: self)
         }
         app.terminate()
+    }
+
+    /// A game's page out of its card and back, caught at several points of the way back: the
+    /// card's own words should come up through the picture as it lands, not pop on after it.
+    func testCaptureCardRoundTrip() {
+        let app = FixtureHarness.launch("app-library")
+        Thread.sleep(forTimeInterval: 1.0)
+        FixtureHarness.press(.down)
+        Thread.sleep(forTimeInterval: 0.8)
+        FixtureHarness.capture("card-0-focused", in: self)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 3.0)
+        FixtureHarness.capture("card-1-page-open", in: self)
+        XCUIRemote.shared.press(.menu)
+        for (i, wait) in [0.05, 0.05, 0.1, 0.1, 0.2, 1.0].enumerated() {
+            Thread.sleep(forTimeInterval: wait)
+            FixtureHarness.capture("card-\(i + 2)-closing", in: self)
+        }
+        app.terminate()
+    }
+
+    /// Turned around partway, over and over: the page and the screen under it must come to rest
+    /// whole, with nothing left dim, small, soft or pushed aside.
+    func testCaptureInterruptedMotion() {
+        var app = FixtureHarness.launch("app-library")
+        Thread.sleep(forTimeInterval: 1.0)
+        FixtureHarness.press(.down)
+        Thread.sleep(forTimeInterval: 0.8)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 0.15)
+        FixtureHarness.capture("turn-0-opening", in: self)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 0.1)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 2.0)
+        FixtureHarness.capture("turn-1-page-after-back-select", in: self)
+        for button in [XCUIRemote.Button.down, .up, .down, .up] { XCUIRemote.shared.press(button) }
+        Thread.sleep(forTimeInterval: 2.0)
+        FixtureHarness.capture("turn-2-page-after-down-up", in: self)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 2.5)
+        FixtureHarness.capture("turn-3-library-after", in: self)
+        app.terminate()
+
+        app = FixtureHarness.launch("app-settings-stream")
+        Thread.sleep(forTimeInterval: 1.0)
+        XCUIRemote.shared.press(.select)
+        XCUIRemote.shared.press(.menu)
+        Thread.sleep(forTimeInterval: 2.0)
+        FixtureHarness.capture("turn-4-settings-after-select-back", in: self)
+        app.terminate()
+    }
+
+    /// Places only a run of presses reaches: the end of a row, and the far end of a long page
+    /// and back.
+    func testCaptureEdges() {
+        var app = FixtureHarness.launch("app-library")
+        FixtureHarness.press(.down)
+        FixtureHarness.press(.right, times: 6)
+        Thread.sleep(forTimeInterval: 1.5)
+        FixtureHarness.capture("edge-0-library-row-end", in: self)
+        XCUIRemote.shared.press(.down)
+        Thread.sleep(forTimeInterval: 0.3)
+        FixtureHarness.capture("edge-1-library-next-row-end-opening", in: self)
+        Thread.sleep(forTimeInterval: 1.5)
+        FixtureHarness.capture("edge-2-library-next-row-end", in: self)
+        app.terminate()
+        for (name, fixture, rows) in [("about", "app-settings-about", 10), ("playtime", "app-settings-playtime", 8),
+                                      ("controllers", "app-settings-controllers", 8)] {
+            app = FixtureHarness.launch(fixture)
+            // The fixture moves focus into the page a moment after it shows.
+            Thread.sleep(forTimeInterval: 2.0)
+            FixtureHarness.press(.down, times: rows)
+            Thread.sleep(forTimeInterval: 0.8)
+            FixtureHarness.capture("edge-3-\(name)-bottom", in: self)
+            // Not one press too many: Up from the first row goes to the tab bar.
+            FixtureHarness.press(.up, times: rows - 1)
+            Thread.sleep(forTimeInterval: 0.8)
+            FixtureHarness.capture("edge-4-\(name)-top", in: self)
+            app.terminate()
+        }
     }
 
     /// The End Game question with each button focused, for the End button's glass at rest

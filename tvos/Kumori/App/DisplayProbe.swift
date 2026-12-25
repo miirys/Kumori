@@ -10,7 +10,7 @@ import UIKit
 final class DisplayProbe: ObservableObject {
     @Published private(set) var measuredHz: Double?
 
-    private var link: CADisplayLink?
+    private(set) var link: CADisplayLink?
     private var intervals: [CFTimeInterval] = []
     private var last: CFTimeInterval?
 
@@ -54,7 +54,9 @@ final class DisplayProbe: ObservableObject {
         weak var probe: DisplayProbe?
         init(_ probe: DisplayProbe) { self.probe = probe }
         @objc func tick(_ link: CADisplayLink) {
-            MainActor.assumeIsolated { probe?.tick(link) }
+            // Nothing else can stop the link once the probe is gone: the run loop holds it.
+            guard let probe else { return link.invalidate() }
+            MainActor.assumeIsolated { probe.tick(link) }
         }
     }
 }

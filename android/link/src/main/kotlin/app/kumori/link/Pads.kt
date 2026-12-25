@@ -14,7 +14,7 @@ object Btn {
     const val A = 0x1000; const val B = 0x2000; const val X = 0x4000; const val Y = 0x8000
 }
 
-class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, val product: Int, val positional: Boolean, val sticksOnRx: Boolean, val usb: Boolean = false) {
+class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, val product: Int, val positional: Boolean, val sticksOnRx: Boolean, val usb: Boolean = false, val backIsView: Boolean = false) {
     var keys = 0
     var hat = 0
     var l2Key = false
@@ -23,9 +23,38 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
     var lx = 0f; var ly = 0f; var rx = 0f; var ry = 0f
     var events = 0L
 
+    /**
+     * True once the trigger has reported how far it is pulled. Many pads (DualShock, DualSense)
+     * send a button as well, from the first few percent of the pull: taking that for a full
+     * pull made every light touch a hard one.
+     */
+    var analogLt = false
+    var analogRt = false
+
+    /** The trigger axes have said anything but 0. Only for pads whose triggers rest at -1. */
+    var heardLt = false
+    var heardRt = false
+
+    /** The sticks as last sent, with their drift taken out, for the drawing. Y points down. */
+    var sentLx = 0f; var sentLy = 0f; var sentRx = 0f; var sentRy = 0f
+
     val buttons get() = keys or hat
-    fun ltByte() = ((if (l2Key) 1f else lt).coerceIn(0f, 1f) * 255).roundToInt()
-    fun rtByte() = ((if (r2Key) 1f else rt).coerceIn(0f, 1f) * 255).roundToInt()
+    fun ltByte() = ((if (l2Key && !analogLt) 1f else lt).coerceIn(0f, 1f) * 255).roundToInt()
+    fun rtByte() = ((if (r2Key && !analogRt) 1f else rt).coerceIn(0f, 1f) * 255).roundToInt()
+
+    /** Nothing pressed, pulled or pushed. */
+    val resting get() = buttons == 0 && ltByte() == 0 && rtByte() == 0 && sentLx == 0f && sentLy == 0f && sentRx == 0f && sentRy == 0f
+
+    /**
+     * Lets go of everything. Android tells an app in the background nothing, so whatever was
+     * held when it lost the controllers would otherwise come back as held and stay that way.
+     */
+    fun letGo() {
+        keys = 0; hat = 0; l2Key = false; r2Key = false
+        lt = 0f; rt = 0f; lx = 0f; ly = 0f; rx = 0f; ry = 0f
+        sentLx = 0f; sentLy = 0f; sentRx = 0f; sentRy = 0f
+    }
+
     /** Android's Y axes point down. XInput's point up. */
     fun stick(v: Float, flip: Boolean) = ((if (flip) -v else v).coerceIn(-1f, 1f) * 32767).roundToInt()
 
@@ -44,7 +73,7 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
      * worn stick doesn't rest at zero: it sits at a small offset and jitters around it. Sent as
      * is, that offset is a constant push, so menus scroll and the game camera turns on its own.
      *
-     * Two things fix it. While a stick holds still near the middle for over a second, that spot
+     * Two things fix it. While a stick holds still near the middle for most of a second, that spot
      * is taken as its rest and subtracted, so an offset of any size up to [LEARN] goes away.
      * Then a radial deadzone of [DEADZONE] swallows the jitter left over, and the range past it
      * is stretched back to the full edge, so no reach is lost. A stick held still inside [LEARN]
@@ -121,10 +150,13 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             has(MotionEvent.AXIS_Z) && has(MotionEvent.AXIS_RZ) &&
             !has(MotionEvent.AXIS_LTRIGGER) && !has(MotionEvent.AXIS_RTRIGGER) &&
             !has(MotionEvent.AXIS_BRAKE) && !has(MotionEvent.AXIS_GAS)
-        val pad = Pad(dev.id, dev.name, slot, dev.vendorId, dev.productId, positional, sticksOnRx)
+        // A pad with a B of its own and no Select, but with Back, has Back where others have View.
+        val backIsView = dev.hasKeys(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_SELECT)
+            .let { (b, back, select) -> b && back && !select }
+        val pad = Pad(dev.id, dev.name, slot, dev.vendorId, dev.productId, positional, sticksOnRx, backIsView = backIsView)
         all[dev.id] = pad
-        LogBook.add("input", "player ${slot + 1}: ${dev.name} (id ${dev.id}, %04x:%04x) layout=%s sticks=%s".format(
-            dev.vendorId, dev.productId, if (positional) "positional" else "standard", if (sticksOnRx) "Z/RZ triggers" else "Z/RZ right stick",
+        LogBook.add("input", "player ${slot + 1}: %s (id ${dev.id}, %04x:%04x) layout=%s sticks=%s".format(
+            dev.name, dev.vendorId, dev.productId, if (positional) "positional" else "standard", if (sticksOnRx) "Z/RZ triggers" else "Z/RZ right stick",
         ))
         return pad
     }
@@ -170,8 +202,18 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         return x
     }
 
+    /**
+     * Android learned something new about a device. Bluetooth pads can show up before their
+     * buttons and sticks are known, and were then taken for something else for good.
+     */
+    fun changed(dev: InputDevice): Pad? {
+        notPads.remove(dev.id)
+        return if (all.containsKey(dev.id) || !isPad(dev)) null else padFor(dev)
+    }
+
     fun removed(deviceId: Int) {
         notPads.remove(deviceId)
+        lastLogged.remove(deviceId)
         all.remove(deviceId)?.let {
             LogBook.add("input", "player ${it.slot + 1} left: ${it.name}")
             onGone(it)
@@ -194,7 +236,7 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             KeyEvent.KEYCODE_BUTTON_L2 -> p.l2Key = down
             KeyEvent.KEYCODE_BUTTON_R2 -> p.r2Key = down
             else -> {
-                val bit = bit(code)
+                val bit = bit(code, p.backIsView)
                 if (bit == 0) {
                     // Swallow it anyway: a stray controller key must not leave the app.
                     LogBook.add("key", "p${p.slot + 1} unmapped ${KeyEvent.keyCodeToString(raw)}")
@@ -240,25 +282,31 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         p.lx = axis(MotionEvent.AXIS_X)
         p.ly = axis(MotionEvent.AXIS_Y)
         if (p.sticksOnRx) {
-            // These triggers rest at -1 and reach 1 when fully pulled.
-            fun pull(a: Int) = ((raw(a) + 1f) / 2f).coerceIn(0f, 1f).let { if (it < 0.02f) 0f else it }
+            // These triggers rest at -1 and reach 1 when fully pulled. Until one is first
+            // touched Android says 0, which would read as pulled halfway.
+            fun pull(v: Float) = ((v + 1f) / 2f).coerceIn(0f, 1f).let { if (it < 0.02f) 0f else it }
+            val z = raw(MotionEvent.AXIS_Z); val rz = raw(MotionEvent.AXIS_RZ)
+            if (z != 0f) p.heardLt = true
+            if (rz != 0f) p.heardRt = true
             p.rx = axis(MotionEvent.AXIS_RX)
             p.ry = axis(MotionEvent.AXIS_RY)
-            p.lt = pull(MotionEvent.AXIS_Z)
-            p.rt = pull(MotionEvent.AXIS_RZ)
+            p.lt = if (p.heardLt) pull(z) else 0f
+            p.rt = if (p.heardRt) pull(rz) else 0f
         } else {
             p.rx = axis(MotionEvent.AXIS_Z)
             p.ry = axis(MotionEvent.AXIS_RZ)
             p.lt = maxOf(axis(MotionEvent.AXIS_LTRIGGER), axis(MotionEvent.AXIS_BRAKE))
             p.rt = maxOf(axis(MotionEvent.AXIS_RTRIGGER), axis(MotionEvent.AXIS_GAS))
         }
+        if (p.lt > 0f) p.analogLt = true
+        if (p.rt > 0f) p.analogRt = true
         p.events++
         // Sticks move hundreds of times a second. Log a sample now and then, not all of them.
         if (h < 0) {
             val now = e.eventTime
             if (now - (lastLogged[p.deviceId] ?: 0L) >= 250) {
                 lastLogged[p.deviceId] = now
-                LogBook.add("axis", "p${p.slot + 1} L(%.2f %.2f) R(%.2f %.2f) LT %.2f RT %.2f hat(%.0f %.0f) batch=%d".format(
+                LogBook.add("axis", "p${p.slot + 1} L(%.2f %.2f) R(%.2f %.2f) LT %.2f RT %.2f hat(%.0f %.0f) batch=%d".plain(
                     p.lx, p.ly, p.rx, p.ry, p.lt, p.rt, hx, hy, e.historySize,
                 ))
             }
@@ -266,9 +314,10 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         onChange(p)
     }
 
-    private fun bit(code: Int) = when (code) {
+    internal fun bit(code: Int, backIsView: Boolean) = when (code) {
         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> Btn.A
-        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> Btn.B
+        KeyEvent.KEYCODE_BUTTON_B -> Btn.B
+        KeyEvent.KEYCODE_BACK -> if (backIsView) Btn.BACK else Btn.B
         KeyEvent.KEYCODE_BUTTON_X -> Btn.X
         KeyEvent.KEYCODE_BUTTON_Y -> Btn.Y
         KeyEvent.KEYCODE_BUTTON_L1 -> Btn.LB
@@ -335,10 +384,11 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             val present = dev.hasKeys(*keys.toIntArray())
             val keyNames = keys.filterIndexed { i, _ -> present[i] }.joinToString(" ") { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_") }
             val axes = dev.motionRanges.joinToString(" ") {
-                "${MotionEvent.axisToString(it.axis).removePrefix("AXIS_")}[%.2f..%.2f flat %.2f]".format(it.min, it.max, it.flat)
+                "${MotionEvent.axisToString(it.axis).removePrefix("AXIS_")}[%.2f..%.2f flat %.2f]".plain(it.min, it.max, it.flat)
             }
-            return "id ${dev.id} \"${dev.name}\" %04x:%04x sources=0x%08x virtual=${dev.isVirtual} keys: $keyNames axes: $axes".format(
-                dev.vendorId, dev.productId, dev.sources,
+            // The name goes in as a value: one with a percent sign in it must not be read as a format.
+            return "id ${dev.id} \"%s\" %04x:%04x sources=0x%08x virtual=${dev.isVirtual} keys: $keyNames axes: $axes".format(
+                dev.name, dev.vendorId, dev.productId, dev.sources,
             )
         }
     }

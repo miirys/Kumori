@@ -7,6 +7,10 @@ import Foundation
 /// as raw SRTP on a dedicated UDP socket that is kept open by an authenticated STUN (NATT)
 /// keepalive. This type owns that socket — bind, keepalive, inbound STUN answers, and the
 /// receive loop — and hands whole access units to `onAccessUnit`.
+///
+/// Changed for Kumori: the socket is closed when the receiver is released before its read source
+/// has wound down, the punch timer is stopped on the queue that installs it, and the peer's name
+/// is built once instead of for every packet.
 public final class NvstMjolnirReceiver: @unchecked Sendable {
     public enum ReceiverError: LocalizedError, Equatable, Sendable {
         case socket(String)
@@ -36,7 +40,6 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
     /// Feedback runs on its own queue. Sharing the receive queue meant the drain loop starved it:
     /// a 1 s repeating timer fired once in 30 s, so the sender never heard a receiver report and
     /// backed its bitrate off.
-    private let startedAtNanoseconds = DispatchTime.now().uptimeNanoseconds
     private let feedbackQueue = DispatchQueue(label: "com.opennow.nvst.mjolnir.feedback")
     private let callbackLock = NSLock()
     private var socketDescriptor: Int32 = -1
@@ -57,6 +60,8 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         return isStopped
     }
     private let adoptedDescriptor: Int32
+    /// The adopted socket belongs to the read source from `start()` on.
+    private var hasStarted = false
     private let counterLock = NSLock()
     private var counters = NvstInboundCounters()
 
@@ -75,9 +80,23 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
     /// negotiation. Rebinding the same port instead would drop the seat's NAT mapping.
     public init(handoff: NVSTVideoHandoff, sendsReceiverReports: Bool = false, existingDescriptor: Int32 = -1) throws {
         self.handoff = handoff
-        self.receiver = try NvstVideoReceiver(handoff: handoff)
+        do {
+            self.receiver = try NvstVideoReceiver(handoff: handoff)
+        } catch {
+            if existingDescriptor >= 0 { Darwin.close(existingDescriptor) }
+            throw error
+        }
         self.sendsReceiverReports = sendsReceiverReports
         self.adoptedDescriptor = existingDescriptor
+    }
+
+    deinit {
+        pingTimer?.cancel()
+        reportTimer?.cancel()
+        rttTimer?.cancel()
+        readSource?.cancel()
+        // A socket adopted and never started has no read source to close it.
+        if !hasStarted, adoptedDescriptor >= 0 { Darwin.close(adoptedDescriptor) }
     }
 
     public var stats: NvstReceiverStats { receiver.snapshot }
@@ -124,6 +143,7 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         let descriptor: Int32
         if adoptedDescriptor >= 0 {
             descriptor = adoptedDescriptor
+            hasStarted = true
         } else {
             let created = socket(AF_INET, SOCK_DGRAM, 0)
             guard created >= 0 else { throw ReceiverError.socket(String(cString: strerror(errno))) }
@@ -159,7 +179,10 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         source.setEventHandler { [weak self] in self?.drainSocket() }
         source.setCancelHandler { [weak self] in
-            guard let self else { return }
+            // The handler runs after the cancel, by which time the receiver may be gone. Nothing
+            // can be sending then, and without this close the socket stayed open for good, one
+            // for every stream played.
+            guard let self else { Darwin.close(descriptor); return }
             // The close shares the send lock: a send in flight on another thread could otherwise
             // `sendto` a descriptor number the kernel has already reissued to something else.
             sendLock.lock()
@@ -203,8 +226,10 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         sendLock.lock()
         isStopped = true
         sendLock.unlock()
-        pingTimer?.cancel()
-        pingTimer = nil
+        queue.async { [self] in
+            pingTimer?.cancel()
+            pingTimer = nil
+        }
         reportTimer?.cancel()
         reportTimer = nil
         rttTimer?.cancel()
@@ -293,8 +318,8 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
             readThisWakeUp += 1
             let datagram = Data(drainBuffer[0..<received])
             counterLock.lock()
-            counters.record(datagram: datagram, at: Int(DispatchTime.now().uptimeNanoseconds &- startedAtNanoseconds) / 1_000_000_000)
-            counters.recordPeer("\(Self.dottedQuad(peer.sin_addr.s_addr)):\(UInt16(bigEndian: peer.sin_port))")
+            counters.record(datagram: datagram)
+            counters.recordPeer(name(of: peer))
             counterLock.unlock()
             // Any inbound datagram means the mapping is established: the official client drops
             // from the 20 ms punch cadence to a 100 ms keepalive at that point, and holding 20 ms
@@ -323,6 +348,17 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
             }
             handle(datagram: datagram)
         }
+    }
+
+    /// The sender as `ip:port`. The video comes from one peer at thousands of packets a second, so
+    /// the text is kept until the sender changes. Touched only on the receive queue.
+    private var lastPeer: (address: in_addr_t, port: in_port_t, name: String)?
+
+    private func name(of peer: sockaddr_in) -> String {
+        if let lastPeer, lastPeer.address == peer.sin_addr.s_addr, lastPeer.port == peer.sin_port { return lastPeer.name }
+        let name = "\(Self.dottedQuad(peer.sin_addr.s_addr)):\(UInt16(bigEndian: peer.sin_port))"
+        lastPeer = (peer.sin_addr.s_addr, peer.sin_port, name)
+        return name
     }
 
     private func handle(datagram: Data) {

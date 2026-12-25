@@ -16,14 +16,19 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Filtering out NONE or UNKNOWN store values. They are publisher launchers. Launches break.
 - Shortening the store name on the store button. Short names are only for the hours caption.
 - Resuming a session as a different client than it was started with.
+- Carrying on after a cancelled request as if it had only failed. Check for cancellation before touching the player's state.
+- Counting a dead network against the route a session was asked for with.
 - Ending a session with one request and assuming it worked.
 - Remembering a route failure across launches.
 - Adding a re sign in timer to signaling.
 - Treating a 5xx as a reason to sign out.
+- Reading an answer without the expected list as an empty list.
+- Sending a request that starts or ends a session through the retry meant for reads.
 - Hiding the service's error code from the error screen.
 
 ## Display
 
+- Cleaning up in `viewDidDisappear` without checking that the screen really left and isn't just covered.
 - Changing the HDMI mode while a screen is being dismissed.
 - Restoring a mode other than the exact one that was saved.
 - Reading the mode to restore after the stream has started.
@@ -40,6 +45,11 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Letting B on the root screen close the app.
 - Reading a network packet before checking its length.
 - Capping stick vectors to the unit circle.
+- Sending on a network connection before it is ready. What was sent waits in line and arrives all at once.
+- Treating a network connection to the Link box as permanent. A receive error ends it for good, and the box can change address.
+- Keeping work for a controller running on a timer while nobody listens. Sleep until the next thing is due.
+- Registering a screen's Back action only when its frame changes. A tab that is shown again keeps its frame.
+- Calling an Android API newer than Link's lowest version (24). Run `:link:lintDebug`.
 
 ## Interface
 
@@ -48,12 +58,16 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Showing a fallback title behind loaded art.
 - Scaling Home behind a page.
 - Adding an outline, a pill, a dot, a glow, a thin font or a hairline.
+- Showing a raw error (`localizedDescription` from the receiver, an RTSP status line) on the TV.
+- Counting without handling one ("1 games").
 - Writing helper sentences, fun facts, em dashes, middle dots or marketing words in the interface.
 - Adding a row without checking that the column still fits at the largest text size.
 - Using hand made glass instead of the system's.
 - Letting a screen show "Nothing found" while it is loading, or replacing content with a spinner.
 - Opening a page while the previous one is still being dismissed.
 - Leaving a screen with nothing focused. On tvOS, Back then leaves the app.
+- Disabling the control under focus, such as the next page button on the last page.
+- Putting text under the last focusable row, where the remote cannot scroll to it.
 
 ## Motion
 
@@ -62,7 +76,9 @@ Read this as a checklist before you finish a change. Every line here cost someon
 - Two drivers stepping the same frame.
 - No backstop when the display link stops.
 - Fading during the slow creep at the end of a critically damped spring, which reads as a wait.
-- Forgetting Reduce Motion.
+- Loading something inside `withAnimation` when only its opacity should move. Its size and place animate as well. Use the scoped `.animation(_:body:)` around the opacity.
+- Forgetting Reduce Motion. It covers `contentTransition` and `.animation(_:value:)` on changing values too, not only screens opening.
+- Leaving a delayed step in a queue when the person turns around.
 
 ## Performance
 

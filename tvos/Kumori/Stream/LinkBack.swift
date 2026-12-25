@@ -7,49 +7,49 @@ import SwiftUI
 final class LinkBack {
     static let shared = LinkBack()
 
-    private struct Entry {
-        var frame: CGRect
-        var action: () -> Void
-        var order: Int
+    /// One screen: where it is and what Menu does there now.
+    final class Entry {
+        var frame = CGRect.zero
+        var action: () -> Void = {}
+        fileprivate var order = 0
     }
 
-    private var entries: [UUID: Entry] = [:]
+    private var entries: [Entry] = []
     private var counter = 0
 
-    func set(_ id: UUID, frame: CGRect, action: @escaping () -> Void) {
+    func add(_ e: Entry) {
         counter += 1
-        let order = entries[id]?.order ?? counter
-        entries[id] = Entry(frame: frame, action: action, order: order)
+        e.order = counter
+        if !entries.contains(where: { $0 === e }) { entries.append(e) }
     }
 
-    func remove(_ id: UUID) { entries[id] = nil }
+    func remove(_ e: Entry) { entries.removeAll { $0 === e } }
 
-    /// The innermost screen whose frame holds the focused item, or the newest one when the
-    /// focused item's frame isn't known.
+    /// The newest screen whose frame holds the focused item, or the newest of all when the
+    /// focused item's frame isn't known. Newest, not smallest: a game's page opened from
+    /// Settings lies over the pane, which stays registered underneath with a smaller frame.
     func action(around focused: CGRect?) -> (() -> Void)? {
-        let live = entries.values.filter { $0.frame.width > 1 && $0.frame.height > 1 }
-        if let f = focused {
-            let p = CGPoint(x: f.midX, y: f.midY)
-            let holding = live.filter { $0.frame.contains(p) }
-            return holding.min { area($0.frame) < area($1.frame) || (area($0.frame) == area($1.frame) && $0.order > $1.order) }?.action
-        }
-        return live.max { $0.order < $1.order }?.action
+        let live = entries.filter { $0.frame.width > 1 && $0.frame.height > 1 }
+        let under = focused.map { f in live.filter { $0.frame.contains(CGPoint(x: f.midX, y: f.midY)) } } ?? live
+        return under.max { $0.order < $1.order }?.action
     }
-
-    private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
 }
 
 private struct OnBack: ViewModifier {
     let action: () -> Void
-    @State private var id = UUID()
+    @State private var entry = LinkBack.Entry()
 
     func body(content: Content) -> some View {
-        content
+        // The action can hold values from the view that made it, so every update brings a new one.
+        entry.action = action
+        return content
             .onExitCommand(perform: action)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                LinkBack.shared.set(id, frame: frame, action: action)
+                entry.frame = frame
             }
-            .onDisappear { LinkBack.shared.remove(id) }
+            // A tab that is shown again keeps its frame, so appearing is what registers it.
+            .onAppear { LinkBack.shared.add(entry) }
+            .onDisappear { LinkBack.shared.remove(entry) }
     }
 }
 

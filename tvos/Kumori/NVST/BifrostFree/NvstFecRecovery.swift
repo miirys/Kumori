@@ -16,6 +16,9 @@ import Foundation
 /// actually sent over the payload region. Recovery arms only after `verificationTarget` blocks
 /// match byte for byte and disarms permanently on any mismatch. Until armed — or if the scheme
 /// ever disagrees — behavior is identical to not having FEC at all.
+///
+/// Changed for Kumori: the source packets a block holds are counted as they arrive. Looking every
+/// one of them up again for each packet cost more than the rest of this type's work together.
 public final class NvstFecRecovery: @unchecked Sendable {
     public struct Findings: Sendable, Equatable {
         /// Complete blocks whose re-encoded parity matched the seat's parity byte for byte.
@@ -51,6 +54,8 @@ public final class NvstFecRecovery: @unchecked Sendable {
         /// copying ~1.4 KB into a fresh `[UInt8]`; the byte arrays are only materialized when a
         /// block is actually verified or recovered.
         var shards: [UInt32: Data] = [:]
+        /// How many of `shards` are source packets.
+        var sourcesHeld = 0
         var sourceCount: Int
         var parityCount: Int
         var percentage: UInt32
@@ -129,7 +134,8 @@ public final class NvstFecRecovery: @unchecked Sendable {
     /// Stores the shard, and adopts the first source packet seen as the header template used to
     /// rebuild the headers of the missing ones.
     private func ingest(plaintext: Data, packet: NvstRtpVideoPacket, into block: inout Block, sourceCount: Int) {
-        block.shards[packet.fecIndex] = plaintext
+        let isNew = block.shards.updateValue(plaintext, forKey: packet.fecIndex) == nil
+        if isNew, packet.fecIndex < UInt32(sourceCount) { block.sourcesHeld += 1 }
         guard block.templateHeader == nil, packet.fecIndex < UInt32(sourceCount) else { return }
         block.templateHeader = [UInt8](plaintext.prefix(Self.headerLength))
         block.templateFecIndex = packet.fecIndex
@@ -140,9 +146,8 @@ public final class NvstFecRecovery: @unchecked Sendable {
     /// Repairs as soon as enough shards exist: with one loss that is the moment the first parity
     /// packet lands — long before the reorder window would finalize the gap.
     private func recover(_ block: inout Block, sourceCount: Int, parityCount: Int) -> [Data] {
-        guard findings.isArmed, !block.recoveryDone, block.templateHeader != nil else { return [] }
-        let missingSources = (0..<sourceCount).filter { block.shards[UInt32($0)] == nil }
-        guard !missingSources.isEmpty, block.shards.count >= sourceCount else { return [] }
+        guard findings.isArmed, !block.recoveryDone, block.templateHeader != nil,
+              block.sourcesHeld < sourceCount, block.shards.count >= sourceCount else { return [] }
 
         let size = block.shards.values.map(\.count).max() ?? 0
         guard size > Self.headerLength else { return [] }

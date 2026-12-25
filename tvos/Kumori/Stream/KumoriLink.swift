@@ -33,7 +33,9 @@ final class KumoriLink: ObservableObject {
     @Published private(set) var status = Status.off
     @Published private(set) var roundTripMs: Double?
     @Published private(set) var controllers = 0
-    @Published private(set) var received = 0
+    /// Packets heard since launch. Not published: it changes with every one of them, and each
+    /// screen that watches the link was redrawn for it twice a second.
+    private(set) var received = 0
     @Published private(set) var lastSender: String?
     @Published private(set) var boxModel: String?
     @Published private(set) var boxVersion: String?
@@ -56,15 +58,21 @@ final class KumoriLink: ObservableObject {
 
     private let queue = DispatchQueue(label: "app.kumori.link", qos: .userInteractive)
     private var browser: NWBrowser?
+    /// Settings is looking for boxes. A browser that fails is started again while it is.
+    private var looking = false
     private var connection: NWConnection?
+    /// When `connection` was made, and whether it stopped receiving.
+    private var opened = Date.distantPast
+    private var deaf = false
     private var hello: Timer?
     private var publish: Timer?
-    private let session = UInt32.random(in: 1...UInt32.max)
+    /// Tells this Apple TV's turn with the box from another's. The box won't give itself back to
+    /// a turn that another Apple TV ended, so choosing a box starts a new one.
+    private var session = UInt32.random(in: 1...UInt32.max)
     private var lastHeard = Date.distantPast
     private var fresh = LinkFreshness()
     private var pingId: UInt32 = 0
     private var pings: [UInt32: UInt64] = [:]
-    private var receivedTotal = 0
 
     private init() {
         if let name = UserDefaults.standard.string(forKey: Self.saved) {
@@ -76,18 +84,31 @@ final class KumoriLink: ObservableObject {
     // MARK: Finding boxes
 
     func search() {
+        looking = true
         guard browser == nil else { return }
         let b = NWBrowser(for: .bonjour(type: Self.type, domain: nil), using: .udp)
-        b.browseResultsChangedHandler = { [weak self] results, _ in
+        b.browseResultsChangedHandler = { [weak self, weak b] results, _ in
             let names = results.compactMap { r -> String? in
                 if case let .service(name, _, _, _) = r.endpoint { return name }
                 return nil
             }
-            Task { @MainActor in self?.found = names.sorted().map(Box.init) }
+            // A box reached over two networks is still one box.
+            let boxes = Set(names).sorted().map(Box.init)
+            Task { @MainActor in
+                guard let self, self.browser === b, self.found != boxes else { return }
+                self.found = boxes
+            }
         }
-        b.stateUpdateHandler = { [weak self] state in
+        b.stateUpdateHandler = { [weak self, weak b] state in
             Self.log.notice("browser: \(String(describing: state), privacy: .public)")
-            if case .failed = state { Task { @MainActor in self?.stopSearch() } }
+            guard case .failed = state else { return }
+            Task { @MainActor in
+                guard let self, self.browser === b else { return }
+                self.browser?.cancel()
+                self.browser = nil
+                try? await Task.sleep(for: .seconds(2))
+                if self.looking { self.search() }
+            }
         }
         b.start(queue: queue)
         browser = b
@@ -95,14 +116,18 @@ final class KumoriLink: ObservableObject {
     }
 
     func stopSearch() {
+        looking = false
         browser?.cancel()
         browser = nil
         searching = false
+        // The next search starts from nothing: a box listed now may be off by then.
+        found = []
     }
 
     func choose(_ b: Box) {
         UserDefaults.standard.set(b.name, forKey: Self.saved)
         box = b
+        session = UInt32.random(in: 1...UInt32.max)
         connect()
     }
 
@@ -117,32 +142,60 @@ final class KumoriLink: ObservableObject {
 
     private func connect() {
         disconnect()
+        guard box != nil else { return }
+        boxModel = nil
+        boxVersion = nil
+        status = .connecting
+        open()
+        // In the common modes, so the box keeps hearing from Kumori while a list is scrolled.
+        let beat = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        RunLoop.main.add(beat, forMode: .common)
+        hello = beat
+        // This one lets go of a controller that went quiet, so it can't wait for a scroll either.
+        let counters = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.publishCounters() }
+        }
+        RunLoop.main.add(counters, forMode: .common)
+        publish = counters
+    }
+
+    /// Opens a connection to the box, in place of the one there was. The status is left alone:
+    /// it changes when the box is heard, or hasn't been for a while.
+    private func open() {
         guard let box else { return }
+        connection?.cancel()
         let params = NWParameters.udp
         // The interactive voice class gets the fastest queue on Wi-Fi.
         params.serviceClass = .interactiveVoice
         if let ip = params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options { ip.version = .v4 }
         let c = NWConnection(to: .service(name: box.name, type: Self.type, domain: "local.", interface: nil), using: params)
-        c.stateUpdateHandler = { [weak self] state in
-            Self.log.notice("connection: \(String(describing: state), privacy: .public)")
+        c.stateUpdateHandler = { [weak self, weak c] state in
+            Self.log.notice("connection: \(Self.word(state), privacy: .public)")
+            guard case .ready = state else { return }
             Task { @MainActor in
                 guard let self, self.connection === c else { return }
-                switch state {
-                case .ready: self.sendHello()
-                case .failed, .cancelled: self.status = .lost
-                default: break
-                }
+                self.sendHello()
             }
         }
         connection = c
-        status = .connecting
+        opened = Date()
+        deaf = false
         c.start(queue: queue)
         receive(c)
-        hello = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        publish = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.publishCounters() }
+    }
+
+    /// A connection's state for the log, without the addresses an error can carry.
+    private nonisolated static func word(_ state: NWConnection.State) -> String {
+        switch state {
+        case .setup: return "setup"
+        case .waiting: return "waiting"
+        case .preparing: return "preparing"
+        case .ready: return "ready"
+        case .failed: return "failed"
+        case .cancelled: return "cancelled"
+        @unknown default: return "unknown"
         }
     }
 
@@ -152,29 +205,38 @@ final class KumoriLink: ObservableObject {
         publish?.invalidate()
         publish = nil
         if let c = connection {
-            c.send(content: Self.packet(6), completion: .idempotent)
+            if case .ready = c.state { c.send(content: Self.packet(6), completion: .idempotent) }
             c.cancel()
         }
         connection = nil
         dropAll()
         pings = [:]
-        controllers = 0
         roundTripMs = nil
     }
 
     private func tick() {
-        // A connection that failed for good is replaced. One still waiting retries by itself.
-        if let c = connection, case .failed = c.state {
-            connect()
-            return
-        }
-        sendHello()
-        ping()
-        if status == .connected && Date().timeIntervalSince(lastHeard) > 3 {
+        guard let c = connection else { return }
+        let now = Date()
+        let quiet = now.timeIntervalSince(max(lastHeard, opened))
+        if status == .connected && quiet > 3 {
             status = .lost
             // The box went quiet: nobody should be left holding a button.
             dropAll()
+        } else if status == .connecting && quiet > 5 {
+            status = .lost
         }
+        var failed = deaf
+        if case .failed = c.state { failed = true }
+        // A box that was restarted can come back at another address, and a connection that ran
+        // into an error hears nothing again. Neither mends by itself, so start a new one.
+        if quiet > 8 || (failed && now.timeIntervalSince(opened) > 2) {
+            open()
+            return
+        }
+        // Anything sent before then waits in line, and reached the box all at once.
+        guard case .ready = c.state else { return }
+        sendHello()
+        ping()
     }
 
     private func sendHello() {
@@ -212,8 +274,7 @@ final class KumoriLink: ObservableObject {
 
     private func publishCounters() {
         checkQuiet()
-        received = receivedTotal
-        controllers = reports.count
+        if controllers != reports.count { controllers = reports.count }
     }
 
     /// A relayed controller whose packets stopped coming is let go at once, and dropped after
@@ -229,7 +290,7 @@ final class KumoriLink: ObservableObject {
             Self.log.notice("controller \(slot) went quiet, let go")
             reports[slot] = .neutral
             onReport?(slot, .neutral)
-            navigate(slot, .neutral)
+            navigate(slot, .neutral, before: .neutral)
         }
     }
 
@@ -240,7 +301,13 @@ final class KumoriLink: ObservableObject {
         fresh.forget(slot)
         guard reports.removeValue(forKey: slot) != nil else { return }
         onReport?(slot, nil)
-        if wasLead { LinkNavigator.shared.reset() }
+        guard wasLead else { return }
+        // The next controller takes over the screens. What it already holds isn't a new press.
+        if let next = reports.keys.min(), !gameOwnsInput() {
+            LinkNavigator.shared.adopt(reports[next])
+        } else {
+            LinkNavigator.shared.reset()
+        }
     }
 
     /// Every relayed controller left: the box said goodbye, went quiet or was replaced.
@@ -249,7 +316,7 @@ final class KumoriLink: ObservableObject {
         if !reports.isEmpty { LinkNavigator.shared.reset() }
         reports = [:]
         fresh.reset()
-        controllers = 0
+        if controllers != 0 { controllers = 0 }
     }
 
     // MARK: Receiving
@@ -260,7 +327,11 @@ final class KumoriLink: ObservableObject {
                 let arrived = DispatchTime.now().uptimeNanoseconds
                 Task { @MainActor in self?.handle(data, from: c, arrived: arrived) }
             }
-            if error == nil { self?.receive(c) }
+            if error == nil {
+                self?.receive(c)
+            } else {
+                Task { @MainActor in if let self, self.connection === c { self.deaf = true } }
+            }
         }
     }
 
@@ -268,20 +339,24 @@ final class KumoriLink: ObservableObject {
         guard connection === c else { return }
         let b = [UInt8](d)
         // A stray datagram shorter than the header must not be read past its end.
-        guard b.count >= 4, b[0] == 0x4B, b[1] == 0x4C else { return }
+        guard b.count >= 4, b[0] == 0x4B, b[1] == 0x4C, b[2] == 1 else { return }
         lastHeard = Date()
-        receivedTotal += 1
+        received += 1
         if status != .connected {
             status = .connected
+            // The delay from before it was lost says nothing about now.
+            roundTripMs = nil
+            pings = [:]
             if case let .hostPort(host, _)? = c.currentPath?.remoteEndpoint { lastSender = "\(host)" }
-            Self.log.notice("box connected: \(self.lastSender ?? "?", privacy: .public)")
+            Self.log.notice("box connected")
         }
         var r = Reader(b, at: 4)
         switch b[3] {
         case 2: // INFO
             _ = r.u32(); _ = r.u8(); _ = r.u16()
-            boxModel = r.string()
-            boxVersion = r.string()
+            let model = r.string(), version = r.string()
+            if boxModel != model { boxModel = model }
+            if boxVersion != version { boxVersion = version }
         case 3: // STATE
             guard b.count >= 32 else { return }
             let seq = r.u32()
@@ -314,16 +389,20 @@ final class KumoriLink: ObservableObject {
                 lx: left.x, ly: left.y, rx: right.x, ry: right.y
             )
             if reports[slot] == report { return }
+            // What was held before this report. When this very report opened the menu, all of
+            // it belongs to that press.
+            let owned = gameOwnsInput()
+            let before = owned ? report : reports[slot] ?? report
             reports[slot] = report
             onReport?(slot, report)
-            navigate(slot, report)
+            navigate(slot, report, before: before)
         case 4: // PING: echo it
             var p = Self.packet(5)
             p.append(contentsOf: b[4...])
             c.send(content: p, completion: .idempotent)
         case 5: // PONG
             let id = r.u32()
-            if let sent = pings.removeValue(forKey: id) {
+            if let sent = pings.removeValue(forKey: id), arrived >= sent {
                 let ms = Double(arrived - sent) / 1_000_000
                 roundTripMs = roundTripMs.map { $0 * 0.7 + ms * 0.3 } ?? ms
             }
@@ -337,7 +416,7 @@ final class KumoriLink: ObservableObject {
     }
 
     /// The lowest relayed controller moves around Kumori's screens when no game has it.
-    private func navigate(_ slot: Int, _ report: PadReport?) {
+    private func navigate(_ slot: Int, _ report: PadReport, before: PadReport) {
         if gameOwnsInput() {
             LinkNavigator.shared.reset()
             gameHadInput = true
@@ -345,11 +424,11 @@ final class KumoriLink: ObservableObject {
         }
         guard slot == (reports.keys.min() ?? slot) else { return }
         // The game just let go (the menu opened): the buttons still held from the menu combo
-        // must not select or go back the moment the menu is up.
+        // must not select or go back the moment the menu is up. A button pressed since then
+        // counts: the first press after a stream ended used to do nothing.
         if gameHadInput {
             gameHadInput = false
-            LinkNavigator.shared.adopt(report)
-            return
+            LinkNavigator.shared.adopt(before)
         }
         LinkNavigator.shared.handle(report)
     }
