@@ -28,6 +28,9 @@ public:
     bool open() { return m_video.open() && m_bundle.open(); }
     const char* start(const NvstDeal& deal);
 
+    // The rig has been told to play. Nothing is said on the control channel before that.
+    void played() { m_played = true; }
+
     VideoPort& video() { return m_video; }
     Bundle& bundle() { return m_bundle; }
     const VideoDecoder& decoder() const { return *m_decoder; }
@@ -38,7 +41,7 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
 
-    void opened(Bundle::Channel c);
+    void greet();
     void heard(std::uint16_t code, View payload);
     void wakeInput();
     void decoded(std::uint32_t bytes, double ms);
@@ -55,13 +58,14 @@ private:
     Clock::time_point m_keyAt{};
     std::atomic<std::uint32_t> m_pictures{0};
     std::atomic<std::uint32_t> m_ssrc{0};
+    std::atomic<bool> m_played{false};
 
     // The decoder's thread.
     Clock::time_point m_pictureAt{};
 
     // The bundle's thread.
     int m_version = 0;
-    bool m_awake = false;
+    bool m_awake = false, m_greeted = false;
     Clock::time_point m_qosFrom{}, m_qosAt{}, m_pingAt{}, m_rtcpAt{}, m_talkAt{};
     std::uint32_t m_qosCount = 0, m_reported = 0;
     std::uint32_t m_lastJitter = 0;

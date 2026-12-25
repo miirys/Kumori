@@ -101,6 +101,20 @@ std::string countUp(std::string hex)
     return "1" + hex;
 }
 
+std::string countDown(std::string hex)
+{
+    static const QRegularExpression shape(u"^0*[1-9A-Fa-f][0-9A-Fa-f]*$"_s);
+    if (!shape.match(QString::fromStdString(hex)).hasMatch()) return hex;
+    for (auto i = hex.size(); i-- > 0;) {
+        if (hex[i] != '0') {
+            hex[i] = hex[i] == 'a' || hex[i] == 'A' ? '9' : char(hex[i] - 1);
+            break;
+        }
+        hex[i] = 'f';
+    }
+    return hex;
+}
+
 Bytes saltOf(std::uint32_t keyId) { return Writer(12).zeros(8).be(keyId).take(); }
 
 // ---- What Kumori announces ----
@@ -172,7 +186,7 @@ QByteArray announcement(const Announced& a)
     set("video[0].clientViewportWd", a.mode.width);
     set("video[0].clientViewportHt", a.mode.height);
     set("video[0].maxFPS", a.mode.fps);
-    set("vqos[0].dfc.enable", a.mode.fps > 60 ? 1 : 0);
+    set("vqos[0].dfc.enable", 0);
     if (a.mode.fps > 60) {
         set("vqos[0].dfc.minTargetFps", 100);
         set("vqos[0].gfc.minTargetFps", 100);

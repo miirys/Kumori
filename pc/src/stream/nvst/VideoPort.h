@@ -31,7 +31,7 @@ public:
     Pictures::Counters counters() const;
     // What has come in, in numbers only: for the log, when no picture does.
     struct Heard {
-        std::atomic<int> replies{0}, asks{0}, media{0}, locked{0}, strangers{0}, other{0};
+        std::atomic<int> replies{0}, asks{0}, media{0}, locked{0}, strangers{0}, other{0}, sent{0}, unsent{0};
     };
     const Heard& heard() const { return m_heard; }
 

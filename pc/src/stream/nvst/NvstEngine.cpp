@@ -81,7 +81,8 @@ Codec NvstEngine::pick() const
     if (m_config.codec == u"h264") return Codec::H264;
     if (m_config.codec == u"hevc") return Codec::Hevc;
     if (m_config.codec == u"av1") return Codec::Av1;
-    const auto best = hardware::preferred({m_config.mode.width, m_config.mode.height}, m_config.mode.fps);
+    auto best = hardware::preferred({m_config.mode.width, m_config.mode.height}, m_config.mode.fps);
+    if (m_config.second && !best.empty()) best.erase(best.begin()); // it had its chance
     return best.empty() ? Codec::H264 : best.front();
 }
 
@@ -256,13 +257,16 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         deal.localUser = ours.user = randomText(4).toStdString();
         deal.localPassword = ours.password = randomText(22).toStdString();
         const std::string payload = a.headers.value("x-nv-ping-payload").toStdString();
-        deal.videoUser = payload.empty() ? rig.user : payload;
+        deal.videoUser = payload.empty() ? nvst::countDown(rig.user) : payload; // the rig counts the bundle one up from the pictures
         deal.bundleUser = payload.empty() ? rig.user : nvst::countUp(payload);
         deal.remotePassword = rig.password;
         deal.remoteFingerprint = rig.fingerprint;
         for (const auto& l : rig.surround) if (l.channels == m_config.audioChannels) deal.audio = l;
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
+        if (m_config.second) m_run->video().punch();
+        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports, %5 kbps"_s.arg(codecName(m_codec)).arg(payload.size())
+                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(deal.peers.size()).arg(m_config.kbps);
 
         ours.mode = m_config.mode;
         ours.codec = m_codec;
@@ -288,6 +292,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
             m_played = a.code;
             if (a.code != 200 && a.code != 455) co_return refuse(u"PLAY gave %1"_s.arg(a.code)); // 455: it is playing already
         }
+        m_run->played();
         rtsps->keepAlive(m_address, m_common);
         m_answered = true;
         m_sincePicture.start();
@@ -314,13 +319,15 @@ void NvstEngine::watch()
     }
     const qint64 quiet = m_sincePicture.elapsed();
     // A rig that means to send does so at once. Waiting longer only puts off the way that works.
-    if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : 5000)) {
+    if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : m_config.second ? 5000 : 4000)) {
         const auto& h = m_run->video().heard();
         const auto c = m_run->video().counters();
         fail(u"The rig started the stream, but no video arrived."_s,
-             u"no picture: %1 media, %2 locked, %3 read, %4 replies, %5 asks, %6 other, %7 from elsewhere, proof %8, PLAY %9, control %10"_s
+             u"no picture: %1 media, %2 locked, %3 read, %4 replies, %5 asks, %6 other, %7 from elsewhere, proof %8, PLAY %9, control %10, "
+              "%11 sent, %12 not sent, %13 sounds, %14 replies on the other socket, %15"_s
                  .arg(h.media.load()).arg(h.locked.load()).arg(c.packets).arg(h.replies.load()).arg(h.asks.load()).arg(h.other.load()).arg(h.strangers.load())
-                 .arg(m_proof).arg(m_played).arg(m_run->bundle().isOpen(Bundle::Control) ? u"open"_s : u"closed"_s));
+                 .arg(m_proof).arg(m_played).arg(m_run->bundle().isOpen(Bundle::Control) ? u"open"_s : u"closed"_s)
+                 .arg(h.sent.load()).arg(h.unsent.load()).arg(m_run->bundle().sounds()).arg(m_run->bundle().replies()).arg(m_shape));
     } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
         fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);

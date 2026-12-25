@@ -3,6 +3,7 @@
 #include "input/KeyboardLayout.h"
 
 #include <QCoroTimer>
+#include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QSet>
 #include <QUrl>
@@ -12,6 +13,8 @@
 namespace kumori {
 
 using namespace Qt::StringLiterals;
+
+Q_LOGGING_CATEGORY(cloudLog, "kumori.sessions")
 
 static const QString unreadable = u"GeForce NOW sent an answer Kumori couldn\u2019t read. Try again."_s;
 static const QString hasEnded = u"That session has ended."_s;
@@ -147,25 +150,50 @@ LaunchRequest Cloudmatch::adopting(LaunchRequest r, const CloudSession& s, bool 
     return r;
 }
 
+// Every address that may answer for a session. The rig it ran on is first, but a rig forgets a
+// session once its player has left, and only the region still knows it then.
+static QStringList basesOf(const ActiveSession& a)
+{
+    QStringList out;
+    for (const QString& host : QStringList{a.serverHost} + a.hosts + QStringList{Cloudmatch::hostOf(a.streamingBase)}) {
+        const QString base = u"https://"_s + host;
+        if (!host.isEmpty() && !out.contains(base)) out << base;
+    }
+    return out;
+}
+
 QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest r, bool adopt, bool allowNative)
 {
     const auto self = shared_from_this();
     m_route = r.route;
-    QString host = active.serverHost.isEmpty() ? hostOf(active.streamingBase) : active.serverHost;
-    // The list names the region's load balancer. Ask it for the rig first.
-    if (isZoneHost(host)) {
-        try {
-            const auto pre = co_await get(u"https://"_s + host, active.sessionId);
-            if (!pre.serverHost.isEmpty()) host = pre.serverHost;
-        } catch (const ApiError&) {
-        }
-    }
-    const QString base = u"https://"_s + host;
+    QStringList bases = basesOf(active);
+    // For the log: what kind of place gave which answer, and never its address.
+    const auto tell = [](const char* what, const QString& base, int code) {
+        qCInfo(cloudLog).noquote() << what << (isZoneHost(hostOf(base)) ? "at a region:" : "at the rig:") << code;
+    };
+
+    // One address saying that it has no such session doesn't make it so. The next one is asked.
     std::optional<CloudSession> current;
-    try {
-        current = co_await get(base, active.sessionId);
-    } catch (const ApiError& e) {
-        if (e.code() == 404) throw SessionError(hasEnded, 0, 404);
+    for (int i = 0; i < bases.size() && !current; ++i) {
+        const QString base = bases[i];
+        try {
+            current = co_await get(base, active.sessionId);
+            tell("resume, asked", base, 200);
+        } catch (const ApiError& e) {
+            tell("resume, asked", base, e.code());
+        }
+        if (m_cancelled) throw Cancelled();
+        if (!current) continue;
+        bases.move(i, 0);
+        // A region names the rig, and the rig is the one to talk to when it answers.
+        const QString rig = u"https://"_s + current->serverHost;
+        if (!isZoneHost(hostOf(base)) || current->serverHost.isEmpty() || bases.contains(rig)) continue;
+        try {
+            current = co_await get(rig, active.sessionId);
+            bases.prepend(rig);
+        } catch (const ApiError& e) {
+            tell("resume, asked", rig, e.code());
+        }
     }
     if (m_cancelled) throw Cancelled();
     // One that is still queued or being set up can only be followed. Claim it once it is ready.
@@ -174,9 +202,9 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
         if (onQueue) onQueue(current->queuePosition);
         co_await pause(current->queuePosition > 10 ? 4000 : 1500);
         try {
-            current = co_await get(base, active.sessionId);
+            current = co_await get(bases.first(), active.sessionId);
             misses = 0;
-            if (current->status < 1 || current->status > 3) throw SessionError(u"The session ended before it was ready."_s, -1);
+            if (current->status < 1 || current->status > 6) throw SessionError(u"The session ended before it was ready."_s, -1);
         } catch (const SessionError& e) {
             if (e.ended()) throw SessionError(hasEnded, 0, 404);
             if (e.statusCode() != 0 || ++misses > 20) throw;
@@ -188,33 +216,53 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
     m_route = r.route;
     m_claimed = r;
     r.appId = active.appId;
-    auto req = request(base + u"/v2/session/"_s + active.sessionId + u"?keyboardLayout="_s + keyboardLayout() + u"&languageCode=en_US"_s, "PUT", co_await m_token(false), m_route, true);
-    req.body = QJsonDocument(QJsonObject{{u"action"_s, 2}, {u"data"_s, u"RESUME"_s}, {u"sessionRequestData"_s, sessionBody(r, m_deviceId, true)}, {u"metaData"_s, QJsonArray()}})
-                   .toJson(QJsonDocument::Compact);
-    co_await send(std::move(req));
+    const QByteArray ask = QJsonDocument(QJsonObject{{u"action"_s, 2}, {u"data"_s, u"RESUME"_s}, {u"sessionRequestData"_s, sessionBody(r, m_deviceId, true)}, {u"metaData"_s, QJsonArray()}})
+                               .toJson(QJsonDocument::Compact);
+    QString base;
+    for (const QString& to : std::as_const(bases)) {
+        auto req = request(to + u"/v2/session/"_s + active.sessionId + u"?keyboardLayout="_s + keyboardLayout() + u"&languageCode=en_US"_s, "PUT", co_await m_token(false), m_route, true);
+        req.body = ask;
+        try {
+            co_await send(std::move(req));
+            base = to;
+        } catch (const SessionError& e) {
+            tell("resume, claimed", to, e.code());
+            // A place that doesn't know the session, or is broken, says nothing about the others.
+            if (e.code() != 404 && (e.code() < 500 || to == bases.last())) throw;
+        } catch (const ApiError& e) {
+            // Nobody there. A rig that has been given back no longer answers at all.
+            tell("resume, claimed", to, e.code());
+            if (to == bases.last()) throw;
+        }
+        if (m_cancelled) throw Cancelled();
+        if (!base.isEmpty()) break;
+    }
+    if (base.isEmpty()) throw SessionError(hasEnded, 0, 404);
+    tell("resume, claimed", base, 200);
+    misses = 0;
     for (int attempt = 0; attempt < 90; ++attempt) {
         if (attempt > 0) co_await pause(1000);
         try {
-            const auto s = co_await get(base, active.sessionId);
+            auto s = co_await get(base, active.sessionId);
+            misses = 0;
             if (s.ready()) co_return s;
-            if (s.status < 1 || s.status > 3) throw SessionError(hasEnded, SessionError::Over);
+            // 4 to 6 is a session its player has left. It stays that until the claim has gone through.
+            if (s.status < 1 || s.status > 6) throw SessionError(hasEnded, SessionError::Over);
         } catch (const SessionError& e) {
-            // Gone. Waiting out the clock would not bring it back.
-            if (e.ended()) throw SessionError(hasEnded, 0, 404);
-            if (e.statusCode() != 0) throw;
+            if (e.statusCode() == SessionError::Over) throw SessionError(hasEnded, 0, 404);
+            if (e.statusCode() != 0 && e.code() != 404) throw;
+            // The claim was taken, so a place that doesn't know the session yet is given a moment.
+            if (e.code() == 404) {
+                if (++misses >= 6) throw SessionError(hasEnded, 0, 404);
+                base = bases[(bases.indexOf(base) + 1) % bases.size()];
+            }
         } catch (const ApiError&) {
         }
     }
     throw SessionError(u"The session didn\u2019t come back. It may have ended on the other device."_s);
 }
 
-QStringList Cloudmatch::endBases(const ActiveSession& a)
-{
-    QStringList out;
-    if (!a.serverHost.isEmpty()) out << u"https://"_s + a.serverHost;
-    out << u"https://"_s + hostOf(a.streamingBase);
-    return out;
-}
+QStringList Cloudmatch::endBases(const ActiveSession& a) { return basesOf(a); }
 
 QCoro::Task<bool> Cloudmatch::end(QString id, QStringList bases)
 {
@@ -226,6 +274,7 @@ QCoro::Task<bool> Cloudmatch::end(QString id, QStringList bases)
         co_return false;
     }
     QSet<QString> tried;
+    bool unknown = false, unsure = false;
     // A session started as one kind of client may refuse an end asked as the other.
     const Route other = m_route == Route::Native ? Route::Web : Route::Native;
     for (const auto& raw : bases) {
@@ -237,12 +286,15 @@ QCoro::Task<bool> Cloudmatch::end(QString id, QStringList bases)
                 co_await send(request(base + u"/v2/session/"_s + id, "DELETE", token, who, false));
                 co_return true;
             } catch (const SessionError& e) {
-                if (e.ended()) co_return true; // the server no longer knows it
+                // A rig says this about a session that its region still keeps, so the rest are asked too.
+                (e.ended() ? unknown : unsure) = true;
+                if (e.ended()) break;
             } catch (const std::exception&) {
+                unsure = true;
             }
         }
     }
-    co_return false;
+    co_return unknown && !unsure;
 }
 
 // ---- Reading a session ----

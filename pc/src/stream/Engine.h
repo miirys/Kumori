@@ -52,6 +52,7 @@ struct EngineConfig {
     int audioChannels = 2;
     double displayHz = 60;
     bool muted = false;
+    bool second = false; // the first go brought no picture, so what can be done another way is
     std::shared_ptr<PictureFeed> feed;
 };
 

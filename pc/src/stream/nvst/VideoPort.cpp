@@ -68,7 +68,10 @@ void VideoPort::run()
     using Clock = Pictures::Clock;
     const std::string user = m_deal.videoUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 2048> buffer;
-    Clock::time_point punchAt{}, began{}, ticked{};
+    // Once a second the rig's other name is used from here as well, as the Apple TV app does.
+    const std::string second = m_deal.bundleUser + ":" + m_deal.localUser;
+    Clock::time_point punchAt{}, began{}, ticked{}, secondAt = Clock::now() + 1s;
+    const auto ask = [this](const std::string& name, const Peer& to) { ++(m_socket.send(stun::request(name, m_deal.remotePassword), to) ? m_heard.sent : m_heard.unsent); };
     int punches = 0;
     while (!m_quit) {
         m_socket.wait(m_pictures.waiting() ? 2 : 10);
@@ -78,10 +81,13 @@ void VideoPort::run()
             if (now - began > 7s) {
                 m_punching = false;
             } else if (now >= punchAt) {
-                const Bytes request = stun::request(user, m_deal.remotePassword);
-                for (const Peer& p : m_deal.peers) m_socket.send(request, p);
+                for (const Peer& p : m_deal.peers) ask(user, p);
                 punchAt = now + (++punches < 5 ? 27ms : 100ms);
             }
+        }
+        if (now >= secondAt) {
+            ask(second, m_deal.peers[0]);
+            secondAt = now + 1s;
         }
         // Everything that has piled up, but never so long that the chasing below falls behind.
         for (int i = 0; i < 256; ++i) {

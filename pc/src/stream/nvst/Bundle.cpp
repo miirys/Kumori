@@ -281,6 +281,7 @@ void Bundle::run()
             if (from.ip != m_deal.peers[0].ip) continue;
             if (datagram[0] >= 20 && datagram[0] <= 63) readRecords(datagram);
             else if (datagram[0] >> 6 == 2) sound(datagram);
+            else if (stun::isMessage(datagram) && !stun::isRequest(datagram)) ++m_replies;
             else if (stun::isRequest(datagram)) m_socket.send(stun::answer(datagram, from, m_deal.localPassword), from);
         }
         if (m_up && !m_asked) openChannels();
@@ -479,7 +480,7 @@ void Bundle::hear(const Message& m)
     } else if (m.kind != Binary) {
         return;
     }
-    if (const auto bit = 1u << m.channel; !(m_open.fetch_or(bit) & bit) && onOpen) onOpen(Channel(m.channel));
+    m_open |= 1u << m.channel;
     if (m.kind != Binary || !onCommand) return;
     // One message can carry several commands.
     Reader r(m.data);
@@ -526,6 +527,7 @@ void Bundle::sound(std::span<std::uint8_t> packet)
     if (!m_srtp || packet.size() < 12 || (packet[1] >= 192 && packet[1] <= 223)) return;
     int size = int(packet.size());
     if (srtp_unprotect(m_srtp, packet.data(), &size) != srtp_err_status_ok) return;
+    ++m_sounds;
     if (!m_layout) {
         // The rig was asked for more than two channels and has not said how it sends them.
         const auto now = Clock::now();

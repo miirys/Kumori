@@ -37,6 +37,9 @@ public:
     // Any thread. False when the channel is not open.
     bool send(Channel channel, View message);
     bool command(Channel channel, std::uint16_t code, View payload);
+    // For the log, when no picture comes.
+    int replies() const { return m_replies; }
+    int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
     void setMuted(bool muted);
     // The rig may change what it sends during a game.
@@ -50,7 +53,6 @@ public:
     std::map<std::uint16_t, Sent> sent() const;
 
     // All on the bundle's thread. Set before starting.
-    std::function<void(Channel)> onOpen;
     std::function<void(std::uint16_t code, View payload)> onCommand;
     std::function<void()> onTick; // a few times in each hundredth of a second at most
     std::function<void(const char* why)> onFailed;
@@ -106,7 +108,7 @@ private:
     std::unique_ptr<AudioOut> m_audio;
     std::optional<AudioLayout> m_layout;
     std::thread m_opening;
-    std::atomic<int> m_heard{0};
+    std::atomic<int> m_heard{0}, m_replies{0}, m_sounds{0};
     std::chrono::steady_clock::time_point m_firstSound{};
     std::optional<std::pair<std::uint16_t, std::uint32_t>> m_lastSound;
     std::uint32_t m_step = 240; // samples in one packet

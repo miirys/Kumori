@@ -131,16 +131,23 @@ std::shared_ptr<Cloudmatch> Player::newCloud()
 
 // How a session was started is kept with it, so picking it up again asks for the same way in and
 // the same mode.
-void Player::remember(const QString& id)
+void Player::remember(const CloudSession& s)
 {
     auto all = m_settings->value("sessions").toMap();
-    all[id] = QVariantList{routeName(m_route), m_asked.width, m_asked.height, m_asked.fps, QDateTime::currentSecsSinceEpoch()};
+    all[s.id] = QVariantList{routeName(m_route), m_asked.width, m_asked.height, m_asked.fps, QDateTime::currentSecsSinceEpoch(), Cloudmatch::hostOf(s.controlBase)};
     while (all.size() > 20) {
         auto oldest = all.begin();
         for (auto it = all.begin(); it != all.end(); ++it) if (it->toList().value(4).toLongLong() < oldest->toList().value(4).toLongLong()) oldest = it;
         all.erase(oldest);
     }
     m_settings->keep("sessions", all);
+}
+
+ActiveSession Player::placed(ActiveSession a) const
+{
+    a.hosts << m_settings->value("sessions").toMap().value(a.sessionId).toList().value(5).toString();
+    for (const QString& p : m_app->places()) a.hosts << Cloudmatch::hostOf(p);
+    return a;
 }
 
 std::optional<std::pair<Route, Mode>> Player::recall(const QString& id) const
@@ -228,7 +235,7 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
         const auto s = co_await obtain(cm, run);
         if (run != m_run) co_return;
         m_session = s;
-        remember(s.id);
+        remember(s);
         connectTo(s);
         co_return;
     } catch (const Cancelled&) {
@@ -444,7 +451,7 @@ void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> i
         // for 1080p at 60 fps, whatever it was started with.
         const auto known = m_safe ? std::nullopt : recall(a.sessionId);
         const auto ask = claimRequest(a.appId, known ? std::optional(known->first) : std::nullopt, known ? std::optional(known->second) : std::nullopt);
-        const auto s = co_await cm->claim(a, ask, !known && !m_safe, !m_noNative);
+        const auto s = co_await cm->claim(placed(a), ask, !known && !m_safe, !m_noNative);
         if (run != m_run) throw Cancelled();
         if (const auto& got = cm->claimed()) {
             m_asked = got->mode;
@@ -471,7 +478,7 @@ void Player::reconnect(const QString& step, std::optional<Mode> mode)
     setPhase(Phase::Starting, step);
     begin(m_game, [this, a, keep, mode](std::shared_ptr<Cloudmatch> cm, int) {
         // A change of mode picks its own way in. A plain retry goes back the way it came.
-        return cm->claim(a, claimRequest(a.appId, mode ? std::optional(keep) : std::nullopt, mode), false, true);
+        return cm->claim(placed(a), claimRequest(a.appId, mode ? std::optional(keep) : std::nullopt, mode), false, true);
     });
 }
 
@@ -501,6 +508,7 @@ void Player::connectTo(const CloudSession& s)
     c.displayHz = m_displayHz;
     c.muted = m_muted;
     c.feed = m_feed;
+    c.second = m_secondGo;
     note(u"connect"_s, u"%1, %2"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s));
 
     auto* e = m_engine = StreamEngine::make(c, this);
@@ -796,7 +804,7 @@ bool Player::fallBack(const QString& detail)
     note(u"native failed"_s, detail);
     const auto session = m_session;
     const Game g = m_game;
-    if (m_resumed && !m_fresh) {
+    if (m_resumed && !m_fresh && !m_secondGo) {
         const auto a = *m_resumed;
         const Mode tried = m_asked;
         m_noNative = true;
@@ -804,8 +812,15 @@ bool Player::fallBack(const QString& detail)
         afterPause(200, [this, a, g, tried] { resume(a, g, tried); });
         return true;
     }
-    // Without a picture at one size there is none at another either.
-    const bool silent = m_answered;
+    // Without a picture at one size there is none at another either. The rig is still there, so it
+    // is asked once more, another way, before a new one is.
+    const bool silent = m_answered || m_secondGo;
+    if (silent && !m_secondGo && session.ready()) {
+        m_secondGo = true;
+        stopEngine();
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
     if (silent) m_settings->setNativeFailed(Build);
     if (!silent && m_asked.height > 1440 && !m_nativeCeiling) m_nativeCeiling = 1440;
     else m_noNative = true;
@@ -1017,7 +1032,7 @@ void Player::finish()
     m_resumed.reset();
     m_route = Route::Web;
     m_asked = {};
-    m_fresh = m_claimed = m_safe = m_noNative = m_everLive = m_answered = m_restarted = false;
+    m_fresh = m_claimed = m_safe = m_noNative = m_secondGo = m_everLive = m_answered = m_restarted = false;
     m_nativeCeiling = 0;
     m_codecInstead.clear();
     m_pending.clear();

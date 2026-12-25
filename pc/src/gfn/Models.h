@@ -94,7 +94,8 @@ struct ActiveSession {
     QString appId;
     int status = 2;
     QString streamingBase;
-    QString serverHost; // the rig or region that owns it; claims go there
+    QString serverHost; // the rig or region that owns it; claims go there first
+    QStringList hosts = {}; // others that may know it, for when that one no longer does
     bool operator==(const ActiveSession&) const = default;
 
     static std::optional<ActiveSession> from(const J& j, const QString& base);
