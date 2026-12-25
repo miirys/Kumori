@@ -275,7 +275,9 @@ struct Rig {
     {
         const auto pictures = picturesOf(clip);
         srtp_policy_t policy{};
-        srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
+        // RIG=long locks the pictures with the longer proof and does not say so. RIG=silent sends none.
+        if (qgetenv("RIG") == "long") srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
+        else srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
         policy.rtcp = policy.rtp;
         policy.ssrc.type = ssrc_any_outbound;
         policy.key = key.data();
@@ -313,7 +315,7 @@ struct Rig {
                     ++resent;
                 }
             }
-            if (!playing || !videoPeer.port) {
+            if (!playing || !videoPeer.port || qgetenv("RIG") == "silent") {
                 due = std::chrono::steady_clock::now();
                 continue;
             }
