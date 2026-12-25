@@ -128,10 +128,6 @@ private slots:
         UINT takes = 0;
         if (FAILED(device->CheckFormatSupport(DXGI_FORMAT_NV12, &takes)) || !(takes & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE)) QSKIP("this driver has no NV12");
         constexpr int more = 16;
-        std::vector<std::uint8_t> dots(std::size_t((Width + more) * (Height + more) * 3 / 2), 90), grey(dots.size(), 128);
-        const FramePtr from = picture(AV_PIX_FMT_NV12);
-        for (int y = 0; y < Height; ++y) std::memcpy(&dots[std::size_t(y * (Width + more))], from->data[0] + y * from->linesize[0], Width);
-        for (int y = 0; y < Height / 2; ++y) std::memcpy(&dots[std::size_t((Height + more + y) * (Width + more))], from->data[1] + y * from->linesize[1], Width);
         D3D11_TEXTURE2D_DESC want{};
         want.Width = Width + more;
         want.Height = Height + more;
@@ -140,10 +136,32 @@ private slots:
         want.Format = DXGI_FORMAT_NV12;
         want.SampleDesc.Count = 1;
         want.BindFlags = inPlace ? D3D11_BIND_SHADER_RESOURCE : D3D11_BIND_RENDER_TARGET;
-        std::vector<D3D11_SUBRESOURCE_DATA> layers(4, {grey.data(), Width + more, 0});
-        layers[2].pSysMem = dots.data();
         ComPtr<ID3D11Texture2D> texture;
-        if (FAILED(device->CreateTexture2D(&want, layers.data(), &texture))) QSKIP("this driver makes no such texture");
+        if (const HRESULT no = device->CreateTexture2D(&want, nullptr, &texture); FAILED(no)) QSKIP(qPrintable(QStringLiteral("this driver makes no such texture: %1").arg(quint32(no), 8, 16)));
+
+        // Video formats are filled by way of a texture the processor can write to.
+        want.ArraySize = 1;
+        want.BindFlags = 0;
+        want.Usage = D3D11_USAGE_STAGING;
+        want.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        ComPtr<ID3D11Texture2D> desk;
+        QCOMPARE(device->CreateTexture2D(&want, nullptr, &desk), S_OK);
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        const FramePtr from = picture(AV_PIX_FMT_NV12);
+        for (UINT layer = 0; layer < 4; ++layer) {
+            D3D11_MAPPED_SUBRESOURCE to{};
+            QCOMPARE(context->Map(desk.Get(), 0, D3D11_MAP_WRITE, 0, &to), S_OK);
+            auto* dots = static_cast<std::uint8_t*>(to.pData);
+            // Grey everywhere but in the layer to be shown, and around the picture there.
+            std::memset(dots, 128, std::size_t(to.RowPitch) * (Height + more) * 3 / 2);
+            if (layer == 2) {
+                for (int y = 0; y < Height; ++y) std::memcpy(dots + std::size_t(y) * to.RowPitch, from->data[0] + y * from->linesize[0], Width);
+                for (int y = 0; y < Height / 2; ++y) std::memcpy(dots + std::size_t(Height + more + y) * to.RowPitch, from->data[1] + y * from->linesize[1], Width);
+            }
+            context->Unmap(desk.Get(), 0);
+            context->CopySubresourceRegion(texture.Get(), layer, 0, 0, 0, desk.Get(), 0, nullptr);
+        }
         FramePtr f(av_frame_alloc());
         f->format = AV_PIX_FMT_D3D11;
         f->width = Width;
