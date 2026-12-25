@@ -25,7 +25,9 @@ import app.kumori.link.LogServer
 import app.kumori.link.Pad
 import app.kumori.link.PadView
 import app.kumori.link.Relay
+import app.kumori.link.plain
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.sin
@@ -256,7 +258,7 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
 
     private val endInfo = Runnable { refreshHint() }
 
-    /** Shows the version and the log page address for a few seconds. Menu on the remote. */
+    /** Shows the version and the log page address for a few seconds. Menu on the remote, or a tap. */
     fun info() {
         infoUntil = SystemClock.uptimeMillis() + INFO_MS
         refreshHint()
@@ -274,7 +276,7 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
             ip == null -> status.set("No Network", null, false)
             !focused -> status.set("Paused", null, false)
             s.connected -> status.set(s.subscriberName ?: "Apple TV",
-                s.rttMs?.let { if (it < 10) "%.1f ms".format(it) else "%.0f ms".format(it) }, true)
+                s.rttMs?.let { (if (it < 10) "%.1f ms" else "%.0f ms").plain(it) }, true)
             else -> status.set("Not Connected", null, false)
         }
         refreshHint()
@@ -489,11 +491,15 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
 
     fun set(list: List<Pad>) {
         row.removeAllViews(); ids.clear()
-        for (p in list) {
+        // Two words of each name, or one when four long ones would leave the last no room.
+        val room = resources.displayMetrics.widthPixels - dpi(112f + 12f)
+        var names = list.map { short(it.name, 2) }
+        if (names.sumOf { width(it) } > room) names = list.map { short(it.name, 1) }
+        for ((i, p) in list.withIndex()) {
             ids += p.deviceId
             val seg = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(18f), 0, dpi(20f), 0) }
             seg.addView(Label(context, 15f, Look.primary, bold = true).apply { text = "${p.slot + 1}" }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(9f) })
-            seg.addView(Label(context, 15f, Look.secondary).apply { text = short(p.name); maxWidth = (textSize * 9.5f).toInt() })
+            seg.addView(Label(context, 15f, Look.secondary).apply { text = names[i]; maxWidth = longest(textSize) })
             row.addView(seg, LinearLayout.LayoutParams(-2, -1))
         }
         // The names move, so the drop goes straight to its place once they are laid out.
@@ -501,11 +507,26 @@ class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context,
         requestLayout()
     }
 
-    /** "Xbox Wireless Controller" is "Xbox", "8BitDo Ultimate 2.4G" is "8BitDo Ultimate". */
-    private fun short(name: String): String {
-        val words = name.replace("Wireless", "").replace("Controller", "").replace("Gamepad", "").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        return words.take(2).joinToString(" ").ifEmpty { "Controller" }
+    private fun longest(textSize: Float) = (textSize * 9.5f).toInt()
+
+    /** The room one player takes: the number, the name and the space around them. */
+    private fun width(name: String): Int {
+        val number = Label(context, 15f, Look.primary, bold = true).paint
+        val text = Label(context, 15f, Look.secondary).paint
+        return dpi(18f + 9f + 20f) + ceil(number.measureText("4")).toInt() + min(ceil(text.measureText(name)).toInt(), longest(text.textSize))
     }
+
+    /** "Xbox Wireless Controller (USB)" is "Xbox", "8BitDo Ultimate 2.4G" is "8BitDo Ultimate". */
+    private fun short(name: String, most: Int): String {
+        val words = name.replace(filler, " ").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return when (val s = words.take(most).joinToString(" ")) {
+            "" -> "Controller"
+            // Nintendo's says nothing without the rest of its name.
+            "Pro" -> "Pro Controller"
+            else -> s
+        }
+    }
+    private val filler = Regex("\\(USB\\)|\\b(wireless|controller|gamepad)\\b", RegexOption.IGNORE_CASE)
 
     fun select(id: Int?) {
         selected = id
