@@ -633,11 +633,11 @@ private struct SettingsRowBody: View {
         let lifted = focused && !reduced
         configuration.label
             .font(TVType.body.weight(focused ? .semibold : .regular))
-            // Named for all three levels, so a value or a detail keeps its contrast on both the
-            // glass and the platter.
             .foregroundStyle(focused ? TVColor.ink : TVColor.primary,
                              focused ? TVColor.inkSecondary : TVColor.tertiary,
                              focused ? TVColor.inkTertiary : Color(white: 0.36))
+            // For the text, which doesn't take its second level from the line above.
+            .environment(\.tvOnPlatter, focused)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowHeight, alignment: .leading)
             .padding(.horizontal, SettingsMetrics.platterOutset)
@@ -720,13 +720,13 @@ struct SettingsRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                 if let detail {
-                    Text(detail).font(TVType.detail).foregroundStyle(.secondary)
+                    Text(detail).font(TVType.detail).foregroundStyle(.rowSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: TVTokens.group)
             if let value {
-                Text(value).foregroundStyle(.secondary).lineLimit(1)
+                Text(value).foregroundStyle(.rowSecondary).lineLimit(1)
                     .contentTransition(.interpolate)
                     .animation(reduced ? nil : .smooth(duration: 0.3), value: value)
             }
@@ -800,7 +800,7 @@ struct ChoiceList<Value: Hashable>: View {
                             if let note = reason ?? detail(option) {
                                 Text(note)
                                     .font(TVType.callout)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.rowSecondary)
                                     .lineLimit(1)
                             }
                             Image(systemName: "checkmark")
@@ -1069,7 +1069,7 @@ private struct SettingsDestination: View {
                 Button {} label: {
                     Text("Kumori is an independent app. It is not made, endorsed or supported by NVIDIA. GeForce NOW is a trademark of NVIDIA Corporation.")
                         .font(TVType.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.rowSecondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
