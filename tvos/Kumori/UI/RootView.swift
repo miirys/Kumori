@@ -76,6 +76,8 @@ struct MainView: View {
     @State private var closing = false
     /// A game opened while the last page was still being dismissed, to open next.
     @State private var queued: (Game, String)?
+    /// Pages closed so far, so the end of an earlier one can't let go of a later one's tile.
+    @State private var closes = 0
     /// The column focus is in on each page, so Up and Down go straight up and down.
     @State private var homeColumn = TVShelfColumn()
     @State private var libraryColumn = TVShelfColumn()
@@ -176,6 +178,12 @@ struct MainView: View {
     }
 
     private func open(_ g: Game, from source: String) {
+        // Play and then Details, quickly: the stream's screen is on its way up, and a page
+        // can't be presented under it. Only its picture came up, and stayed for seconds.
+        guard !StreamPresenter.isShowing else {
+            queued = nil
+            return
+        }
         // A page still closing can't be replaced yet: presenting while the last one is being
         // dismissed is dropped by the system, which left only the picture on screen, no words,
         // and nothing to press Back on.
@@ -195,13 +203,8 @@ struct MainView: View {
         // Backstop: if the page still hasn't come up, take its picture away again.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(2500))
-            guard gameStage === stage, !stage.presented else { return }
-            withTransaction(\.disablesAnimations, true) {
-                detail = nil
-                gameStage = nil
-                // Focus never left the tile, so it needn't be held open any longer.
-                if detailSource == source { detailSource = nil }
-            }
+            // The ordinary way out, which also opens a game picked in the meantime.
+            if gameStage === stage, !stage.presented { closeDetail() }
         }
     }
 
@@ -219,11 +222,13 @@ struct MainView: View {
                 open(next.0, from: next.1)
             }
         }
-        // Let focus land back on the tile before it may close.
-        let source = detailSource
+        // Let focus land back on the tile before it may close. By then the same game can have
+        // been opened and closed again, and the later close lets go of the tile instead.
+        closes += 1
+        let this = closes
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))
-            if detail == nil, detailSource == source { detailSource = nil }
+            if detail == nil, closes == this, detailSource == source { detailSource = nil }
         }
     }
 }

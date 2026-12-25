@@ -238,6 +238,12 @@ struct TVExpandingCard: View {
                 open = now
             }
         }
+        // Other art for the same game, after the library was read again: not ready yet.
+        .onChange(of: wide) { _, _ in
+            wideReady = false
+            wideFailed = false
+            wideTry += 1
+        }
         .task(id: WideTry(warm: warm, count: wideTry)) {
             guard warm, !wideReady else { return }
             // With no wide picture the poster stays: it used to fade out over nothing. A game
