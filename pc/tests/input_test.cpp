@@ -18,6 +18,7 @@ struct Rig : InputLink {
     std::uint64_t now = 0;
     std::vector<std::pair<Lane, QByteArray>> sent;
     std::vector<std::pair<std::uint16_t, QByteArray>> commands;
+    std::vector<Lane> lanes; // of the commands
 
     Route route() const override { return way; }
     int protocolVersion() const override { return version; }
@@ -27,8 +28,9 @@ struct Rig : InputLink {
         sent.emplace_back(lane, QByteArray(reinterpret_cast<const char*>(m.data()), qsizetype(m.size())));
         return true;
     }
-    bool sendCommand(Lane, std::uint16_t code, std::span<const std::uint8_t> p) override
+    bool sendCommand(Lane lane, std::uint16_t code, std::span<const std::uint8_t> p) override
     {
+        lanes.push_back(lane);
         commands.emplace_back(code, QByteArray(reinterpret_cast<const char*>(p.data()), qsizetype(p.size())));
         return true;
     }
@@ -121,7 +123,8 @@ struct Game {
                             .activeChanged = [](bool) {},
                             .relativeChanged = [](bool) {},
                             .activity = [] {},
-                            .unknownPointer = [this](auto) { ++unknown; }}};
+                            .unknownPointer = [this](auto) { ++unknown; }},
+                   [this] { return now; }};
     InputCore::Clock::time_point now{1h};
 
     explicit Game(InputLink::Route route = InputLink::Route::WebRtc)
@@ -192,10 +195,101 @@ private slots:
         QCOMPARE(g.screen.take(), QStringList{"image"});
         QCOMPARE(g.screen.image.pixels.width(), 16);
         QCOMPARE(g.screen.image.hotspot, QPoint(1, 1));
-        say(channelMessage(true, 99, {0, 0}, {})); // never sent: what is up stays up
-        QCOMPARE(g.screen.image.pixels.width(), 16);
+        say(channelMessage(true, 99, {0, 0}, {})); // never sent: better the arrow than the wrong one
+        QCOMPARE(g.screen.take(), QStringList{"shape 1"});
         say(channelMessage(true, 3, {0, 0}, "not an image"));
         QCOMPARE(g.screen.take().last(), "shape 1");
+        g.system(2);
+        say(channelMessage(true, 3, {0, 0}, {})); // and still not one when it is only named
+        QCOMPARE(g.screen.take(), (QStringList{"shape 2", "shape 1"}));
+        say(channelMessage(true, 4, {0, 0}, png(16, Qt::transparent)));
+        QCOMPARE(g.screen.take(), QStringList{"hide"});
+        QVERIFY(!g.core.relative());
+    }
+
+    void messagesBeforeAnyoneListensAreKept()
+    {
+        CursorInbox inbox;
+        std::vector<std::size_t> got;
+        const auto say = [&](qsizetype n) { inbox.take(InputLink::CursorSource::Channel, span(QByteArray(n, 'x'))); };
+        say(1);
+        say(2);
+        inbox.listen([&](auto, auto bytes) { got.push_back(bytes.size()); });
+        say(3);
+        QCOMPARE(got, (std::vector<std::size_t>{1, 2, 3}));
+        inbox.listen({}); // the stream is over
+        say(4);
+        inbox.listen([&](auto, auto bytes) { got.push_back(bytes.size()); });
+        QCOMPARE(got.size(), 3u);
+    }
+
+    void theLastPlaceArrivesForCertain()
+    {
+        Game g(InputLink::Route::Nvst);
+        g.clear();
+        g.core.pointerAt({740, 410});
+        const auto wake = g.core.flush(g.now += 10ms);
+        QCOMPARE(g.rig->lanes.back(), InputLink::Lane::Unordered);
+        QCOMPARE(*wake, g.now + 40ms);
+        const auto place = std::exchange(g.rig->commands, {}).back().second;
+        g.core.flush(g.now += 39ms);
+        QVERIFY(g.rig->commands.empty());
+        QVERIFY(!g.core.flush(g.now += 1ms));
+        QCOMPARE(g.rig->commands.size(), 1u);
+        QCOMPARE(g.rig->commands.back().second, place);
+        QCOMPARE(g.rig->lanes.back(), InputLink::Lane::Ordered);
+        g.core.flush(g.now += 1s);
+        QCOMPARE(g.rig->commands.size(), 1u);
+    }
+
+    // Takes hold of something with the left button and lets go of it 300 further to the right.
+    static void drag(Game& g)
+    {
+        g.core.pointerAt({740, 410});
+        g.core.button(MouseButton::Left, true);
+        g.core.pointerAt({1040, 410});
+        g.core.button(MouseButton::Left, false);
+        g.settle();
+        g.clear();
+    }
+
+    void droppingAWindowDoesNotHideThePointer()
+    {
+        Game g;
+        drag(g);
+        g.now += 100ms;
+        g.system(0);
+        QVERIFY(g.screen.take().isEmpty());
+        g.core.pointerAt({1060, 420}); // still follows the hand, and the rig hears it as movement
+        g.settle();
+        QCOMPARE(g.rig->heard(), QStringList{"by 30,15"});
+        g.system(1, QPoint(0, 0)); // where it was is old news by now
+        QCOMPARE(g.screen.take(), QStringList{"shape 1"});
+        g.settle();
+        QCOMPARE(g.rig->heard(), QStringList{"at 1440,555 of 1920x1080"});
+    }
+
+    void mouseLookAfterADropStillComes()
+    {
+        Game g;
+        drag(g);
+        g.system(0);
+        QCOMPARE(*g.core.flush(g.now), g.now + 1s);
+        QVERIFY(g.screen.take().isEmpty());
+        g.core.flush(g.now += 1s);
+        QCOMPARE(g.screen.take(), (QStringList{"hide", "lock"}));
+
+        Game keys; // with the bag closed by a key
+        drag(keys);
+        keys.system(0);
+        keys.core.key(KEY_I, 'I', true, 0);
+        QCOMPARE(keys.screen.take(), (QStringList{"hide", "lock"}));
+
+        Game look; // or the camera turned at once
+        drag(look);
+        look.core.button(MouseButton::Right, true);
+        look.system(0);
+        QCOMPARE(look.screen.take(), (QStringList{"hide", "lock"}));
     }
 
     void pointersGrowByWholeSteps()

@@ -24,6 +24,9 @@ namespace kumori {
 // and the rig gets positions. While the game hides it, the pointer is locked and the rig gets raw
 // movement. The switch happens the moment the rig says so, also with a button held: turning the
 // camera with the right button down depends on it.
+//
+// One exception: a rig's desktop often has no pointer for a moment after a window was dropped. That
+// is not mouse-look, so what is on screen stays there unless it lasts.
 class InputCore {
 public:
     using Clock = std::chrono::steady_clock;
@@ -39,7 +42,7 @@ public:
         std::function<void(std::span<const std::uint8_t>)> unknownPointer;
     };
 
-    InputCore(PointerBackend& backend, Events events);
+    InputCore(PointerBackend& backend, Events events, std::function<Clock::time_point()> clock = Clock::now);
 
     void setLink(std::shared_ptr<InputLink> link);
     void setPicture(const QRectF& rect, const QSize& streamSize, double devicePixelRatio);
@@ -67,6 +70,7 @@ public:
     std::optional<Clock::time_point> flush(Clock::time_point now);
 
     bool active() const { return m_active; }
+    // The game wants movement, not places.
     bool relative() const { return m_cursor.relative(); }
 
 private:
@@ -77,11 +81,14 @@ private:
     void sendPosition(bool ordered);
     void sendLocks();
     void showPointer();
+    void stopLingering();
+    void sayWhetherLocked();
 
     enum class Shown { Nothing, Toolkit, Hidden, Locked, Shape, Image };
 
     PointerBackend& m_backend;
     Events m_events;
+    std::function<Clock::time_point()> m_clock;
     std::shared_ptr<InputLink> m_link;
     std::optional<InputRecords> m_rig;
 
@@ -94,7 +101,13 @@ private:
     bool m_pointerDirty = true;
     bool m_drawnInVideo = false; // what the rig was told last
     bool m_wantInVideo = false;
-    bool m_heardCursor = false;
+
+    // The left button took hold of something here, and let go of it then.
+    std::optional<QPointF> m_dragFrom;
+    std::optional<Clock::time_point> m_dropped;
+    // The game hid its pointer, but ours stays up until then in case that was only a gap.
+    std::optional<Clock::time_point> m_lingerUntil;
+    bool m_saidLocked = false;
 
     bool m_focused = false;
     bool m_menuOpen = false;
@@ -109,6 +122,8 @@ private:
     double m_dy = 0;
     double m_wheel = 0;
     Clock::time_point m_lastSent{};
+    // When to repeat the last place on the lane that loses nothing.
+    std::optional<Clock::time_point> m_restAt;
 
     std::set<std::uint16_t> m_keys;
     std::set<std::uint16_t> m_heldModifiers; // down on the desk, whoever is listening
