@@ -1,0 +1,55 @@
+# Puts everything the app needs beside it, so that the folder runs on a computer without Qt.
+set(to "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+set(plugins "@KUMORI_QT_PLUGINS@")
+set(modules "@KUMORI_QT_QML@")
+set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM windows+pe)
+set(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL objdump)
+set(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND "@CMAKE_OBJDUMP@")
+
+# The window, the picture formats that covers and icons come in, and encrypted connections.
+set(loaded
+    platforms/qwindows imageformats/qjpeg imageformats/qwebp imageformats/qsvg
+    networkinformation/qnetworklistmanager tls/qopensslbackend)
+set(files)
+foreach(name ${loaded})
+    get_filename_component(folder ${name} DIRECTORY)
+    file(INSTALL "${plugins}/${name}.dll" DESTINATION "${to}/plugins/${folder}")
+    list(APPEND files "${plugins}/${name}.dll")
+endforeach()
+foreach(name QtQml QtQuick QtQuick/Window QtQuick/Effects)
+    file(GLOB found "${modules}/${name}/*.dll" "${modules}/${name}/qmldir")
+    file(INSTALL ${found} DESTINATION "${to}/qml/${name}")
+    list(FILTER found INCLUDE REGEX "\\.dll$")
+    list(APPEND files ${found})
+endforeach()
+
+file(GET_RUNTIME_DEPENDENCIES
+    EXECUTABLES "@KUMORI_EXE@"
+    LIBRARIES ${files}
+    RESOLVED_DEPENDENCIES_VAR needed
+    UNRESOLVED_DEPENDENCIES_VAR missing
+    DIRECTORIES @KUMORI_DLL_FOLDERS@
+    PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"
+    POST_EXCLUDE_REGEXES ".*[/\\][Ss]ystem32[/\\].*")
+file(INSTALL ${needed} DESTINATION "${to}" FOLLOW_SYMLINK_CHAIN)
+# What is left is Windows' own, unless it carries the name the other libraries here are given.
+list(FILTER missing INCLUDE REGEX "^(lib|[Qq]t6|av|SDL)")
+if(missing)
+    message(FATAL_ERROR "Not found: ${missing}")
+endif()
+file(WRITE "${to}/qt.conf" "[Paths]\nPrefix=.\nPlugins=plugins\nQmlImports=qml\n")
+
+# Each library's own terms go along with it.
+foreach(name qt6-base qt6-declarative qt6-svg qt6-websockets qt6-imageformats SDL3 openssl opus libsrtp usrsctp dav1d qrencode
+        brotli bzip2 double-conversion freetype gettext-runtime glib2 graphite2 harfbuzz icu libb2 libc++ libiconv
+        libjpeg-turbo libpng libwebp libwinpthread md4c pcre2 zlib zstd)
+    if(IS_DIRECTORY "@KUMORI_LICENSES@/${name}")
+        file(INSTALL "@KUMORI_LICENSES@/${name}" DESTINATION "${to}/licenses")
+    endif()
+endforeach()
+foreach(folder @KUMORI_DLL_FOLDERS@)
+    file(GLOB terms "${folder}/../share/licenses/ffmpeg" "${folder}/../share/licenses/libdatachannel" "${folder}/../share/licenses/qcoro")
+    if(terms)
+        file(INSTALL ${terms} DESTINATION "${to}/licenses")
+    endif()
+endforeach()
