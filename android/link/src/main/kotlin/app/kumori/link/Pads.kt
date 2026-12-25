@@ -14,7 +14,7 @@ object Btn {
     const val A = 0x1000; const val B = 0x2000; const val X = 0x4000; const val Y = 0x8000
 }
 
-class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, val product: Int, val positional: Boolean, val sticksOnRx: Boolean, val usb: Boolean = false) {
+class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, val product: Int, val positional: Boolean, val sticksOnRx: Boolean, val usb: Boolean = false, val backIsView: Boolean = false) {
     var keys = 0
     var hat = 0
     var l2Key = false
@@ -150,10 +150,13 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             has(MotionEvent.AXIS_Z) && has(MotionEvent.AXIS_RZ) &&
             !has(MotionEvent.AXIS_LTRIGGER) && !has(MotionEvent.AXIS_RTRIGGER) &&
             !has(MotionEvent.AXIS_BRAKE) && !has(MotionEvent.AXIS_GAS)
-        val pad = Pad(dev.id, dev.name, slot, dev.vendorId, dev.productId, positional, sticksOnRx)
+        // A pad with a B of its own and no Select, but with Back, has Back where others have View.
+        val backIsView = dev.hasKeys(KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_SELECT)
+            .let { (b, back, select) -> b && back && !select }
+        val pad = Pad(dev.id, dev.name, slot, dev.vendorId, dev.productId, positional, sticksOnRx, backIsView = backIsView)
         all[dev.id] = pad
-        LogBook.add("input", "player ${slot + 1}: ${dev.name} (id ${dev.id}, %04x:%04x) layout=%s sticks=%s".format(
-            dev.vendorId, dev.productId, if (positional) "positional" else "standard", if (sticksOnRx) "Z/RZ triggers" else "Z/RZ right stick",
+        LogBook.add("input", "player ${slot + 1}: %s (id ${dev.id}, %04x:%04x) layout=%s sticks=%s".format(
+            dev.name, dev.vendorId, dev.productId, if (positional) "positional" else "standard", if (sticksOnRx) "Z/RZ triggers" else "Z/RZ right stick",
         ))
         return pad
     }
@@ -233,7 +236,7 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             KeyEvent.KEYCODE_BUTTON_L2 -> p.l2Key = down
             KeyEvent.KEYCODE_BUTTON_R2 -> p.r2Key = down
             else -> {
-                val bit = bit(code)
+                val bit = bit(code, p.backIsView)
                 if (bit == 0) {
                     // Swallow it anyway: a stray controller key must not leave the app.
                     LogBook.add("key", "p${p.slot + 1} unmapped ${KeyEvent.keyCodeToString(raw)}")
@@ -303,7 +306,7 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             val now = e.eventTime
             if (now - (lastLogged[p.deviceId] ?: 0L) >= 250) {
                 lastLogged[p.deviceId] = now
-                LogBook.add("axis", "p${p.slot + 1} L(%.2f %.2f) R(%.2f %.2f) LT %.2f RT %.2f hat(%.0f %.0f) batch=%d".format(
+                LogBook.add("axis", "p${p.slot + 1} L(%.2f %.2f) R(%.2f %.2f) LT %.2f RT %.2f hat(%.0f %.0f) batch=%d".plain(
                     p.lx, p.ly, p.rx, p.ry, p.lt, p.rt, hx, hy, e.historySize,
                 ))
             }
@@ -311,9 +314,10 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         onChange(p)
     }
 
-    private fun bit(code: Int) = when (code) {
+    internal fun bit(code: Int, backIsView: Boolean) = when (code) {
         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> Btn.A
-        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> Btn.B
+        KeyEvent.KEYCODE_BUTTON_B -> Btn.B
+        KeyEvent.KEYCODE_BACK -> if (backIsView) Btn.BACK else Btn.B
         KeyEvent.KEYCODE_BUTTON_X -> Btn.X
         KeyEvent.KEYCODE_BUTTON_Y -> Btn.Y
         KeyEvent.KEYCODE_BUTTON_L1 -> Btn.LB
@@ -380,10 +384,11 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             val present = dev.hasKeys(*keys.toIntArray())
             val keyNames = keys.filterIndexed { i, _ -> present[i] }.joinToString(" ") { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_") }
             val axes = dev.motionRanges.joinToString(" ") {
-                "${MotionEvent.axisToString(it.axis).removePrefix("AXIS_")}[%.2f..%.2f flat %.2f]".format(it.min, it.max, it.flat)
+                "${MotionEvent.axisToString(it.axis).removePrefix("AXIS_")}[%.2f..%.2f flat %.2f]".plain(it.min, it.max, it.flat)
             }
-            return "id ${dev.id} \"${dev.name}\" %04x:%04x sources=0x%08x virtual=${dev.isVirtual} keys: $keyNames axes: $axes".format(
-                dev.vendorId, dev.productId, dev.sources,
+            // The name goes in as a value: one with a percent sign in it must not be read as a format.
+            return "id ${dev.id} \"%s\" %04x:%04x sources=0x%08x virtual=${dev.isVirtual} keys: $keyNames axes: $axes".format(
+                dev.name, dev.vendorId, dev.productId, dev.sources,
             )
         }
     }

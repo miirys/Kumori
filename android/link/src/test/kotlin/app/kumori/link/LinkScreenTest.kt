@@ -24,6 +24,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
 import java.io.File
 import java.time.Duration
+import java.util.Locale
 
 /**
  * The screen, frame by frame on the test's clock. With `-Dlink.shots=<folder>` it also saves a
@@ -169,6 +170,29 @@ class LinkScreenTest {
         val pads = List(4) { pad(it, listOf("Xbox Wireless Controller", "8BitDo Ultimate 2.4G Wireless Controller", "DualSense Wireless Controller", "Pro Controller")[it]) }
         pads.forEach { screen.show(it, true) }
         screen.status(Relay.Stats(), "192.0.2.1", true); pass(1000); checkLayout(); shot("9-large-text")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi", fontScale = 1.3f)
+    fun `four long names fit with large text`() {
+        listOf("SteelSeries Stratus Duo", "Logitech Cordless RumblePad 2", "PowerA Enhanced Wired Controller (USB)", "Thrustmaster eSwap Pro Controller").forEachIndexed { i, n -> screen.show(pad(i, n), true) }
+        screen.status(live(), "192.0.2.1", true); pass(1000); shot("11-long-names")
+        assertEquals(listOf("SteelSeries", "Logitech", "PowerA", "Thrustmaster"), texts().takeLast(8).filterIndexed { i, _ -> i % 2 == 1 })
+        checkLayout()
+    }
+
+    @Test fun `short names leave no brackets behind`() {
+        listOf("Controller (USB)", "Pro Controller", "Xbox Wireless Controller (USB)").forEachIndexed { i, n -> screen.show(pad(i, n), true) }
+        pass(1000)
+        assertEquals(listOf("Controller", "Pro Controller", "Xbox"), texts().takeLast(6).filterIndexed { i, _ -> i % 2 == 1 })
+    }
+
+    @Test fun `numbers look the same in every language`() {
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            screen.status(live(), "192.0.2.1", true); pass(1000)
+            assertTrue(texts().toString(), "2.4 ms" in texts())
+        } finally { Locale.setDefault(before) }
     }
 
     @Test @Config(qualifiers = "w800dp-h360dp-land-xxhdpi")

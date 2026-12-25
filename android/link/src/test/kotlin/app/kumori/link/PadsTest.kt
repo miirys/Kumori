@@ -1,5 +1,6 @@
 package app.kumori.link
 
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,13 @@ class PadsTest {
         assertEquals(26, p.ltByte())
         p.lt = 0f
         assertEquals(0, p.ltByte())
+    }
+
+    @Test fun `Back is B, unless the pad has its own B and no View`() {
+        val pads = Pads({}, {})
+        assertEquals(Btn.B, pads.bit(KeyEvent.KEYCODE_BACK, backIsView = false))
+        assertEquals(Btn.BACK, pads.bit(KeyEvent.KEYCODE_BACK, backIsView = true))
+        assertEquals(Btn.B, pads.bit(KeyEvent.KEYCODE_BUTTON_B, backIsView = true))
     }
 
     @Test fun `letting go leaves nothing held`() {
