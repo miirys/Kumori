@@ -170,6 +170,7 @@ struct MainView: View {
     private var pageBack: (() -> Void)? {
         guard let stage = gameStage else { return nil }
         return {
+            focusNote("pageBack detail=\(detail != nil) back=\(stage.back != nil)")
             // Already going: nothing more to do, and nothing for the tab bar either.
             guard detail != nil else { return }
             if let back = stage.back {
@@ -186,6 +187,7 @@ struct MainView: View {
     private func pageTakenDown() {
         // `closeDetail` clears both at once, so a picture still here was left behind.
         guard detail == nil, let stage = gameStage else { return }
+        focusNote("pageTakenDown")
         stage.back = nil
         let finish: () -> Void = { if gameStage === stage { closeDetail() } }
         if !reduced, let tile = stage.currentTile() {
@@ -212,6 +214,7 @@ struct MainView: View {
             return
         }
         queued = nil
+        focusNote("open \(source)")
         let stage = GamePageStage(game: g, origin: zoomSources.sources[source], motion: pageMotion)
         withTransaction(\.disablesAnimations, true) {
             focusReturn = nil
@@ -235,6 +238,7 @@ struct MainView: View {
     private func closeDetail() {
         gameStage?.back = nil
         let early = gameStage?.focused == false
+        focusNote("closeDetail early=\(early) queued=\(queued != nil)")
         withTransaction(\.disablesAnimations, true) {
             detail = nil
             gameStage = nil

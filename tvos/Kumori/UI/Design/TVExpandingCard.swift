@@ -222,6 +222,7 @@ struct TVExpandingCard: View {
             release: { returned = false; focused = false },
             ask: { focused = true }))
         .onChange(of: focused) { _, now in
+            focusNote("card \(id) focused=\(now) held=\(held)")
             if now { ambient?.show(backdrop ?? wide) }
             // A from a Kumori Link controller opens exactly this card.
             if now { LinkNavigator.shared.cardFocused(token, action) } else { LinkNavigator.shared.cardUnfocused(token) }

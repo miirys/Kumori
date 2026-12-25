@@ -359,8 +359,21 @@ struct TakesFocusBack: ViewModifier {
                 // Once is enough when the system is bringing it back too. After an early Back it
                 // can still be taken to the tab bar a moment later, so there it has to have stayed.
                 let enough = back.early ? 3 : 1
+                focusNote("take back early=\(back.early) spot=\(spot.frame.integral)")
+#if DEBUG
+                if FocusLog.way == "none" { return }
+#endif
                 var kept = 0
                 for _ in 0..<6 {
+                    focusNote("poll state=\(focused()) holds=\(holds) moved=\(moved())")
+#if DEBUG
+                    if FocusLog.way == "state" {
+                        if focused() { kept += 1; if kept >= enough { return } } else { kept = 0; ask() }
+                        try? await Task.sleep(for: .milliseconds(80))
+                        if Task.isCancelled || moved() { return }
+                        continue
+                    }
+#endif
                     if holds {
                         kept += 1
                         if kept >= enough { return }
