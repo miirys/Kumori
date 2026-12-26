@@ -152,7 +152,8 @@ bool InputRecords::drawPointerInVideo(bool on)
 {
     if (m_link->route() != InputLink::Route::Nvst)
         return false;
-    const std::uint8_t value = on;
+    // 3 is what a stream starts with, so the rig goes on telling of its pointer. After a 1 it did not.
+    const std::uint8_t value = on ? 3 : 0;
     return m_link->sendCommand(InputLink::Lane::Ordered, kPointerInVideo, {&value, 1});
 }
 

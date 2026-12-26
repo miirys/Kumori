@@ -4,6 +4,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
 
 #include <cmath>
 
@@ -11,19 +12,20 @@ namespace kumori {
 
 using namespace std::chrono_literals;
 
+Q_DECLARE_LOGGING_CATEGORY(nvstLog)
+
 // The commands of the control channels.
-enum Said : std::uint16_t { SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
+enum Said : std::uint16_t { Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
 enum Say : std::uint16_t {
     Ping = 0x200, PacingReport = 0x203, PictureAck = 0x204, Qos = 0x207, RtpStats = 0x208, RepeatStats = 0x20a, InputSwitch = 0x20b,
     WantKeyframe = 0x302, PointerInVideo = 0x308, PointerShapes = 0x30d, ChannelStats = 0x313, WantPackets = 0x317, Hello = 0x320, HelloToo = 0x321,
 };
 
-static constexpr std::uint32_t Self = 0x4b554d4f; // what this side calls itself in its reports
-
 static Bytes three(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Writer(12).le(a).le(b).le(c).take(); }
 
 NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
-    : m_early(c.way == 1), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)), m_video(codec),
+    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)),
+      m_video(codec),
       m_bundle(c.audioChannels, c.muted), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
 {
     m_decoder->onKeyframeNeeded = [this] { askForKeyframe(); };
@@ -34,6 +36,7 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     p.onKeyframeNeeded = [this] { askForKeyframe(); };
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
     m_bundle.onOther = [this](std::span<std::uint8_t> packet) { return m_video.offer(packet); };
+    m_bundle.onPicture = [this](View packet) { m_video.give(packet); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
 }
@@ -47,6 +50,7 @@ NvstRun::~NvstRun()
 
 const char* NvstRun::start(const NvstDeal& deal)
 {
+    m_pointerChanged = deal.pointerChanged;
     if (const char* why = m_video.listen(deal)) return why;
     return m_bundle.start(deal);
 }
@@ -81,6 +85,7 @@ static int secondsLeft(View json)
 
 void NvstRun::heard(std::uint16_t code, View payload)
 {
+    noteCommand(code, payload);
     Reader r(payload);
     switch (code) {
     case SessionTimer:
@@ -92,8 +97,8 @@ void NvstRun::heard(std::uint16_t code, View payload)
         break;
     }
     case Haptics: m_events.rumble(payload); break;
-    case CursorSystem: m_events.cursor(false, payload); break;
-    case CursorBitmap: m_events.cursor(true, payload); break;
+    case CursorSystem: pointer(InputLink::CursorSource::SystemCommand, payload); break;
+    case CursorBitmap: pointer(InputLink::CursorSource::BitmapCommand, payload); break;
     case InputVersion:
         m_version = std::max<int>(r.le<std::uint16_t>(), 1);
         wakeInput();
@@ -114,22 +119,42 @@ void NvstRun::heard(std::uint16_t code, View payload)
     }
 }
 
-// The rig takes no input before it has had all of this, in this order.
+// Which commands the rig sends, for the log, and what it says of ours. Of the others only the size
+// is written down, because some carry text about the session.
+void NvstRun::noteCommand(std::uint16_t code, View payload)
+{
+    if (code == Outcome) {
+        if (m_outcomes++ < 40) qCInfo(nvstLog).noquote() << "the rig on a command:" << QByteArray(reinterpret_cast<const char*>(payload.data()), qsizetype(std::min<std::size_t>(payload.size(), 8))).toHex(' ');
+    } else if (m_met.size() < 40 && m_met.insert(code).second) {
+        qCInfo(nvstLog).noquote() << "the rig sends command" << QString::number(code, 16) << "| bytes" << payload.size();
+    }
+}
+
+void NvstRun::pointer(InputLink::CursorSource source, View message)
+{
+    m_events.cursor(source, message);
+}
+
+// Puts the rig's two pointer settings back to what a stream begins with: 3 for how it draws its
+// pointer, 0 for a copy of it. In this state a real rig tells NVIDIA's app of its pointer.
 void NvstRun::wakeInput()
 {
     if (m_awake || !m_version || !m_greeted) return;
     m_awake = true;
     const auto say = [this](std::uint16_t code, View payload) { m_bundle.command(Bundle::Control, code, payload); };
-    const Bytes on{1};
     say(InputSwitch, three(0, 1, 0));
     // No pads yet. Each is announced when there is one.
     say(ri::PadEvent, ri::lone(ri::padRecord(0, 0, 0, 0, 0, 0, 0, 0, 0, 0), micros()));
-    say(PointerInVideo, on);
-    say(PointerShapes, on);
+    // No acceleration and Windows' middle speed, so that movement takes the rig's pointer as far as ours.
+    say(ri::RemoteInput, ri::enveloped(25, Writer(8).be(std::uint32_t(0)).be(std::uint32_t(10)), micros()));
+    // The rig keeps both settings for the next stream of the session. It draws its pointer until
+    // InputCore has one to show. Only 2 makes it tell every change: with 1 it says "hidden" once.
+    if (m_pointerChanged) say(PointerInVideo, Bytes{3});
+    say(PointerShapes, Bytes{2});
     say(Hello, three(0, 19, 0));
     say(HelloToo, three(0, 0, 0));
     say(InputSwitch, three(0, m_pictures + 1, 1));
-    say(ri::RemoteInput, ri::enveloped(13, Writer(2).le(std::uint16_t(1)), micros())); // the window has focus
+    say(ri::RemoteInput, ri::enveloped(13, Writer(2).le(std::uint16_t(1)), micros())); // rumble only comes when it is asked for
     m_events.inputVersion(m_version);
 }
 
@@ -144,7 +169,6 @@ void NvstRun::askForKeyframe()
         m_keyAt = now;
     }
     m_bundle.command(Bundle::Control, WantKeyframe, Writer(2).le(std::uint16_t(0)));
-    if (const std::uint32_t ssrc = m_ssrc) m_bundle.send(Bundle::Feedback, Writer(12).u8(0x81).u8(206).be(std::uint16_t(2)).be(Self).be(ssrc));
 }
 
 void NvstRun::askAgain(const std::vector<std::uint16_t>& missing)
@@ -214,7 +238,6 @@ void NvstRun::tick()
     if (now < m_qosAt) return;
     m_qosAt = std::max(m_qosAt + 55'556us, now - 50ms); // 18 a second
     const auto c = m_video.counters();
-    m_ssrc = c.ssrc;
     const auto low = [](qint64 v) { return std::uint32_t(v); };
     const auto jitter = low(qint64(c.jitter * 1e6 / 90000)), moved = low(std::abs(qint64(jitter) - qint64(m_lastJitter)));
     Writer q(52);
@@ -234,19 +257,6 @@ void NvstRun::tick()
         Writer a(28);
         a.le(std::uint16_t(2)).le(std::uint16_t(0)).le(n).le(low(c.requests)).le(low(c.asked)).le(low(c.resent)).le(low(c.resent)).le(low(c.askedAgain));
         m_bundle.command(Bundle::LooseControl, RepeatStats, a);
-    }
-
-    if (c.ssrc && now - m_rtcpAt >= 1s && m_bundle.isOpen(Bundle::Feedback)) {
-        // A receiver report (RFC 3550): how much was lost since the last one and in all.
-        m_rtcpAt = now;
-        const qint64 gone = std::max<qint64>(0, c.lost - m_reportLost), came = std::max<qint64>(0, c.packets - m_reportPackets);
-        const auto share = std::uint32_t(gone + came ? std::min<qint64>(255, gone * 256 / (gone + came)) : 0);
-        m_reportLost = c.lost;
-        m_reportPackets = c.packets;
-        Writer w(32);
-        w.u8(0x81).u8(201).be(std::uint16_t(7)).be(Self).be(c.ssrc).be(share << 24 | std::uint32_t(std::min<qint64>(c.lost, 0x7fffff)));
-        w.be(low(c.highest)).be(std::uint32_t(c.jitter)).zeros(8);
-        m_bundle.send(Bundle::Feedback, w);
     }
 }
 

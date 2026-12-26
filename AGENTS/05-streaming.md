@@ -28,6 +28,13 @@ The receiver in `tvos/Kumori/NVST` is ported from OpenNOW's tvOS client (MIT). `
 
 The handshake is RTSPS (OPTIONS, DESCRIBE, SETUP, ANNOUNCE, PLAY) to the control endpoints the rig advertises. Connect to exactly the endpoints the session lists. Never assume or rewrite an address. Media then comes over SRTP. `LaunchTrace` records each handshake step, so a failed native launch shows how far it got.
 
+The rig can send the picture in two ways, and Kumori knows both (`NativeWay`):
+
+- One socket: SETUP names the bundle's port (`X-GS-ClientPort`) and ANNOUNCE says `general.enableUnifiedSocket:1`. Picture, sound, control and input then share one socket. The packets of the picture are locked with the same DTLS key as the sound, not the key from ANNOUNCE, and are told apart by their RTP extension (0x4753, four words). Say nothing on the control channel before PLAY was answered.
+- Two sockets: the picture has a socket of its own, locked with the key from ANNOUNCE.
+
+On 26 December 2026 a real rig sent no packet at all with two sockets and played at 1440p with one, from the PC app. Before that the Apple TV streamed with two. So one socket is asked for first. If PLAY was answered and no packet of the picture came within a few seconds, the same rig is asked the other way before anything else is tried. The way that brought a picture is remembered and used first next time. One socket is built for the Apple TV, not yet tested on one.
+
 Fixes that made native streams smooth. Keep them:
 
 - Announce a video QoS (VQOS) maximum bitrate of at least 100 Mbps (the official client's figure) and never below twice the target. When the ceiling equalled the starting target, the rate control had no headroom: one 0.1 percent loss burst throttled a 50 Mbps 4K60 stream to about 29 Mbps with micro stutters, and it never recovered.

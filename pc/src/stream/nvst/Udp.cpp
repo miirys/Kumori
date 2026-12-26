@@ -97,6 +97,17 @@ bool Udp::wait(int ms) const
     return waitOn(&p, ms) > 0;
 }
 
+Udp::Room Udp::room() const
+{
+    Room r;
+#ifdef __linux__
+    std::uint32_t about[16]{};
+    socklen_t length = sizeof about;
+    if (::getsockopt(m_handle, SOL_SOCKET, SO_MEMINFO, about, &length) == 0 && length >= 9 * sizeof about[0]) r = {int(about[1]), int(about[8])};
+#endif
+    return r;
+}
+
 std::span<std::uint8_t> Udp::read(std::span<std::uint8_t> buffer, Peer* from) const
 {
     sockaddr_in a{};

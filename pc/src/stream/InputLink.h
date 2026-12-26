@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -53,6 +54,19 @@ public:
     // Called on the transport's thread. Hand the work on; do not block.
     // Setting an empty handler returns once no call is running.
     virtual void onCursor(CursorHandler handler) = 0;
+
+    // Whether the rig has named a pointer to show on this connection. "Hidden" does not count.
+    virtual bool pointerSeen() const { return false; }
+
+    static bool showsPointer(CursorSource source, std::span<const std::uint8_t> m)
+    {
+        switch (source) {
+        case CursorSource::Channel: return m.size() >= 2 && (m[0] | m[1]);
+        case CursorSource::SystemCommand: return m.size() >= 4 && (m[0] | m[1] | m[2] | m[3]);
+        case CursorSource::BitmapCommand: break; // a rig that sends images is telling its changes
+        }
+        return true;
+    }
 };
 
 // Passes cursor messages on. The rig sends each pointer image once, and the first ones come before
@@ -69,10 +83,13 @@ public:
     }
     void take(InputLink::CursorSource source, std::span<const std::uint8_t> message)
     {
+        if (InputLink::showsPointer(source, message)) m_seen = true;
         const std::scoped_lock hold(m_lock);
         if (m_handler) m_handler(source, message);
         else if (!m_heard && m_early.size() < kMostEarly) m_early.emplace_back(source, std::vector(message.begin(), message.end()));
     }
+
+    bool seen() const { return m_seen; }
 
 private:
     static constexpr std::size_t kMostEarly = 512;
@@ -80,6 +97,7 @@ private:
     InputLink::CursorHandler m_handler;
     std::vector<std::pair<InputLink::CursorSource, std::vector<std::uint8_t>>> m_early;
     bool m_heard = false;
+    std::atomic<bool> m_seen{false};
 };
 
 } // namespace kumori

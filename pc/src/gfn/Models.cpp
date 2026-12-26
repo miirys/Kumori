@@ -114,6 +114,7 @@ std::optional<Game> Game::from(const J& j)
         if (out.id.isEmpty()) continue; // nothing to launch
         const J lib = v["gfn"]["library"];
         out.store = v["appStore"].string();
+        out.url = v["storeUrl"].string();
         out.lastPlayed = isoDate(lib["lastPlayedDate"].string());
         out.selected = lib["selected"].isTrue();
         const auto status = lib["status"].string();

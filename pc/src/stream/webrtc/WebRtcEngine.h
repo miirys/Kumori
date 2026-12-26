@@ -54,6 +54,7 @@ private:
     std::shared_ptr<rtc::DataChannel> m_ordered, m_control, m_cursors;
     Signaling* m_signaling = nullptr;
     sdp::Offer m_offer;
+    QString m_insisted; // settings from the rig that go over ours
     QList<std::pair<QString, QString>> m_early; // candidates that came before the offer
     QElapsedTimer m_clock;
     QTimer m_wait, m_gather, m_beat;

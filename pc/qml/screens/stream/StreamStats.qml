@@ -40,10 +40,14 @@ Item {
     // Why the stream runs under its rate. It says so for a few seconds, at most once a minute; the
     // number stays amber after that.
     property double cardAt: 0
+    property bool wasShort: false
     Connections {
         target: App.player
         function onShortfallChanged() {
-            if (App.player.shortfall === "" || card.on || Date.now() - stats.cardAt < 60000) return;
+            // The words change with the numbers in them.
+            const before = stats.wasShort;
+            stats.wasShort = App.player.shortfall !== "";
+            if (before || !stats.wasShort || card.on || Date.now() - stats.cardAt < 60000) return;
             stats.cardAt = Date.now();
             why.text = App.player.shortfall;
             below.text = "Below " + stats.s.targetFps + " fps";
@@ -123,7 +127,7 @@ Item {
             Lot {
                 title: "Network"
                 rows: [["Latency", stats.n(stats.s.rttMs, 0, " ms"), stats.latency], ["Jitter", stats.n(stats.s.jitterMs, 1, " ms")],
-                    ["Packets Lost", stats.n(stats.s.lost, 0) + (stats.s.lossPct >= 0 ? " (" + stats.n(stats.s.lossPct, 2, "%)") : ""), stats.loss],
+                    ["Packets Lost", stats.n(stats.s.lost, 0) + (stats.s.lost > 0 ? " (" + stats.n(100 * stats.s.lost / (stats.s.received + stats.s.lost), 2, "%)") : ""), stats.loss],
                     ["Bitrate", stats.n(stats.s.mbps, 1, " Mbps")], ["Transport", stats.s.transport || "--"]]
             }
             Lot {

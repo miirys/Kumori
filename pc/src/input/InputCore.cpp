@@ -22,6 +22,10 @@ constexpr auto kRest = std::chrono::milliseconds(40);
 constexpr auto kDropAnswer = std::chrono::milliseconds(1000);
 constexpr auto kLongestGap = std::chrono::milliseconds(1000);
 constexpr double kDragDistance = 8;
+// Launchers hide the pointer for a moment while they start, whatever the mouse does. A game that
+// goes into mouse-look mostly does so at a key or a button, and then nothing is held back.
+constexpr auto kShortGap = std::chrono::milliseconds(700);
+constexpr auto kPressAnswer = std::chrono::milliseconds(1000);
 
 std::int16_t takeWhole(double& amount)
 {
@@ -47,6 +51,7 @@ void InputCore::setLink(std::shared_ptr<InputLink> link)
     if (m_link)
         m_rig.emplace(m_link);
     m_cursor.reset();
+    m_told = Told::Nothing;
     // A native rig paints its pointer into the video until it is told not to, and it is only told
     // once it has shown that it reports the pointer.
     m_drawnInVideo = m_wantInVideo = m_link && m_link->route() == InputLink::Route::Nvst;
@@ -98,6 +103,10 @@ void InputCore::tap(std::uint16_t vk)
 void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes)
 {
     using Source = InputLink::CursorSource;
+    // A native rig can speak of its pointer on the browser's channel and in commands. The channel
+    // is known in full, so what it covers is taken from there.
+    if (source != Source::Channel && (m_told == Told::Everything || (m_told == Told::Images && source == Source::BitmapCommand)))
+        return;
     const auto message = source == Source::Channel         ? readChannelCursor(bytes)
                          : source == Source::SystemCommand ? readSystemCursor(bytes)
                                                            : readBitmapCursor(bytes);
@@ -110,8 +119,10 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
             m_wantInVideo = !wasRelative;
         }
     } else {
+        if (source == Source::Channel && m_told != Told::Everything)
+            m_told = message->custom ? Told::Images : Told::Everything;
         m_cursor.apply(*message);
-        m_wantInVideo = false;
+        m_wantInVideo = false; // on "hidden" too: a rig that says so tells the next change as well
     }
     if (m_cursor.visible()) {
         if (std::exchange(m_lingerUntil, std::nullopt))
@@ -120,6 +131,8 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
         const auto now = m_clock();
         if (m_dropped && now - *m_dropped < kDropAnswer)
             m_lingerUntil = now + kLongestGap;
+        else if (m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
+            m_lingerUntil = now + kShortGap;
     }
     m_pointerDirty = true;
     if (wasRelative != relative()) {
@@ -180,6 +193,10 @@ void InputCore::button(MouseButton button, bool down)
         else if (!down && from && m_at && QLineF(*from, *m_at).length() >= kDragDistance)
             m_dropped = m_clock();
     }
+    if (button != MouseButton::Left) {
+        m_pressed = m_clock();
+        stopLingering();
+    }
     m_rig->button(button, down);
     m_events.activity();
 }
@@ -209,6 +226,8 @@ void InputCore::key(std::uint32_t linuxCode, char latin, bool down, std::uint32_
     if (!down) {
         if (!m_keys.erase(vk))
             return;
+        m_pressed = m_clock(); // some games show their pointer for as long as a key is held
+        stopLingering();
         if (own && std::ranges::none_of(m_keys, [own](auto held) { return modifierOf(held) == own; }))
             m_modifiers &= ~own;
         m_rig->key(vk, m_modifiers & ~own, false);
@@ -225,6 +244,7 @@ void InputCore::key(std::uint32_t linuxCode, char latin, bool down, std::uint32_
     }
     // Closing a bag with a key right after dropping something in it does start mouse-look.
     m_dropped.reset();
+    m_pressed = m_clock();
     stopLingering();
     sendMovement();
     press(vk);
@@ -254,7 +274,7 @@ std::optional<InputCore::Clock::time_point> InputCore::flush(Clock::time_point n
         if (!m_active)
             again = now + kRetry;
     }
-    if (m_rig && m_drawnInVideo != m_wantInVideo) {
+    if (m_rig && m_rig->ready() && m_drawnInVideo != m_wantInVideo) { // waking the input turns it on
         if (m_rig->drawPointerInVideo(m_wantInVideo)) {
             m_drawnInVideo = m_wantInVideo;
             m_pointerDirty = true;
@@ -393,6 +413,7 @@ void InputCore::releaseHeld()
     m_moved = false;
     m_dragFrom.reset();
     m_dropped.reset();
+    m_pressed.reset();
     m_restAt.reset();
     m_dx = m_dy = m_wheel = 0;
 }

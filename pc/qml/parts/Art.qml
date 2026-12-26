@@ -9,6 +9,7 @@ ShaderEffect {
     property real scrim: 0
     property real dissolve: 0
     property real dim: 0
+    readonly property real glow: 0
     property real shade: 0
     property color empty: "transparent"
     property point focal: Qt.point(0.5, 0.5)

@@ -24,7 +24,8 @@ Item {
     Accessible.focused: activeFocus
     Accessible.onPressAction: clicked()
 
-    HoverHandler { id: hover }
+    property real reach: 0           // how far around it still counts as pointing at it
+    HoverHandler { id: hover; margin: press.reach }
     readonly property bool pointedAt: hover.hovered && App.mouse && App.pointing
     onPointedAtChanged: if (pointedAt && followsPointer) forceActiveFocus(Qt.MouseFocusReason)
     TapHandler {

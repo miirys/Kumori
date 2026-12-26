@@ -29,7 +29,9 @@ Frames::Client::~Client() { Frames::shared().remove(this); }
 
 Frames& Frames::shared()
 {
-    static Frames f;
+    // Never taken down. Something can still be moving when the app ends, and by then the part of Qt
+    // that a running animation signs off from is gone.
+    static Frames& f = *new Frames;
     return f;
 }
 

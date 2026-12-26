@@ -57,9 +57,8 @@ std::optional<CursorMessage> readChannelCursor(std::span<const std::uint8_t> mes
 // NVST command 0x010f: one of the standard pointers.
 std::optional<CursorMessage> readSystemCursor(std::span<const std::uint8_t> payload);
 
-// NVST command 0x0110: the game's own pointer. Its layout is not documented anywhere, so this
-// accepts a payload only when one known way of writing such a message explains every byte of it.
-// Anything else is empty, and the rig is left to draw that pointer into the video.
+// NVST command 0x0110: the game's own pointer, or only the id of one that was sent before.
+// Empty when it cannot be read, and the rig is left to draw that pointer into the video.
 std::optional<CursorMessage> readBitmapCursor(std::span<const std::uint8_t> payload);
 
 // What the pointer should be right now, after the messages so far.

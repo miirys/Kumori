@@ -27,7 +27,8 @@ public:
 
 signals:
     void opened();
-    void offered(const QString& sdp);
+    // `insisted` holds settings the rig wants whatever the answer says.
+    void offered(const QString& sdp, const QString& insisted);
     void candidate(const QString& candidate, const QString& mid);
     // `why` is one of a few fixed words, never the server's own text.
     void closed(const QString& why);

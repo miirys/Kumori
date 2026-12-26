@@ -33,6 +33,7 @@ class Settings : public QObject {
     Q_PROPERTY(bool dlssRays READ dlssRays WRITE setDlssRays NOTIFY changed)
     Q_PROPERTY(QString dlssFrames READ dlssFrames WRITE setDlssFrames NOTIFY changed)
     Q_PROPERTY(bool fullscreen READ fullscreen WRITE setFullscreen NOTIFY changed)
+    Q_PROPERTY(bool discord READ discord WRITE setDiscord NOTIFY changed)
     // Goes up when a game's store is changed.
     Q_PROPERTY(int storeRevision READ storeRevision NOTIFY changed)
     Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
@@ -44,12 +45,12 @@ public:
     int fps() const { return value("fps", 60).toInt(); }
     int bitrate() const { return value("bitrate", 0).toInt(); }
     bool reflex() const { return value("reflex", true).toBool(); }
-    // The version in which the native connection last brought no picture, and when.
+    // Which form of the native connection last brought no picture, and when.
     QString nativeFailedIn() const { return value("nativeFailedIn").toString(); }
     QDateTime nativeFailedAt() const { return value("nativeFailedAt").toDateTime(); }
-    void setNativeFailed(const QString& version)
+    void setNativeFailed(const QString& route)
     {
-        keep("nativeFailedIn", version);
+        keep("nativeFailedIn", route);
         keep("nativeFailedAt", QDateTime::currentDateTimeUtc());
     }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
@@ -64,6 +65,7 @@ public:
     bool dlssRays() const { return value("dlssRays", false).toBool(); }
     QString dlssFrames() const { return value("dlssFrames", QStringLiteral("game")).toString(); }
     bool fullscreen() const { return value("fullscreen", true).toBool(); }
+    bool discord() const { return value("showOnDiscord", true).toBool(); }
     bool reduceMotion() const { return value("reduceMotion", false).toBool(); }
 
     int storeRevision() const { return m_storeRevision; }
@@ -84,6 +86,7 @@ public:
     void setDlssRays(bool v) { set("dlssRays", v); }
     void setDlssFrames(const QString& v) { set("dlssFrames", v); }
     void setFullscreen(bool v) { set("fullscreen", v); }
+    void setDiscord(bool v) { set("showOnDiscord", v); }
     void setReduceMotion(bool v) { set("reduceMotion", v); }
 
     // Off, compact, detailed, and round again.

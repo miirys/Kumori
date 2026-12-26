@@ -18,6 +18,14 @@ static constexpr int EnoughAgreed = 4;
 
 // ---- One packet ----
 
+bool Pictures::isOne(View rtp)
+{
+    Reader r(rtp);
+    const auto b0 = r.u8();
+    r.skip(11 + (b0 & 0x0f) * 4);
+    return b0 & 0x10 && r.be<std::uint16_t>() == 0x4753 && r.be<std::uint16_t>() == 4 && r.ok();
+}
+
 void Pictures::packet(View rtp, Clock::time_point now)
 {
     Reader r(rtp);

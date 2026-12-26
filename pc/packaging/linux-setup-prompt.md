@@ -18,7 +18,7 @@ Install Kumori on this Linux computer and make sure that it starts. Kumori is a 
    - Intel: check that `flatpak list --user --runtime` has `org.freedesktop.Platform.VAAPI.Intel`, and install the version that fits the runtime if it doesn't.
    - AMD needs nothing more.
 
-5. Start it with `flatpak run app.kumori.Kumori`, or `kumori` on NixOS. Look at what it prints for a few seconds. A window with the sign-in page means that it works. Leave the sign-in to me, and never ask me for my password or a code.
+5. Start it apart from your own shell, so that it stays open when your command or terminal ends: `setsid -f flatpak run app.kumori.Kumori > /tmp/kumori-start.log 2>&1`, or the same with `kumori` on NixOS. Look at that file after a few seconds. A window with the sign-in page means that it works. Leave it open and never stop it yourself, because I may already be using it. Leave the sign-in to me, and never ask me for my password or a code.
 
 6. If a controller is connected but not seen, install the distribution's `game-devices-udev` or `steam-devices` package and have me plug it in again.
 

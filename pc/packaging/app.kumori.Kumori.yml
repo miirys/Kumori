@@ -15,6 +15,12 @@ finish-args:
   - --device=all
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.ScreenSaver
+  # Discord, to show the game being played: installed on the system, or from Flatpak.
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+  - --filesystem=xdg-run/app/com.discordapp.DiscordCanary:create
+  - --filesystem=xdg-run/app/dev.vencord.Vesktop:create
+  - --filesystem=xdg-run/.flatpak/dev.vencord.Vesktop:create
 cleanup:
   - /include
   - /lib/cmake

@@ -2,6 +2,7 @@
 // Each service is one address: the rig, the control address from the list, or the region. It shows
 // which of them Kumori asks and what it makes of the answers, and nothing about NVIDIA's own.
 
+#include "app/StreamHealth.h"
 #include "gfn/Cloudmatch.h"
 #include "pretend.h"
 
@@ -102,6 +103,21 @@ private slots:
         rig = std::make_unique<Service>(m_dir.path());
         control = std::make_unique<Service>(m_dir.path());
         region = std::make_unique<Service>(m_dir.path());
+    }
+
+    void lowFrameRate()
+    {
+        const auto why = &FrameHealth::why;
+        // Over the browser route a rig repeats pictures to hold the rate, so fewer is a fault.
+        QCOMPARE(why(120, 81, 81, 240, false), Shortfall::Arriving);
+        // A native one follows the game, down to half the rate.
+        QCOMPARE(why(120, 81, 81, 240, true), Shortfall::None);
+        QCOMPARE(why(120, 50, 50, 240, true), Shortfall::Arriving);
+        // What arrives and is not shown is this computer's doing either way.
+        QCOMPARE(why(120, 60, 100, 240, true), Shortfall::Dropping);
+        QCOMPARE(why(120, 60, 120, 240, false), Shortfall::Dropping);
+        // A 60 Hz display shows 60 of 100, and that is all it can.
+        QCOMPARE(why(120, 60, 100, 60, true), Shortfall::None);
     }
 
     void theRigItself()

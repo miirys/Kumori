@@ -45,6 +45,7 @@ So the rule in Kumori is:
 
 - Up to 1080p at 60 fps: ask as the TV client, stream over WebRTC.
 - Anything above 1080p, or above 60 fps: ask as the native client, stream over NVST.
+- If a native rig answers but sends no picture, ask the same rig the other way first (one socket or two, see 05).
 - If the native route fails (refused, no picture, handshake error): fall back to the TV client at 1080p60 and tell the player in one plain sentence that the stream fell back and why.
 - Do not fall back when the network is down, when the session is gone, or on a reconnect to a rig that already streamed natively. None of these says anything about the route. After a failed mode change, go back to the mode that played.
 
@@ -152,7 +153,7 @@ WebRTC, data channel `cursor_channel`. One message is, in order: kind (1 byte, 0
 - Id 0 means the game wants raw movement. The position counts only in the message that ends that.
 - NVIDIA enlarges a pointer only by whole numbers, by screen scale divided by the message's scale, and never by the size of the window.
 
-NVST, control commands. `0x0308` with one byte says whether the rig paints its pointer into the video. `0x030d` asks for pointer updates. `0x010f` is a standard pointer: id (4 bytes, little endian) and optionally the position. `0x0110` is the game's own image. The layout of `0x0110` is not known. The desktop app accepts it only when a plain layout explains every byte, otherwise asks the rig to paint that pointer, and keeps up to 20 such messages in `~/.local/state/kumori/pointer-samples`. One file from a native session in a game with its own pointer (League of Legends, Path of Exile) should settle it.
+NVST, control commands. `0x0308` with one byte says whether the rig paints its pointer into the video. `0x030d` asks for pointer updates: with 2 the rig tells every change, with 1 a real one said "hidden" once and nothing more. `0x010f` is a standard pointer: id (4 bytes, little endian, 0 for hidden), and optionally the position (2 and 2 bytes) and a byte that is 1 when the game keeps its pointer inside the window. `0x0110` is the game's own image: id (4), image length (2), and with a length also two bytes of unknown use, hotspot x and y (2 each) and the image as a BMP file. Behind that, optionally, come the position, the same byte and the scale in percent (2). Without a length it is the image already sent under that id. The images are 32 bit BMP files whose fourth byte is alpha although the header does not say so. An image that cannot be read is left for the rig to paint, and up to 20 such messages are kept in `~/.local/state/kumori/pointer-samples`. This was read from NVIDIA's app and from messages others have published. Kumori has not met a `0x0110` on a real rig yet. Remote input of type 25 sets the rig's mouse: acceleration and speed (4 bytes each, big endian). NVIDIA's app sends 0 and 10 at the start.
 
 Keyboard details from the same source:
 

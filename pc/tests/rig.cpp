@@ -60,7 +60,23 @@ struct Rig {
     std::vector<std::uint16_t> again;
     std::atomic<int> resent{0}, acks{0}, keys{0}, qos{0}, inputs{0}, pads{0}, reports{0}, punched{0}, wrongName{0};
     std::atomic<bool> control{false};
+    // The pointer, as a real rig has it: told 2 it names the pointer and every change, told 1 it says
+    // "hidden" once, told nothing it says nothing. It keeps both settings for the next stream of the
+    // session, and KEPT="0 2" starts it with those. POINTER=hidden is a game in mouse-look.
+    int capture = 3, mimic = 0;
+    std::uint32_t channels = 0;
+    std::atomic<int> pictureCount{0};
+    void namePointer(bool shown)
+    {
+        Writer w;
+        w.le(std::uint32_t(shown));
+        if (shown) w.le(std::uint16_t(32780)).le(std::uint16_t(32790)).u8(1);
+        say(0x10f, w);
+        fprintf(stderr, "rig: pointer %s, settings %d and %d\n", shown ? "named" : "hidden", capture, mimic);
+    }
     std::atomic<bool> shared{false}; // the pictures go to the bundle's socket
+    std::array<std::uint8_t, 44> soundKey{};
+    std::atomic<bool> soundKeyed{false};
 
     const Peer& pictures() const { return shared ? bundlePeer : videoPeer; }
 
@@ -139,6 +155,7 @@ struct Rig {
             i.snd_sid = std::uint16_t(stream);
             i.snd_ppid = htonl(50);
             usrsctp_sendv(association, &ack, 1, nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
+            channels |= 1u << stream;
             if (stream == 0) {
                 control = true;
                 say(0x20e, Writer().le(std::uint16_t(3)));
@@ -160,6 +177,14 @@ struct Rig {
             else if (code == 0x206) ++inputs;
             else if (code == 0x20d) ++pads;
             else if (code == 0x302) ++keys;
+            else if (code == 0x308) {
+                capture = p.u8();
+                fprintf(stderr, "rig: pointer in the video %d\n", capture);
+            } else if (code == 0x30d) {
+                mimic = p.u8();
+                fprintf(stderr, "rig: pointer shapes %d\n", mimic);
+                if (mimic) namePointer(mimic == 2 && qgetenv("POINTER") != "hidden");
+            }
             else if (code == 0x317) {
                 p.skip(2);
                 for (int n = p.u8(); n > 0; --n) {
@@ -215,15 +240,15 @@ struct Rig {
                     if (shaken) {
                         std::uint8_t k[88];
                         SSL_export_keying_material(ssl, k, sizeof k, "EXTRACTOR-dtls_srtp", 19, nullptr, 0, 0);
-                        std::uint8_t master[44];
-                        std::memcpy(master, k + 32, 32);
-                        std::memcpy(master + 32, k + 76, 12);
+                        std::memcpy(soundKey.data(), k + 32, 32);
+                        std::memcpy(soundKey.data() + 32, k + 76, 12);
                         srtp_policy_t policy{};
                         srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
                         srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtcp);
                         policy.ssrc.type = ssrc_any_outbound;
-                        policy.key = master;
+                        policy.key = soundKey.data();
                         srtp_create(&audio, &policy);
+                        soundKeyed = true;
                     }
                 }
                 std::array<std::uint8_t, 4096> record;
@@ -279,13 +304,16 @@ struct Rig {
         const auto coded = picturesOf(clip);
         srtp_policy_t policy{};
         // RIG=long locks the pictures with the longer proof and does not say so. RIG=silent sends none.
-        // RIG=shared sends them to the bundle's socket and says so, RIG=nameless does it without
-        // naming a place for them, and RIG=asked only when it was announced (WAY=2).
-        if (qgetenv("RIG") == "long") srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
+        // Asked for one socket (WAY=0) it does what a real one did: they go to the bundle's socket,
+        // locked with the sound's key. RIG=shared offers that by itself and RIG=nameless names no
+        // place for them. Both keep the pictures' own key.
+        const bool own = !shared || qgetenv("RIG") == "shared" || qgetenv("RIG") == "nameless";
+        while (!own && !soundKeyed && !quit) std::this_thread::sleep_for(1ms);
+        if (!own || qgetenv("RIG") == "long") srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
         else srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
         policy.rtcp = policy.rtp;
         policy.ssrc.type = ssrc_any_outbound;
-        policy.key = key.data();
+        policy.key = own ? key.data() : soundKey.data();
         policy.window_size = 1024;
         policy.allow_repeat_tx = 1;
         srtp_ctx_t* srtp = nullptr;
@@ -350,6 +378,7 @@ struct Rig {
                 done += here;
             }
             ++index;
+            ++pictureCount;
         }
         srtp_dealloc(srtp);
     }
@@ -364,6 +393,7 @@ static int serve(const QStringList& args)
     rig.percent = args[4].toInt();
     rig.lossPerThousand = args[5].toInt();
     rig.prepare();
+    if (const auto kept = qgetenv("KEPT").split(' '); kept.size() == 2) rig.capture = kept[0].toInt(), rig.mimic = kept[1].toInt();
     QWebSocketServer server(u"rig"_s, QWebSocketServer::SecureMode);
     QFile c(args[3] + u"/cert.pem"_s), k(args[3] + u"/key.pem"_s);
     if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return 2;
@@ -387,7 +417,8 @@ static int serve(const QStringList& args)
             if (method != u"GET_PARAMETER") fprintf(stderr, "rig: %s\n", qPrintable(text.section(u"\r\n"_s, 0, 0)));
             if (method == u"DESCRIBE") {
                 more = "Session: abc;timeout=60\r\n";
-                body = QByteArray("v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.enableUnifiedSocket:") + (qgetenv("RIG") == "shared" ? "1" : "0") + "\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
+                body = QByteArray("v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.enableUnifiedSocket:") + (qgetenv("RIG") == "shared" ? "1" : "0") + "\r\na=x-nv-runtime.mouseCursorCapture:" + QByteArray::number(rig.capture) + "\r\na=x-nv-runtime.mimicRemoteCursor:" + QByteArray::number(rig.mimic)
+                    + "\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
                     + "\r\na=x-nv-general.iceUserNameFragmentV2:rigs\r\na=x-nv-general.icePasswordV2:" + QByteArray::fromStdString(Password)
                     + "\r\na=nv-audio-surround-opus-params: 64204123500;85306123457;\r\n;;\r\nm=video 0 RTP/AVP 96\r\na=control:streamid=video/0\r\n";
             } else if (method == u"SETUP") {
@@ -400,12 +431,13 @@ static int serve(const QStringList& args)
                 rig.key.assign(key.begin(), key.end());
                 rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
                 rig.user = value("general.iceUserNameFragmentV2").toStdString();
-                rig.shared = value("general.enableUnifiedSocket") == u"1" && !qgetenv("RIG").isEmpty();
+                rig.shared = value("general.enableUnifiedSocket") == u"1";
                 fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
                         qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")));
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });
                 rig.bundleThread = std::thread([&rig] { rig.runBundle(); });
             } else if (method == u"PLAY") {
+                fprintf(stderr, "rig: channels %x before PLAY\n", rig.channels);
                 rig.playing = true;
             } else if (method == u"GET_PARAMETER") {
                 code = 551;
@@ -417,6 +449,7 @@ static int serve(const QStringList& args)
             if (method == u"TEARDOWN") {
                 fprintf(stderr, "rig: resent %d, acks %d, keyframes asked %d, qos %d, inputs %d, pads %d, rtcp %d, punches %d (%d under a wrong name)\n", int(rig.resent), int(rig.acks),
                         int(rig.keys), int(rig.qos), int(rig.inputs), int(rig.pads), int(rig.reports), int(rig.punched), int(rig.wrongName));
+                fprintf(stderr, "rig: keeps %d %d\n", rig.capture, rig.mimic);
                 QTimer::singleShot(200, [&rig] {
                     rig.quit = true;
                     rig.videoThread.join();
@@ -481,6 +514,8 @@ int main(int argc, char** argv)
         if (c.feed->take(more)) c.feed->shown(), ++shown;
     });
     draw.start(5);
+    std::array<std::atomic<int>, 3> pointers{};
+    e->input()->onCursor([&](InputLink::CursorSource source, View) { ++pointers[std::size_t(source)]; });
     QTimer mouse;
     QObject::connect(&mouse, &QTimer::timeout, [&] {
         const auto l = e->input();
@@ -494,12 +529,13 @@ int main(int argc, char** argv)
         const auto s = e->stats();
         fprintf(stderr, "player: %lld decoded, %d shown, %lld packets, %lld lost, rtt %.2f ms, jitter %.2f ms, decode %.2f ms by %s, sound %s\n", s.framesDecoded, shown, s.packetsReceived,
                 s.packetsLost, s.rttMs, s.jitterMs, s.decodeMs, qPrintable(s.decoder), qPrintable(s.audio));
-        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d\n", ready ? "ready" : "not ready", warnings, rumbles, stopped);
+        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d, pointers %d and %d, %s\n", ready ? "ready" : "not ready", warnings, rumbles, stopped, pointers[0].load(), pointers[1].load(), e->input()->pointerSeen() ? "seen" : "none seen");
         auto* t = new QElapsedTimer;
         t->start();
         e->close().then(&app, [&, t] {
             fprintf(stderr, "player: closed in %lld ms\n", t->elapsed());
             mouse.stop(); // it speaks to the engine
+            e->input()->onCursor({});
             delete e;
             rig.waitForFinished(1500);
             app.quit();

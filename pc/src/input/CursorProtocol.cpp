@@ -4,7 +4,6 @@
 #include <QLoggingCategory>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace kumori {
@@ -26,11 +25,37 @@ std::uint32_t little(Bytes b, std::size_t at, int width)
     return v;
 }
 
+// Native rigs write a pointer as a 32 bit BMP with the oldest header. Qt takes those as opaque,
+// though the fourth byte of each pixel says how much of it shows.
+void restoreAlpha(QImage& image, Bytes file)
+{
+    if (file.size() < 54 || file[0] != 'B' || file[1] != 'M' || little(file, 28, 2) != 32 || little(file, 30, 4) != 0)
+        return;
+    const int width = image.width(), height = image.height();
+    const std::size_t first = little(file, 10, 4), count = std::size_t(width) * height;
+    if (first + count * 4 > file.size())
+        return;
+    std::uint32_t any = 0;
+    for (std::size_t i = 0; i < count; ++i)
+        any |= little(file, first + i * 4, 4);
+    if (any && !qAlpha(any))
+        return; // colours, but the fourth byte was never filled in
+    const bool bottomUp = std::int32_t(little(file, 22, 4)) > 0;
+    image = QImage(width, height, QImage::Format_ARGB32);
+    std::size_t at = first;
+    for (int y = 0; y < height; ++y) {
+        auto* row = reinterpret_cast<QRgb*>(image.scanLine(bottomUp ? height - 1 - y : y));
+        for (int x = 0; x < width; ++x, at += 4)
+            row[x] = little(file, at, 4);
+    }
+}
+
 QImage decode(const QByteArray& file)
 {
     QImage image = QImage::fromData(file);
     if (image.isNull() || image.width() > kLargestPointer || image.height() > kLargestPointer)
         return {};
+    restoreAlpha(image, {reinterpret_cast<const std::uint8_t*>(file.constData()), std::size_t(file.size())});
     return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
@@ -85,8 +110,8 @@ std::optional<CursorMessage> readChannelCursor(Bytes b)
 
 std::optional<CursorMessage> readSystemCursor(Bytes b)
 {
-    // id (u32), then maybe the position. Longer payloads have been seen described with a
-    // visibility byte behind that; it was never confirmed, and id 0 already says "hidden".
+    // id (u32), then maybe the position, then maybe a byte that is 1 when the game keeps its pointer
+    // inside the window. That byte does not say whether there is a pointer: only id 0 hides it.
     if (b.size() < 4)
         return {};
     CursorMessage m;
@@ -98,73 +123,32 @@ std::optional<CursorMessage> readSystemCursor(Bytes b)
 
 std::optional<CursorMessage> readBitmapCursor(Bytes b)
 {
-    if (auto same = readChannelCursor(b); same && same->custom && same->image && !same->image->pixels.isNull())
-        return same;
-
-    // The official client logs an id and a size for this command, in that order. These are the
-    // plain ways to lay out the rest: i id, s image bytes, w/h dimensions, x/y hotspot, two-byte
-    // fields in capitals. A payload has to match one exactly, down to its last byte.
-    static constexpr std::array<const char*, 12> kLayouts{
-        "iswhxy", "isxywh", "iwhxys", "ixywhs", "iwhxy", "ixywh",
-        "isWHXY", "isXYWH", "iWHXYs", "iXYWHs", "iWHXY", "iXYWH",
-    };
-    std::optional<CursorMessage> found;
-    for (const char* layout : kLayouts) {
-        std::uint32_t id = 0, size = 0, w = 0, h = 0, x = 0, y = 0;
-        bool sized = false, fits = true;
-        std::size_t at = 0;
-        for (const char* f = layout; *f && fits; ++f) {
-            const int width = *f < 'a' ? 2 : 4;
-            if (at + width > b.size()) {
-                fits = false;
-                break;
-            }
-            const auto v = little(b, at, width);
-            at += width;
-            switch (*f | 0x20) {
-            case 'i': id = v; break;
-            case 's': size = v; sized = true; break;
-            case 'w': w = v; break;
-            case 'h': h = v; break;
-            case 'x': x = v; break;
-            case 'y': y = v; break;
-            }
-        }
-        if (!fits || w == 0 || h == 0 || w > kLargestPointer || h > kLargestPointer || x >= w || y >= h)
-            continue;
-        const std::size_t left = b.size() - at;
-        // Behind the image there may be the position, as in the messages that are known.
-        for (const std::size_t tail : {std::size_t(0), std::size_t(4)}) {
-            if (left <= tail)
-                continue;
-            const std::size_t length = left - tail;
-            if (sized && size != length)
-                continue;
-            QImage pixels;
-            const auto* data = b.data() + at;
-            if (length == std::size_t(w) * h * 4)
-                pixels = QImage(data, int(w), int(h), int(w) * 4, QImage::Format_ARGB32)
-                             .convertToFormat(QImage::Format_ARGB32_Premultiplied);
-            else
-                pixels = decode(QByteArray(reinterpret_cast<const char*>(data), qsizetype(length)));
-            if (pixels.size() != QSize(int(w), int(h)))
-                continue;
-            CursorMessage m;
-            m.custom = true;
-            m.id = id;
-            m.image = PointerImage{pixels, QPoint(int(x), int(y)), 1};
-            if (tail)
-                m.position.emplace(std::uint16_t(little(b, at + length, 2)), std::uint16_t(little(b, at + length + 2, 2)));
-            // Native rigs have been seen pushing shapes all through mouse-look.
-            m.endsMouseLook = m.position.has_value();
-            // Two readings that disagree about where the pointer points mean neither is proven.
-            if (found && (found->image->pixels.size() != pixels.size() || found->image->hotspot != m.image->hotspot))
-                return {};
-            if (!found)
-                found = std::move(m);
-        }
+    // id (u32), image length (u16). With an image: two bytes of unknown use, hotspot x and y (u16),
+    // the image as a BMP file. Then maybe the position (u16, u16), maybe the byte that
+    // `readSystemCursor` describes, maybe the scale in percent (u16).
+    if (b.size() < 6)
+        return {};
+    const std::size_t length = little(b, 4, 2), head = length ? 12 : 6;
+    std::size_t at = head + length;
+    if (at > b.size())
+        return {};
+    CursorMessage m;
+    m.custom = true;
+    m.id = little(b, 0, 4);
+    if (at + 4 <= b.size()) {
+        m.position.emplace(std::uint16_t(little(b, at, 2)), std::uint16_t(little(b, at + 2, 2)));
+        at += 4;
     }
-    return found;
+    // Rigs have been seen pushing shapes all through mouse-look. The one that ends it has a place.
+    m.endsMouseLook = m.position.has_value();
+    if (length) {
+        const QImage pixels = decode(QByteArray(reinterpret_cast<const char*>(b.data() + head), qsizetype(length)));
+        if (pixels.isNull())
+            return {};
+        const auto percent = at + 3 <= b.size() ? little(b, at + 1, 2) : 0;
+        m.image = PointerImage{pixels, QPoint(int(little(b, 8, 2)), int(little(b, 10, 2))), percent ? percent / 100.0 : 1};
+    }
+    return m;
 }
 
 void CursorModel::apply(const CursorMessage& m)

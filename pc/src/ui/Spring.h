@@ -3,6 +3,7 @@
 #include <QAbstractAnimation>
 #include <QElapsedTimer>
 #include <QObject>
+#include <QQmlParserStatus>
 #include <QtQml/qqmlregistration.h>
 
 #include <functional>
@@ -58,8 +59,9 @@ private:
 };
 
 // The same spring for the interface: set `to`, read `value`.
-class Spring : public QObject, public Frames::Client {
+class Spring : public QObject, public Frames::Client, public QQmlParserStatus {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
     Q_PROPERTY(double to READ to WRITE setTo NOTIFY toChanged)
     Q_PROPERTY(double value READ value NOTIFY valueChanged)
@@ -78,6 +80,9 @@ public:
     Q_INVOKABLE void snap(double v);
     Q_INVOKABLE void push(double velocity);
     bool frame(double dt) override;
+    void classBegin() override {}
+    // From here on a new `to` is somewhere to go, also for one that was made without any.
+    void componentComplete() override { m_started = true; }
 
 signals:
     void toChanged();

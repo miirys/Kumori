@@ -97,7 +97,7 @@ Item {
     }
 
     // The same spring the cards open on, so the row and the card move as one.
-    Spring { id: slide; response: App.reduced ? 0.09 : 0.46; damping: 1; near: 0.05 }
+    Spring { id: slide; response: App.reduced ? 0.09 : 0.4; damping: 1; near: 0.05 }
     onRestChanged: Qt.callLater(settle)
 
     Words {

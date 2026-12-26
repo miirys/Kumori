@@ -59,6 +59,14 @@ bool VideoPort::take(std::span<std::uint8_t> datagram)
     return true;
 }
 
+void VideoPort::give(View packet)
+{
+    std::scoped_lock hold(m_work);
+    if (m_quit) return;
+    ++m_heard.shared;
+    m_pictures.packet(packet, Pictures::Clock::now());
+}
+
 bool VideoPort::offer(std::span<std::uint8_t> datagram)
 {
     std::scoped_lock hold(m_work);

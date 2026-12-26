@@ -23,6 +23,7 @@ struct Variant {
 public:
     QString id;
     QString store;
+    QString url; // its page in that store
     QDateTime lastPlayed;
     bool selected = false; // picked on the account
     bool owned = false;    // in the player's library on that store

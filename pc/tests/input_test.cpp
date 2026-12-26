@@ -109,6 +109,23 @@ QByteArray channelMessage(bool custom, int id, QPoint hot, const QByteArray& fil
     return m;
 }
 
+// As a native rig writes them: 32 bit, the oldest header, the bottom row first.
+QByteArray bmp(const QImage& image)
+{
+    const int w = image.width(), h = image.height();
+    QByteArray file = "BM" + u32(54 + w * h * 4) + u32(0) + u32(54) + u32(40) + u32(w) + u32(h) + u16(1) + u16(32) + u32(0)
+                      + u32(w * h * 4) + QByteArray(16, '\0');
+    for (int y = h; y-- > 0;)
+        for (int x = 0; x < w; ++x)
+            file += u32(image.pixel(x, y));
+    return file;
+}
+
+QByteArray bitmapMessage(quint32 id, QPoint hot, const QByteArray& file, const QByteArray& ending = {})
+{
+    return u32(id) + u16(int(file.size())) + u16(1) + u16(hot.x()) + u16(hot.y()) + file + ending;
+}
+
 std::span<const std::uint8_t> span(const QByteArray& b)
 {
     return {reinterpret_cast<const std::uint8_t*>(b.constData()), std::size_t(b.size())};
@@ -149,6 +166,12 @@ struct Game {
     {
         core.cursorMessage(InputLink::CursorSource::Channel, span(channelMessage(false, id, {}, {}, at)));
     }
+    // Hidden for longer than a gap.
+    void mouseLook()
+    {
+        system(0);
+        core.flush(now += 1s);
+    }
 };
 
 } // namespace
@@ -171,17 +194,75 @@ private slots:
             QVERIFY(!readChannelCursor(span(whole.first(n))));
     }
 
-    void bitmapCursorNeedsEveryByte()
+    void systemCursor()
     {
-        const QByteArray file = png(24);
-        const QByteArray good = u32(9) + u32(quint32(file.size())) + u32(24) + u32(24) + u32(5) + u32(6) + file;
-        const auto m = readBitmapCursor(span(good));
-        QVERIFY(m && m->image);
-        QCOMPARE(m->image->hotspot, QPoint(5, 6));
-        QVERIFY(!m->endsMouseLook);
-        QVERIFY(!readBitmapCursor(span(good + "x")));
-        QVERIFY(!readBitmapCursor(span(good.chopped(1))));
+        // As a real rig sent it. The last byte is about the window, so 0 there hides nothing.
+        for (const char* ending : {"01", "00", ""}) {
+            const auto m = readSystemCursor(span(QByteArray::fromHex(QByteArray("010000000c801680") + ending)));
+            QVERIFY(m && m->position);
+            QCOMPARE(m->id, 1u);
+            QCOMPARE(m->position->first, 0x800c);
+            QCOMPARE(m->position->second, 0x8016);
+        }
+    }
+
+    void bitmapCursor()
+    {
+        QImage image(44, 44, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        image.setPixel(0, 0, qRgba(255, 0, 0, 255));
+        image.setPixel(1, 0, qRgba(0, 255, 0, 128));
+        // The sizes and first bytes of a real one.
+        const QByteArray start = QByteArray::fromHex("ed030000761e010000000000424d761e00000000000036000000280000002c0000002c00000001002000");
+        const QByteArray real = bitmapMessage(1005, {0, 0}, bmp(image), QByteArray::fromHex("016400"));
+        QCOMPARE(real.size(), 7813);
+        QVERIFY(real.startsWith(start));
+        auto m = readBitmapCursor(span(real));
+        QVERIFY(m && m->custom && m->image && !m->position && !m->endsMouseLook);
+        QCOMPARE(m->id, 1005u);
+        QCOMPARE(m->image->scale, 1.0);
+        QCOMPARE(m->image->pixels.pixel(0, 0), qRgba(255, 0, 0, 255));
+        QCOMPARE(qAlpha(m->image->pixels.pixel(1, 0)), 128);
+        QCOMPARE(qAlpha(m->image->pixels.pixel(0, 43)), 0);
+
+        const QByteArray placed = bitmapMessage(9, {3, 4}, bmp(image.copy(0, 0, 8, 8)), QByteArray::fromHex("a349d472019600"));
+        m = readBitmapCursor(span(placed));
+        QVERIFY(m && m->image && m->position && m->endsMouseLook);
+        QCOMPARE(m->image->hotspot, QPoint(3, 4));
+        QCOMPARE(m->image->scale, 1.5);
+        QCOMPARE(m->position->first, 0x49a3);
+        for (qsizetype n = 0; n < placed.size() - 7; ++n)
+            QVERIFY(!readBitmapCursor(span(placed.first(n))));
+
+        // Without an image, also as a real rig sent it.
+        m = readBitmapCursor(span(QByteArray::fromHex("e80300000000a349d47200")));
+        QVERIFY(m && m->custom && !m->image && m->position && m->endsMouseLook);
+        QCOMPARE(m->id, 1000u);
+        QCOMPARE(m->position->first, 0x49a3);
+        QCOMPARE(m->position->second, 0x72d4);
+
+        QVERIFY(!readBitmapCursor(span(bitmapMessage(9, {}, "not an image"))));
         QVERIFY(!readBitmapCursor(span(QByteArray(200, 'q'))));
+    }
+
+    void bitmapsWithoutAlpha()
+    {
+        const auto corner = [](const QByteArray& file) {
+            const auto m = readBitmapCursor(span(bitmapMessage(9, {}, file)));
+            return m && m->image ? m->image->pixels.pixel(0, 0) : 0x12345678u;
+        };
+        QImage image(8, 8, QImage::Format_ARGB32);
+        image.fill(qRgba(255, 0, 0, 0)); // colours, and a fourth byte nobody filled in
+        QCOMPARE(corner(bmp(image)), qRgba(255, 0, 0, 255));
+        image.fill(Qt::transparent); // a game hides its pointer like this
+        QCOMPARE(corner(bmp(image)), qRgba(0, 0, 0, 0));
+        QByteArray file; // 24 bit
+        QBuffer buffer(&file);
+        buffer.open(QIODevice::WriteOnly);
+        image = QImage(8, 8, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(&buffer, "BMP"));
+        QCOMPARE(corner(file), qRgba(255, 0, 0, 255));
     }
 
     void imagesAreSentOnceAndKept()
@@ -292,6 +373,43 @@ private slots:
         QCOMPARE(look.screen.take(), (QStringList{"hide", "lock"}));
     }
 
+    // A launcher on a real rig did this six times while it started, with the mouse at rest.
+    void shortGapsAreBridged()
+    {
+        Game g;
+        g.core.pointerAt({740, 410});
+        g.settle();
+        g.clear();
+        g.system(0);
+        g.core.pointerAt({760, 420});
+        g.core.flush(g.now += 600ms);
+        QVERIFY(g.screen.take().isEmpty());
+        QCOMPARE(g.rig->heard(), QStringList{"by 30,15"});
+        g.system(1, QPoint(0, 0));
+        QCOMPARE(g.screen.take(), QStringList{"shape 1"});
+        g.system(0);
+        g.core.flush(g.now += 700ms);
+        QCOMPARE(g.screen.take(), (QStringList{"hide", "lock"}));
+    }
+
+    void mouseLookAtAKeyComesAtOnce()
+    {
+        Game alt; // a game that shows its pointer for as long as Alt is held
+        alt.core.key(KEY_LEFTALT, 0, true, 0);
+        alt.now += 5s;
+        alt.core.key(KEY_LEFTALT, 0, false, 0);
+        alt.clear();
+        alt.system(0);
+        QCOMPARE(alt.screen.take(), (QStringList{"hide", "lock"}));
+
+        Game late; // the rig's word was sooner than the key
+        late.clear();
+        late.system(0);
+        QVERIFY(late.screen.take().isEmpty());
+        late.core.button(MouseButton::Right, true);
+        QCOMPARE(late.screen.take(), (QStringList{"hide", "lock"}));
+    }
+
     void pointersGrowByWholeSteps()
     {
         const PointerImage image{QImage(10, 10, QImage::Format_ARGB32_Premultiplied), {3, 3}, 1};
@@ -349,7 +467,7 @@ private slots:
     void movementIsAddedUpWithinAMillisecond()
     {
         Game g;
-        g.system(0);
+        g.mouseLook();
         g.settle();
         g.clear();
         g.core.pointerBy(1.5, 0);
@@ -388,7 +506,7 @@ private slots:
     void menuLetsGoOfEverything()
     {
         Game g;
-        g.system(0);
+        g.mouseLook();
         g.clear();
         g.core.key(KEY_LEFTSHIFT, 0, true, 0);
         g.core.key(KEY_W, 'W', true, 0);
@@ -487,24 +605,97 @@ private slots:
         g.core.cursorMessage(InputLink::CursorSource::BitmapCommand, span(QByteArray(90, 'z')));
         g.settle();
         QCOMPARE(g.unknown, 1);
-        QCOMPARE(g.rig->commands[0].second.toHex(), "01");
+        QCOMPARE(g.rig->commands[0].second.toHex(), "03");
         QCOMPARE(g.screen.take().last(), "hide");
         g.core.cursorMessage(InputLink::CursorSource::SystemCommand, span(u32(12)));
         g.settle();
         QCOMPARE(g.screen.take().last(), "shape 12");
     }
 
+    // As a real rig did: a command that hides the pointer, and the game's own one on the channel.
+    void nativeRigSpeaksOnTheChannel()
+    {
+        Game g(InputLink::Route::Nvst);
+        const auto channel = [&](const QByteArray& m) { g.core.cursorMessage(InputLink::CursorSource::Channel, span(m)); g.settle(); };
+        const auto command = [&](InputLink::CursorSource source, const QByteArray& m) { g.core.cursorMessage(source, span(m)); g.settle(); };
+        command(InputLink::CursorSource::SystemCommand, u32(0));
+        QVERIFY(g.core.relative());
+        channel(channelMessage(true, 7, {3, 4}, png(24)));
+        QVERIFY(!g.core.relative());
+        QCOMPARE(g.screen.take().last(), "image");
+        command(InputLink::CursorSource::BitmapCommand, QByteArray(90, 'z'));
+        QCOMPARE(g.unknown, 0);
+        QCOMPARE(g.rig->commands.back().second.toHex(), "00"); // still not in the video
+        // Only images so far, so hiding is still left to the command.
+        command(InputLink::CursorSource::SystemCommand, u32(0));
+        QVERIFY(g.core.relative());
+        channel(channelMessage(false, 1, {}, {}));
+        QCOMPARE(g.screen.take().last(), "shape 1");
+        command(InputLink::CursorSource::SystemCommand, u32(0));
+        QVERIFY(!g.core.relative());
+        channel(channelMessage(false, 0, {}, {}));
+        QVERIFY(g.core.relative());
+    }
+
+    // From the first word about the pointer on, it is ours to show.
+    void hiddenTakesThePointerOutOfTheVideo()
+    {
+        Game g(InputLink::Route::Nvst);
+        g.rig->commands.clear();
+        g.core.cursorMessage(InputLink::CursorSource::SystemCommand, span(u32(0)));
+        g.settle();
+        QVERIFY(g.core.relative());
+        QCOMPARE(g.rig->commands.back().first, 0x0308);
+        QCOMPARE(g.rig->commands.back().second.toHex(), "00");
+        g.core.cursorMessage(InputLink::CursorSource::SystemCommand, span(u32(1)));
+        g.settle();
+        QCOMPARE(g.screen.take().last(), "shape 1");
+    }
+
+    void whatCountsAsAPointer()
+    {
+        using S = InputLink::CursorSource;
+        CursorInbox box;
+        box.take(S::SystemCommand, span(u32(0)));
+        box.take(S::Channel, span(QByteArray(7, '\0')));
+        QVERIFY(!box.seen());
+        box.take(S::SystemCommand, span(u32(1) + QByteArray("\x0c\x80\x16\x80", 4))); // as NVIDIA's app was told
+        QVERIFY(box.seen());
+        CursorInbox other;
+        other.take(S::Channel, span(QByteArray("\0\1\0\0\0\0\0", 7)));
+        QVERIFY(other.seen());
+    }
+
     void bitmapsDuringMouseLookDoNotEndIt()
+    {
+        Game g(InputLink::Route::Nvst);
+        const auto bitmap = [&](const QByteArray& m) { g.core.cursorMessage(InputLink::CursorSource::BitmapCommand, span(m)); g.settle(); };
+        g.core.cursorMessage(InputLink::CursorSource::SystemCommand, span(u32(0)));
+        g.settle();
+        QImage image(24, 24, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        bitmap(bitmapMessage(1000, {5, 6}, bmp(image), QByteArray::fromHex("016400")));
+        QVERIFY(g.core.relative());
+        bitmap(QByteArray::fromHex("e80300000000"));
+        QVERIFY(g.core.relative());
+        bitmap(QByteArray(90, 'z'));
+        QVERIFY(g.core.relative());
+        bitmap(QByteArray::fromHex("e80300000000a349d47200")); // with a place it is back, and the image was kept
+        QVERIFY(!g.core.relative());
+        QCOMPARE(g.screen.take().last(), "image");
+        QCOMPARE(g.screen.image.hotspot, QPoint(5, 6));
+    }
+
+    // NVIDIA's app was once told of a pointer whose image it had never been sent.
+    void unknownBitmapIsAnArrow()
     {
         Game g(InputLink::Route::Nvst);
         g.core.cursorMessage(InputLink::CursorSource::SystemCommand, span(u32(0)));
         g.settle();
-        const QByteArray file = png(24);
-        g.core.cursorMessage(InputLink::CursorSource::BitmapCommand,
-                             span(u32(9) + u32(quint32(file.size())) + u32(24) + u32(24) + u32(5) + u32(6) + file));
-        QVERIFY(g.core.relative());
-        g.core.cursorMessage(InputLink::CursorSource::BitmapCommand, span(QByteArray(90, 'z')));
-        QVERIFY(g.core.relative());
+        g.core.cursorMessage(InputLink::CursorSource::BitmapCommand, span(QByteArray::fromHex("e80300000000ff7fff7f01")));
+        g.settle();
+        QVERIFY(!g.core.relative());
+        QCOMPARE(g.screen.take().last(), "shape 1");
     }
 };
 
