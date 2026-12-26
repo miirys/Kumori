@@ -85,6 +85,8 @@ Described readDescription(const QByteArray& text)
         const auto v = text1(name);
         if (number.match(QString::fromUtf8(v)).hasMatch()) d.facts += QByteArray(d.facts.isEmpty() ? "" : ", ") + name + ' ' + v;
     }
+    const auto capture = text1("runtime.mouseCursorCapture"), mimic = text1("runtime.mimicRemoteCursor");
+    d.pointerChanged = (!capture.isEmpty() && capture != "3") || (!mimic.isEmpty() && mimic != "0");
     if (const auto v = text1("video[0].videoSplitEncodeStripsPerFrame"); number.match(QString::fromUtf8(v)).hasMatch()) d.strips = v;
     if (const QByteArray key = QByteArray::fromHex(text1("runtime.encryptionKey")); key.size() == 32) {
         d.key.assign(key.begin(), key.end());
@@ -145,7 +147,7 @@ static constexpr const char* Fixed =
     "video[0].adaptiveQuantization.saqAdaptMinQpThresholdPercent:40 video[0].adaptiveQuantization.saqAdaptMaxQpThresholdPercent:100 "
     "video[0].adaptiveQuantization.saqAdaptDecayStrengthX100:250 video[0].adaptiveQuantization.perfAdjEnablement:1 "
     "video[0].framePacing.feedbackMode:1 video[0].framePacing.mode:1 video[0].framePacing.pid.minTargetFrameTimeUs:7936 "
-    "video[0].dx9EnableNv12:1 video[0].enableRtpNack:1 video[0].l4sHandling.enableEcnFeedback:1 video[0].cloudGsync:1 "
+    "video[0].dx9EnableNv12:1 video[0].enableRtpNack:1 video[0].l4sHandling.enableEcnFeedback:1 video[0].cloudGsync:0 "
     "vqos[0].bw.minThrottlingCoolingTime:60 vqos[0].bw.txRxLag.minFeedbackTxDeltaMs:200 vqos[0].bw.minimumBitrateKbps:1000 "
     "vqos[0].resControl.qp.qpg.featureSetting:7 vqos[0].resControl.perfHistory.ignoreOutOfFocusWindowState:1 "
     "vqos[0].resControl.bitrateIirFilterFactor:128 vqos[0].drc.enable:0 vqos[0].drc.iirFilterFactor:100 "

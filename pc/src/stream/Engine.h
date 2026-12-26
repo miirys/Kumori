@@ -58,6 +58,10 @@ struct EngineConfig {
     // recommend for two sockets.
     enum Way { OneSocket, AppleTv, TwoSockets, Ways };
     int way = OneSocket;
+    // What a native rig is told about its pointer as the stream starts. Nothing, as NVIDIA's app
+    // does it; the same with `cursor_channel` open; or a plain request for the shapes.
+    enum Start { Quiet, Channel, Asking, Starts };
+    int start = Quiet;
     std::shared_ptr<PictureFeed> feed;
 };
 

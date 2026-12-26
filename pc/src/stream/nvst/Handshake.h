@@ -21,6 +21,7 @@ struct Described {
     bool knownLock = true;    // false when it wants a cipher Kumori does not have for pictures
     bool play = true;
     bool shared = false;      // it means to send the pictures on the bundle's socket
+    bool pointerChanged = false; // its pointer settings are not the ones a stream begins with
     QByteArray strips;        // how it cuts a picture up for encoding
     QByteArray facts;         // what it says about the way it streams, for the log
     QList<AudioLayout> surround;

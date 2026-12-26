@@ -60,7 +60,23 @@ struct Rig {
     std::vector<std::uint16_t> again;
     std::atomic<int> resent{0}, acks{0}, keys{0}, qos{0}, inputs{0}, pads{0}, reports{0}, punched{0}, wrongName{0};
     std::atomic<bool> control{false};
-    int inVideo = -1, asked = 0; // the bundle's thread
+    // The pointer, as a real rig's log suggests: with both settings as they were, it names the pointer
+    // with its first picture. Told to change either, it says "hidden" and keeps the change for the
+    // next stream of the session. POINTER says what it takes instead: "channel" is an open
+    // cursor_channel, "asking" a request with nothing extra open, "never" nothing at all.
+    // KEPT="1 1" starts it with settings an earlier stream left.
+    int capture = 3, mimic = 0;
+    std::uint32_t channels = 0;
+    bool pointerSaid = false;
+    std::atomic<int> pictureCount{0};
+    void namePointer(bool shown)
+    {
+        Writer w;
+        w.le(std::uint32_t(shown));
+        if (shown) w.le(std::uint16_t(32780)).le(std::uint16_t(32790));
+        say(0x10f, w);
+        fprintf(stderr, "rig: pointer %s, settings %d and %d\n", shown ? "named" : "hidden", capture, mimic);
+    }
     std::atomic<bool> shared{false}; // the pictures go to the bundle's socket
     std::array<std::uint8_t, 44> soundKey{};
     std::atomic<bool> soundKeyed{false};
@@ -142,7 +158,8 @@ struct Rig {
             i.snd_sid = std::uint16_t(stream);
             i.snd_ppid = htonl(50);
             usrsctp_sendv(association, &ack, 1, nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
-            if (stream == 12 && !qEnvironmentVariableIsSet("POINTER")) {
+            channels |= 1u << stream;
+            if (stream == 12 && qgetenv("POINTER") == "channel") {
                 // The arrow, as a browser is told of it: once as data and once as text.
                 for (const std::uint32_t kind : {53u, 51u}) {
                     const Bytes arrow{0, 1, 0, 0, 0, 0, 0};
@@ -152,7 +169,6 @@ struct Rig {
             }
             if (stream == 0) {
                 control = true;
-                say(0x10f, Writer().le(std::uint32_t(0)));
                 say(0x20e, Writer().le(std::uint16_t(3)));
                 say(0x103, Writer().text("{\"messageType\":\"SESSION_LENGTH_TIMER\",\"beforeEventMS\":600000}"));
                 say(0x10b, Writer().le(std::uint16_t(1)).le(std::uint16_t(6)).le(std::uint16_t(0)).le(std::uint16_t(65535)).le(std::uint16_t(0)));
@@ -173,15 +189,12 @@ struct Rig {
             else if (code == 0x20d) ++pads;
             else if (code == 0x302) ++keys;
             else if (code == 0x308) {
-                inVideo = p.u8();
-                fprintf(stderr, "rig: pointer in the video %d\n", int(inVideo));
-            } else if (code == 0x30d && qEnvironmentVariableIsSet("POINTER")) {
-                // POINTER=n: hidden for the first n requests, then the arrow in the middle.
-                if (!p.u8()) continue;
-                Writer w;
-                w.le(std::uint32_t(asked++ < qEnvironmentVariableIntValue("POINTER") ? 0 : 1));
-                if (asked > qEnvironmentVariableIntValue("POINTER")) w.le(std::uint16_t(32780)).le(std::uint16_t(32790));
-                say(0x10f, w);
+                capture = p.u8();
+                fprintf(stderr, "rig: pointer in the video %d\n", capture);
+            } else if (code == 0x30d) {
+                mimic = p.u8();
+                fprintf(stderr, "rig: pointer shapes %d\n", mimic);
+                if (mimic) namePointer(qgetenv("POINTER") == "asking" && !(channels & (1u << 12 | 1u << 14)));
             }
             else if (code == 0x317) {
                 p.skip(2);
@@ -269,6 +282,10 @@ struct Rig {
                     if (n <= 0) break;
                     if (!(flags & MSG_NOTIFICATION)) hear(info.rcv_sid, ntohl(info.rcv_ppid), View(m.data(), std::size_t(n)));
                 }
+            }
+            if (association && control && pictureCount && !pointerSaid && qgetenv("POINTER").isEmpty() && capture == 3 && mimic == 0) {
+                pointerSaid = true;
+                namePointer(!(channels & 1u << 12));
             }
             // Sound: a tone, each packet with a copy of the one before.
             while (audio && std::chrono::steady_clock::now() >= soundAt) {
@@ -376,6 +393,7 @@ struct Rig {
                 done += here;
             }
             ++index;
+            ++pictureCount;
         }
         srtp_dealloc(srtp);
     }
@@ -390,6 +408,7 @@ static int serve(const QStringList& args)
     rig.percent = args[4].toInt();
     rig.lossPerThousand = args[5].toInt();
     rig.prepare();
+    if (const auto kept = qgetenv("KEPT").split(' '); kept.size() == 2) rig.capture = kept[0].toInt(), rig.mimic = kept[1].toInt();
     QWebSocketServer server(u"rig"_s, QWebSocketServer::SecureMode);
     QFile c(args[3] + u"/cert.pem"_s), k(args[3] + u"/key.pem"_s);
     if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return 2;
@@ -413,7 +432,8 @@ static int serve(const QStringList& args)
             if (method != u"GET_PARAMETER") fprintf(stderr, "rig: %s\n", qPrintable(text.section(u"\r\n"_s, 0, 0)));
             if (method == u"DESCRIBE") {
                 more = "Session: abc;timeout=60\r\n";
-                body = QByteArray("v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.enableUnifiedSocket:") + (qgetenv("RIG") == "shared" ? "1" : "0") + "\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
+                body = QByteArray("v=0\r\na=x-nv-general.pingVersion:6\r\na=x-nv-general.enableUnifiedSocket:") + (qgetenv("RIG") == "shared" ? "1" : "0") + "\r\na=x-nv-runtime.mouseCursorCapture:" + QByteArray::number(rig.capture) + "\r\na=x-nv-runtime.mimicRemoteCursor:" + QByteArray::number(rig.mimic)
+                    + "\r\na=x-nv-general.dtlsFingerprintV2:" + QByteArray::fromStdString(rig.fingerprint)
                     + "\r\na=x-nv-general.iceUserNameFragmentV2:rigs\r\na=x-nv-general.icePasswordV2:" + QByteArray::fromStdString(Password)
                     + "\r\na=nv-audio-surround-opus-params: 64204123500;85306123457;\r\n;;\r\nm=video 0 RTP/AVP 96\r\na=control:streamid=video/0\r\n";
             } else if (method == u"SETUP") {
@@ -432,6 +452,7 @@ static int serve(const QStringList& args)
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });
                 rig.bundleThread = std::thread([&rig] { rig.runBundle(); });
             } else if (method == u"PLAY") {
+                fprintf(stderr, "rig: channels %x before PLAY\n", rig.channels);
                 rig.playing = true;
             } else if (method == u"GET_PARAMETER") {
                 code = 551;
@@ -443,6 +464,7 @@ static int serve(const QStringList& args)
             if (method == u"TEARDOWN") {
                 fprintf(stderr, "rig: resent %d, acks %d, keyframes asked %d, qos %d, inputs %d, pads %d, rtcp %d, punches %d (%d under a wrong name)\n", int(rig.resent), int(rig.acks),
                         int(rig.keys), int(rig.qos), int(rig.inputs), int(rig.pads), int(rig.reports), int(rig.punched), int(rig.wrongName));
+                fprintf(stderr, "rig: keeps %d %d\n", rig.capture, rig.mimic);
                 QTimer::singleShot(200, [&rig] {
                     rig.quit = true;
                     rig.videoThread.join();
@@ -487,6 +509,7 @@ int main(int argc, char** argv)
     c.codec = u"h264"_s;
     c.muted = true;
     c.way = qEnvironmentVariableIntValue("WAY");
+    c.start = qEnvironmentVariableIntValue("START");
     c.session.bundlePort = qEnvironmentVariableIsSet("RIG") ? line.value(1).toInt() : 0;
     c.feed = std::make_shared<PictureFeed>();
     int warnings = 0, rumbles = 0;
@@ -522,7 +545,7 @@ int main(int argc, char** argv)
         const auto s = e->stats();
         fprintf(stderr, "player: %lld decoded, %d shown, %lld packets, %lld lost, rtt %.2f ms, jitter %.2f ms, decode %.2f ms by %s, sound %s\n", s.framesDecoded, shown, s.packetsReceived,
                 s.packetsLost, s.rttMs, s.jitterMs, s.decodeMs, qPrintable(s.decoder), qPrintable(s.audio));
-        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d, pointers %d and %d\n", ready ? "ready" : "not ready", warnings, rumbles, stopped, pointers[0].load(), pointers[1].load());
+        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d, pointers %d and %d, %s\n", ready ? "ready" : "not ready", warnings, rumbles, stopped, pointers[0].load(), pointers[1].load(), e->input()->pointerSeen() ? "seen" : "none seen");
         auto* t = new QElapsedTimer;
         t->start();
         e->close().then(&app, [&, t] {

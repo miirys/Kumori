@@ -43,6 +43,8 @@ public:
     int replies() const { return m_replies; }
     int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
+    // The rig has said yes to every channel a stream needs.
+    bool ready() const { return m_asking && (m_open & m_asking) == m_asking; }
     void setMuted(bool muted);
     // The rig may change what it sends during a game.
     void setLayout(const AudioLayout& layout);
@@ -107,7 +109,7 @@ private:
     std::map<std::uint16_t, Message> m_partial;
     std::atomic<bool> m_up{false}, m_gone{false};
     bool m_asked = false;
-    std::atomic<std::uint32_t> m_open{0};
+    std::atomic<std::uint32_t> m_open{0}, m_asking{0}; // a bit for each channel
     mutable std::mutex m_sentLock;
     std::map<std::uint16_t, Sent> m_sent;
 

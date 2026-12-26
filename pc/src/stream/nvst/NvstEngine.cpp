@@ -39,15 +39,13 @@ public:
     {
         std::shared_lock hold(m_lock);
         if (!m_run) return false;
-        if (code == PointerInVideo && !payload.empty()) {
-            qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
-            m_run->setPointerInVideo(payload[0]);
-        }
+        if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
         return m_run->bundle().command(channel, code, payload);
     }
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
+    bool pointerSeen() const override { return m_cursors.seen(); }
     void cursor(CursorSource source, View payload)
     {
         // How each message begins, for the log. Rigs differ in which of the three they use.
@@ -271,6 +269,9 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         NvstDeal deal;
         deal.peers = {peer};
         deal.shared = shared;
+        deal.cursorChannel = m_config.start == EngineConfig::Channel;
+        deal.feedbackChannel = m_config.start != EngineConfig::Asking;
+        deal.pointerChanged = rig.pointerChanged;
         // By public accounts NVIDIA's app opens the way to the first port only. The Apple TV app
         // does it to all.
         if (m_config.way == EngineConfig::AppleTv) for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
@@ -297,8 +298,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
         if (m_config.way == EngineConfig::AppleTv && !shared) m_run->video().punch();
-        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8"_s.arg(codecName(m_codec)).arg(payload.size())
-                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
+        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8, start %9"_s.arg(codecName(m_codec)).arg(payload.size())
+                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s).arg(m_config.start);
         qCInfo(nvstLog).noquote() << "agreed:" << m_shape << "| the rig says:" << rig.facts.constData();
 
         ours.mode = m_config.mode;
@@ -321,8 +322,13 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         // open by then.
         if (!shared) m_run->video().punch();
         co_await QCoro::sleepFor(std::chrono::milliseconds(std::clamp(int(rtsps->rttMs()), 60, 250)));
+        // NVIDIA's app has every channel open before PLAY. The rig sends its first pointer with the
+        // first picture, so there has to be a way for it by then.
+        QElapsedTimer waited;
+        waited.start();
+        while (!gone() && !m_run->bundle().ready() && waited.elapsed() < 2500) co_await QCoro::sleepFor(10ms);
         if (gone()) co_return refuse(u"called off"_s);
-        qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().isOpen(Bundle::Control) ? "open" : "closed") << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms";
+        qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().ready() ? "open" : m_run->bundle().isOpen(Bundle::Control) ? "partly open" : "closed") << "after" << waited.elapsed() << "ms" << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms";
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
             if (gone()) co_return refuse(u"called off"_s);

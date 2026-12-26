@@ -53,6 +53,7 @@ public:
     bool sendCommand(Lane, std::uint16_t, View) override { return false; }
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
+    bool pointerSeen() const override { return m_cursors.seen(); }
     void cursor(View message) { m_cursors.take(CursorSource::Channel, message); }
 
     void setChannels(std::shared_ptr<rtc::DataChannel> ordered, std::shared_ptr<rtc::DataChannel> loose)

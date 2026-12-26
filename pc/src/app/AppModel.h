@@ -64,6 +64,7 @@ private:
 // The account and its games: sign-in, membership, library and running sessions.
 class AppModel : public QObject {
     Q_OBJECT
+    friend class StartTest; // signs in without an account
     QML_ELEMENT
     QML_UNCREATABLE("One per app")
 

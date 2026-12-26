@@ -1,4 +1,3 @@
-#include "stream/nvst/PointerAsk.h"
 #include "input/CursorProtocol.h"
 #include "input/InputCore.h"
 #include "input/KeyboardLayout.h"
@@ -488,7 +487,7 @@ private slots:
         g.core.cursorMessage(InputLink::CursorSource::BitmapCommand, span(QByteArray(90, 'z')));
         g.settle();
         QCOMPARE(g.unknown, 1);
-        QCOMPARE(g.rig->commands[0].second.toHex(), "01");
+        QCOMPARE(g.rig->commands[0].second.toHex(), "03");
         QCOMPARE(g.screen.take().last(), "hide");
         g.core.cursorMessage(InputLink::CursorSource::SystemCommand, span(u32(12)));
         g.settle();
@@ -536,58 +535,18 @@ private slots:
         QCOMPARE(g.screen.take().last(), "shape 1");
     }
 
-    void askingForThePointer()
+    void whatCountsAsAPointer()
     {
-        using namespace std::chrono_literals;
-        using A = PointerAsk;
-        const auto System = InputLink::CursorSource::SystemCommand;
-        struct Try {
-            std::vector<A::Way> asked;
-            std::vector<bool> drawn;
-            A::Clock::time_point now{1h};
-            A ask{{[this](A::Way w) { asked.push_back(w); }, [this](bool on) { drawn.push_back(on); }, [](const std::string&) {}}};
-            void run(std::chrono::milliseconds time) { for (const auto end = now + time; now < end; now += 5ms) ask.tick(now); }
-        };
-        const auto hidden = u32(0), arrow = u32(1);
-        {
-            // Shown before the first picture: nothing to do.
-            Try t;
-            t.ask.told(System, span(arrow), t.now);
-            t.ask.begin(t.now);
-            t.ask.setInVideo(false);
-            t.run(60s);
-            QVERIFY(t.asked.empty());
-            QCOMPARE(t.drawn, (std::vector<bool>{false, false})); // told again, in case it missed it
-        }
-        {
-            // A rig that never says more. Each way gets its turn, then it is left alone.
-            Try t;
-            t.ask.told(System, span(hidden), t.now);
-            t.ask.begin(t.now);
-            t.run(17s);
-            QCOMPARE(t.asked, (std::vector<A::Way>{A::Again, A::OffAndOn, A::Window, A::Outside, A::Middle}));
-            t.run(200s);
-            QCOMPARE(t.asked.size(), 5u + 4u + 4u);
-            QCOMPARE(t.drawn.back(), true);
-        }
-        {
-            // The second way works, and the rig answers only when it is asked.
-            Try t;
-            t.ask.begin(t.now);
-            t.run(4600ms);
-            QCOMPARE(t.asked.back(), A::OffAndOn);
-            t.ask.told(System, span(arrow), t.now);
-            t.run(10s);
-            QVERIFY(t.asked.size() >= 11);
-            QCOMPARE(t.asked.back(), A::OffAndOn);
-            // Then it speaks up by itself, so asking stops.
-            t.run(500ms);
-            const auto last = t.asked.size();
-            t.now += 450ms;
-            t.ask.told(System, span(hidden), t.now);
-            t.run(10s);
-            QVERIFY(t.asked.size() <= last + 1);
-        }
+        using S = InputLink::CursorSource;
+        CursorInbox box;
+        box.take(S::SystemCommand, span(u32(0)));
+        box.take(S::Channel, span(QByteArray(7, '\0')));
+        QVERIFY(!box.seen());
+        box.take(S::SystemCommand, span(u32(1) + QByteArray("\x0c\x80\x16\x80", 4))); // as NVIDIA's app was told
+        QVERIFY(box.seen());
+        CursorInbox other;
+        other.take(S::Channel, span(QByteArray("\0\1\0\0\0\0\0", 7)));
+        QVERIFY(other.seen());
     }
 
     void bitmapsDuringMouseLookDoNotEndIt()

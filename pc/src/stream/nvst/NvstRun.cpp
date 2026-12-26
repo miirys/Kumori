@@ -26,10 +26,7 @@ static constexpr std::uint32_t Self = 0x4b554d4f; // what this side calls itself
 static Bytes three(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Writer(12).le(a).le(b).le(c).take(); }
 
 NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
-    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)),
-      m_pointer({.take = [this](PointerAsk::Way w) { askForPointer(w); },
-                 .drawInVideo = [this](bool on) { m_bundle.command(Bundle::Control, PointerInVideo, Bytes{std::uint8_t(on)}); },
-                 .note = [](const std::string& s) { qCInfo(nvstLog).noquote() << "pointer:" << QString::fromStdString(s); }}),
+    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_start(c.start), m_events(std::move(events)),
       m_video(codec),
       m_bundle(c.audioChannels, c.muted), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
 {
@@ -56,6 +53,7 @@ NvstRun::~NvstRun()
 
 const char* NvstRun::start(const NvstDeal& deal)
 {
+    m_pointerChanged = deal.pointerChanged;
     if (const char* why = m_video.listen(deal)) return why;
     return m_bundle.start(deal);
 }
@@ -137,30 +135,17 @@ void NvstRun::noteCommand(std::uint16_t code, View payload)
 
 void NvstRun::pointer(InputLink::CursorSource source, View message)
 {
+    if (InputLink::showsPointer(source, message)) m_pointerShown = true;
     m_events.cursor(source, message);
-    m_pointer.told(source, message, Clock::now());
 }
 
-void NvstRun::askForPointer(PointerAsk::Way way)
+// Puts the rig's two pointer settings back to what a stream begins with: 3 for how it draws its
+// pointer, 0 for a copy of it. In this state a real rig tells NVIDIA's app of its pointer.
+void NvstRun::resetPointer()
 {
-    constexpr auto c = Bundle::Control;
-    const Bytes on{1}, off{0};
-    switch (way) {
-    case PointerAsk::OffAndOn: m_bundle.command(c, PointerShapes, off); break;
-    case PointerAsk::Window:
-        m_bundle.command(c, PointerInVideo, on);
-        m_bundle.command(c, Hello, three(0, 19, m_pictures));
-        m_bundle.command(c, HelloToo, three(0, 0, m_pictures));
-        break;
-    case PointerAsk::Outside: m_bundle.command(c, PointerInVideo, off); break;
-    case PointerAsk::Middle: {
-        const auto w = std::uint16_t(m_mode.width), h = std::uint16_t(m_mode.height);
-        m_bundle.command(c, ri::RemoteInput, ri::enveloped(5, Writer(10).be(std::uint16_t(w / 2)).be(std::uint16_t(h / 2)).be(std::uint16_t(0x0800)).be(w).be(h), micros()));
-        break;
-    }
-    default: break;
-    }
-    m_bundle.command(c, PointerShapes, on);
+    m_pointerReset = true;
+    m_bundle.command(Bundle::Control, PointerInVideo, Bytes{3});
+    m_bundle.command(Bundle::Control, PointerShapes, Bytes{std::uint8_t(m_start == EngineConfig::Asking)});
 }
 
 // The rig takes no input before it has had all of this, in this order.
@@ -169,12 +154,13 @@ void NvstRun::wakeInput()
     if (m_awake || !m_version || !m_greeted) return;
     m_awake = true;
     const auto say = [this](std::uint16_t code, View payload) { m_bundle.command(Bundle::Control, code, payload); };
-    const Bytes on{1};
     say(InputSwitch, three(0, 1, 0));
     // No pads yet. Each is announced when there is one.
     say(ri::PadEvent, ri::lone(ri::padRecord(0, 0, 0, 0, 0, 0, 0, 0, 0, 0), micros()));
-    say(PointerInVideo, on);
-    say(PointerShapes, on);
+    // Nothing about the pointer. Told 1 and 1 here, as Kumori used to, a real rig only ever said
+    // "hidden", and it kept both for the next stream of the session.
+    if (m_pointerChanged) resetPointer();
+    else if (m_start == EngineConfig::Asking) say(PointerShapes, Bytes{1});
     say(Hello, three(0, 19, 0));
     say(HelloToo, three(0, 0, 0));
     say(InputSwitch, three(0, m_pictures + 1, 1));
@@ -240,9 +226,12 @@ void NvstRun::tick()
     const auto now = Clock::now();
     if (!m_played || !m_bundle.isOpen(Bundle::Control)) return;
     if (!m_greeted) greet();
-    if (m_awake && m_pictures) {
-        m_pointer.begin(now);
-        m_pointer.tick(now);
+    if (m_awake && m_pictures && !m_pointerShown && !m_pointerReset) {
+        if (m_firstAt == Clock::time_point{}) m_firstAt = now;
+        if (now - m_firstAt > 2500ms) {
+            qCInfo(nvstLog) << "no pointer from the rig yet, so its pointer settings are put back";
+            resetPointer();
+        }
     }
     if (now - m_pingAt >= 3s) {
         m_pingAt = now;

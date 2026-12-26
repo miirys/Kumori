@@ -253,6 +253,9 @@ const char* Bundle::start(const NvstDeal& deal)
     SSL_set_bio(m_ssl, bio, bio);
     SSL_set_mtu(m_ssl, Mtu);
     SSL_set_connect_state(m_ssl);
+    // The first hello can leave before the rig listens, and a second until the next would hold up
+    // PLAY. OpenSSL gives up after twelve, so the later ones are further apart.
+    DTLS_set_timer_cb(m_ssl, [](SSL*, unsigned before) { return before ? std::min(before * 2, 2'000'000u) : 150'000u; });
     m_thread = std::thread([this] { run(); });
     return nullptr;
 }
@@ -431,11 +434,15 @@ void Bundle::establish()
 void Bundle::openChannels()
 {
     m_asked = true;
+    std::uint32_t asking = 0;
     for (const auto& c : Channels) {
+        if ((c.number == Cursor && !m_deal.cursorChannel) || (c.number == Feedback && !m_deal.feedbackChannel)) continue;
+        if (c.number != Feedback) asking |= 1u << c.number; // NVIDIA's app has no such channel, so nothing waits for it
         Writer w;
         w.u8(3).u8(c.kind).be(std::uint16_t(0)).be(c.limit).be(std::uint16_t(std::strlen(c.name))).be(std::uint16_t(0)).bytes(textView(c.name));
         if (!put(c.number, Establish, w)) return fail("a control channel would not open");
     }
+    m_asking = asking;
 }
 
 bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)

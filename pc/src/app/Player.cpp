@@ -19,7 +19,7 @@ using namespace std::chrono_literals;
 
 
 // Counted up whenever the native route changes, so that one it has failed with is tried again.
-static const QString NativeRoute = QStringLiteral("2");
+static const QString NativeRoute = QStringLiteral("3");
 
 // What the service calls a game that is being updated. It also says so for a moment when it is not.
 static constexpr int Updating = 41;
@@ -259,10 +259,26 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
     if (run == m_run) end(words, detail, true, another);
 }
 
+// The start that is known to bring the rig's pointer on this computer, if one is.
+static std::optional<int> pointerStart(const Settings* s)
+{
+    const auto kept = s->value("nativeStart").toStringList();
+    if (kept.size() != 2 || kept[0] != NativeRoute) return std::nullopt;
+    return kept[1].toInt() % EngineConfig::Starts;
+}
+
+// Games whose pointer only the browser route brought.
+static bool pointerOnWeb(const Settings* s, const Game& g)
+{
+    const auto kept = s->value("pointerOnWeb").toStringList();
+    return kept.value(0) == NativeRoute && kept.indexOf(g.id, 1) > 0;
+}
+
 void Player::start(const Game& g)
 {
     m_resumed.reset();
     m_pickedUp = false;
+    if (!m_startsTried) m_start = pointerStart(m_settings).value_or(0);
     if (!m_waysTried) m_way = m_settings->value("nativeWay").toInt() % EngineConfig::Ways;
     m_claimed = false;
     m_route = Route::Web;
@@ -301,6 +317,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
 
     CloudSession s;
     const bool native = wantsNative(t);
+    if (pointerOnWeb(m_settings, g)) m_noNative = true;
     // Where the native connection brought no picture, it is left alone for a week or until it has
     // changed. Trying it costs a second rig every time.
     if (m_settings->nativeFailedIn() == NativeRoute && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
@@ -442,6 +459,8 @@ void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> i
     if (!m_resumed || m_resumed->sessionId != a.sessionId) m_reflex = m_settings->reflex();
     m_resumed = a;
     m_pickedUp = true;
+    m_start = pointerStart(m_settings).value_or(0);
+    if (pointerOnWeb(m_settings, g)) m_noNative = true;
     if (!m_waysTried) m_way = m_settings->value("nativeWay").toInt() % EngineConfig::Ways;
     setPhase(Phase::Starting, a.status == 1 ? u"Waiting for your session"_s : u"Taking over your session"_s);
     begin(g, [this, a, instead](std::shared_ptr<Cloudmatch> cm, int run) -> QCoro::Task<CloudSession> {
@@ -514,6 +533,7 @@ void Player::connectTo(const CloudSession& s)
     c.muted = m_muted;
     c.feed = m_feed;
     c.way = m_way;
+    c.start = m_start;
     note(u"connect"_s, u"%1, %2"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s));
 
     auto* e = m_engine = StreamEngine::make(c, this);
@@ -555,6 +575,7 @@ void Player::goLive()
     // The next game starts the way that worked.
     if (m_route == Route::Native && m_settings->value("nativeWay").toInt() != m_way) m_settings->keep("nativeWay", m_way);
     m_waysTried = 0;
+    if (m_playingSince != m_liveSince && !m_startsTried) m_pointerDone = true; // later in a game, "hidden" is no surprise
     m_health.reset();
     m_lowSaid = false;
     m_shortfallWords.clear();
@@ -575,6 +596,54 @@ void Player::sayHint()
     const QString keys = m_menuKeys ? m_menuKeys() : QString();
     if (m_pads->leading() && m_pads->connected()) emit notice(u"Hold Menu on your controller to open the Kumori menu"_s);
     else if (!keys.isEmpty()) emit notice(u"Press %1 to open the Kumori menu"_s.arg(keys));
+}
+
+// A native rig names its pointer with the first picture. One that keeps quiet draws it into the
+// video, which is slow and cannot be told from a game that hides it. So only the first seconds of a
+// game started here count, and only until one start is known to work on this computer.
+void Player::checkPointer()
+{
+    if (m_pointerDone) return;
+    const auto rig = m_engine->input();
+    const bool native = m_route == Route::Native;
+    if (rig && rig->pointerSeen()) {
+        m_pointerDone = true;
+        if (native) {
+            note(u"pointer"_s, u"from the rig, start %1"_s.arg(m_start));
+            m_settings->keep("nativeStart", QStringList{NativeRoute, QString::number(m_start)});
+        } else if (m_pointerLost) {
+            // The rig has one and native did not bring it, so this game is played this way.
+            note(u"pointer"_s, u"only over web"_s);
+            auto kept = m_settings->value("pointerOnWeb").toStringList();
+            if (kept.value(0) != NativeRoute) kept = {NativeRoute};
+            if (kept.indexOf(m_game.id, 1) < 0) kept << m_game.id;
+            m_settings->keep("pointerOnWeb", kept);
+        }
+        return;
+    }
+    if (!native || !m_liveSince.isValid() || m_liveSince.msecsTo(QDateTime::currentDateTimeUtc()) < 5000) return;
+    if (m_pickedUp || pointerStart(m_settings)) {
+        m_pointerDone = true;
+        note(u"pointer"_s, u"hidden, start %1"_s.arg(m_start));
+        return;
+    }
+    nextStart(u"none after 5 s"_s);
+}
+
+// Connects to the same rig with the next start. After the last one the browser route takes over,
+// where the pointer is known to work.
+void Player::nextStart(const QString& why)
+{
+    note(u"no pointer"_s, u"start %1, %2"_s.arg(m_start).arg(why));
+    if (++m_startsTried < EngineConfig::Starts) {
+        m_start = (m_start + 1) % EngineConfig::Starts;
+        reconnect(u"Setting up your mouse"_s, m_asked);
+        return;
+    }
+    m_noNative = m_pointerLost = true;
+    note(u"pointer"_s, u"no native start brought one, so this game goes over to web"_s);
+    reconnect(u"Setting up your mouse"_s, m_asked);
+    m_pending = u"Your own pointer didn\u2019t work on the native connection, so this game uses the web one"_s;
 }
 
 void Player::sessionEnds(int seconds)
@@ -630,6 +699,8 @@ void Player::tick()
         return;
     }
     judge(now);
+    checkPointer();
+    if (!m_engine) return;
 
     if (m_input && m_input->lastActivityMs() > m_inputSeen) {
         m_inputSeen = m_input->lastActivityMs();
@@ -816,6 +887,10 @@ bool Player::fallBack(const QString& detail)
         const QString words = u"%1 didn\u2019t start, so you\u2019re back in %2"_s.arg(modeName(m_asked), modeName(back));
         reconnect(u"Going back to %1"_s.arg(modeName(back)), back);
         m_pending = words;
+        return true;
+    }
+    if (m_startsTried && !m_pointerDone && m_session.ready()) {
+        nextStart(detail);
         return true;
     }
     note(u"native failed"_s, detail);
@@ -1051,7 +1126,8 @@ void Player::finish()
     m_route = Route::Web;
     m_asked = {};
     m_fresh = m_claimed = m_safe = m_noNative = m_pickedUp = m_everLive = m_answered = m_restarted = false;
-    m_nativeCeiling = m_waysTried = 0;
+    m_nativeCeiling = m_waysTried = m_startsTried = 0;
+    m_pointerDone = m_pointerLost = false;
     m_codecInstead.clear();
     m_pending.clear();
     m_warned.clear();
@@ -1070,7 +1146,7 @@ void Player::shutDown()
 {
     m_shutting = true;
     if (m_phase == Phase::Ended) finish();
-    else if (m_phase == Phase::Live) quit();
+    else if (m_phase == Phase::Live) leave(); // only End Game ends a game
     else if (m_phase != Phase::None) cancel();
     // Never holds the window's process open for long, whatever the network does.
     QTimer::singleShot(8000, this, &Player::quitReady);

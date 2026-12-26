@@ -2,6 +2,7 @@
 // engine against it.
 //
 //   webrig CLIP.h264 [seconds] [lost in a thousand]
+//   webrig --serve CLIP.h264 FOLDER      the rig alone, for start_test
 
 #include "pretend.h"
 #include "stream/Bytes.h"
@@ -148,6 +149,7 @@ struct WebRig {
             theirs.push_back(d);
             const std::weak_ptr weak = d;
             d->onMessage([this](rtc::message_variant) { ++inputs; });
+            if (d->label() == "cursor_channel" && qgetenv("POINTER") != "hidden") d->send(wire(Bytes{0, 1, 0, 0, 0, 0, 0})); // the arrow
             if (d->label() == "input_channel_v1") d->send(wire(Writer().le(std::uint16_t(526)).le(std::uint16_t(3))));
         });
         pc->onStateChange([this](rtc::PeerConnection::State st) {
@@ -178,7 +180,10 @@ struct WebRig {
 int main(int argc, char** argv)
 {
     QGuiApplication app(argc, argv);
-    const auto args = app.arguments();
+    auto args = app.arguments();
+    const bool alone = args.value(1) == u"--serve" && args.size() == 4;
+    const QString folder = alone ? args.takeLast() : QString();
+    if (alone) args.removeAt(1);
     if (args.size() < 2) return 2;
     QFile f(args[1]);
     if (!f.open(QIODevice::ReadOnly)) return 2;
@@ -187,9 +192,10 @@ int main(int argc, char** argv)
     rig.lossPerThousand = args.value(3, u"0"_s).toInt();
 
     QTemporaryDir dir;
-    trustIdentity(dir.path());
+    if (!alone) trustIdentity(dir.path());
+    const QString where = alone ? folder : dir.path();
     QWebSocketServer server(u"rig"_s, QWebSocketServer::SecureMode);
-    QFile c(dir.filePath(u"cert.pem"_s)), k(dir.filePath(u"key.pem"_s));
+    QFile c(where + u"/cert.pem"_s), k(where + u"/key.pem"_s);
     if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return 2;
     auto tls = QSslConfiguration::defaultConfiguration();
     tls.setLocalCertificate(QSslCertificate(&c));
@@ -202,6 +208,11 @@ int main(int argc, char** argv)
         fprintf(stderr, "rig: signed in at %s\n", qPrintable(s->requestUrl().path()));
         rig.meet(s);
     });
+    if (alone) {
+        printf("%d\n", int(server.serverPort()));
+        fflush(stdout);
+        return app.exec();
+    }
 
     hardware::describe({.name = u"none"_s, .software = true});
     hardware::look();
