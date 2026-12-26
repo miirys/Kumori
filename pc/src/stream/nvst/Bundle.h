@@ -55,6 +55,8 @@ public:
 
     // All on the bundle's thread. Set before starting.
     std::function<void(std::uint16_t code, View payload)> onCommand;
+    // A message about the pointer. The rig words them as it does for a browser.
+    std::function<void(View message)> onPointer;
     // A media packet that is not sound. True when somebody could use it.
     std::function<bool(std::span<std::uint8_t> packet)> onOther;
     // A packet of a picture, locked with the same key as the sound and opened already.

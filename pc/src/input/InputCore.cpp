@@ -47,6 +47,7 @@ void InputCore::setLink(std::shared_ptr<InputLink> link)
     if (m_link)
         m_rig.emplace(m_link);
     m_cursor.reset();
+    m_told = Told::Nothing;
     // A native rig paints its pointer into the video until it is told not to, and it is only told
     // once it has shown that it reports the pointer.
     m_drawnInVideo = m_wantInVideo = m_link && m_link->route() == InputLink::Route::Nvst;
@@ -98,6 +99,10 @@ void InputCore::tap(std::uint16_t vk)
 void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes)
 {
     using Source = InputLink::CursorSource;
+    // A native rig can speak of its pointer on the browser's channel and in commands. The channel
+    // is known in full, so what it covers is taken from there.
+    if (source != Source::Channel && (m_told == Told::Everything || (m_told == Told::Images && source == Source::BitmapCommand)))
+        return;
     const auto message = source == Source::Channel         ? readChannelCursor(bytes)
                          : source == Source::SystemCommand ? readSystemCursor(bytes)
                                                            : readBitmapCursor(bytes);
@@ -110,6 +115,8 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
             m_wantInVideo = !wasRelative;
         }
     } else {
+        if (source == Source::Channel && m_told != Told::Everything)
+            m_told = message->custom ? Told::Images : Told::Everything;
         m_cursor.apply(*message);
         m_wantInVideo = false;
     }
@@ -254,7 +261,7 @@ std::optional<InputCore::Clock::time_point> InputCore::flush(Clock::time_point n
         if (!m_active)
             again = now + kRetry;
     }
-    if (m_rig && m_drawnInVideo != m_wantInVideo) {
+    if (m_rig && m_rig->ready() && m_drawnInVideo != m_wantInVideo) { // waking the input turns it on
         if (m_rig->drawPointerInVideo(m_wantInVideo)) {
             m_drawnInVideo = m_wantInVideo;
             m_pointerDirty = true;

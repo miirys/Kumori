@@ -607,12 +607,14 @@ void Player::tick()
     if (m_lastPresentedAt > 0 && now > m_lastPresentedAt) s.shownFps = std::max<qint64>(0, s.framesShown - m_lastPresented) / (now - m_lastPresentedAt);
     m_lastPresented = s.framesShown;
     m_lastPresentedAt = now;
+    const bool seen = m_feed->seen();
+    if (!seen) s.shownFps = -1; // nothing is drawn while the window is covered
     s.fps = s.shownFps >= 0 ? s.shownFps : s.decodedFps;
     m_stats = s;
     emit statsChanged();
     // For telling afterwards what a stream was like. Figures only.
     if (m_phase == Phase::Live && ++m_ticks % 15 == 0)
-        qCInfo(playerLog).noquote() << u"shown %1 decoded %2 dropped %3 lost %4 latency %5 jitter %6 mbps %7"_s.arg(s.shownFps, 0, 'f', 1).arg(s.decodedFps, 0, 'f', 1).arg(s.framesDropped).arg(s.packetsLost).arg(s.rttMs, 0, 'f', 0).arg(s.jitterMs, 0, 'f', 1).arg(s.mbps, 0, 'f', 1);
+        qCInfo(playerLog).noquote() << u"shown %1 decoded %2 dropped %3 lost %4 latency %5 jitter %6 mbps %7%8"_s.arg(s.shownFps, 0, 'f', 1).arg(s.decodedFps, 0, 'f', 1).arg(s.framesDropped).arg(s.packetsLost).arg(s.rttMs, 0, 'f', 0).arg(s.jitterMs, 0, 'f', 1).arg(s.mbps, 0, 'f', 1).arg(seen ? QString() : u" | window not in view"_s);
     if (m_phase != Phase::Live) {
         // Packets that never become pictures: this machine cannot play the codec the rig picked.
         if (s.packetsReceived > 900 && s.framesDecoded == 0 && m_codecInstead.isEmpty() && s.codec == u"AV1" && m_session.ready()) {
@@ -666,8 +668,9 @@ void Player::tick()
 
 void Player::judge(double now)
 {
-    // The first seconds are uneven on every stream.
-    const bool settled = m_pictureSince.isValid() && m_pictureSince.secsTo(QDateTime::currentDateTimeUtc()) > 4 && !m_menuOpen;
+    // Signing in and loading run at any rate, and the first seconds are uneven on every stream.
+    const auto time = QDateTime::currentDateTimeUtc();
+    const bool settled = m_pictureSince.isValid() && m_pictureSince.secsTo(time) > 4 && m_playingSince.secsTo(time) >= FrameHealth::Quiet && !m_menuOpen && m_feed->seen();
     if (!settled) m_health.reset();
     const auto why = settled ? m_health.update(now, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz) : Shortfall::None;
     const QString words = FrameHealth::words(why, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz);

@@ -494,6 +494,31 @@ private slots:
         QCOMPARE(g.screen.take().last(), "shape 12");
     }
 
+    // As a real rig did: a command that hides the pointer, and the game's own one on the channel.
+    void nativeRigSpeaksOnTheChannel()
+    {
+        Game g(InputLink::Route::Nvst);
+        const auto channel = [&](const QByteArray& m) { g.core.cursorMessage(InputLink::CursorSource::Channel, span(m)); g.settle(); };
+        const auto command = [&](InputLink::CursorSource source, const QByteArray& m) { g.core.cursorMessage(source, span(m)); g.settle(); };
+        command(InputLink::CursorSource::SystemCommand, u32(0));
+        QVERIFY(g.core.relative());
+        channel(channelMessage(true, 7, {3, 4}, png(24)));
+        QVERIFY(!g.core.relative());
+        QCOMPARE(g.screen.take().last(), "image");
+        command(InputLink::CursorSource::BitmapCommand, QByteArray(90, 'z'));
+        QCOMPARE(g.unknown, 0);
+        QCOMPARE(g.rig->commands.back().second.toHex(), "00"); // still not in the video
+        // Only images so far, so hiding is still left to the command.
+        command(InputLink::CursorSource::SystemCommand, u32(0));
+        QVERIFY(g.core.relative());
+        channel(channelMessage(false, 1, {}, {}));
+        QCOMPARE(g.screen.take().last(), "shape 1");
+        command(InputLink::CursorSource::SystemCommand, u32(0));
+        QVERIFY(!g.core.relative());
+        channel(channelMessage(false, 0, {}, {}));
+        QVERIFY(g.core.relative());
+    }
+
     void bitmapsDuringMouseLookDoNotEndIt()
     {
         Game g(InputLink::Route::Nvst);

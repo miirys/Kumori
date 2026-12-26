@@ -25,7 +25,7 @@ using Clock = std::chrono::steady_clock;
 static Q_LOGGING_CATEGORY(bundleLog, "kumori.nvst.bundle")
 
 static constexpr std::uint16_t SctpPort = 5000;
-static constexpr std::uint32_t Establish = 50, Binary = 53; // what a message is: opening a channel, or data
+static constexpr std::uint32_t Establish = 50, Text = 51, Binary = 53; // what a message is: opening a channel, or data
 static constexpr int Mtu = 1200;
 
 struct ChannelKind {
@@ -482,10 +482,14 @@ void Bundle::hear(const Message& m)
     if (m.kind == Establish) {
         if (m.data[0] == 3) put(m.channel, Establish, Bytes{2}); // it opened the same one from its side
         else if (m.data[0] != 2) return;
-    } else if (m.kind != Binary) {
+    } else if (m.kind != Binary && !(m.kind == Text && m.channel == Cursor)) {
         return;
     }
     m_open |= 1u << m.channel;
+    if (m.channel == Cursor) {
+        if (m.kind != Establish && onPointer) onPointer(m.data);
+        return;
+    }
     if (m.kind != Binary || !onCommand) return;
     // One message can carry several commands.
     Reader r(m.data);

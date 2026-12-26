@@ -35,6 +35,7 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
     m_bundle.onOther = [this](std::span<std::uint8_t> packet) { return m_video.offer(packet); };
     m_bundle.onPicture = [this](View packet) { m_video.give(packet); };
+    m_bundle.onPointer = [this](View message) { m_events.cursor(InputLink::CursorSource::Channel, message); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
 }
@@ -93,8 +94,8 @@ void NvstRun::heard(std::uint16_t code, View payload)
         break;
     }
     case Haptics: m_events.rumble(payload); break;
-    case CursorSystem: m_events.cursor(false, payload); break;
-    case CursorBitmap: m_events.cursor(true, payload); break;
+    case CursorSystem: m_events.cursor(InputLink::CursorSource::SystemCommand, payload); break;
+    case CursorBitmap: m_events.cursor(InputLink::CursorSource::BitmapCommand, payload); break;
     case InputVersion:
         m_version = std::max<int>(r.le<std::uint16_t>(), 1);
         wakeInput();

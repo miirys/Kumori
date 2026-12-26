@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stream/Engine.h"
+#include "stream/InputLink.h"
 #include "stream/media/VideoDecoder.h"
 #include "stream/nvst/Bundle.h"
 #include "stream/nvst/VideoPort.h"
@@ -15,7 +16,7 @@ public:
     // What the engine hears. Called on the stream's threads.
     struct Events {
         std::function<void(int version)> inputVersion; // the rig reads input from here on
-        std::function<void(bool bitmap, View payload)> cursor;
+        std::function<void(InputLink::CursorSource source, View payload)> cursor;
         std::function<void(View payload)> rumble;
         std::function<void(int seconds)> timeLeft;
         std::function<void(std::uint32_t why)> ended;

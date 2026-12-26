@@ -141,8 +141,17 @@ struct Rig {
             i.snd_sid = std::uint16_t(stream);
             i.snd_ppid = htonl(50);
             usrsctp_sendv(association, &ack, 1, nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
+            if (stream == 12) {
+                // The arrow, as a browser is told of it: once as data and once as text.
+                for (const std::uint32_t kind : {53u, 51u}) {
+                    const Bytes arrow{0, 1, 0, 0, 0, 0, 0};
+                    i.snd_ppid = htonl(kind);
+                    usrsctp_sendv(association, arrow.data(), arrow.size(), nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
+                }
+            }
             if (stream == 0) {
                 control = true;
+                say(0x10f, Writer().le(std::uint32_t(0)));
                 say(0x20e, Writer().le(std::uint16_t(3)));
                 say(0x103, Writer().text("{\"messageType\":\"SESSION_LENGTH_TIMER\",\"beforeEventMS\":600000}"));
                 say(0x10b, Writer().le(std::uint16_t(1)).le(std::uint16_t(6)).le(std::uint16_t(0)).le(std::uint16_t(65535)).le(std::uint16_t(0)));
@@ -486,6 +495,8 @@ int main(int argc, char** argv)
         if (c.feed->take(more)) c.feed->shown(), ++shown;
     });
     draw.start(5);
+    std::array<std::atomic<int>, 3> pointers{};
+    e->input()->onCursor([&](InputLink::CursorSource source, View) { ++pointers[std::size_t(source)]; });
     QTimer mouse;
     QObject::connect(&mouse, &QTimer::timeout, [&] {
         const auto l = e->input();
@@ -499,12 +510,13 @@ int main(int argc, char** argv)
         const auto s = e->stats();
         fprintf(stderr, "player: %lld decoded, %d shown, %lld packets, %lld lost, rtt %.2f ms, jitter %.2f ms, decode %.2f ms by %s, sound %s\n", s.framesDecoded, shown, s.packetsReceived,
                 s.packetsLost, s.rttMs, s.jitterMs, s.decodeMs, qPrintable(s.decoder), qPrintable(s.audio));
-        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d\n", ready ? "ready" : "not ready", warnings, rumbles, stopped);
+        fprintf(stderr, "player: input %s, time left %d, rumbles %d, stopped %d, pointers %d and %d\n", ready ? "ready" : "not ready", warnings, rumbles, stopped, pointers[0].load(), pointers[1].load());
         auto* t = new QElapsedTimer;
         t->start();
         e->close().then(&app, [&, t] {
             fprintf(stderr, "player: closed in %lld ms\n", t->elapsed());
             mouse.stop(); // it speaks to the engine
+            e->input()->onCursor({});
             delete e;
             rig.waitForFinished(1500);
             app.quit();

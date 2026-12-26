@@ -22,6 +22,8 @@ Q_LOGGING_CATEGORY(nvstLog, "kumori.nvst")
 
 // ---- Input ----
 
+static constexpr std::uint16_t PointerInVideo = 0x308;
+
 class NvstLink final : public InputLink {
 public:
     Route route() const override { return Route::Nvst; }
@@ -37,12 +39,22 @@ public:
     {
         std::shared_lock hold(m_lock);
         if (!m_run) return false;
+        if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
         return m_run->bundle().command(channel, code, payload);
     }
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
-    void cursor(bool bitmap, View payload) { m_cursors.take(bitmap ? CursorSource::BitmapCommand : CursorSource::SystemCommand, payload); }
+    void cursor(CursorSource source, View payload)
+    {
+        // How each message begins, for the log. Rigs differ in which of the three they use.
+        const QByteArray start = QByteArray(reinterpret_cast<const char*>(payload.data()), std::min<qsizetype>(qsizetype(payload.size()), 12)).toHex(' ');
+        if (m_noted < 60 && std::exchange(m_lastStart, start) != start) {
+            ++m_noted;
+            qCInfo(nvstLog).noquote() << "pointer:" << (source == CursorSource::Channel ? "channel" : source == CursorSource::SystemCommand ? "10f" : "110") << "| bytes" << payload.size() << "|" << start;
+        }
+        m_cursors.take(source, payload);
+    }
 
     void attach(NvstRun* run)
     {
@@ -57,6 +69,8 @@ private:
     mutable std::shared_mutex m_lock;
     NvstRun* m_run = nullptr;
     CursorInbox m_cursors;
+    QByteArray m_lastStart; // both only on the bundle's thread
+    int m_noted = 0;
 };
 
 // ---- The engine ----
@@ -113,7 +127,7 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
         m_link->setVersion(version);
         here([this] { if (!m_over) emit inputReady(); });
     };
-    e.cursor = [link = std::weak_ptr(m_link)](bool bitmap, View payload) { if (const auto l = link.lock()) l->cursor(bitmap, payload); };
+    e.cursor = [link = std::weak_ptr(m_link)](InputLink::CursorSource source, View payload) { if (const auto l = link.lock()) l->cursor(source, payload); };
     e.rumble = [this, here](View payload) {
         for (const auto& r : readRumble(payload)) here([this, r] { emit rumble(r.slot, r.low, r.high, r.ms); });
     };
