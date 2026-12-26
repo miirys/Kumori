@@ -58,7 +58,7 @@ std::optional<CursorMessage> readChannelCursor(std::span<const std::uint8_t> mes
 std::optional<CursorMessage> readSystemCursor(std::span<const std::uint8_t> payload);
 
 // NVST command 0x0110: the game's own pointer, or only the id of one that was sent before.
-// Empty when it cannot be read, and the rig is left to draw that pointer into the video.
+// An image that cannot be read comes back without pixels.
 std::optional<CursorMessage> readBitmapCursor(std::span<const std::uint8_t> payload);
 
 // What the pointer should be right now, after the messages so far.
@@ -73,6 +73,8 @@ public:
     bool relative() const { return !m_image && m_shape == PointerShape::Hidden; }
     // There is a pointer to be seen.
     bool visible() const { return !relative() && !(m_image && m_image->blank); }
+    // The game's own pointer, whose image could not be read. The arrow stands in for it.
+    bool unreadable() const { return m_unreadable; }
     PointerShape shape() const { return m_shape; }
     // The game's own pointer, or null when `shape` says it all.
     const PointerImage* image() const { return m_image; }
@@ -85,6 +87,7 @@ private:
     std::map<std::uint32_t, PointerImage> m_images;
     const PointerImage* m_image = nullptr;
     PointerShape m_shape = PointerShape::Arrow;
+    bool m_unreadable = false;
     std::optional<QPointF> m_reappearance;
 
 public:

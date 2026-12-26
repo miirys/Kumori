@@ -51,7 +51,6 @@ void InputCore::setLink(std::shared_ptr<InputLink> link)
     if (m_link)
         m_rig.emplace(m_link);
     m_cursor.reset();
-    m_told = Told::Nothing;
     // A native rig paints its pointer into the video until it is told not to, and it is only told
     // once it has shown that it reports the pointer.
     m_drawnInVideo = m_wantInVideo = m_link && m_link->route() == InputLink::Route::Nvst;
@@ -103,26 +102,20 @@ void InputCore::tap(std::uint16_t vk)
 void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes)
 {
     using Source = InputLink::CursorSource;
-    // A native rig can speak of its pointer on the browser's channel and in commands. The channel
-    // is known in full, so what it covers is taken from there.
-    if (source != Source::Channel && (m_told == Told::Everything || (m_told == Told::Images && source == Source::BitmapCommand)))
-        return;
     const auto message = source == Source::Channel         ? readChannelCursor(bytes)
                          : source == Source::SystemCommand ? readSystemCursor(bytes)
                                                            : readBitmapCursor(bytes);
     const bool wasRelative = relative(), wasVisible = m_cursor.visible();
-    if (!message) {
-        // The game has a pointer of its own that cannot be read. The rig can still draw it, which
-        // is slower but never the wrong pointer.
-        if (source == Source::BitmapCommand) {
-            m_events.unknownPointer(bytes);
-            m_wantInVideo = !wasRelative;
-        }
-    } else {
-        if (source == Source::Channel && m_told != Told::Everything)
-            m_told = message->custom ? Told::Images : Told::Everything;
+    // When the game has a pointer of its own that cannot be read, the rig can still draw it, which is
+    // slower but never the wrong pointer.
+    if (source == Source::BitmapCommand && (!message || (message->image && message->image->pixels.isNull())))
+        m_events.unknownPointer(bytes);
+    if (message) {
         m_cursor.apply(*message);
-        m_wantInVideo = false; // on "hidden" too: a rig that says so tells the next change as well
+        // Out of the video on "hidden" too: a rig that says so tells the next change as well.
+        m_wantInVideo = source == Source::BitmapCommand && m_cursor.unreadable();
+    } else if (source == Source::BitmapCommand) {
+        m_wantInVideo = !wasRelative;
     }
     if (m_cursor.visible()) {
         if (std::exchange(m_lingerUntil, std::nullopt))

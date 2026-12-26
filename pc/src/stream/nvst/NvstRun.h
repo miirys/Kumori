@@ -48,7 +48,6 @@ private:
     const bool m_early; // ask for a picture right away
     void heard(std::uint16_t code, View payload);
     void wakeInput();
-    void pointer(InputLink::CursorSource source, View message);
     void noteCommand(std::uint16_t code, View payload);
     void decoded(std::uint32_t bytes, double ms);
     void tick();

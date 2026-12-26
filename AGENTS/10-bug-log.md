@@ -342,6 +342,19 @@ Entry shape:
 - Fix: early messages are kept (`CursorInbox`), and a pointer that cannot be shown becomes the arrow.
 - Avoid: do not drop messages on the cursor channel, and do not ignore one that cannot be followed.
 
+### PC: no pointer of its own on native streams
+
+- What: native streams never showed Kumori's own pointer. At most the rig said "hidden" once.
+- Cause: the rig only reports its pointer when command `0x30d` has the value 2. Kumori sent 1 or nothing.
+- Fix: `NvstRun::wakeInput` sends 2. The three ways of starting the mouse that had been tried before are gone.
+- Avoid: compare the value of a setting with NVIDIA's app, not only whether it is sent.
+
+### PC: a pointer the rig had to draw turned into the arrow
+
+- What: found by reading the code, not reported. A native pointer whose image could not be read was drawn by the rig the first time, and became the arrow when the rig named it again.
+- Cause: the unreadable image was not remembered, so its number looked unknown.
+- Fix: `CursorModel` keeps it as unreadable, and `InputCore` leaves it to the rig each time. Sizes are read before an image is unpacked, and hotspots and scales have limits.
+
 ### Desktop: the hand pointer showed as a question mark
 - Symptom: found by reading, not reported. The hand came out as "help", and "unavailable" as a hand.
 - Cause: the table of standard pointers missed id 11, a second arrow, so 12 and 13 were off by one.

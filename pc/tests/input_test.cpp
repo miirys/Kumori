@@ -241,7 +241,25 @@ private slots:
         QCOMPARE(m->position->first, 0x49a3);
         QCOMPARE(m->position->second, 0x72d4);
 
-        QVERIFY(!readBitmapCursor(span(bitmapMessage(9, {}, "not an image"))));
+        const auto unread = [](const QByteArray& message) {
+            const auto m = readBitmapCursor(span(message));
+            return m && m->image && m->image->pixels.isNull();
+        };
+        QVERIFY(unread(bitmapMessage(9, {}, "not an image")));
+        QVERIFY(unread(bitmapMessage(9, {8, 0}, bmp(image.copy(0, 0, 8, 8))))); // points from outside
+        // Broken headers: a size that would take gigabytes, more pixels than there are, and pixels that
+        // begin behind the end.
+        const QByteArray small = bmp(image.copy(0, 0, 8, 8));
+        QVERIFY(unread(bitmapMessage(9, {}, QByteArray(small).replace(18, 8, u32(30000) + u32(30000)))));
+        QVERIFY(unread(bitmapMessage(9, {}, QByteArray(small).replace(18, 8, u32(513) + u32(1)))));
+        for (const auto& broken : {QByteArray(small).replace(22, 4, u32(400)), QByteArray(small).replace(10, 4, u32(0xfffffff0)), small.chopped(1), small.first(54)}) {
+            const auto m = readBitmapCursor(span(bitmapMessage(9, {}, broken)));
+            QVERIFY(m && m->image);
+        }
+        // A scale no Windows has.
+        m = readBitmapCursor(span(bitmapMessage(9, {}, small, QByteArray::fromHex("a349d472010100"))));
+        QVERIFY(m && m->image);
+        QCOMPARE(m->image->scale, 1.0);
         QVERIFY(!readBitmapCursor(span(QByteArray(200, 'q'))));
     }
 
@@ -612,29 +630,27 @@ private slots:
         QCOMPARE(g.screen.take().last(), "shape 12");
     }
 
-    // As a real rig did: a command that hides the pointer, and the game's own one on the channel.
-    void nativeRigSpeaksOnTheChannel()
+    // Later messages only name the image that could not be read, so the rig goes on drawing it.
+    void unreadablePointerStaysInTheVideo()
     {
         Game g(InputLink::Route::Nvst);
-        const auto channel = [&](const QByteArray& m) { g.core.cursorMessage(InputLink::CursorSource::Channel, span(m)); g.settle(); };
-        const auto command = [&](InputLink::CursorSource source, const QByteArray& m) { g.core.cursorMessage(source, span(m)); g.settle(); };
-        command(InputLink::CursorSource::SystemCommand, u32(0));
+        const auto send = [&](InputLink::CursorSource source, const QByteArray& m) { g.core.cursorMessage(source, span(m)); g.settle(); };
+        const auto inVideo = [&] { return g.rig->commands.back().second.toHex(); };
+        send(InputLink::CursorSource::SystemCommand, u32(0));
         QVERIFY(g.core.relative());
-        channel(channelMessage(true, 7, {3, 4}, png(24)));
-        QVERIFY(!g.core.relative());
-        QCOMPARE(g.screen.take().last(), "image");
-        command(InputLink::CursorSource::BitmapCommand, QByteArray(90, 'z'));
-        QCOMPARE(g.unknown, 0);
-        QCOMPARE(g.rig->commands.back().second.toHex(), "00"); // still not in the video
-        // Only images so far, so hiding is still left to the command.
-        command(InputLink::CursorSource::SystemCommand, u32(0));
-        QVERIFY(g.core.relative());
-        channel(channelMessage(false, 1, {}, {}));
+        QCOMPARE(inVideo(), "00");
+        send(InputLink::CursorSource::BitmapCommand, bitmapMessage(9, {}, "not an image", QByteArray::fromHex("a349d472016400")));
+        QCOMPARE(g.unknown, 1);
+        QVERIFY(!g.core.relative()); // it has a place, so mouse-look is over all the same
+        QCOMPARE(inVideo(), "03");
+        QCOMPARE(g.screen.take().last(), "hide");
+        send(InputLink::CursorSource::SystemCommand, u32(1));
+        QCOMPARE(inVideo(), "00");
         QCOMPARE(g.screen.take().last(), "shape 1");
-        command(InputLink::CursorSource::SystemCommand, u32(0));
-        QVERIFY(!g.core.relative());
-        channel(channelMessage(false, 0, {}, {}));
-        QVERIFY(g.core.relative());
+        send(InputLink::CursorSource::BitmapCommand, QByteArray::fromHex("090000000000a349d47200"));
+        QCOMPARE(inVideo(), "03");
+        QCOMPARE(g.screen.take().last(), "hide");
+        QCOMPARE(g.unknown, 1);
     }
 
     // From the first word about the pointer on, it is ours to show.

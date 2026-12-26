@@ -48,11 +48,11 @@ public:
     bool pointerSeen() const override { return m_cursors.seen(); }
     void cursor(CursorSource source, View payload)
     {
-        // How each message begins, for the log. Rigs differ in which of the three they use.
+        // How each message begins, for the log.
         const QByteArray start = QByteArray(reinterpret_cast<const char*>(payload.data()), std::min<qsizetype>(qsizetype(payload.size()), 12)).toHex(' ');
         if (m_noted < 60 && std::exchange(m_lastStart, start) != start) {
             ++m_noted;
-            qCInfo(nvstLog).noquote() << "pointer:" << (source == CursorSource::Channel ? "channel" : source == CursorSource::SystemCommand ? "10f" : "110") << "| bytes" << payload.size() << "|" << start;
+            qCInfo(nvstLog).noquote() << "pointer:" << (source == CursorSource::SystemCommand ? "10f" : "110") << "| bytes" << payload.size() << "|" << start;
         }
         m_cursors.take(source, payload);
     }

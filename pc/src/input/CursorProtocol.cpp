@@ -1,6 +1,8 @@
 #include "input/CursorProtocol.h"
 
+#include <QBuffer>
 #include <QByteArray>
+#include <QImageReader>
 #include <QLoggingCategory>
 
 #include <algorithm>
@@ -50,13 +52,26 @@ void restoreAlpha(QImage& image, Bytes file)
     }
 }
 
-QImage decode(const QByteArray& file)
+QImage decode(QByteArray file)
 {
-    QImage image = QImage::fromData(file);
-    if (image.isNull() || image.width() > kLargestPointer || image.height() > kLargestPointer)
+    const auto fits = [](QSize s) { return s.width() <= kLargestPointer && s.height() <= kLargestPointer; };
+    QBuffer buffer(&file);
+    QImageReader reader(&buffer);
+    // Asked first, because a few broken bytes can claim a size that takes all memory to unpack.
+    if (!fits(reader.size()))
+        return {};
+    QImage image = reader.read();
+    if (image.isNull() || !fits(image.size()))
         return {};
     restoreAlpha(image, {reinterpret_cast<const std::uint8_t*>(file.constData()), std::size_t(file.size())});
     return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+// Windows never shows its desktop smaller than 100 percent. A lower number is broken, and would make
+// the pointer huge here.
+double scaleFrom(std::uint32_t percent)
+{
+    return std::max(percent, 100u) / 100.0;
 }
 
 bool isBlank(const QImage& image)
@@ -95,15 +110,15 @@ std::optional<CursorMessage> readChannelCursor(Bytes b)
         at += 4;
     }
     double scale = 1;
-    if (at + 2 <= b.size()) {
-        const auto hundredths = little(b, at, 2);
-        if (hundredths > 0)
-            scale = hundredths / 100.0;
-    }
+    if (at + 2 <= b.size())
+        scale = scaleFrom(little(b, at, 2));
     if (m.custom && !text.empty()) {
         const auto file = QByteArray::fromBase64(
             QByteArray::fromRawData(reinterpret_cast<const char*>(text.data()), qsizetype(text.size())));
-        m.image = PointerImage{decode(file), QPoint(b[2], b[3]), scale};
+        const QImage pixels = decode(file);
+        // The systems refuse a pointer that points from outside its own image.
+        m.image = PointerImage{pixels, QPoint(std::clamp<int>(b[2], 0, std::max(0, pixels.width() - 1)),
+                                              std::clamp<int>(b[3], 0, std::max(0, pixels.height() - 1))), scale};
     }
     return m;
 }
@@ -142,11 +157,11 @@ std::optional<CursorMessage> readBitmapCursor(Bytes b)
     // Rigs have been seen pushing shapes all through mouse-look. The one that ends it has a place.
     m.endsMouseLook = m.position.has_value();
     if (length) {
-        const QImage pixels = decode(QByteArray(reinterpret_cast<const char*>(b.data() + head), qsizetype(length)));
-        if (pixels.isNull())
-            return {};
-        const auto percent = at + 3 <= b.size() ? little(b, at + 1, 2) : 0;
-        m.image = PointerImage{pixels, QPoint(int(little(b, 8, 2)), int(little(b, 10, 2))), percent ? percent / 100.0 : 1};
+        QImage pixels = decode(QByteArray(reinterpret_cast<const char*>(b.data() + head), qsizetype(length)));
+        const QPoint hotspot(int(little(b, 8, 2)), int(little(b, 10, 2)));
+        if (!pixels.rect().contains(hotspot))
+            pixels = {};
+        m.image = PointerImage{pixels, hotspot, at + 3 <= b.size() ? scaleFrom(little(b, at + 1, 2)) : 1};
     }
     return m;
 }
@@ -168,12 +183,15 @@ void CursorModel::apply(const CursorMessage& m)
     if (m.custom && wasRelative && !m.endsMouseLook)
         return;
     m_image = nullptr;
+    m_unreadable = false;
     m_shape = PointerShape::Arrow;
     if (m.custom) {
         const auto known = m_images.find(m.id);
         if (known == m_images.end())
             qCWarning(lcPointer) << "pointer" << m.id << "was named but never sent";
-        else if (!known->second.pixels.isNull())
+        else if (known->second.pixels.isNull())
+            m_unreadable = true;
+        else
             m_image = &known->second;
     } else if (m.id < kPointerShapeCount) {
         m_shape = PointerShape(m.id);

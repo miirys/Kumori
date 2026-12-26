@@ -97,8 +97,8 @@ void NvstRun::heard(std::uint16_t code, View payload)
         break;
     }
     case Haptics: m_events.rumble(payload); break;
-    case CursorSystem: pointer(InputLink::CursorSource::SystemCommand, payload); break;
-    case CursorBitmap: pointer(InputLink::CursorSource::BitmapCommand, payload); break;
+    case CursorSystem: m_events.cursor(InputLink::CursorSource::SystemCommand, payload); break;
+    case CursorBitmap: m_events.cursor(InputLink::CursorSource::BitmapCommand, payload); break;
     case InputVersion:
         m_version = std::max<int>(r.le<std::uint16_t>(), 1);
         wakeInput();
@@ -130,13 +130,7 @@ void NvstRun::noteCommand(std::uint16_t code, View payload)
     }
 }
 
-void NvstRun::pointer(InputLink::CursorSource source, View message)
-{
-    m_events.cursor(source, message);
-}
-
-// Puts the rig's two pointer settings back to what a stream begins with: 3 for how it draws its
-// pointer, 0 for a copy of it. In this state a real rig tells NVIDIA's app of its pointer.
+// The rig takes no input before it has had all of this, in this order.
 void NvstRun::wakeInput()
 {
     if (m_awake || !m_version || !m_greeted) return;

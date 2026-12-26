@@ -101,8 +101,6 @@ private:
     bool m_pointerDirty = true;
     bool m_drawnInVideo = false; // what the rig was told last
     bool m_wantInVideo = false;
-    // How much a native rig has said on `cursor_channel` so far.
-    enum class Told { Nothing, Images, Everything } m_told = Told::Nothing;
 
     // The left button took hold of something here, and let go of it then.
     std::optional<QPointF> m_dragFrom;
