@@ -39,7 +39,10 @@ public:
     {
         std::shared_lock hold(m_lock);
         if (!m_run) return false;
-        if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
+        if (code == PointerInVideo && !payload.empty()) {
+            qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
+            m_run->setPointerInVideo(payload[0]);
+        }
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
         return m_run->bundle().command(channel, code, payload);
     }

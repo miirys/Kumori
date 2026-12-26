@@ -118,7 +118,10 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
         if (source == Source::Channel && m_told != Told::Everything)
             m_told = message->custom ? Told::Images : Told::Everything;
         m_cursor.apply(*message);
-        m_wantInVideo = false;
+        // Not on "hidden": NVIDIA's app too leaves the rig's pointer in the picture until it has one
+        // to show. A real rig told so at "hidden" said nothing about its pointer after that.
+        if (m_cursor.visible())
+            m_wantInVideo = false;
     }
     if (m_cursor.visible()) {
         if (std::exchange(m_lingerUntil, std::nullopt))

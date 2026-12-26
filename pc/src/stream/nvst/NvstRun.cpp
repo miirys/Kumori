@@ -4,6 +4,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
 
 #include <cmath>
 
@@ -11,8 +12,10 @@ namespace kumori {
 
 using namespace std::chrono_literals;
 
+Q_DECLARE_LOGGING_CATEGORY(nvstLog)
+
 // The commands of the control channels.
-enum Said : std::uint16_t { SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
+enum Said : std::uint16_t { Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
 enum Say : std::uint16_t {
     Ping = 0x200, PacingReport = 0x203, PictureAck = 0x204, Qos = 0x207, RtpStats = 0x208, RepeatStats = 0x20a, InputSwitch = 0x20b,
     WantKeyframe = 0x302, PointerInVideo = 0x308, PointerShapes = 0x30d, ChannelStats = 0x313, WantPackets = 0x317, Hello = 0x320, HelloToo = 0x321,
@@ -23,7 +26,11 @@ static constexpr std::uint32_t Self = 0x4b554d4f; // what this side calls itself
 static Bytes three(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Writer(12).le(a).le(b).le(c).take(); }
 
 NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
-    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)), m_video(codec),
+    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)),
+      m_pointer({.take = [this](PointerAsk::Way w) { askForPointer(w); },
+                 .drawInVideo = [this](bool on) { m_bundle.command(Bundle::Control, PointerInVideo, Bytes{std::uint8_t(on)}); },
+                 .note = [](const std::string& s) { qCInfo(nvstLog).noquote() << "pointer:" << QString::fromStdString(s); }}),
+      m_video(codec),
       m_bundle(c.audioChannels, c.muted), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
 {
     m_decoder->onKeyframeNeeded = [this] { askForKeyframe(); };
@@ -35,7 +42,7 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
     m_bundle.onOther = [this](std::span<std::uint8_t> packet) { return m_video.offer(packet); };
     m_bundle.onPicture = [this](View packet) { m_video.give(packet); };
-    m_bundle.onPointer = [this](View message) { m_events.cursor(InputLink::CursorSource::Channel, message); };
+    m_bundle.onPointer = [this](View message) { pointer(InputLink::CursorSource::Channel, message); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
 }
@@ -83,6 +90,7 @@ static int secondsLeft(View json)
 
 void NvstRun::heard(std::uint16_t code, View payload)
 {
+    noteCommand(code, payload);
     Reader r(payload);
     switch (code) {
     case SessionTimer:
@@ -94,8 +102,8 @@ void NvstRun::heard(std::uint16_t code, View payload)
         break;
     }
     case Haptics: m_events.rumble(payload); break;
-    case CursorSystem: m_events.cursor(InputLink::CursorSource::SystemCommand, payload); break;
-    case CursorBitmap: m_events.cursor(InputLink::CursorSource::BitmapCommand, payload); break;
+    case CursorSystem: pointer(InputLink::CursorSource::SystemCommand, payload); break;
+    case CursorBitmap: pointer(InputLink::CursorSource::BitmapCommand, payload); break;
     case InputVersion:
         m_version = std::max<int>(r.le<std::uint16_t>(), 1);
         wakeInput();
@@ -114,6 +122,45 @@ void NvstRun::heard(std::uint16_t code, View payload)
     }
     default: break;
     }
+}
+
+// Which commands the rig sends, for the log, and what it says of ours. Of the others only the size
+// is written down, because some carry text about the session.
+void NvstRun::noteCommand(std::uint16_t code, View payload)
+{
+    if (code == Outcome) {
+        if (m_outcomes++ < 40) qCInfo(nvstLog).noquote() << "the rig on a command:" << QByteArray(reinterpret_cast<const char*>(payload.data()), qsizetype(std::min<std::size_t>(payload.size(), 8))).toHex(' ');
+    } else if (m_met.size() < 40 && m_met.insert(code).second) {
+        qCInfo(nvstLog).noquote() << "the rig sends command" << QString::number(code, 16) << "| bytes" << payload.size();
+    }
+}
+
+void NvstRun::pointer(InputLink::CursorSource source, View message)
+{
+    m_events.cursor(source, message);
+    m_pointer.told(source, message, Clock::now());
+}
+
+void NvstRun::askForPointer(PointerAsk::Way way)
+{
+    constexpr auto c = Bundle::Control;
+    const Bytes on{1}, off{0};
+    switch (way) {
+    case PointerAsk::OffAndOn: m_bundle.command(c, PointerShapes, off); break;
+    case PointerAsk::Window:
+        m_bundle.command(c, PointerInVideo, on);
+        m_bundle.command(c, Hello, three(0, 19, m_pictures));
+        m_bundle.command(c, HelloToo, three(0, 0, m_pictures));
+        break;
+    case PointerAsk::Outside: m_bundle.command(c, PointerInVideo, off); break;
+    case PointerAsk::Middle: {
+        const auto w = std::uint16_t(m_mode.width), h = std::uint16_t(m_mode.height);
+        m_bundle.command(c, ri::RemoteInput, ri::enveloped(5, Writer(10).be(std::uint16_t(w / 2)).be(std::uint16_t(h / 2)).be(std::uint16_t(0x0800)).be(w).be(h), micros()));
+        break;
+    }
+    default: break;
+    }
+    m_bundle.command(c, PointerShapes, on);
 }
 
 // The rig takes no input before it has had all of this, in this order.
@@ -193,6 +240,10 @@ void NvstRun::tick()
     const auto now = Clock::now();
     if (!m_played || !m_bundle.isOpen(Bundle::Control)) return;
     if (!m_greeted) greet();
+    if (m_awake && m_pictures) {
+        m_pointer.begin(now);
+        m_pointer.tick(now);
+    }
     if (now - m_pingAt >= 3s) {
         m_pingAt = now;
         m_bundle.command(Bundle::Control, Ping, Writer(4).le(std::uint32_t(m_pictures)));

@@ -60,6 +60,7 @@ struct Rig {
     std::vector<std::uint16_t> again;
     std::atomic<int> resent{0}, acks{0}, keys{0}, qos{0}, inputs{0}, pads{0}, reports{0}, punched{0}, wrongName{0};
     std::atomic<bool> control{false};
+    int inVideo = -1, asked = 0; // the bundle's thread
     std::atomic<bool> shared{false}; // the pictures go to the bundle's socket
     std::array<std::uint8_t, 44> soundKey{};
     std::atomic<bool> soundKeyed{false};
@@ -141,7 +142,7 @@ struct Rig {
             i.snd_sid = std::uint16_t(stream);
             i.snd_ppid = htonl(50);
             usrsctp_sendv(association, &ack, 1, nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
-            if (stream == 12) {
+            if (stream == 12 && !qEnvironmentVariableIsSet("POINTER")) {
                 // The arrow, as a browser is told of it: once as data and once as text.
                 for (const std::uint32_t kind : {53u, 51u}) {
                     const Bytes arrow{0, 1, 0, 0, 0, 0, 0};
@@ -171,6 +172,17 @@ struct Rig {
             else if (code == 0x206) ++inputs;
             else if (code == 0x20d) ++pads;
             else if (code == 0x302) ++keys;
+            else if (code == 0x308) {
+                inVideo = p.u8();
+                fprintf(stderr, "rig: pointer in the video %d\n", int(inVideo));
+            } else if (code == 0x30d && qEnvironmentVariableIsSet("POINTER")) {
+                // POINTER=n: hidden for the first n requests, then the arrow in the middle.
+                if (!p.u8()) continue;
+                Writer w;
+                w.le(std::uint32_t(asked++ < qEnvironmentVariableIntValue("POINTER") ? 0 : 1));
+                if (asked > qEnvironmentVariableIntValue("POINTER")) w.le(std::uint16_t(32780)).le(std::uint16_t(32790));
+                say(0x10f, w);
+            }
             else if (code == 0x317) {
                 p.skip(2);
                 for (int n = p.u8(); n > 0; --n) {

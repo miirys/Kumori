@@ -81,7 +81,7 @@ Described readDescription(const QByteArray& text)
     static const QRegularExpression number(u"^[0-9]{1,6}$"_s);
     for (const char* name : {"general.enableUnifiedSocket", "general.rtcVideoOnNativeBundle", "general.nativeRtcOnBundlePort", "general.serverBundlePort", "general.pingVersion",
                              "general.disablePlay", "video[0].bitDepth", "video[0].chromaFormat", "video[0].dynamicRangeMode", "video[0].maxFPS", "video[0].videoSplitEncodeStripsPerFrame",
-                             "vqos[0].bitStreamFormat"}) {
+                             "vqos[0].bitStreamFormat", "runtime.mouseCursorCapture", "runtime.mimicRemoteCursor"}) {
         const auto v = text1(name);
         if (number.match(QString::fromUtf8(v)).hasMatch()) d.facts += QByteArray(d.facts.isEmpty() ? "" : ", ") + name + ' ' + v;
     }

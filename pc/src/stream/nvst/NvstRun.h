@@ -4,7 +4,10 @@
 #include "stream/InputLink.h"
 #include "stream/media/VideoDecoder.h"
 #include "stream/nvst/Bundle.h"
+#include "stream/nvst/PointerAsk.h"
 #include "stream/nvst/VideoPort.h"
+
+#include <set>
 
 namespace kumori {
 
@@ -38,6 +41,8 @@ public:
     qint64 pictures() const { return m_pictures; }
     std::uint64_t micros() const { return std::uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - m_began).count()); }
     void askForKeyframe();
+    // The player's side told the rig whether to paint its pointer.
+    void setPointerInVideo(bool on) { m_pointer.setInVideo(on); }
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -46,6 +51,9 @@ private:
     const bool m_early; // ask for a picture right away
     void heard(std::uint16_t code, View payload);
     void wakeInput();
+    void pointer(InputLink::CursorSource source, View message);
+    void askForPointer(PointerAsk::Way way);
+    void noteCommand(std::uint16_t code, View payload);
     void decoded(std::uint32_t bytes, double ms);
     void tick();
     void askAgain(const std::vector<std::uint16_t>& missing);
@@ -68,6 +76,9 @@ private:
     // The bundle's thread.
     int m_version = 0;
     bool m_awake = false, m_greeted = false;
+    PointerAsk m_pointer;
+    std::set<std::uint16_t> m_met;
+    int m_outcomes = 0;
     Clock::time_point m_qosFrom{}, m_qosAt{}, m_pingAt{}, m_rtcpAt{}, m_talkAt{};
     std::uint32_t m_qosCount = 0, m_reported = 0;
     std::uint32_t m_lastJitter = 0;
