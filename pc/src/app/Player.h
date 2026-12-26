@@ -76,6 +76,8 @@ public:
     QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
+    // Since the game's first picture. Not valid before it.
+    QDateTime playingSince() const { return m_playingSince; }
     bool menuOpen() const { return m_menuOpen; }
     void setMenuOpen(bool open);
     bool muted() const { return m_muted; }
@@ -156,6 +158,7 @@ private:
     void end(const QString& words, const QString& detail, bool failed, bool another = true);
     bool fallBack(const QString& detail);
     bool restartSilent();
+    void checkPointer();
     void afterPause(int ms, std::function<void()> then);
     void stopEngine();
     void finish();
@@ -202,6 +205,7 @@ private:
     bool m_noNative = false;
     bool m_pickedUp = false; // the game was running before Play was pressed here
     int m_way = 0, m_waysTried = 0; // how the native stream is started, see EngineConfig
+    bool m_pointerDone = false; // the log has it
     int m_nativeCeiling = 0;
     QString m_codecInstead;
     bool m_everLive = false, m_answered = false, m_restarted = false;

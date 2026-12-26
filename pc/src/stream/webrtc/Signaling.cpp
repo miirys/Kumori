@@ -105,7 +105,7 @@ void Signaling::handle(const QByteArray& text)
         return;
     }
     const auto m = QJsonDocument::fromJson(body.toUtf8()).object();
-    if (m[u"type"_s].toString() == u"offer" && !m[u"sdp"_s].toString().isEmpty()) emit offered(m[u"sdp"_s].toString());
+    if (m[u"type"_s].toString() == u"offer" && !m[u"sdp"_s].toString().isEmpty()) emit offered(m[u"sdp"_s].toString(), m[u"nvstServerOverrides"_s].toString());
     else if (const QString c = m[u"candidate"_s].toString(); !c.isEmpty()) {
         const QString mid = m[u"sdpMid"_s].toString();
         emit candidate(c, mid.isEmpty() ? QString::number(number(m[u"sdpMLineIndex"_s]).value_or(0)) : mid);

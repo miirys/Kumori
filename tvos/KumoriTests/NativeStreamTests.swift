@@ -47,6 +47,73 @@ final class NativeStreamTests: XCTestCase {
         XCTAssertTrue(lines.contains("a=x-nv-video[0].chromaFormat:1"))
     }
 
+    /// The picture comes to the bundle's socket only when the rig is asked to send it there.
+    func testTheRigIsAskedForOneSocketOnlyWhenWanted() {
+        for one in [true, false] {
+            var options = NvstRtspSdp.AnnounceOptions(codec: .av1)
+            options.officialCloudPath = true
+            options.usesOneSocket = one
+            let lines = NvstRtspSdp.buildAnnounceSdp(options).components(separatedBy: "\r\n")
+            XCTAssertEqual(lines.filter { $0.hasPrefix("a=x-nv-general.enableUnifiedSocket:") },
+                           ["a=x-nv-general.enableUnifiedSocket:\(one ? 1 : 0)"])
+            XCTAssertTrue(lines.contains("a=x-nv-general.rtcVideoOnNativeBundle:0"))
+        }
+    }
+
+    /// On one socket the picture and the sound are locked with the same key. A packet of the
+    /// picture was once taken for sound, and no picture came.
+    func testAPacketOfThePictureOnTheSoundsSocketGoesToThePicture() throws {
+        let key = Data(repeating: 7, count: 32), salt = Data(repeating: 9, count: 12)
+        let srtp = try NvstAudioSrtp(masterKey: key, masterSalt: salt, profile: .aeadAes256Gcm8)
+        let pipeline = try NvstAudioReceivePipeline(srtp: srtp)
+        let got = Packets()
+        pipeline.onVideoPacket = { got.add($0) }
+
+        // Version 2 with padding and an extension, type 101, then the picture's own block.
+        let video = Data([0xb0, 101, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 0x47, 0x53, 0, 4])
+            + Data(repeating: 0, count: 16) + Data(repeating: 3, count: 40) + Data([0, 0, 3])
+        let sound = Data([0x80, 63, 0, 1, 0, 0, 0, 0, 0, 0, 0, 6]) + Data(repeating: 1, count: 20)
+        pipeline.ingest(try srtp.protect(video))
+        pipeline.ingest(try srtp.protect(sound))
+        pipeline.ingest(try srtp.protect(video))
+
+        XCTAssertEqual(got.all, [video], "read once, with its padding")
+        XCTAssertEqual(pipeline.snapshot.videoPackets, 1)
+        XCTAssertEqual(pipeline.snapshot.authenticated, 1, "the sound is still counted as sound")
+        XCTAssertEqual(pipeline.snapshot.replayDrops, 1)
+
+        let receiver = try NvstVideoReceiver(handoff: NVSTVideoHandoff(
+            clientUDPPort: 5000, videoPeerIP: "203.0.113.9", videoPeerPort: 5004, srtpProfile: .aeadAes256Gcm8,
+            srtpAESKey: key, srtpSalt: salt, codec: .av1, rtpPayloadType: 96, rtpSSRC: 0, reorderWindowPackets: 32,
+            maxAccessUnitBytes: 1 << 20, timeoutMilliseconds: 1000, pingVersion: nil, pingPayload: "PING",
+            mjolnirUDPPort: nil, iceCredentials: nil))
+        _ = receiver.process(opened: video)
+        XCTAssertEqual(receiver.snapshot.authenticatedPackets, 1)
+        guard case .dropped(.replayed)? = receiver.process(opened: video).first else { return XCTFail("taken twice") }
+        XCTAssertEqual(receiver.snapshot.authenticatedPackets, 1)
+    }
+
+    /// A packet sent again can come thousands of packets later at a high bitrate.
+    func testALatePacketIsStillTakenOnce() {
+        var window = SrtpReplayWindow()
+        XCTAssertTrue(window.accept(10_000))
+        XCTAssertTrue(window.accept(6_000))
+        XCTAssertFalse(window.accept(6_000))
+        XCTAssertFalse(window.accept(5_000), "too old")
+        XCTAssertTrue(window.accept(20_000))
+        XCTAssertTrue(window.accept(16_000))
+    }
+
+    func testTheWayThatBroughtAPictureIsUsedFirst() {
+        let key = "nativeWay", before = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertEqual(NativeWay.preferred, .oneSocket)
+        NativeWay.oneSocket.other.keep()
+        XCTAssertEqual(NativeWay.preferred, .twoSockets)
+        XCTAssertEqual(NativeWay.preferred.other, .oneSocket)
+    }
+
     func testAutomaticAsksForAV1OnHardwareAndNeverAbove60() {
         XCTAssertEqual(Player.nativeCodec(.auto, fps: 60, av1Hardware: true), .av1)
         XCTAssertEqual(Player.nativeCodec(.auto, fps: 60, av1Hardware: false), .h265)
@@ -127,4 +194,11 @@ final class NativeStreamTests: XCTestCase {
         XCTAssertNotNil(kept["s1"])
         XCTAssertEqual(Player.newest(kept, keep: 1), ["s20": "native|3840|2160|60|1020"])
     }
+}
+
+private final class Packets: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [Data] = []
+    func add(_ packet: Data) { lock.withLock { list.append(packet) } }
+    var all: [Data] { lock.withLock { list } }
 }

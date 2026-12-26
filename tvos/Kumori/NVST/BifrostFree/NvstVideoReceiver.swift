@@ -293,6 +293,16 @@ public final class NvstVideoReceiver: @unchecked Sendable {
     /// Unprotects and processes one datagram from the video peer. `now` is the monotonic clock
     /// in nanoseconds; it only times retransmission requests, and tests pass their own.
     public func process(datagram: Data, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> [NvstReceiveEvent] {
+        process(datagram, isOpened: false, now: now)
+    }
+
+    /// The same for a packet that came to the bundle's socket, which has decrypted it. Added for
+    /// Kumori.
+    public func process(opened: Data, now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> [NvstReceiveEvent] {
+        process(opened, isOpened: true, now: now)
+    }
+
+    private func process(_ datagram: Data, isOpened: Bool, now: UInt64) -> [NvstReceiveEvent] {
         lock.lock()
         defer { lock.unlock() }
 
@@ -307,7 +317,7 @@ public final class NvstVideoReceiver: @unchecked Sendable {
 
         let unprotected: Unprotected
         do {
-            unprotected = try unprotect(datagram)
+            unprotected = try isOpened ? number(datagram) : unprotect(datagram)
             stageNanoseconds.unprotect += DispatchTime.now().uptimeNanoseconds - stageStart
         } catch NvstRtpParseError.replayed {
             stats.droppedPackets += 1
@@ -582,6 +592,15 @@ public final class NvstVideoReceiver: @unchecked Sendable {
         let plaintext: Data
         let index: UInt64
         let header: NvstVideoPacketParser.RtpHeader
+    }
+
+    /// The place in the stream of a packet that was decrypted elsewhere.
+    private func number(_ opened: Data) throws -> Unprotected {
+        var reader = NvstByteReader(opened)
+        let header = try NvstVideoPacketParser.readHeader(&reader)
+        let index = replay.estimatedIndex(for: header.sequenceNumber)
+        guard replay.accept(index) else { throw NvstRtpParseError.replayed }
+        return Unprotected(plaintext: opened, index: index, header: header)
     }
 
     /// RFC 7714 §9.1: the AAD is the RTP header including its extension, the payload is the

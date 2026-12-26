@@ -14,6 +14,10 @@ on:
           - all
           - tvos
           - tvos-and-link
+      pc:
+        description: Attach the Linux and Windows files of this commit's finished PC run
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -35,6 +39,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           APPS: ${{ inputs.apps }}
+          PC: ${{ inputs.pc }}
         run: |
           android=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
           link=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/link/build.gradle.kts)
@@ -48,6 +53,10 @@ jobs:
             [ "$android" = "$VERSION" ] || { echo "::error::android/app/build.gradle.kts has versionName $android, not $VERSION"; fail=1; }
           fi
           [ "$tvos" = "$VERSION" ] || { echo "::error::tvos/project.yml has MARKETING_VERSION $tvos, not $VERSION"; fail=1; }
+          if [ "$PC" = "true" ]; then
+            pc=$(sed -n 's/^project(Kumori VERSION \([0-9.]*\).*/\1/p' pc/CMakeLists.txt)
+            [ "$pc" = "$VERSION" ] || { echo "::error::pc/CMakeLists.txt has version $pc, not $VERSION"; fail=1; }
+          fi
           [ -f "docs/release-$VERSION.md" ] || { echo "::error::docs/release-$VERSION.md is missing"; fail=1; }
           # The notes name the Link file, so they must match the Link's own version.
           if [ "$APPS" = "tvos-and-link" ]; then
@@ -77,6 +86,9 @@ jobs:
     # Run when the skipped jobs were skipped on purpose, but never after a failure.
     if: ${{ !cancelled() && !failure() && needs.tvos.result == 'success' && (inputs.apps != 'tvos-and-link' || needs.android.result == 'success') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v5
 
@@ -84,6 +96,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Add the PC files
+        if: inputs.pc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          run=$(gh run list --workflow pc.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          [ -n "$run" ] || { echo "::error::pc.yml has no finished run for this commit"; exit 1; }
+          gh run download "$run" --dir pc-files
+          take() { cp "$(find pc-files -name "$1" -type f | grep .)" "dist/$2"; }
+          take Kumori-Setup.exe "Kumori-$VERSION-windows-setup.exe"
+          take Kumori-Windows.zip "Kumori-$VERSION-windows-x64.zip"
+          take Kumori.flatpak "Kumori-$VERSION-linux-x86_64.flatpak"
+          cp pc/packaging/linux-setup-prompt.md dist/
 
       - name: Create release
         env:

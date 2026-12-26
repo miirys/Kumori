@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/AppModel.h"
+#include "app/Discord.h"
 #include "app/Player.h"
 #include "app/Shortcuts.h"
 #include "core/Settings.h"
@@ -8,6 +9,7 @@
 #include "pads/Pads.h"
 #include "ui/Awake.h"
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -35,6 +37,10 @@ class Shell : public QObject {
     // The player moved the pointer themselves since the wheel last turned. What a scrolling page
     // carries under a resting pointer was not pointed at.
     Q_PROPERTY(bool pointing READ pointing NOTIFY pointingChanged)
+    // The pointer is on its way across the window, too fast to mean anything it passes.
+    Q_PROPERTY(bool rushing READ rushing NOTIFY rushingChanged)
+    // The pointer moved a moment ago. What comes under it otherwise was carried there.
+    Q_PROPERTY(bool moving READ moving NOTIFY movingChanged)
     // The window is on a television, or a session made for one, and is looked at from a couch.
     Q_PROPERTY(bool couch READ couch NOTIFY screenChanged)
     // Someone has touched something in the last minute and the window is in front. Backgrounds hold
@@ -64,6 +70,8 @@ public:
     bool mouse() const { return m_mode == Mode::Mouse; }
     bool pad() const { return m_mode == Mode::Pad; }
     bool pointing() const { return m_pointing; }
+    bool rushing() const { return m_rushing; }
+    bool moving() const { return m_moving; }
     bool couch() const;
     bool awake() const { return m_awake; }
     bool reduced() const { return m_settings.reduceMotion(); }
@@ -109,6 +117,8 @@ public:
 signals:
     void modeChanged();
     void pointingChanged();
+    void rushingChanged();
+    void movingChanged();
     void awakeChanged();
     void reducedChanged();
     void richChanged();
@@ -125,7 +135,10 @@ private:
     Shell();
     void setMode(Mode m);
     void setPointing(bool on);
+    void setRushing(bool on);
+    void track(QPointF at);
     void share();
+    void tellDiscord();
     void nudge();
     void sleepIfIdle();
 
@@ -135,12 +148,18 @@ private:
     Player m_player;
     StreamInput m_input;
     Shortcuts m_shortcuts{&m_settings, &m_input};
+    DiscordPresence m_discord{&m_settings};
     QPointer<QQuickWindow> m_window;
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;
     Awake m_screen;
     bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false, m_pointing = true;
     QTimer m_idle;
+    // The pointer's speed in widths of the window a second, and the timers that notice it stop.
+    double m_speed = 0;
+    bool m_rushing = false, m_moving = false;
+    QElapsedTimer m_moved;
+    QTimer m_slowed, m_still;
     QString m_startPage, m_windowed;
 };
 

@@ -18,12 +18,17 @@ using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 
-static const QString Build = QStringLiteral(KUMORI_VERSION " " KUMORI_COMMIT);
+// Counted up whenever the native route changes, so that one it has failed with is tried again.
+static const QString NativeRoute = QStringLiteral("4");
 
 // What the service calls a game that is being updated. It also says so for a moment when it is not.
 static constexpr int Updating = 41;
 
-static bool wantsNative(const Mode& m) { return m.height > 1080 || m.fps > 60 || m.width > 1920; }
+static bool wantsNative(const Mode& m)
+{
+    static const bool web = qgetenv("KUMORI_ROUTE") == "web"; // for looking at the browser route where native works
+    return !web && (m.height > 1080 || m.fps > 60 || m.width > 1920);
+}
 
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
     : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>())
@@ -300,9 +305,9 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
 
     CloudSession s;
     const bool native = wantsNative(t);
-    // Where the native connection brought no picture, it is left alone for a week or until the next
-    // version. Trying it costs a second rig every time.
-    if (m_settings->nativeFailedIn() == Build && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
+    // Where the native connection brought no picture, it is left alone for a week or until it has
+    // changed. Trying it costs a second rig every time.
+    if (m_settings->nativeFailedIn() == NativeRoute && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
     if (native && !m_noNative) {
         auto modes = ladder::native(t);
         if (m_nativeCeiling) modes.removeIf([&](const Mode& m) { return m.height > m_nativeCeiling; });
@@ -576,6 +581,17 @@ void Player::sayHint()
     else if (!keys.isEmpty()) emit notice(u"Press %1 to open the Kumori menu"_s.arg(keys));
 }
 
+// For the log: whether a native rig named its pointer.
+void Player::checkPointer()
+{
+    if (m_pointerDone || m_route != Route::Native) return;
+    const auto rig = m_engine->input();
+    const bool seen = rig && rig->pointerSeen();
+    if (!seen && m_liveSince.msecsTo(QDateTime::currentDateTimeUtc()) < 5000) return;
+    m_pointerDone = true;
+    note(u"pointer"_s, seen ? u"from the rig"_s : u"hidden"_s);
+}
+
 void Player::sessionEnds(int seconds)
 {
     const int mark = SessionEnd::mark(seconds);
@@ -606,13 +622,21 @@ void Player::tick()
     if (m_lastPresentedAt > 0 && now > m_lastPresentedAt) s.shownFps = std::max<qint64>(0, s.framesShown - m_lastPresented) / (now - m_lastPresentedAt);
     m_lastPresented = s.framesShown;
     m_lastPresentedAt = now;
+    const bool seen = m_feed->seen();
+    if (!seen) s.shownFps = -1; // nothing is drawn while the window is covered
     s.fps = s.shownFps >= 0 ? s.shownFps : s.decodedFps;
     m_stats = s;
     emit statsChanged();
     // For telling afterwards what a stream was like. Figures only.
     if (m_phase == Phase::Live && ++m_ticks % 15 == 0)
-        qCInfo(playerLog).noquote() << u"shown %1 decoded %2 dropped %3 lost %4 latency %5 jitter %6 mbps %7"_s.arg(s.shownFps, 0, 'f', 1).arg(s.decodedFps, 0, 'f', 1).arg(s.framesDropped).arg(s.packetsLost).arg(s.rttMs, 0, 'f', 0).arg(s.jitterMs, 0, 'f', 1).arg(s.mbps, 0, 'f', 1);
+        qCInfo(playerLog).noquote() << u"shown %1 decoded %2 dropped %3 lost %4 latency %5 jitter %6 mbps %7%8"_s.arg(s.shownFps, 0, 'f', 1).arg(s.decodedFps, 0, 'f', 1).arg(s.framesDropped).arg(s.packetsLost).arg(s.rttMs, 0, 'f', 0).arg(s.jitterMs, 0, 'f', 1).arg(s.mbps, 0, 'f', 1).arg(seen ? QString() : u" | window not in view"_s);
     if (m_phase != Phase::Live) {
+        // Someone who is in another window meanwhile has not lost the game: it plays all the same.
+        if (m_phase == Phase::Connecting && s.framesDecoded > 0 && !seen) {
+            note(u"covered"_s);
+            goLive();
+            return;
+        }
         // Packets that never become pictures: this machine cannot play the codec the rig picked.
         if (s.packetsReceived > 900 && s.framesDecoded == 0 && m_codecInstead.isEmpty() && s.codec == u"AV1" && m_session.ready()) {
             m_codecInstead = u"hevc"_s;
@@ -621,6 +645,11 @@ void Player::tick()
         return;
     }
     judge(now);
+    if (m_ticks % 15 == 0) {
+        const auto [came, drawn] = m_feed->evenness();
+        qCInfo(playerLog).noquote() << u"evenness: came late %1, longest %2 ms | drawn late %3, longest %4 ms | display %5 Hz"_s.arg(came.late).arg(came.longestMs, 0, 'f', 1).arg(drawn.late).arg(drawn.longestMs, 0, 'f', 1).arg(m_displayHz, 0, 'f', 2);
+    }
+    checkPointer();
 
     if (m_input && m_input->lastActivityMs() > m_inputSeen) {
         m_inputSeen = m_input->lastActivityMs();
@@ -665,12 +694,13 @@ void Player::tick()
 
 void Player::judge(double now)
 {
-    // The first seconds are uneven on every stream.
-    const bool settled = m_pictureSince.isValid() && m_pictureSince.secsTo(QDateTime::currentDateTimeUtc()) > 4 && !m_menuOpen;
+    // Signing in and loading run at any rate, and the first seconds are uneven on every stream.
+    const auto time = QDateTime::currentDateTimeUtc();
+    const bool settled = m_pictureSince.isValid() && m_pictureSince.secsTo(time) > 4 && m_playingSince.secsTo(time) >= FrameHealth::Quiet && !m_menuOpen && m_feed->seen();
     if (!settled) m_health.reset();
-    const auto why = settled ? m_health.update(now, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz) : Shortfall::None;
+    const auto why = settled ? m_health.update(now, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz, m_route == Route::Native && m_stats.lossPct < 1) : Shortfall::None;
     const QString words = FrameHealth::words(why, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz);
-    if (words.isEmpty() != m_shortfallWords.isEmpty()) {
+    if (words != m_shortfallWords) {
         m_shortfallWords = words;
         emit shortfallChanged();
     }
@@ -821,7 +851,7 @@ bool Player::fallBack(const QString& detail)
         reconnect(u"Trying another way"_s, m_asked);
         return true;
     }
-    if (silent) m_settings->setNativeFailed(Build);
+    if (silent) m_settings->setNativeFailed(NativeRoute);
     if (m_pickedUp && m_resumed) {
         const auto a = *m_resumed;
         const Mode tried = m_asked;
@@ -1042,6 +1072,7 @@ void Player::finish()
     m_asked = {};
     m_fresh = m_claimed = m_safe = m_noNative = m_pickedUp = m_everLive = m_answered = m_restarted = false;
     m_nativeCeiling = m_waysTried = 0;
+    m_pointerDone = false;
     m_codecInstead.clear();
     m_pending.clear();
     m_warned.clear();
@@ -1060,7 +1091,7 @@ void Player::shutDown()
 {
     m_shutting = true;
     if (m_phase == Phase::Ended) finish();
-    else if (m_phase == Phase::Live) quit();
+    else if (m_phase == Phase::Live) leave(); // only End Game ends a game
     else if (m_phase != Phase::None) cancel();
     // Never holds the window's process open for long, whatever the network does.
     QTimer::singleShot(8000, this, &Player::quitReady);

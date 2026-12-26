@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <thread>
 
@@ -24,13 +25,14 @@ namespace kumori {
 class Bundle {
 public:
     // The rig knows each channel by its number as well as its name.
-    enum Channel : std::uint16_t { Control = 0, LooseControl = 6, Input = 10, Cursor = 12, Feedback = 14 };
+    enum Channel : std::uint16_t { Control = 0, LooseControl = 6, Input = 10 };
 
     Bundle(int channels, bool muted) : m_wanted(channels), m_muted(muted) {}
     ~Bundle();
 
     bool open();
     std::uint16_t port() const { return m_socket.port(); }
+    Udp::Room room() const { return m_socket.room(); }
     const std::string& fingerprint() const { return m_fingerprint; }
     const char* start(const NvstDeal& deal);
 
@@ -41,6 +43,8 @@ public:
     int replies() const { return m_replies; }
     int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
+    // The rig has said yes to every channel a stream needs.
+    bool ready() const { return m_asking && (m_open & m_asking) == m_asking; }
     void setMuted(bool muted);
     // The rig may change what it sends during a game.
     void setLayout(const AudioLayout& layout);
@@ -56,6 +60,8 @@ public:
     std::function<void(std::uint16_t code, View payload)> onCommand;
     // A media packet that is not sound. True when somebody could use it.
     std::function<bool(std::span<std::uint8_t> packet)> onOther;
+    // A packet of a picture, locked with the same key as the sound and opened already.
+    std::function<void(View packet)> onPicture;
     std::function<void()> onTick; // a few times in each hundredth of a second at most
     std::function<void(const char* why)> onFailed;
 
@@ -101,7 +107,7 @@ private:
     std::map<std::uint16_t, Message> m_partial;
     std::atomic<bool> m_up{false}, m_gone{false};
     bool m_asked = false;
-    std::atomic<std::uint32_t> m_open{0};
+    std::atomic<std::uint32_t> m_open{0}, m_asking{0}; // a bit for each channel
     mutable std::mutex m_sentLock;
     std::map<std::uint16_t, Sent> m_sent;
 
@@ -110,7 +116,8 @@ private:
     std::unique_ptr<AudioOut> m_audio;
     std::optional<AudioLayout> m_layout;
     std::thread m_opening;
-    std::optional<std::uint32_t> m_soundFrom, m_otherFrom; // who sends which
+    std::optional<std::uint32_t> m_soundFrom, m_pictureFrom, m_otherFrom; // who sends which
+    std::set<std::uint32_t> m_met; // the senders that the log has
     std::atomic<int> m_heard{0}, m_replies{0}, m_sounds{0};
     std::chrono::steady_clock::time_point m_firstSound{};
     std::optional<std::pair<std::uint16_t, std::uint32_t>> m_lastSound;

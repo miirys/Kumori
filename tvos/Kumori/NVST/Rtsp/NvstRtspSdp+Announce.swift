@@ -426,13 +426,13 @@ extension NvstRtspSdp {
         }
         if options.officialCloudPath, !Self.suppressesClientPortBlock {
             lines.append("a=x-nv-general.nativeRtcOnBundlePort:1")
-            // Video stays on the dedicated raw-SRTP Mjolnir socket; audio/mic/data ride the bundle.
-            // Video always stays on the dedicated raw-SRTP Mjolnir socket.
+            // Audio, mic and data ride the bundle. This stays 0 even when the video comes to the
+            // bundle's socket: that is what a seat that did so was sent.
             lines.append("a=x-nv-general.rtcVideoOnNativeBundle:0")
             lines.append("a=x-nv-general.rtcAudioOnNativeBundle:\(options.carriesAudioOnBundle ? "1" : "0")")
             lines.append("a=x-nv-general.rtcMicOnNativeBundle:\(options.carriesMicrophoneOnBundle ? "1" : "0")")
             lines.append("a=x-nv-general.rtcDataChannelOnNativeBundle:\(options.carriesDataChannelOnBundle ? "1" : "0")")
-            lines.append("a=x-nv-general.enableUnifiedSocket:0")
+            lines.append("a=x-nv-general.enableUnifiedSocket:\(options.usesOneSocket ? "1" : "0")")
         }
         // Only when explicitly asked for. The captured official ANNOUNCE does not carry this at
         // all: announcing `rtcpOnSctp:1` tells the seat to expect receiver reports on an SCTP

@@ -18,6 +18,7 @@ layout(std140, binding = 0) uniform buf {
     float scrim;      // a banner's: in from the left
     float dissolve;   // 1 fades the lower half away
     float dim;
+    float glow;       // light on it, for the one that is pointed at
     vec2 focal;       // which part to keep, 0.5 0.5 for the middle
 };
 layout(binding = 1) uniform sampler2D under;
@@ -51,6 +52,7 @@ void main()
     float near = uv.x < 0.35 ? mix(0.78, 0.624, uv.x / 0.35) : mix(0.624, 0.10, ramp(0.35, 1.0, uv.x));
     c.rgb *= 1.0 - near * scrim;
     c.rgb *= 1.0 - dim;
+    c.rgb += (c.a - c.rgb) * glow;
     float whole = 1.0 - dissolve * ramp(0.5, 1.0, uv.y);
     if (radius > 0.0) {
         vec2 p = abs(uv - 0.5) * size - size * 0.5 + radius;

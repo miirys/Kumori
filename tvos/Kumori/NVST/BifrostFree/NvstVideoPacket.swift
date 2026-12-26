@@ -48,6 +48,15 @@ public struct NvstRtpVideoPacket: Equatable, Sendable {
     public var isEndOfFrame: Bool { flags.contains(.endOfFrame) && fecCurrentBlock == fecLastBlock }
 
     public static let gsExtensionProfile: UInt16 = 0x4753
+
+    /// Whether a packet is video, going by its RTP header and extension: every packet of a picture
+    /// carries the GS block, sound never does. Added for Kumori, for a socket that carries both.
+    public static func isVideo(header: Data) -> Bool {
+        var reader = NvstByteReader(header)
+        guard let rtp = try? NvstVideoPacketParser.readHeader(&reader), rtp.hasExtension,
+              let profile = try? reader.u16BE(), let words = try? reader.u16BE() else { return false }
+        return profile == gsExtensionProfile && words == 4
+    }
 }
 
 public enum NvstRtpParseError: LocalizedError, Equatable, Sendable {

@@ -204,6 +204,17 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         startRttProbes()
     }
 
+    /// A decrypted video packet from the bundle's socket. A receiver that is fed this way is never
+    /// started, so it has no socket and no queue of its own: this runs on the bundle's.
+    public func take(opened: Data) {
+        guard !isStopRequested else { return }
+        handle(opened, isOpened: true)
+    }
+
+    /// How long a packet that was asked for again takes to come, for a receiver that cannot
+    /// measure it itself.
+    public func updateRoundTrip(milliseconds: Double) { receiver.updateRoundTrip(milliseconds: milliseconds) }
+
     /// Starts the NATT punch. Deliberately separate from `start()`: the official client binds this
     /// socket at SETUP but punches only after the ANNOUNCE answer (~130 ms after it in its own
     /// log, DTLS already done on a 5 ms path), and sends PLAY 2 ms after the first punch. The seat
@@ -346,7 +357,7 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
                 }
                 continue
             }
-            handle(datagram: datagram)
+            handle(datagram, isOpened: false)
         }
     }
 
@@ -361,9 +372,9 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         return name
     }
 
-    private func handle(datagram: Data) {
+    private func handle(_ datagram: Data, isOpened: Bool) {
         let processStart = DispatchTime.now().uptimeNanoseconds
-        let events = receiver.process(datagram: datagram)
+        let events = isOpened ? receiver.process(opened: datagram) : receiver.process(datagram: datagram)
         let handlerStart = DispatchTime.now().uptimeNanoseconds
         counterLock.lock()
         counters.processNanoseconds += handlerStart - processStart

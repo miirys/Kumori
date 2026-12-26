@@ -59,10 +59,13 @@ jobs:
             --repo=repo build-flatpak packaging/app.kumori.Kumori.yml
           flatpak build-bundle repo Kumori.flatpak app.kumori.Kumori stable --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      # Every library it needs has to be in the runtime or the package.
+      # Installed and run as a player does. `flatpak-builder --run` can't open the folders of other
+      # apps that it asks for. Every library it needs has to be in the runtime or the package.
       - name: Start it
         working-directory: pc
-        run: flatpak-builder --run build-flatpak packaging/app.kumori.Kumori.yml sh -c '! ldd /app/bin/kumori | grep "not found" && QT_QPA_PLATFORM=offscreen kumori --version'
+        run: |
+          flatpak install --user -y --noninteractive Kumori.flatpak
+          dbus-run-session flatpak run --command=sh app.kumori.Kumori -c '! ldd /app/bin/kumori | grep "not found" && QT_QPA_PLATFORM=offscreen kumori --version'
 
       - uses: actions/upload-artifact@v4
         with:

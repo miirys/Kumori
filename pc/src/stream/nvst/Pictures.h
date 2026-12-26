@@ -33,6 +33,8 @@ public:
 
     explicit Pictures(Codec codec) : m_codec(codec) {}
 
+    // Whether a packet carries what the rig adds to every packet of a picture.
+    static bool isOne(View rtp);
     // One decrypted packet.
     void packet(View rtp, Clock::time_point now);
     // Chases what is missing. Call every few milliseconds while `waiting()`, and now and then else.

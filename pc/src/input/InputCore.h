@@ -81,6 +81,7 @@ private:
     void sendPosition(bool ordered);
     void sendLocks();
     void showPointer();
+    void holdPointer(Clock::time_point until, bool clicked);
     void stopLingering();
     void sayWhetherLocked();
 
@@ -105,8 +106,11 @@ private:
     // The left button took hold of something here, and let go of it then.
     std::optional<QPointF> m_dragFrom;
     std::optional<Clock::time_point> m_dropped;
+    std::optional<Clock::time_point> m_pressed; // a key or another button, down or up
     // The game hid its pointer, but ours stays up until then in case that was only a gap.
     std::optional<Clock::time_point> m_lingerUntil;
+    std::optional<Clock::time_point> m_clicked; // the left button, down or up
+    std::optional<QPointF> m_lookFrom; // after a left click it only stays up while the mouse stays near here
     bool m_saidLocked = false;
 
     bool m_focused = false;

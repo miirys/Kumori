@@ -22,6 +22,8 @@ Q_LOGGING_CATEGORY(nvstLog, "kumori.nvst")
 
 // ---- Input ----
 
+static constexpr std::uint16_t PointerInVideo = 0x308;
+
 class NvstLink final : public InputLink {
 public:
     Route route() const override { return Route::Nvst; }
@@ -37,12 +39,23 @@ public:
     {
         std::shared_lock hold(m_lock);
         if (!m_run) return false;
+        if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
         return m_run->bundle().command(channel, code, payload);
     }
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
-    void cursor(bool bitmap, View payload) { m_cursors.take(bitmap ? CursorSource::BitmapCommand : CursorSource::SystemCommand, payload); }
+    bool pointerSeen() const override { return m_cursors.seen(); }
+    void cursor(CursorSource source, View payload)
+    {
+        // How each message begins, for the log.
+        const QByteArray start = QByteArray(reinterpret_cast<const char*>(payload.data()), std::min<qsizetype>(qsizetype(payload.size()), 12)).toHex(' ');
+        if (m_noted < 60 && std::exchange(m_lastStart, start) != start) {
+            ++m_noted;
+            qCInfo(nvstLog).noquote() << "pointer:" << (source == CursorSource::SystemCommand ? "10f" : "110") << "| bytes" << payload.size() << "|" << start;
+        }
+        m_cursors.take(source, payload);
+    }
 
     void attach(NvstRun* run)
     {
@@ -57,6 +70,8 @@ private:
     mutable std::shared_mutex m_lock;
     NvstRun* m_run = nullptr;
     CursorInbox m_cursors;
+    QByteArray m_lastStart; // both only on the bundle's thread
+    int m_noted = 0;
 };
 
 // ---- The engine ----
@@ -85,7 +100,7 @@ Codec NvstEngine::pick() const
     if (m_config.codec == u"hevc") return Codec::Hevc;
     if (m_config.codec == u"av1") return Codec::Av1;
     auto best = hardware::preferred({m_config.mode.width, m_config.mode.height}, m_config.mode.fps);
-    if (m_config.way == 1 && !best.empty()) best.erase(best.begin()); // it had its chance
+    if (m_config.way == EngineConfig::AppleTv && !best.empty()) best.erase(best.begin()); // it had its chance
     return best.empty() ? Codec::H264 : best.front();
 }
 
@@ -113,7 +128,7 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
         m_link->setVersion(version);
         here([this] { if (!m_over) emit inputReady(); });
     };
-    e.cursor = [link = std::weak_ptr(m_link)](bool bitmap, View payload) { if (const auto l = link.lock()) l->cursor(bitmap, payload); };
+    e.cursor = [link = std::weak_ptr(m_link)](InputLink::CursorSource source, View payload) { if (const auto l = link.lock()) l->cursor(source, payload); };
     e.rumble = [this, here](View payload) {
         for (const auto& r : readRumble(payload)) here([this, r] { emit rumble(r.slot, r.low, r.high, r.ms); });
     };
@@ -211,7 +226,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         step = 3;
         m_run = makeRun();
         if (!m_run->open()) co_return refuse(u"no sockets"_s);
-        bool shared = rig.shared || m_config.way == 2;
+        bool shared = rig.shared || m_config.way == EngineConfig::OneSocket;
         const int mine = shared ? m_run->bundle().port() : m_run->video().port();
         const QByteArray ports = "unicast;X-GS-ClientPort=" + QByteArray::number(mine) + '-' + QByteArray::number(mine + 1);
         // The rig lists "streamid=video/0" and is asked for "streamid=video/0/0". Older ones want
@@ -254,9 +269,10 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         NvstDeal deal;
         deal.peers = {peer};
         deal.shared = shared;
+        deal.pointerChanged = rig.pointerChanged;
         // By public accounts NVIDIA's app opens the way to the first port only. The Apple TV app
         // does it to all.
-        if (m_config.way == 1) for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
+        if (m_config.way == EngineConfig::AppleTv) for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
         nvst::Announced ours;
         ours.key = rig.key;
         ours.keyId = rig.keyId;
@@ -279,9 +295,9 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         for (const auto& l : rig.surround) if (l.channels == m_config.audioChannels) deal.audio = l;
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
-        if (m_config.way == 1 && !shared) m_run->video().punch();
-        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports, %5 kbps, way %6%7"_s.arg(codecName(m_codec)).arg(payload.size())
-                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
+        if (m_config.way == EngineConfig::AppleTv && !shared) m_run->video().punch();
+        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8"_s.arg(codecName(m_codec)).arg(payload.size())
+                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
         qCInfo(nvstLog).noquote() << "agreed:" << m_shape << "| the rig says:" << rig.facts.constData();
 
         ours.mode = m_config.mode;
@@ -292,7 +308,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         ours.localAddress = plainAddress(rtsps->localAddress());
         ours.bundlePort = m_run->bundle().port();
         ours.videoPort = peer.port;
-        ours.chroma = m_config.way == 1 ? 1 : 0;
+        ours.chroma = m_config.way == EngineConfig::AppleTv ? 1 : 0;
         ours.shared = shared;
         ours.strips = rig.strips;
         a = co_await rtsps->ask("ANNOUNCE", m_address, with({{"Content-Type", "application/sdp"}}), nvst::announcement(ours));
@@ -304,7 +320,13 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         // open by then.
         if (!shared) m_run->video().punch();
         co_await QCoro::sleepFor(std::chrono::milliseconds(std::clamp(int(rtsps->rttMs()), 60, 250)));
+        // NVIDIA's app has every channel open before PLAY. The rig sends its first pointer with the
+        // first picture, so there has to be a way for it by then.
+        QElapsedTimer waited;
+        waited.start();
+        while (!gone() && !m_run->bundle().ready() && waited.elapsed() < 2500) co_await QCoro::sleepFor(10ms);
         if (gone()) co_return refuse(u"called off"_s);
+        qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().ready() ? "open" : m_run->bundle().isOpen(Bundle::Control) ? "partly open" : "closed") << "after" << waited.elapsed() << "ms" << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms";
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
             if (gone()) co_return refuse(u"called off"_s);
@@ -334,6 +356,12 @@ void NvstEngine::watch()
         m_seen = n;
         if (!std::exchange(m_live, true)) qCInfo(nvstLog).noquote() << "first picture:" << m_shape << (m_run->video().heard().shared ? "| on the bundle's socket" : "| on its own socket");
         m_sincePicture.restart();
+        if (++m_watched == 5) {
+            const auto room = m_run->bundle().room();
+            const auto c = m_run->video().counters();
+            qCInfo(nvstLog).noquote() << u"after 5 s: %1 packets, %2 lost, %3 repaired, %4 asked for again, %5 came | the bundle's socket holds %6 kB and has thrown away %7"_s
+                .arg(c.packets).arg(c.lost).arg(c.repaired).arg(c.asked).arg(c.resent).arg(room.bytes / 1024).arg(room.dropped);
+        }
         return;
     }
     const qint64 quiet = m_sincePicture.elapsed();
@@ -350,7 +378,7 @@ void NvstEngine::watch()
     } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
         fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);
-    } else if (quiet >= 1000 && (m_live || m_config.way == 1 || m_run->video().counters().packets)) {
+    } else if (quiet >= 1000 && (m_live || m_config.way == EngineConfig::AppleTv || m_run->video().counters().packets)) {
         m_run->askForKeyframe();
     }
 }

@@ -1,9 +1,12 @@
 #pragma once
 
 #include "stream/Engine.h"
+#include "stream/InputLink.h"
 #include "stream/media/VideoDecoder.h"
 #include "stream/nvst/Bundle.h"
 #include "stream/nvst/VideoPort.h"
+
+#include <set>
 
 namespace kumori {
 
@@ -15,7 +18,7 @@ public:
     // What the engine hears. Called on the stream's threads.
     struct Events {
         std::function<void(int version)> inputVersion; // the rig reads input from here on
-        std::function<void(bool bitmap, View payload)> cursor;
+        std::function<void(InputLink::CursorSource source, View payload)> cursor;
         std::function<void(View payload)> rumble;
         std::function<void(int seconds)> timeLeft;
         std::function<void(std::uint32_t why)> ended;
@@ -45,6 +48,7 @@ private:
     const bool m_early; // ask for a picture right away
     void heard(std::uint16_t code, View payload);
     void wakeInput();
+    void noteCommand(std::uint16_t code, View payload);
     void decoded(std::uint32_t bytes, double ms);
     void tick();
     void askAgain(const std::vector<std::uint16_t>& missing);
@@ -52,13 +56,13 @@ private:
     const Mode m_mode;
     const double m_displayHz;
     const int m_speakers;
+    bool m_pointerChanged = false;
     const Events m_events;
     const Clock::time_point m_began = Clock::now();
 
     std::mutex m_keyLock;
     Clock::time_point m_keyAt{};
     std::atomic<std::uint32_t> m_pictures{0};
-    std::atomic<std::uint32_t> m_ssrc{0};
     std::atomic<bool> m_played{false};
 
     // The decoder's thread.
@@ -67,10 +71,12 @@ private:
     // The bundle's thread.
     int m_version = 0;
     bool m_awake = false, m_greeted = false;
-    Clock::time_point m_qosFrom{}, m_qosAt{}, m_pingAt{}, m_rtcpAt{}, m_talkAt{};
+    std::set<std::uint16_t> m_met;
+    int m_outcomes = 0;
+    Clock::time_point m_qosFrom{}, m_qosAt{}, m_pingAt{}, m_talkAt{};
     std::uint32_t m_qosCount = 0, m_reported = 0;
     std::uint32_t m_lastJitter = 0;
-    qint64 m_lastBytes = 0, m_reportPackets = 0, m_reportLost = 0;
+    qint64 m_lastBytes = 0;
 
     VideoPort m_video;
     Bundle m_bundle;

@@ -130,6 +130,27 @@ private slots:
         QVERIFY2(drawn >= 8, qPrintable(QStringLiteral("only %1 of 12 were drawn").arg(drawn)));
     }
 
+    // Pictures that come while the window is covered are not dropped ones.
+    void coveredWindow()
+    {
+        using namespace std::chrono_literals;
+        PictureFeed feed;
+        bool more = false;
+        auto now = PictureFeed::Clock::time_point(1h);
+        const auto offer = [&](int n) { for (int i = 0; i < n; ++i) feed.offer(picture(AV_PIX_FMT_NV12), now += 8ms); };
+        offer(3);
+        QVERIFY(feed.take(more, now += 8ms));
+        QCOMPARE(feed.dropped(), 2);
+        offer(100);
+        QVERIFY(!feed.seen(now));
+        QVERIFY(feed.take(more, now += 8ms));
+        QVERIFY(feed.seen(now));
+        QCOMPARE(feed.dropped(), 2);
+        offer(2);
+        QVERIFY(feed.take(more, now += 8ms));
+        QCOMPARE(feed.dropped(), 3);
+    }
+
     // A stream that is over leaves its last picture until it has been out of sight.
     void lastPictureStays()
     {

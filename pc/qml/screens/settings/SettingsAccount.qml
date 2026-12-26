@@ -31,6 +31,11 @@ PanePage {
             onClicked: { if (page.reload === "running") return; page.reload = "running"; App.model.load(); if (!App.model.loading) page.reload = "done"; }
         }
     }
+    Group {
+        title: "Discord"
+        order: 8
+        Entry { title: "Show the Game You\u2019re Playing"; value: App.settings.discord ? "On" : "Off"; order: 8; onClicked: App.settings.discord = !App.settings.discord }
+    }
     Connections {
         target: App.model
         function onLoadingChanged() {

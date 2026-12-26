@@ -24,9 +24,10 @@ Press {
 
     label: [game.title, running ? "Still running" : game.line].filter(s => s).join(", ")
     followsPointer: false
+    reach: 18 // half the gap, so that a row has no dead places
     width: posterWidth + (openWidth - posterWidth) * spring.value
     height: posterHeight
-    z: p > 0.001 ? 1 : 0
+    z: p > 0.001 ? 1 + p : lift.value > 0.001 ? 1 : 0
 
     signal opened()
     signal closed()
@@ -35,7 +36,7 @@ Press {
         // As it is once open, whatever it is doing now.
         const o = mapToItem(Nav.scopeRoot, 0, 0);
         const k = App.reduced ? 1 : 1.04;
-        return Qt.rect(o.x, o.y + height * scaler.yScale / 2 - height * k / 2, openWidth * k, height * k);
+        return Qt.rect(o.x + scaler.origin.x * (scaler.xScale - 1), o.y + height * scaler.yScale / 2 - height * k / 2, openWidth * k, height * k);
     }
 
     // Its page has closed. With the pointer still on it, the card stays as it is.
@@ -44,8 +45,8 @@ Press {
     onOpenChanged: {
         if (open) {
             warm = true;
+            opened(); // before the last one hears of it, so that its row does not settle first
             if (showsOnBackdrop) { Nav.backdrop = game; Nav.looked = source; }
-            opened();
         } else {
             if (Nav.looked === source) Nav.looked = "";
             closed();
@@ -62,24 +63,34 @@ Press {
     Component.onDestruction: { if (Nav.tiles[source] === card) delete Nav.tiles[source]; if (Nav.looked === source) Nav.looked = ""; }
     onClicked: Nav.openGame(game, source)
 
-    // A pointer passing through on its way elsewhere opens nothing, and neither does a page that
-    // carries a card under a pointer lying still.
-    readonly property bool wanted: pointedAt && !Nav.scrolling
-    onWantedChanged: { if (wanted) { leave.stop(); rest.restart(); } else rest.stop(); }
+    // The card under the pointer lifts at once, however fast the pointer goes, and opens as soon
+    // as it slows down. A page or a row that carries a card under a pointer lying still does
+    // neither.
+    property bool reached: false // the pointer came here, rather than the card to it
+    onPointedAtChanged: reached = pointedAt && App.moving
+    readonly property bool aimed: pointedAt && !Nav.scrolling && (reached || App.moving)
+    readonly property bool wanted: aimed && !App.rushing
+    onWantedChanged: if (wanted) { reached = true; leave.stop(); take(); }
     onHoveredChanged: { if (hovered) leave.stop(); else leave.restart(); }
-    Timer {
-        id: rest
-        interval: 70
-        onTriggered: {
-            card.over = true;
-            card.forceActiveFocus(Qt.MouseFocusReason);
-        }
+    function take() {
+        over = true;
+        forceActiveFocus(Qt.MouseFocusReason);
     }
-    Timer { id: leave; interval: 110; onTriggered: card.over = false }
+    // It stays open while the pointer rushes on, so that it closes together with the next one
+    // opening and not before.
+    Timer { id: leave; interval: 110; repeat: true; onTriggered: if (!App.rushing) { stop(); card.over = false; } }
+    // The one before closes in the same moment the next one opens, so together they take up as
+    // much room as before and the rest of the row stands still.
+    Connections {
+        target: Nav
+        enabled: card.over
+        function onLookedChanged() { if (Nav.looked !== "" && Nav.looked !== card.source) { leave.stop(); card.over = false; } }
+    }
     // A press before it has opened goes straight in.
     onPressedChanged: if (pressed && hovered) { over = true; forceActiveFocus(Qt.MouseFocusReason); }
 
-    Spring { id: spring; to: card.open ? 1 : 0; response: App.reduced ? 0.09 : 0.46; damping: 1 }
+    Spring { id: spring; to: card.open ? 1 : 0; response: App.reduced ? 0.09 : 0.4; damping: 1 }
+    Spring { id: lift; to: card.aimed || card.open ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.12 : 0.36; damping: 1 }
     Spring { id: dip; to: card.pressed ? 1 : 0; response: 0.2; damping: 1 }
 
     // ---- Under a game's page ----
@@ -101,8 +112,10 @@ Press {
     transform: [
         Scale {
             id: scaler
+            // From the middle while it is a poster, and from the left as it opens to the right.
+            origin.x: card.posterWidth / 2 * (1 - card.p)
             origin.y: card.height / 2
-            xScale: (App.reduced ? 1 : 1 + 0.04 * spring.value) * (card.mine ? 1 + 0.1 * Nav.motion.tileCatch : 1)
+            xScale: (App.reduced ? 1 : 1 + 0.04 * Math.max(lift.value, spring.value)) * (card.mine ? 1 + 0.1 * Nav.motion.tileCatch : 1)
             yScale: xScale
         },
         Scale {
@@ -122,8 +135,9 @@ Press {
         radius: Theme.artRadius
         blur: 60
         offset.y: 18
-        color: Qt.rgba(0, 0, 0, 0.55 * card.p)
-        visible: card.p > 0.01
+        readonly property real depth: Math.max(card.p, 0.7 * lift.value)
+        color: Qt.rgba(0, 0, 0, 0.55 * depth)
+        visible: depth > 0.01
     }
 
     // The poster dissolves into the wide picture lying whole underneath it, so the card is never
@@ -151,6 +165,7 @@ Press {
         readonly property real scrim: 0
         readonly property real dissolve: 0
         readonly property real dim: 0
+        readonly property real glow: 0.14 * lift.value * (1 - card.p)
         readonly property point focal: Qt.point(0.5, 0.5)
     }
     Image {

@@ -15,6 +15,8 @@
 #include <QScreen>
 #include <QSysInfo>
 
+#include <cmath>
+
 namespace kumori {
 
 using namespace Qt::StringLiterals;
@@ -99,10 +101,25 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_player, &Player::phaseChanged, this, &Shell::share);
     connect(&m_player, &Player::menuChanged, this, &Shell::share);
     connect(&m_player, &Player::linkChanged, this, &Shell::share);
+    connect(&m_player, &Player::phaseChanged, this, &Shell::tellDiscord);
+    connect(&m_settings, &Settings::changed, this, &Shell::tellDiscord);
     m_idle.setSingleShot(true);
     m_idle.setInterval(60000);
     connect(&m_idle, &QTimer::timeout, this, &Shell::sleepIfIdle);
     m_idle.start();
+    m_slowed.setSingleShot(true);
+    m_slowed.setTimerType(Qt::PreciseTimer);
+    m_slowed.setInterval(32);
+    connect(&m_slowed, &QTimer::timeout, this, [this] {
+        m_speed = 0;
+        setRushing(false);
+    });
+    m_still.setSingleShot(true);
+    m_still.setInterval(120);
+    connect(&m_still, &QTimer::timeout, this, [this] {
+        m_moving = false;
+        emit movingChanged();
+    });
     const auto steer = [this] {
         m_input.setKeyboardGrab(m_settings.keyboardGrab());
         m_pads.setPointerSpeed(m_settings.mouseSpeed());
@@ -214,6 +231,14 @@ void Shell::share()
     if (!live && m_window && m_mode != Mode::Mouse) m_window->setCursor(Qt::BlankCursor);
 }
 
+// From the first picture to the end of the stream, and through a reconnect in between.
+void Shell::tellDiscord()
+{
+    const bool playing = m_player.playingSince().isValid() && m_player.active() && m_player.phase() != Player::Phase::Ended;
+    if (playing && !m_demo && m_settings.discord()) m_discord.play(m_player.game(), m_player.playingSince());
+    else m_discord.stop();
+}
+
 void Shell::placePicture(QQuickItem* item, const QRectF& picture, const QSize& size)
 {
     if (item) m_input.setPicture(item->mapRectToScene(picture), size);
@@ -246,6 +271,31 @@ void Shell::setPointing(bool on)
     if (on == m_pointing) return;
     m_pointing = on;
     emit pointingChanged();
+}
+
+void Shell::setRushing(bool on)
+{
+    if (on == m_rushing) return;
+    m_rushing = on;
+    emit rushingChanged();
+}
+
+// Measured against the window, because a hand crosses a large one as quickly as a small one. It
+// takes more to start rushing than to go on, so a steady hand does not flicker between the two.
+void Shell::track(QPointF at)
+{
+    const double seconds = m_moved.isValid() ? double(m_moved.nsecsElapsed()) / 1e9 : 1;
+    m_moved.start();
+    const QPointF by = at - m_lastMouse;
+    const double now = std::hypot(by.x(), by.y()) / std::max(1, m_window->width()) / std::max(seconds, 0.001);
+    m_speed = seconds > 0.05 ? 0 : m_speed + (now - m_speed) * (1 - std::exp(-seconds / 0.012));
+    setRushing(m_speed > (m_rushing ? 0.9 : 1.3));
+    m_slowed.start();
+    m_still.start();
+    if (!m_moving) {
+        m_moving = true;
+        emit movingChanged();
+    }
 }
 
 bool Shell::pointsAt(QQuickItem* item) const
@@ -288,6 +338,7 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
         // A pointer that lies still gets moves too, when something slides under it.
         const QPointF at = static_cast<QMouseEvent*>(event)->globalPosition();
         if ((at - m_lastMouse).manhattanLength() >= 2) {
+            track(at);
             m_lastMouse = at;
             setMode(Mode::Mouse);
             setPointing(true);

@@ -103,7 +103,7 @@ Item {
             // The selected category's fill glides from one to the next.
             Rectangle {
                 id: fill
-                readonly property Item row: rows.count > settings.category ? rows.itemAt(settings.category) : null
+                readonly property Item row: rows.made > settings.category ? rows.itemAt(settings.category) : null
                 x: 20
                 y: list.y + glide.value
                 width: parent.width - 40
@@ -119,6 +119,9 @@ Item {
                 width: parent.width - 40
                 Repeater {
                     id: rows
+                    // Counts them as they come, which can be some time after `count` says they are there.
+                    property int made: 0
+                    onItemAdded: made++
                     model: settings.categories.length
                     FocusScope {
                         id: spot

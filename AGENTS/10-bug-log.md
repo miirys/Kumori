@@ -342,6 +342,19 @@ Entry shape:
 - Fix: early messages are kept (`CursorInbox`), and a pointer that cannot be shown becomes the arrow.
 - Avoid: do not drop messages on the cursor channel, and do not ignore one that cannot be followed.
 
+### PC: no pointer of its own on native streams
+
+- What: native streams never showed Kumori's own pointer. At most the rig said "hidden" once.
+- Cause: the rig only reports its pointer when command `0x30d` has the value 2. Kumori sent 1 or nothing.
+- Fix: `NvstRun::wakeInput` sends 2. The three ways of starting the mouse that had been tried before are gone.
+- Avoid: compare the value of a setting with NVIDIA's app, not only whether it is sent.
+
+### PC: a pointer the rig had to draw turned into the arrow
+
+- What: found by reading the code, not reported. A native pointer whose image could not be read was drawn by the rig the first time, and became the arrow when the rig named it again.
+- Cause: the unreadable image was not remembered, so its number looked unknown.
+- Fix: `CursorModel` keeps it as unreadable, and `InputCore` leaves it to the rig each time. Sizes are read before an image is unpacked, and hotspots and scales have limits.
+
 ### Desktop: the hand pointer showed as a question mark
 - Symptom: found by reading, not reported. The hand came out as "help", and "unavailable" as a hand.
 - Cause: the table of standard pointers missed id 11, a second arrow, so 12 and 13 were off by one.
@@ -421,3 +434,9 @@ Entry shape:
 ### Kumori Link gave a phone's mobile address for its log page
 - Cause: the first network address was used, and on a phone that can be the mobile connection or a VPN.
 - Fix: only networks that carry Bonjour count, cable first, then Wi-Fi (`LinkActivity.interfaces`).
+
+### Kumori Link 0.3.2 didn't detect the 8BitDo dongle
+- Symptom: the USB driver was in the app, but a controller that worked with earlier versions never showed.
+- Cause: not confirmed on the box. Two changes since the last version seen working could do it. The player light was no longer sent when the dongle was opened, only after its first report, which a pad waiting for the host never sends. And a pad plugged in later was left to a system permission prompt that some boxes don't show.
+- Fix: the light is sent on opening again, and Link asks for permission itself when the system hasn't after 2 seconds (`UsbPadDriver`, checked by `UsbPadDriverTest` with this dongle's layout).
+- Avoid: do not change what is sent to a USB pad on opening without that pad at hand. A test can't say what its firmware waits for.

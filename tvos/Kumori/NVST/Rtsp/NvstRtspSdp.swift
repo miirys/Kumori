@@ -320,6 +320,8 @@ public enum NvstRtspSdp {
         public var vsyncMode: NvstVsyncMode?
         /// Applied last, verbatim: the A/B harness for encoder knobs. Empty in normal operation.
         public var announceOverrides: [(String, String)]
+        /// The video comes to the bundle's socket (`general.enableUnifiedSocket`). Added for Kumori.
+        public var usesOneSocket: Bool
 
         public init(resolution: String? = nil,
                     fps: Int? = nil,
@@ -353,7 +355,9 @@ public enum NvstRtspSdp {
                     announcesExtendedSettings: Bool = false,
                     echoesOfferedAttributes: Bool = false,
                     vsyncMode: NvstVsyncMode? = nil,
-                    announceOverrides: [(String, String)] = []) {
+                    announceOverrides: [(String, String)] = [],
+                    usesOneSocket: Bool = false) {
+            self.usesOneSocket = usesOneSocket
             self.disablesOwdCongestionControl = disablesOwdCongestionControl
             self.announcesExtendedSettings = announcesExtendedSettings
             self.echoesOfferedAttributes = echoesOfferedAttributes

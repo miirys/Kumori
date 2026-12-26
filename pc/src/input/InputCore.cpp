@@ -22,6 +22,13 @@ constexpr auto kRest = std::chrono::milliseconds(40);
 constexpr auto kDropAnswer = std::chrono::milliseconds(1000);
 constexpr auto kLongestGap = std::chrono::milliseconds(1000);
 constexpr double kDragDistance = 8;
+// Launchers hide the pointer for a moment while they start, whatever the mouse does. A game that
+// goes into mouse-look mostly does so at a key or a button, and then nothing is held back.
+constexpr auto kShortGap = std::chrono::milliseconds(700);
+constexpr auto kPressAnswer = std::chrono::milliseconds(1000);
+// A left click starts launchers and mouse-look alike. In a launcher the mouse then mostly rests, so
+// once it moves this far the pointer is let go of.
+constexpr double kLookDistance = 24;
 
 std::int16_t takeWhole(double& amount)
 {
@@ -102,16 +109,16 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
                          : source == Source::SystemCommand ? readSystemCursor(bytes)
                                                            : readBitmapCursor(bytes);
     const bool wasRelative = relative(), wasVisible = m_cursor.visible();
-    if (!message) {
-        // The game has a pointer of its own that cannot be read. The rig can still draw it, which
-        // is slower but never the wrong pointer.
-        if (source == Source::BitmapCommand) {
-            m_events.unknownPointer(bytes);
-            m_wantInVideo = !wasRelative;
-        }
-    } else {
+    // When the game has a pointer of its own that cannot be read, the rig can still draw it, which is
+    // slower but never the wrong pointer.
+    if (source == Source::BitmapCommand && (!message || (message->image && message->image->pixels.isNull())))
+        m_events.unknownPointer(bytes);
+    if (message) {
         m_cursor.apply(*message);
-        m_wantInVideo = false;
+        // Out of the video on "hidden" too: a rig that says so tells the next change as well.
+        m_wantInVideo = source == Source::BitmapCommand && m_cursor.unreadable();
+    } else if (source == Source::BitmapCommand) {
+        m_wantInVideo = !wasRelative;
     }
     if (m_cursor.visible()) {
         if (std::exchange(m_lingerUntil, std::nullopt))
@@ -119,7 +126,9 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
     } else if (wasVisible && m_active) {
         const auto now = m_clock();
         if (m_dropped && now - *m_dropped < kDropAnswer)
-            m_lingerUntil = now + kLongestGap;
+            holdPointer(now + kLongestGap, false);
+        else if (relative() && m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
+            holdPointer(now + kShortGap, m_clicked && now - *m_clicked < kPressAnswer);
     }
     m_pointerDirty = true;
     if (wasRelative != relative()) {
@@ -147,6 +156,8 @@ void InputCore::pointerAt(QPointF inWindow)
     if (m_active && relative() && m_lingerUntil && before) {
         m_dx += (inWindow.x() - before->x()) / m_picture.width() * m_stream.width();
         m_dy += (inWindow.y() - before->y()) / m_picture.height() * m_stream.height();
+        if (m_lookFrom && QLineF(*m_lookFrom, inWindow).length() >= kLookDistance)
+            stopLingering();
     }
     if (m_active && !relative())
         m_moved = true;
@@ -180,6 +191,14 @@ void InputCore::button(MouseButton button, bool down)
         else if (!down && from && m_at && QLineF(*from, *m_at).length() >= kDragDistance)
             m_dropped = m_clock();
     }
+    if (button != MouseButton::Left) {
+        m_pressed = m_clock();
+        stopLingering();
+    } else {
+        m_clicked = m_clock();
+        if (m_lingerUntil && down)
+            m_lookFrom = m_at;
+    }
     m_rig->button(button, down);
     m_events.activity();
 }
@@ -209,6 +228,8 @@ void InputCore::key(std::uint32_t linuxCode, char latin, bool down, std::uint32_
     if (!down) {
         if (!m_keys.erase(vk))
             return;
+        m_pressed = m_clock(); // some games show their pointer for as long as a key is held
+        stopLingering();
         if (own && std::ranges::none_of(m_keys, [own](auto held) { return modifierOf(held) == own; }))
             m_modifiers &= ~own;
         m_rig->key(vk, m_modifiers & ~own, false);
@@ -225,6 +246,7 @@ void InputCore::key(std::uint32_t linuxCode, char latin, bool down, std::uint32_
     }
     // Closing a bag with a key right after dropping something in it does start mouse-look.
     m_dropped.reset();
+    m_pressed = m_clock();
     stopLingering();
     sendMovement();
     press(vk);
@@ -254,7 +276,7 @@ std::optional<InputCore::Clock::time_point> InputCore::flush(Clock::time_point n
         if (!m_active)
             again = now + kRetry;
     }
-    if (m_rig && m_drawnInVideo != m_wantInVideo) {
+    if (m_rig && m_rig->ready() && m_drawnInVideo != m_wantInVideo) { // waking the input turns it on
         if (m_rig->drawPointerInVideo(m_wantInVideo)) {
             m_drawnInVideo = m_wantInVideo;
             m_pointerDirty = true;
@@ -313,6 +335,12 @@ void InputCore::update()
         m_pointerDirty = false;
         showPointer();
     }
+}
+
+void InputCore::holdPointer(Clock::time_point until, bool clicked)
+{
+    m_lingerUntil = until;
+    m_lookFrom = clicked ? m_at : std::nullopt;
 }
 
 void InputCore::stopLingering()
@@ -393,6 +421,8 @@ void InputCore::releaseHeld()
     m_moved = false;
     m_dragFrom.reset();
     m_dropped.reset();
+    m_pressed.reset();
+    m_clicked.reset();
     m_restAt.reset();
     m_dx = m_dy = m_wheel = 0;
 }

@@ -14,6 +14,7 @@ struct NvstDeal {
     bool shared = false;     // the pictures come in on the bundle's socket
     Bytes videoKey;          // 32 bytes of key and 12 of salt
     int videoTag = 8;
+    bool pointerChanged = false; // an earlier stream of this session left the rig's pointer settings changed
     std::string localUser, localPassword;
     std::string videoUser, bundleUser, remotePassword; // the rig's names for its two services
     std::string remoteFingerprint;
