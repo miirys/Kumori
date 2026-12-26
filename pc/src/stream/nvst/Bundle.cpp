@@ -506,9 +506,10 @@ void Bundle::hear(const Message& m)
 void Bundle::makeAudio()
 {
     if (!m_layout) return;
-    if (m_opening.joinable()) m_opening.join();
-    // Opening the sound device can take a moment, and input must not wait for it.
-    m_opening = std::thread([this, layout = *m_layout] {
+    // Opening the sound device can take a moment, and neither input nor pictures may wait for it.
+    // When the rig changes its mind meanwhile, the new thread waits for the old one.
+    m_opening = std::thread([this, layout = *m_layout, before = std::move(m_opening)]() mutable {
+        if (before.joinable()) before.join();
         auto audio = std::make_unique<AudioOut>(layout, m_muted);
         std::scoped_lock hold(m_audioLock);
         audio->setMuted(m_muted);

@@ -131,7 +131,7 @@ void NvstRun::wakeInput()
     say(Hello, three(0, 19, 0));
     say(HelloToo, three(0, 0, 0));
     say(InputSwitch, three(0, m_pictures + 1, 1));
-    say(ri::RemoteInput, ri::enveloped(13, Writer(2).le(std::uint16_t(1)), micros())); // the window has focus
+    say(ri::RemoteInput, ri::enveloped(13, Writer(2).le(std::uint16_t(1)), micros())); // rumble only comes when it is asked for
     m_events.inputVersion(m_version);
 }
 
