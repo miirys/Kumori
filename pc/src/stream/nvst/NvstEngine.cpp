@@ -280,8 +280,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
         if (m_config.way == 1 && !shared) m_run->video().punch();
-        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports, %5 kbps, way %6%7"_s.arg(codecName(m_codec)).arg(payload.size())
-                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
+        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8"_s.arg(codecName(m_codec)).arg(payload.size())
+                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
         qCInfo(nvstLog).noquote() << "agreed:" << m_shape << "| the rig says:" << rig.facts.constData();
 
         ours.mode = m_config.mode;
@@ -305,6 +305,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (!shared) m_run->video().punch();
         co_await QCoro::sleepFor(std::chrono::milliseconds(std::clamp(int(rtsps->rttMs()), 60, 250)));
         if (gone()) co_return refuse(u"called off"_s);
+        qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().isOpen(Bundle::Control) ? "open" : "closed") << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms";
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
             if (gone()) co_return refuse(u"called off"_s);

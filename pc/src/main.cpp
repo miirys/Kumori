@@ -14,22 +14,22 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
-#include <QSurfaceFormat>
-#include <QTimer>
-
-#ifdef Q_OS_WIN
 #include <QStandardPaths>
-#include <QStyleHints>
+#include <QSurfaceFormat>
 #include <QTime>
-
-#include <windows.h>
-#include <dwmapi.h>
-#include <shobjidl.h>
+#include <QTimer>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
+
+#ifdef Q_OS_WIN
+#include <QStyleHints>
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <shobjidl.h>
 #endif
 
 using namespace Qt::StringLiterals;
@@ -57,25 +57,8 @@ static void showStream(kumori::Shell* shell, const QString& state)
     }
 }
 
-#ifdef Q_OS_WIN
-// One Kumori at a time, as two would take the same stream from each other. The one that is open
-// comes to the front. The installer looks for the name as well.
-static constexpr const wchar_t* Here = L"app.kumori.Kumori";
-static bool alreadyOpen()
-{
-    CreateMutexW(nullptr, FALSE, Here); // goes away with the process
-    if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
-    EnumWindows([](HWND w, LPARAM) -> BOOL {
-        if (!GetPropW(w, Here)) return TRUE;
-        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
-        SetForegroundWindow(w);
-        return FALSE;
-    }, 0);
-    return true;
-}
-
-// A window's messages go nowhere on Windows, so they go to a file, and to the terminal if the app
-// was started from one. The run before this one is kept beside it.
+// An app started from a menu has nobody to show its messages to, so they go to a file as well as to
+// the terminal. The run before this one is kept beside it.
 static FILE* logFile = nullptr;
 static void keepLog(QtMsgType type, const QMessageLogContext& context, const QString& text)
 {
@@ -96,8 +79,29 @@ static void openLog()
     const QString now = folder.filePath(u"log.txt"_s), before = folder.filePath(u"log-before.txt"_s);
     QFile::remove(before);
     QFile::rename(now, before);
+#ifdef Q_OS_WIN
     logFile = _wfopen(QDir::toNativeSeparators(now).toStdWString().c_str(), L"wb");
+#else
+    logFile = std::fopen(QFile::encodeName(now).constData(), "wb");
+#endif
     qInstallMessageHandler(keepLog);
+}
+
+#ifdef Q_OS_WIN
+// One Kumori at a time, as two would take the same stream from each other. The one that is open
+// comes to the front. The installer looks for the name as well.
+static constexpr const wchar_t* Here = L"app.kumori.Kumori";
+static bool alreadyOpen()
+{
+    CreateMutexW(nullptr, FALSE, Here); // goes away with the process
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    EnumWindows([](HWND w, LPARAM) -> BOOL {
+        if (!GetPropW(w, Here)) return TRUE;
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        return FALSE;
+    }, 0);
+    return true;
 }
 
 // A title bar that belongs to the app: as dark as what is under it. Windows 10 knows only dark.
@@ -171,6 +175,7 @@ int main(int argc, char** argv)
 #ifdef Q_OS_LINUX
     kumori::OneWindow one;
     if (!options.isSet(fixtures) && one.handOver()) return 0;
+    if (!options.isSet(fixtures)) openLog(); // not before, or a second start would clear the first one's
 #endif
 
     auto* shell = kumori::Shell::instance();
