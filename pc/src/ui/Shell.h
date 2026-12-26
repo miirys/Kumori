@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/AppModel.h"
+#include "app/Discord.h"
 #include "app/Player.h"
 #include "app/Shortcuts.h"
 #include "core/Settings.h"
@@ -126,6 +127,7 @@ private:
     void setMode(Mode m);
     void setPointing(bool on);
     void share();
+    void tellDiscord();
     void nudge();
     void sleepIfIdle();
 
@@ -135,6 +137,7 @@ private:
     Player m_player;
     StreamInput m_input;
     Shortcuts m_shortcuts{&m_settings, &m_input};
+    DiscordPresence m_discord{&m_settings};
     QPointer<QQuickWindow> m_window;
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;

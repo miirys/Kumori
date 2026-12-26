@@ -173,6 +173,11 @@ if(BUILD_TESTING)
     target_include_directories(audio_test PRIVATE src)
     target_link_libraries(audio_test PRIVATE Qt6::Test)
     add_test(NAME audio COMMAND audio_test)
+    add_executable(discord_test tests/discord_test.cpp src/app/Discord.cpp src/app/Discord.h src/core/Settings.cpp src/core/Settings.h
+        src/core/Http.cpp src/gfn/Models.cpp src/gfn/Models.h src/gfn/Launch.cpp)
+    target_include_directories(discord_test PRIVATE src)
+    target_link_libraries(discord_test PRIVATE Qt6::Test Qt6::Qml Qt6::Network Qt6::Concurrent QCoro::Core QCoro::Network)
+    add_test(NAME discord COMMAND discord_test)
     add_executable(pointer_lab EXCLUDE_FROM_ALL tests/pointer_lab.cpp)
     target_link_libraries(pointer_lab PRIVATE kumori_input Qt6::Quick)
     # What the window makes of a decoded picture. It draws with the app's own files.

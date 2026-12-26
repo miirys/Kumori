@@ -99,6 +99,8 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_player, &Player::phaseChanged, this, &Shell::share);
     connect(&m_player, &Player::menuChanged, this, &Shell::share);
     connect(&m_player, &Player::linkChanged, this, &Shell::share);
+    connect(&m_player, &Player::phaseChanged, this, &Shell::tellDiscord);
+    connect(&m_settings, &Settings::changed, this, &Shell::tellDiscord);
     m_idle.setSingleShot(true);
     m_idle.setInterval(60000);
     connect(&m_idle, &QTimer::timeout, this, &Shell::sleepIfIdle);
@@ -212,6 +214,14 @@ void Shell::share()
     m_input.setLink(live ? m_player.link() : nullptr);
     m_screen.keep(m_window, m_player.active() && m_player.phase() != Player::Phase::Ended);
     if (!live && m_window && m_mode != Mode::Mouse) m_window->setCursor(Qt::BlankCursor);
+}
+
+// From the first picture to the end of the stream, and through a reconnect in between.
+void Shell::tellDiscord()
+{
+    const bool playing = m_player.playingSince().isValid() && m_player.active() && m_player.phase() != Player::Phase::Ended;
+    if (playing && !m_demo && m_settings.discord()) m_discord.play(m_player.game(), m_player.playingSince());
+    else m_discord.stop();
 }
 
 void Shell::placePicture(QQuickItem* item, const QRectF& picture, const QSize& size)

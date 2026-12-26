@@ -76,6 +76,8 @@ public:
     QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
+    // Since the game's first picture. Not valid before it.
+    QDateTime playingSince() const { return m_playingSince; }
     bool menuOpen() const { return m_menuOpen; }
     void setMenuOpen(bool open);
     bool muted() const { return m_muted; }
