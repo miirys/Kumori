@@ -20,7 +20,6 @@ finish-args:
   - --filesystem=xdg-run/app/com.discordapp.Discord:create
   - --filesystem=xdg-run/app/com.discordapp.DiscordCanary:create
   - --filesystem=xdg-run/app/dev.vencord.Vesktop:create
-  - --filesystem=xdg-run/.flatpak/dev.vencord.Vesktop:create
 cleanup:
   - /include
   - /lib/cmake
