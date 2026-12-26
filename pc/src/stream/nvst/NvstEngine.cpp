@@ -296,8 +296,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
         if (m_config.way == EngineConfig::AppleTv && !shared) m_run->video().punch();
-        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8, start %9"_s.arg(codecName(m_codec)).arg(payload.size())
-                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s).arg(m_config.start);
+        m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8"_s.arg(codecName(m_codec)).arg(payload.size())
+                      .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
         qCInfo(nvstLog).noquote() << "agreed:" << m_shape << "| the rig says:" << rig.facts.constData();
 
         ours.mode = m_config.mode;
