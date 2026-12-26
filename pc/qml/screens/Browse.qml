@@ -33,6 +33,21 @@ Item {
         function onOpenGame(game, source) { browse.open(game, source); }
     }
 
+    // How many of the pages have been made or are being made ahead of time.
+    property int ahead: -1
+    Timer {
+        id: soon
+        interval: 400
+        running: App.model.loaded
+        onTriggered: {
+            if (growth.artVisible || App.player.active) { restart(); return; } // not while something moves
+            while (browse.ahead < pages.count - 1) {
+                browse.ahead++;
+                if (pages.itemAt(browse.ahead).status !== Loader.Ready) return;
+            }
+        }
+    }
+
     // ---- A game's page ----
 
     GameMotion { id: growth; onGone: browse.closed() }
@@ -109,7 +124,11 @@ Item {
                     layer.enabled: shown > 0 && shown < 1
                     layer.textureSize: Theme.pixels(width, height)
                     anchors.fill: parent
-                    active: seen
+                    // The other pages are made in small pieces once this one is up, so that going to
+                    // one for the first time does not stop everything for a moment.
+                    active: seen || index <= browse.ahead
+                    asynchronous: !seen
+                    onStatusChanged: if (status === Loader.Ready && index <= browse.ahead) soon.restart()
                     visible: now || shown > 0
                     source: modelData + ".qml"
                     Binding { target: item; property: "current"; value: now && !gamePage.active; when: item !== null }
