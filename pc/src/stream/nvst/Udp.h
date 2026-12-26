@@ -27,6 +27,12 @@ public:
     bool send(View data, const Peer& to) const;
     // Waits up to `ms` for something to read.
     bool wait(int ms) const;
+    // What the system lets this socket hold, and how many datagrams it has thrown away for want of
+    // room. -1 where it does not say.
+    struct Room {
+        int bytes = -1, dropped = -1;
+    };
+    Room room() const;
     // One datagram, or nothing when none is waiting. The view is into `buffer`.
     std::span<std::uint8_t> read(std::span<std::uint8_t> buffer, Peer* from = nullptr) const;
 

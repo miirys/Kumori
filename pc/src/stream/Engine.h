@@ -30,6 +30,7 @@ struct StreamStats {
     Q_PROPERTY(double lossPct MEMBER lossPct)
     Q_PROPERTY(qlonglong dropped MEMBER framesDropped)
     Q_PROPERTY(qlonglong lost MEMBER packetsLost)
+    Q_PROPERTY(qlonglong received MEMBER packetsReceived)
     Q_PROPERTY(QString codec MEMBER codec)
     Q_PROPERTY(QString decoder MEMBER decoder)
     Q_PROPERTY(QString transport MEMBER transport)

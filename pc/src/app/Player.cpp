@@ -616,6 +616,12 @@ void Player::tick()
     if (m_phase == Phase::Live && ++m_ticks % 15 == 0)
         qCInfo(playerLog).noquote() << u"shown %1 decoded %2 dropped %3 lost %4 latency %5 jitter %6 mbps %7%8"_s.arg(s.shownFps, 0, 'f', 1).arg(s.decodedFps, 0, 'f', 1).arg(s.framesDropped).arg(s.packetsLost).arg(s.rttMs, 0, 'f', 0).arg(s.jitterMs, 0, 'f', 1).arg(s.mbps, 0, 'f', 1).arg(seen ? QString() : u" | window not in view"_s);
     if (m_phase != Phase::Live) {
+        // Someone who is in another window meanwhile has not lost the game: it plays all the same.
+        if (m_phase == Phase::Connecting && s.framesDecoded > 0 && !seen) {
+            note(u"covered"_s);
+            goLive();
+            return;
+        }
         // Packets that never become pictures: this machine cannot play the codec the rig picked.
         if (s.packetsReceived > 900 && s.framesDecoded == 0 && m_codecInstead.isEmpty() && s.codec == u"AV1" && m_session.ready()) {
             m_codecInstead = u"hevc"_s;
@@ -672,9 +678,9 @@ void Player::judge(double now)
     const auto time = QDateTime::currentDateTimeUtc();
     const bool settled = m_pictureSince.isValid() && m_pictureSince.secsTo(time) > 4 && m_playingSince.secsTo(time) >= FrameHealth::Quiet && !m_menuOpen && m_feed->seen();
     if (!settled) m_health.reset();
-    const auto why = settled ? m_health.update(now, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz) : Shortfall::None;
+    const auto why = settled ? m_health.update(now, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz, m_route == Route::Native && m_stats.lossPct < 1) : Shortfall::None;
     const QString words = FrameHealth::words(why, m_stats.targetFps, m_stats.shownFps, m_stats.decodedFps, m_stats.refreshHz);
-    if (words.isEmpty() != m_shortfallWords.isEmpty()) {
+    if (words != m_shortfallWords) {
         m_shortfallWords = words;
         emit shortfallChanged();
     }

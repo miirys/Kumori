@@ -349,6 +349,12 @@ void NvstEngine::watch()
         m_seen = n;
         if (!std::exchange(m_live, true)) qCInfo(nvstLog).noquote() << "first picture:" << m_shape << (m_run->video().heard().shared ? "| on the bundle's socket" : "| on its own socket");
         m_sincePicture.restart();
+        if (++m_watched == 5) {
+            const auto room = m_run->bundle().room();
+            const auto c = m_run->video().counters();
+            qCInfo(nvstLog).noquote() << u"after 5 s: %1 packets, %2 lost, %3 repaired, %4 asked for again, %5 came | the bundle's socket holds %6 kB and has thrown away %7"_s
+                .arg(c.packets).arg(c.lost).arg(c.repaired).arg(c.asked).arg(c.resent).arg(room.bytes / 1024).arg(room.dropped);
+        }
         return;
     }
     const qint64 quiet = m_sincePicture.elapsed();

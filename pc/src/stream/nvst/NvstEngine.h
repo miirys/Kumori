@@ -55,6 +55,7 @@ private:
     QTimer m_watch;
     QElapsedTimer m_sincePicture;
     qint64 m_seen = 0;
+    int m_watched = 0; // seconds with new pictures
     bool m_live = false, m_over = false;
     int m_proof = 0, m_played = 0; // for the log
     QString m_shape;

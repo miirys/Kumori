@@ -18,9 +18,9 @@ public:
     static constexpr double Hold = 5, Share = 0.9;
     static constexpr int Quiet = 600; // seconds into a game before anything is said
 
-    Shortfall update(double now, int target, double shown, double decoded, double refresh)
+    Shortfall update(double now, int target, double shown, double decoded, double refresh, bool followsGame = false)
     {
-        const Shortfall cause = why(target, shown, decoded, refresh);
+        const Shortfall cause = why(target, shown, decoded, refresh, followsGame);
         if (cause == Shortfall::None) {
             reset();
             return cause;
@@ -31,7 +31,9 @@ public:
     void reset() { m_since.reset(); }
     std::optional<double> since() const { return m_since; }
 
-    static Shortfall why(int target, double shown, double decoded, double refresh)
+    // A native rig sends a picture when the game has drawn one, so with nothing lost on the way a
+    // lower rate is the game's own. Only half the rate or less is worth a word then.
+    static Shortfall why(int target, double shown, double decoded, double refresh, bool followsGame = false)
     {
         if (target <= 0) return Shortfall::None;
         // A display slower than a fast stream is a choice, not a fault.
@@ -39,6 +41,8 @@ public:
         const double want = (refresh > 1 ? std::min(double(target), refresh) : target) * Share;
         const double rate = shown >= 0 ? shown : decoded;
         if (rate < 0 || rate >= want) return Shortfall::None;
+        if (followsGame && decoded >= target * 0.5 && decoded < target * Share)
+            return rate < std::min(decoded, refresh > 1 ? refresh : decoded) * Share ? Shortfall::Dropping : Shortfall::None;
         if (decoded >= 0 && decoded < target * Share) return Shortfall::Arriving;
         return shown < 0 ? Shortfall::Arriving : Shortfall::Dropping;
     }

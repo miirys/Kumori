@@ -32,6 +32,7 @@ public:
 
     bool open();
     std::uint16_t port() const { return m_socket.port(); }
+    Udp::Room room() const { return m_socket.room(); }
     const std::string& fingerprint() const { return m_fingerprint; }
     const char* start(const NvstDeal& deal);
 
