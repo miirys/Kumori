@@ -106,6 +106,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
     public var onMicrophoneDeviceListChange: (@Sendable () -> Void)?
     /// Audio events worth one log line each: the seat's layout, a fallback, the output's format.
     public var onAudioDiagnostic: (@Sendable (String) -> Void)?
+    /// Each video packet that came to this socket, decrypted. Set before `prepare`. Added for Kumori.
+    public var onVideoPacket: (@Sendable (Data) -> Void)?
+    /// How many of those there were.
+    public var videoPackets: UInt64 { receivePipeline?.snapshot.videoPackets ?? 0 }
 
     // MARK: - State
 
@@ -229,8 +233,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
     /// background and `onHandshakeComplete` fires when the seat starts answering. Nothing here talks
     /// to the RTSP negotiator, which keeps using `NvstBundleReserving`.
     /// `seatAudioLayouts` are the layouts the seat's DESCRIBE lists (`NvstAudioLayout.seatLayouts`).
+    /// `videoSocket` is the socket that SETUP named for the video, when the bundle is to carry it.
     public func prepare(microphone: MicrophoneSetup?, audioChannelCount: Int,
-                        seatAudioLayouts: [NvstAudioLayout] = []) async throws -> Identity {
+                        seatAudioLayouts: [NvstAudioLayout] = [],
+                        videoSocket: NvstUdpPortReservation? = nil) async throws -> Identity {
         self.audioChannelCount = NvstCoreAudioFormat.supportedPlayoutChannelCount(audioChannelCount)
         requestedAudioChannelCount = self.audioChannelCount
         describedAudioLayout = requestedAudioChannelCount > 2
@@ -240,13 +246,15 @@ public final class NvstNativeBundle: @unchecked Sendable {
         // carried and the SSRC its RTP arrives with must be known now. The SSRC is deterministic, so
         // a requested microphone is advertised here rather than when the pipeline is finally built.
         microphoneSenderSsrc = microphone == nil ? nil : NvstAudioSendPipeline.microphoneSSRC
-        let reservation = try NvstUdpPortReservation.bindEphemeral()
+        let reservation = try videoSocket ?? NvstUdpPortReservation.bindEphemeral()
         // Before the socket is taken: until then the reservation closes it if this fails.
         let handshake = try NvstDtlsHandshake(role: .client,
                                               identity: identity,
                                               expectedPeerFingerprint: handoff.iceCredentials?.remoteDTLSFingerprint)
         let descriptor = reservation.takeDescriptor()
         guard descriptor >= 0 else { throw BundleError.socketUnavailable("the socket was already taken") }
+        // A keyframe comes as a burst of hundreds of packets, more than the usual buffer holds.
+        if videoSocket != nil { _ = NvstMjolnirReceiver.growReceiveBuffer(descriptor) }
 
         let localAddress = NvstRoutedIPv4.discover()
         let transport = try NvstDtlsTransport(handshake: handshake,
@@ -452,6 +460,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
                     "decoding the seat's described \($0.label) from the first packet (streams=\($0.streams) coupled=\($0.coupledStreams) mapping=\($0.mapping.map(String.init).joined(separator: ",")))"
                 } ?? "the seat's DESCRIBE lists no layout for \(requestedAudioChannelCount) channels; waiting for its surround info")
             }
+            receive.onVideoPacket = onVideoPacket
             receive.onPacketDiagnostic = { [weak self] note in self?.onAudioDiagnostic?(note) }
             receive.onPendingTimeout = { [weak self] in
                 self?.audioLayoutSettled("the seat sent no surround info within 2 s; decoding stereo")

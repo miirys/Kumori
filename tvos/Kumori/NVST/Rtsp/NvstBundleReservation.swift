@@ -157,10 +157,13 @@ public final class NvstLocalBundleReserver: NvstBundleReserving, @unchecked Send
         return mjolnir?.takeDescriptor() ?? -1
     }
 
-    public func takeBundleDescriptor() -> Int32 {
+    /// Hands the bundle's socket over, for a stream that named its port in SETUP. The one who
+    /// takes it closes it. Changed for Kumori: it was handed over as a bare descriptor.
+    public func takeBundleSocket() -> NvstUdpPortReservation? {
         lock.lock()
         defer { lock.unlock() }
-        return bundle?.takeDescriptor() ?? -1
+        defer { bundle = nil }
+        return bundle
     }
 
     public func release() {

@@ -34,6 +34,8 @@ public final class NvstAudioReceivePipeline: @unchecked Sendable {
         /// How many times that happened.
         public var backlogTrims: UInt64 = 0
         public var ssrc: UInt32?
+        /// Packets on this socket that were video.
+        public var videoPackets: UInt64 = 0
     }
 
     public enum State: Equatable, Sendable {
@@ -63,6 +65,9 @@ public final class NvstAudioReceivePipeline: @unchecked Sendable {
     /// Called off the lock for the first few authenticated packets with their payload type, size
     /// and first bytes: what the seat actually sends, whatever was asked for.
     public var onPacketDiagnostic: (@Sendable (String) -> Void)?
+    /// Added for Kumori. A seat asked for one socket sends the video here too, locked with the same
+    /// key. Called off the lock with each such packet, decrypted: header, extension and payload.
+    public var onVideoPacket: (@Sendable (Data) -> Void)?
     private static let describedPackets: UInt64 = 3
 
     private let srtp: NvstAudioSrtp
@@ -154,36 +159,45 @@ public final class NvstAudioReceivePipeline: @unchecked Sendable {
     /// reach the decoder.
     public func ingest(_ datagram: Data) {
         var note: String?
-        if ingestLocked(datagram, note: &note) { onPendingTimeout?() }
+        var video: Data?
+        if ingestLocked(datagram, note: &note, video: &video) { onPendingTimeout?() }
         if let note { onPacketDiagnostic?(note) }
+        if let video { onVideoPacket?(video) }
     }
 
     /// Returns true when this datagram ended the pending wait by choosing stereo.
-    private func ingestLocked(_ datagram: Data, note: inout String?) -> Bool {
+    private func ingestLocked(_ datagram: Data, note: inout String?, video: inout Data?) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         counters.datagrams += 1
         counters.datagramBytes &+= UInt64(datagram.count)
-        guard let header = NvstAudioRtpPacket.parse(datagram, tagLength: srtp.authenticationTagLength) else {
+        guard let packet = NvstAudioRtpPacket.parse(datagram, tagLength: srtp.authenticationTagLength) else {
             counters.authenticationFailures += 1
             return false
         }
-        var replayWindow = replayWindows[header.ssrc] ?? SrtpReplayWindow()
-        let index = replayWindow.estimatedIndex(for: header.sequenceNumber)
+        var replayWindow = replayWindows[packet.ssrc] ?? SrtpReplayWindow()
+        let index = replayWindow.estimatedIndex(for: packet.sequenceNumber)
         guard replayWindow.wouldAccept(index) else {
             counters.replayDrops += 1
             return false
         }
-        let packet: NvstAudioRtpPacket
+        let isVideo = NvstRtpVideoPacket.isVideo(header: packet.authenticatedHeader)
         let payload: Data
         do {
-            (packet, payload) = try srtp.unprotect(datagram, rolloverCounter: UInt32(truncatingIfNeeded: index >> 16))
+            let opened = try srtp.open(packet, rolloverCounter: UInt32(truncatingIfNeeded: index >> 16))
+            payload = isVideo ? opened : try NvstAudioSrtp.removePadding(opened, header: packet.authenticatedHeader)
         } catch {
             counters.authenticationFailures += 1
             return false
         }
         guard replayWindow.accept(index) else { return false }
         replayWindows[packet.ssrc] = replayWindow
+        if isVideo {
+            counters.videoPackets += 1
+            if counters.videoPackets == 1 { note = "video on this socket: payloadType=\(packet.payloadType) bytes=\(payload.count)" }
+            video = packet.authenticatedHeader + payload
+            return false
+        }
         counters.ssrc = packet.ssrc
         counters.authenticated += 1
         if counters.authenticated <= Self.describedPackets {

@@ -25,6 +25,7 @@ extension EnvironmentValues {
 /// Where each card in a row sits, written as they lay out; nothing redraws when it changes.
 private final class TVShelfLefts {
     var x: [String: CGFloat] = [:]
+    var width: [String: CGFloat] = [:]
     /// The card focus reached from another row, while it opens.
     var arriving: String?
 }
@@ -65,6 +66,7 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
                                     return TVCardSpan(x: f.minX, width: f.width)
                                 } action: { span in
                                     lefts.x[key] = span.x
+                                    lefts.width[key] = span.width
                                     // Opening at the end of the row, it is held at the safe edge
                                     // as it grows, so it opens leftwards instead of off screen.
                                     if lefts.arriving == key, span.x + span.width > layout.width - TVTokens.safeX + 1 {
@@ -100,6 +102,14 @@ struct TVExpandingShelf<Item: Identifiable, Card: View>: View {
             .task(id: focused) {
                 guard let now = focused else { return }
                 try? await Task.sleep(for: .milliseconds(480))
+                // Opening can take longer on a busy Apple TV. Scrolled to its place while still
+                // narrow, the last card of a row then grew past the edge of the screen.
+                let open = TVExpandingCard.openWidth(for: width)
+                var waited = 0
+                while !Task.isCancelled, waited < 30, let w = lefts.width[now], w < open - 1 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    waited += 1
+                }
                 guard !Task.isCancelled, let x = lefts.x[now] else { return }
                 column?.x = settle(now, at: x, width: width, proxy)
             }

@@ -110,6 +110,13 @@ public struct NvstAudioSrtp {
         guard let packet = NvstAudioRtpPacket.parse(datagram, tagLength: tagLength) else {
             throw SrtpCryptoError.invalidTagLength
         }
+        let payload = try open(packet, rolloverCounter: rolloverCounter)
+        return (packet, try Self.removePadding(payload, header: packet.authenticatedHeader))
+    }
+
+    /// Decrypts a packet that was split already. The payload keeps its padding. Split out of
+    /// `unprotect` for Kumori: a video packet is parsed later, by a parser that removes it itself.
+    public func open(_ packet: NvstAudioRtpPacket, rolloverCounter: UInt32) throws -> Data {
         let payload: Data
         switch cipher {
         case .gcm(let key):
@@ -120,7 +127,7 @@ public struct NvstAudioSrtp {
             guard Self.tagsMatch(tag, packet.authenticationTag) else { throw SrtpCryptoError.authenticationFailed }
             payload = try counterModePayload(packet.encryptedPayload, packet: packet, key: encryptionKey, rolloverCounter: rolloverCounter)
         }
-        return (packet, try Self.removePadding(payload, header: packet.authenticatedHeader))
+        return payload
     }
 
     /// Protects one RTP packet, returning header plus ciphertext plus tag.
@@ -196,7 +203,7 @@ public struct NvstAudioSrtp {
         return zip(expected, received).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
-    private static func removePadding(_ payload: Data, header: Data) throws -> Data {
+    static func removePadding(_ payload: Data, header: Data) throws -> Data {
         guard let first = header.first, first & 0x20 != 0 else { return payload }
         guard let padding = payload.last, padding > 0, Int(padding) <= payload.count else {
             throw SrtpCryptoError.cryptorError("invalid RTP padding")

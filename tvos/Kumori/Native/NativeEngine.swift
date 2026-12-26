@@ -27,6 +27,13 @@ final class NativeEngine {
 
     /// The handshake reached PLAY, so the rig is sending.
     private(set) var playing = false
+    /// The rig answered, but not one packet of the picture has come. Worth asking it another way.
+    var silent: Bool {
+        guard packets == 0, let lastStage else { return false }
+        return [.setup, .preparingVideo, .preparingBundle, .announce, .play].contains(lastStage)
+    }
+    private var packets: UInt64 = 0
+    var way: NativeWay { options.way }
     /// The last handshake step reached, for the error screen and the log.
     private(set) var lastStage: NvstRtspStage?
     private(set) var codec: String?
@@ -66,7 +73,7 @@ final class NativeEngine {
 
     func start() {
         let o = options
-        let line = "native start \(o.width)x\(o.height)@\(o.fps) \(o.codec.rawValue) \(o.colorQuality) \(o.bitrateKbps) kbps audio \(o.audioChannelCount)ch endpoints \(Self.describe(o.endpoints))"
+        let line = "native start \(o.width)x\(o.height)@\(o.fps) \(o.codec.rawValue) \(o.colorQuality) \(o.bitrateKbps) kbps audio \(o.audioChannelCount)ch \(o.way.rawValue) endpoints \(Self.describe(o.endpoints))"
         Self.logger.notice("\(line, privacy: .public)")
         let feed = feed
         let run = feed.startPacing()
@@ -201,6 +208,7 @@ final class NativeEngine {
             let got = s.packets >= last.packets ? s.packets - last.packets : 0
             stats.lossPct = got + lost > 0 ? Double(lost) / Double(got + lost) * 100 : nil
         }
+        packets = s.packets
         lastSample = (at, s.decoded, s.bytes, s.lost, s.packets)
         input = s.input
         stats.rttMs = s.pingMilliseconds

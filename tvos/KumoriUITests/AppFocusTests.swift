@@ -107,21 +107,34 @@ final class AppFocusTests: XCTestCase {
         // Second card, then straight down: the card in the same column of the next row.
         FixtureHarness.press(.right)
         Thread.sleep(forTimeInterval: 0.8)
-        let above = app.buttons[focused(app)].firstMatch.frame
+        let above = restingFrame(app)
         FixtureHarness.press(.down)
         Thread.sleep(forTimeInterval: 0.8)
-        let below = app.buttons[focused(app)].firstMatch.frame
+        let below = restingFrame(app)
         XCTAssertEqual(above.minX, below.minX, accuracy: 60, "Down left the column: \(above) to \(below)")
         FixtureHarness.press(.up)
         FixtureHarness.press(.right, times: 6)
         Thread.sleep(forTimeInterval: 1.0)
-        let end = app.buttons[focused(app)].firstMatch.frame
+        let end = restingFrame(app)
         XCTAssertLessThanOrEqual(end.maxX, 1900, "The last card of a row runs off the screen: \(end)")
         FixtureHarness.press(.down)
         Thread.sleep(forTimeInterval: 1.5)
-        let next = app.buttons[focused(app)].firstMatch.frame
+        let next = restingFrame(app)
         XCTAssertLessThanOrEqual(next.maxX, 1900, "A card opened at the end of a row runs off the screen: \(next)")
         XCTAssertGreaterThanOrEqual(next.minX, 0, "The card opened off the left of the screen: \(next)")
+    }
+
+    /// The focused card's frame once it has stopped moving, which takes longer on a slow Simulator.
+    private func restingFrame(_ app: XCUIApplication) -> CGRect {
+        let card = app.buttons[focused(app)].firstMatch
+        var frame = card.frame
+        for _ in 0..<10 {
+            Thread.sleep(forTimeInterval: 0.3)
+            let now = card.frame
+            if now == frame { break }
+            frame = now
+        }
+        return frame
     }
 
     // MARK: Settings
