@@ -89,8 +89,8 @@ final class NativeStreamTests: XCTestCase {
             mjolnirUDPPort: nil, iceCredentials: nil))
         _ = receiver.process(opened: video)
         _ = receiver.process(opened: video)
-        XCTAssertEqual(receiver.stats.authenticatedPackets, 1)
-        XCTAssertEqual(receiver.stats.droppedPackets, 1)
+        XCTAssertEqual(receiver.snapshot.authenticatedPackets, 1)
+        XCTAssertEqual(receiver.snapshot.droppedPackets, 1)
     }
 
     /// A packet sent again can come thousands of packets later at a high bitrate.
