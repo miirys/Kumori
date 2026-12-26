@@ -428,6 +428,55 @@ private slots:
         QCOMPARE(late.screen.take(), (QStringList{"hide", "lock"}));
     }
 
+    // A left click starts a launcher or mouse-look, and only the mouse tells which.
+    void afterALeftClickMovementDecides()
+    {
+        const auto click = [](Game& g) {
+            g.core.pointerAt({740, 410});
+            g.core.button(MouseButton::Left, true);
+            g.core.button(MouseButton::Left, false);
+            g.now += 200ms;
+            g.settle();
+            g.clear();
+            g.system(0);
+        };
+        Game look;
+        click(look);
+        look.core.pointerAt({750, 410});
+        QVERIFY(look.screen.take().isEmpty());
+        look.core.pointerAt({770, 410});
+        QCOMPARE(look.screen.take(), (QStringList{"hide", "lock"}));
+        look.settle();
+        QCOMPARE(look.rig->heard(), QStringList{"by 45,0"}); // none of the movement is lost
+
+        Game launcher;
+        click(launcher);
+        launcher.core.pointerAt({743, 411}); // a hand is never quite still
+        launcher.core.flush(launcher.now += 600ms);
+        launcher.system(1, QPoint(0, 0));
+        QCOMPARE(launcher.screen.take(), QStringList{"shape 1"});
+
+        Game old; // clicked long ago, so a launcher's gap is bridged while the mouse moves too
+        click(old);
+        old.system(1);
+        old.now += 2s;
+        old.clear();
+        old.system(0);
+        old.core.pointerAt({900, 500});
+        old.core.flush(old.now += 600ms);
+        QVERIFY(old.screen.take().isEmpty());
+
+        Game early; // the rig's word was sooner than the click
+        early.core.pointerAt({740, 410});
+        early.settle();
+        early.clear();
+        early.system(0);
+        early.core.button(MouseButton::Left, true);
+        early.core.button(MouseButton::Left, false);
+        early.core.pointerAt({770, 410});
+        QCOMPARE(early.screen.take(), (QStringList{"hide", "lock"}));
+    }
+
     void pointersGrowByWholeSteps()
     {
         const PointerImage image{QImage(10, 10, QImage::Format_ARGB32_Premultiplied), {3, 3}, 1};

@@ -26,6 +26,9 @@ constexpr double kDragDistance = 8;
 // goes into mouse-look mostly does so at a key or a button, and then nothing is held back.
 constexpr auto kShortGap = std::chrono::milliseconds(700);
 constexpr auto kPressAnswer = std::chrono::milliseconds(1000);
+// A left click starts launchers and mouse-look alike. In a launcher the mouse then mostly rests, so
+// once it moves this far the pointer is let go of.
+constexpr double kLookDistance = 24;
 
 std::int16_t takeWhole(double& amount)
 {
@@ -123,9 +126,9 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
     } else if (wasVisible && m_active) {
         const auto now = m_clock();
         if (m_dropped && now - *m_dropped < kDropAnswer)
-            m_lingerUntil = now + kLongestGap;
+            holdPointer(now + kLongestGap, false);
         else if (relative() && m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
-            m_lingerUntil = now + kShortGap;
+            holdPointer(now + kShortGap, m_clicked && now - *m_clicked < kPressAnswer);
     }
     m_pointerDirty = true;
     if (wasRelative != relative()) {
@@ -153,6 +156,8 @@ void InputCore::pointerAt(QPointF inWindow)
     if (m_active && relative() && m_lingerUntil && before) {
         m_dx += (inWindow.x() - before->x()) / m_picture.width() * m_stream.width();
         m_dy += (inWindow.y() - before->y()) / m_picture.height() * m_stream.height();
+        if (m_lookFrom && QLineF(*m_lookFrom, inWindow).length() >= kLookDistance)
+            stopLingering();
     }
     if (m_active && !relative())
         m_moved = true;
@@ -189,6 +194,10 @@ void InputCore::button(MouseButton button, bool down)
     if (button != MouseButton::Left) {
         m_pressed = m_clock();
         stopLingering();
+    } else {
+        m_clicked = m_clock();
+        if (m_lingerUntil && down)
+            m_lookFrom = m_at;
     }
     m_rig->button(button, down);
     m_events.activity();
@@ -328,6 +337,12 @@ void InputCore::update()
     }
 }
 
+void InputCore::holdPointer(Clock::time_point until, bool clicked)
+{
+    m_lingerUntil = until;
+    m_lookFrom = clicked ? m_at : std::nullopt;
+}
+
 void InputCore::stopLingering()
 {
     if (!std::exchange(m_lingerUntil, std::nullopt))
@@ -407,6 +422,7 @@ void InputCore::releaseHeld()
     m_dragFrom.reset();
     m_dropped.reset();
     m_pressed.reset();
+    m_clicked.reset();
     m_restAt.reset();
     m_dx = m_dy = m_wheel = 0;
 }

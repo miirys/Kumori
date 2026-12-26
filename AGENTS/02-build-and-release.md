@@ -45,14 +45,15 @@ Each app has its own version in its own file:
 - Android TV: `versionName` in `android/app/build.gradle.kts`.
 - Kumori Link: `versionName` in `android/link/build.gradle.kts`. Link has its own version numbers, separate from the app versions. Its versionCode follows the same major, minor, patch formula.
 - Desktop: `version` in `desktop/package.json`.
-- PC: `project(Kumori VERSION ...)` in `pc/CMakeLists.txt` and `version` in `pc/packaging/package.nix`. The Release workflow does not include it yet. Its files are added by hand to the release on the same commit: those of the `pc.yml` run, renamed to `Kumori-<version>-windows-setup.exe`, `-windows-x64.zip` and `-linux-x86_64.flatpak`. `linux-setup-prompt.md` goes with them. The version also stands in `README.md` and `pc/packaging/linux-setup-prompt.md`.
+- PC: `project(Kumori VERSION ...)` in `pc/CMakeLists.txt` and `version` in `pc/packaging/package.nix`. The Release workflow takes the files from the finished `pc.yml` run of the same commit, renames them to `Kumori-<version>-windows-setup.exe`, `-windows-x64.zip` and `-linux-x86_64.flatpak`, and adds `linux-setup-prompt.md`. Wait for that run on main before you dispatch it. The version also stands in `README.md` and `pc/packaging/linux-setup-prompt.md`.
 
 ## Cutting a release
 
-Releases are made only through the Release workflow, by manual dispatch with two inputs:
+Releases are made only through the Release workflow, by manual dispatch with three inputs:
 
 - `version`: the version to release, like 1.4.0.
 - `apps`: `all`, `tvos`, or `tvos-and-link`.
+- `pc`: whether to attach the Linux and Windows files. On by default.
 
 Before you dispatch it:
 
