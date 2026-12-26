@@ -57,6 +57,7 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
             applicationContext,
             onState = { key, name, state -> now { pads.usb(key, name, state) } },
             onGone = { key -> now { pads.usbGone(key) } },
+            inFront = { focused },
         )
         motors = Motors(usbPads::rumble)
         usbPads.start()
@@ -144,8 +145,9 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         if (!hasFocus) for (p in pads.all.values) if (!p.usb) p.letGo()
         pads.all.values.forEach(::changed)
         refreshStatus()
-        // The dialog that just closed may have been the one that lets us read a USB pad.
-        if (hasFocus) usbPads.scan(ask = false)
+        // The dialog that just closed may have been the one that lets us read a USB pad. If it
+        // didn't, Link asks, once for each time a pad is plugged in.
+        if (hasFocus) usbPads.scan()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
