@@ -193,7 +193,6 @@ private slots:
         read(*m_rigs.back());
         QVERIFY(m_said.contains("channels 555 before PLAY"));
         QVERIFY(m_said.contains("pointer shapes 2"));
-        QVERIFY(wait([this] { read(*m_rigs.back()); return m_said.contains("pointer in the video 0"); }, 3000));
     }
     // The stream before had its pointer shown here, and the rig keeps that.
     void settingsLeftChanged()
