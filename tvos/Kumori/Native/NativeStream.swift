@@ -140,6 +140,28 @@ struct NativeStreamNVSTSample: Sendable {
     var input = InputStats()
 }
 
+/// How the rig is asked to send the picture. When one way brings none, the other is tried on the
+/// same rig, and the way that worked is used first the next time.
+///
+/// On 26 December 2026 a real rig sent nothing to a socket of its own, and played with one socket
+/// (from the PC app). The logs from November have the Apple TV playing with two.
+enum NativeWay: String, Sendable {
+    /// Everything on the bundle's socket. The packets of the picture are locked with the sound's key.
+    case oneSocket
+    /// The picture on a socket of its own, locked with the key from ANNOUNCE.
+    case twoSockets
+
+    var other: NativeWay { self == .oneSocket ? .twoSockets : .oneSocket }
+
+    /// How long PLAY may have been answered without a single packet of the picture. A rig that
+    /// means to send does so at once.
+    var patience: Double { self == .oneSocket ? 4 : 8 }
+
+    private static let key = "nativeWay"
+    static var preferred: NativeWay { UserDefaults.standard.string(forKey: key).flatMap(NativeWay.init(rawValue:)) ?? .oneSocket }
+    func keep() { UserDefaults.standard.set(rawValue, forKey: Self.key) }
+}
+
 /// What one native stream is set up with. Nothing here is a secret except `sessionID`, which
 /// never goes to the log.
 struct NativeStreamOptions: Sendable {
@@ -159,6 +181,7 @@ struct NativeStreamOptions: Sendable {
     /// The refresh rate the display runs at, for frame pacing.
     var displayFPS = 60
     var muted = false
+    var way = NativeWay.oneSocket
 
     var resolution: String { "\(width)x\(height)" }
 }
@@ -206,6 +229,12 @@ actor NativeStreamNVST {
     private var udpKeyframeRequests = 0
     private var videoLiveness = NativeStreamVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
     private var didFinish = false
+    /// When PLAY was answered (`systemUptime`).
+    private var playedAt: Double?
+    private var oneSocket: Bool { options.way == .oneSocket }
+    /// Asked for one socket, the rig hears nothing on the control channel before PLAY, as from
+    /// NVIDIA's own app and the PC app.
+    private var mayTalk: Bool { !oneSocket || playedAt != nil }
     private var videoPorts = "none"
     private var muted: Bool
 
@@ -252,7 +281,10 @@ actor NativeStreamNVST {
             maximumBitrateKbps: max(100_000, options.bitrateKbps * 2),
             colorQuality: options.colorQuality, hdrEnabled: options.hdr, audioChannelCount: options.audioChannelCount,
             rtcpOnSctp: true, disablesOwdCongestionControl: false, vsyncMode: .adaptive,
-            announceOverrides: [("x-nv-vqos[0].dfc.enable", "0")])
+            // The PC app played on one socket with chroma format 0 for the ordinary 4:2:0.
+            announceOverrides: [("x-nv-vqos[0].dfc.enable", "0")]
+                + (oneSocket && options.colorQuality.hasSuffix("420") ? [("x-nv-video[0].chromaFormat", "0")] : []),
+            usesOneSocket: oneSocket)
         do {
             let negotiated = try await NvstRtspNegotiator(reserver: reserver, logger: onDiagnostic, onProgress: onProgress).negotiate(input,
                 onVideoReady: { [weak self] handoff in
@@ -265,6 +297,9 @@ actor NativeStreamNVST {
             }
             rtsp = negotiated
             if let preparationError { throw preparationError }
+            playedAt = ProcessInfo.processInfo.systemUptime
+            // The channel can have opened before the answer to PLAY.
+            if bundle?.isControlChannelOpen == true { controlOpened() }
             videoLiveness = NativeStreamVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
             sampling = Task { [weak self] in
                 while !Task.isCancelled {
@@ -298,10 +333,12 @@ actor NativeStreamNVST {
             nativeBundle.onAudioDiagnostic = { [onDiagnostic] message in onDiagnostic?("audio: \(message)") }
             // The game's rumble. Haptics are switched on with input (activateInput).
             nativeBundle.onHapticEvents = onRumble
+            if oneSocket { nativeBundle.onVideoPacket = { [weak receiver] packet in receiver?.take(opened: packet) } }
             nativeBundle.onSessionLimitUpdate = { [onTimeLeft] update in onTimeLeft?(update.remainingSeconds) }
             // Kumori sends no microphone.
             let identity = try await nativeBundle.prepare(microphone: nil, audioChannelCount: options.audioChannelCount,
-                                                          seatAudioLayouts: seatAudioLayouts)
+                                                          seatAudioLayouts: seatAudioLayouts,
+                                                          videoSocket: oneSocket ? reserver?.takeBundleSocket() : nil)
             guard !stopped else { nativeBundle.close(); return nil }
             nativeBundle.setRemoteAudioMuted(muted)
             pipeline?.attach(bundle: nativeBundle)
@@ -322,6 +359,7 @@ actor NativeStreamNVST {
         bundle?.close(); bundle = nil
         keepalive?.cancel(); keepalive = nil; qos?.cancel(); qos = nil
         feedback.stop(); activatedInput = false
+        playedAt = nil
         preparationError = nil; lastQosBytes = 0; lastDelay = 0; qosSequence = 0
         keyframeThrottle = NativeStreamKeyframeThrottle()
         keyframeRequests = 0; controlKeyframeRequests = 0; udpKeyframeRequests = 0
@@ -344,20 +382,21 @@ actor NativeStreamNVST {
             })
         self.pipeline = pipeline
         pipeline.attach(bundle: bundle)
-        let descriptor = reserver?.takeMjolnirDescriptor() ?? -1
+        let descriptor = oneSocket ? -1 : reserver?.takeMjolnirDescriptor() ?? -1
         let receiver = try NvstMjolnirReceiver(handoff: handoff, sendsReceiverReports: false, existingDescriptor: descriptor)
         self.receiver = receiver
-        videoPorts = "\(handoff.mjolnirUDPPort ?? handoff.clientUDPPort) to \(handoff.videoPeerPort)"
+        videoPorts = oneSocket ? "the bundle's, to \(handoff.videoPeerPort)"
+            : "\(handoff.mjolnirUDPPort ?? handoff.clientUDPPort) to \(handoff.videoPeerPort)"
         receiver.onAccessUnit = { unit in pipeline.submit(unit) }
         receiver.onRecoveryNeeded = { [weak self] _ in Task { await self?.requestKeyframe() } }
         receiver.onRetransmissionWanted = { sequences in pipeline.requestRetransmission(of: sequences) }
         receiver.onDiagnostic = onDiagnostic
         feedback.setReportProvider { [weak receiver] in receiver?.receiverReportBlock() }
-        try receiver.start()
+        if !oneSocket { try receiver.start() }
     }
 
     private func punchBeforePlay() async {
-        receiver?.beginHolePunch()
+        if !oneSocket { receiver?.beginHolePunch() }
         try? await Task.sleep(nanoseconds: 60_000_000)
     }
 
@@ -367,10 +406,11 @@ actor NativeStreamNVST {
     }
 
     private func controlOpened() {
-        guard !stopped, keepalive == nil else { return }
+        guard !stopped, mayTalk, keepalive == nil else { return }
         _ = bundle?.sendControl(.windowStateChange())
         _ = bundle?.sendControl(.systemStateChange())
-        requestKeyframe()
+        // A stream on one socket starts with a whole picture by itself.
+        if !oneSocket { requestKeyframe() }
         // The input version can arrive before this channel is open, and input waits for both.
         activateInput()
         keepalive = Task { [weak self] in
@@ -403,7 +443,7 @@ actor NativeStreamNVST {
     }
 
     private func sendQos() {
-        guard !stopped, let bundle, let receiver else { return }
+        guard !stopped, mayTalk, let bundle, let receiver else { return }
         let counters = receiver.feedbackCounters
         let stats = receiver.stats
         qosSequence &+= 1
@@ -449,7 +489,7 @@ actor NativeStreamNVST {
     }
 
     private func activateInput() {
-        guard !stopped, !activatedInput, let bundle, bundle.isInputReady else { return }
+        guard !stopped, mayTalk, !activatedInput, let bundle, bundle.isInputReady else { return }
         activatedInput = true
         _ = bundle.sendControl(NvstInputActivation.enableInput(counter: 1, isEnabled: false))
         _ = bundle.sendControl(NvstInputActivation.deviceDescriptor(timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: registeredBitmap))
@@ -589,9 +629,13 @@ actor NativeStreamNVST {
         if let ssrc = stats.boundSSRC { feedback.updateMediaSSRC(ssrc) }
         let sampledAt = ProcessInfo.processInfo.systemUptime
         let decoded = decoder.decodedFrameCount
+        if stats.authenticatedPackets == 0, let playedAt, sampledAt - playedAt >= options.way.patience {
+            fail("No packet of the picture arrived.")
+            return
+        }
         switch videoLiveness.observe(decoded: decoded, now: DispatchTime.now().uptimeNanoseconds) {
         case .none: break
-        case .requestKeyframe: requestKeyframe()
+        case .requestKeyframe: if !oneSocket || stats.authenticatedPackets > 0 { requestKeyframe() }
         case .failed:
             fail(bundle?.isControlChannelOpen == true
                 ? "Video stopped arriving from the rig."
@@ -601,6 +645,7 @@ actor NativeStreamNVST {
         let counters = receiver.feedbackCounters
         var ping = receiver.roundTripMilliseconds
         if ping < 0, let rtsp { ping = await rtsp.controlRoundTripMilliseconds() }
+        if oneSocket { receiver.updateRoundTrip(milliseconds: ping) }
         guard !stopped else { return }
         let state = pipeline.snapshot
         let detail = "hardware=\(decoder.isHardwareAccelerated) resolution=\(decoder.decodedResolution ?? "pending") output=\(decoder.outputPixelFormatName) bitstream=\(decoder.bitstreamFormat?.summary ?? "pending") failed=\(decoder.failedFrameCount) keyframeRequests=\(keyframeRequests) keyframes=\(stats.keyframesEmitted) fec=\(stats.recoveredPackets) nack=\(stats.nack.requestsSent) auth=\(stats.authenticatedPackets)"
@@ -645,8 +690,8 @@ actor NativeStreamNVST {
         let decoded = decoder?.decodedFrameCount ?? 0
         let control = bundle?.isControlChannelOpen ?? false
         let audio = bundle?.audioFormatLabel ?? "none"
-        onDiagnostic("try over: \(options.codec.rawValue) \(options.resolution)@\(options.fps), video port \(videoPorts)")
-        onDiagnostic("try over: video socket in=\(socket.total) rtp=\(socket.rtp) stunOk=\(socket.stunSuccessResponses) stunErr=\(socket.stunErrorResponses) punches=\(socket.punchesSent)")
+        onDiagnostic("try over: \(options.codec.rawValue) \(options.resolution)@\(options.fps), \(options.way.rawValue), video port \(videoPorts)")
+        onDiagnostic("try over: video socket in=\(socket.total) rtp=\(socket.rtp) stunOk=\(socket.stunSuccessResponses) stunErr=\(socket.stunErrorResponses) punches=\(socket.punchesSent), video on the bundle's=\(bundle?.videoPackets ?? 0)")
         onDiagnostic("try over: packets read=\(read?.authenticatedPackets ?? 0) frames=\(read?.framesEmitted ?? 0) decoded=\(decoded), bundle control=\(control) audio=\(audio)")
     }
 

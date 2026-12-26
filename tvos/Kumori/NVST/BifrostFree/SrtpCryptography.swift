@@ -295,14 +295,14 @@ public enum SrtpKeyDerivation {
 ///
 /// It was 64 packets, the RFC 3711 minimum. A retransmitted video packet arrives a round trip
 /// after its neighbours — hundreds of packets later at stream bitrates — and a window that small
-/// rejects it as a replay before it can fill its gap.
+/// rejects it as a replay before it can fill its gap. Kumori made it 4096, as the PC app has it.
 public struct SrtpReplayWindow {
     /// How far behind the newest packet an index is still accepted, in packets.
-    public static let size: UInt64 = 1024
+    public static let size: UInt64 = 4096
     private var highestIndex: UInt64?
     /// One bit per index modulo `size`, set once that index has been accepted. Fixed-size and
     /// inline, so copying the window (the audio path keeps one per SSRC) allocates nothing.
-    private var seen = SIMD16<UInt64>()
+    private var seen = SIMD64<UInt64>()
 
     private func isSeen(_ index: UInt64) -> Bool {
         let slot = index % Self.size
@@ -357,7 +357,7 @@ public struct SrtpReplayWindow {
         if index > highest {
             // The slots the window moves onto belonged to indices that have just aged out of it.
             if index - highest >= Self.size {
-                seen = SIMD16<UInt64>()
+                seen = SIMD64<UInt64>()
             } else {
                 var skipped = highest + 1
                 while skipped < index {

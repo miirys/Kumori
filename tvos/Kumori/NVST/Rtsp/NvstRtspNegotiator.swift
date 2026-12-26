@@ -209,6 +209,7 @@ extension NvstRtspNegotiator {
                                               requestURI: requestURI,
                                               described: described,
                                               reservation: reservation,
+                                              usesOneSocket: input.usesOneSocket,
                                               baseSetupHeaders: baseSetupHeaders)
         steps.append("setup-video")
 
@@ -396,17 +397,19 @@ extension NvstRtspNegotiator {
                             requestURI: String,
                             described: DescribedSession,
                             reservation: NvstBundleReservation,
+                            usesOneSocket: Bool,
                             baseSetupHeaders: [(String, String)]) async throws -> VideoSetup {
         let videoSetupCandidates = NvstRtspEndpoints.videoSetupURICandidates(
             control: described.videoControl,
             base: requestURI,
             officialCloudPath: described.officialCloudPath
         )
-        let legacyTransport = "unicast;X-GS-ClientPort=\(reservation.mjolnirPort)-\(Int(reservation.mjolnirPort) + 1)"
+        let ownPort = usesOneSocket ? reservation.bundlePort : reservation.mjolnirPort
+        let legacyTransport = "unicast;X-GS-ClientPort=\(ownPort)-\(Int(ownPort) + 1)"
         // Transport forms to try, in order. The official cloud path sends a literally empty
         // Transport; the legacy form is the fallback so one run separates "wrong request-URI"
-        // from "wrong Transport".
-        let transportForms: [String] = described.officialCloudPath ? ["", legacyTransport] : [legacyTransport, ""]
+        // from "wrong Transport". With one socket the seat has to be told which, so that goes first.
+        let transportForms: [String] = described.officialCloudPath && !usesOneSocket ? ["", legacyTransport] : [legacyTransport, ""]
         var lastRejection = "none"
         for transport in transportForms {
             for candidate in videoSetupCandidates {
@@ -552,7 +555,8 @@ extension NvstRtspNegotiator {
             videoPort: resolved.handoff.videoPeerPort,
             clientBundlePort: described.officialCloudPath ? bundlePort : nil,
             // Legacy path: video arrives on the socket SETUP advertised, not the bundle.
-            clientVideoPort: described.officialCloudPath ? nil : reservation.mjolnirPort,
+            clientVideoPort: described.officialCloudPath ? nil
+                : input.usesOneSocket ? reservation.bundlePort : reservation.mjolnirPort,
             clientAudioPort: reservation.audioPort,
             localAddress: localAddress ?? NvstRoutedIPv4.discover(),
             dtlsFingerprint: dtlsFingerprint,
@@ -579,7 +583,8 @@ extension NvstRtspNegotiator {
             announcesExtendedSettings: input.announcesExtendedSettings,
             echoesOfferedAttributes: input.echoesOfferedAttributes,
             vsyncMode: input.vsyncMode,
-            announceOverrides: input.announceOverrides
+            announceOverrides: input.announceOverrides,
+            usesOneSocket: input.usesOneSocket
         )
     }
 

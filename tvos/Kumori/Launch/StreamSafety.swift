@@ -21,6 +21,8 @@ public struct FrameHealth: Equatable {
     public static let hold: Double = 5
     /// Below this share of the expected rate counts as low. 60 fps target, 54 or less.
     public static let share: Double = 0.9
+    /// How long a game has been played before a low frame rate is mentioned.
+    public static let quietSeconds: Double = 600
 
     public private(set) var lowSince: Double?
     public private(set) var reason: BelowTargetReason?

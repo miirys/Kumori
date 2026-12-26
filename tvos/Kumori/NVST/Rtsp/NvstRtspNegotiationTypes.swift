@@ -166,6 +166,9 @@ public struct NvstRtspNegotiationInput: Sendable {
     /// (`OPN_NVST_ANNOUNCE_OVERRIDES`, see `NvstBifrostFreeTransport.announceOverridesFromEnvironment`);
     /// empty in normal operation.
     public let announceOverrides: [(String, String)]
+    /// Added for Kumori. Asks the seat to send the video to the bundle's socket too, instead of a
+    /// socket of its own.
+    public let usesOneSocket: Bool
 
     public init(sessionID: String,
                 rtspsEndpoints: [String],
@@ -188,7 +191,9 @@ public struct NvstRtspNegotiationInput: Sendable {
                 announcesExtendedSettings: Bool = false,
                 echoesOfferedAttributes: Bool = false,
                 vsyncMode: NvstVsyncMode? = nil,
-                announceOverrides: [(String, String)] = []) {
+                announceOverrides: [(String, String)] = [],
+                usesOneSocket: Bool = false) {
+        self.usesOneSocket = usesOneSocket
         self.audioChannelCount = audioChannelCount
         self.disablesOwdCongestionControl = disablesOwdCongestionControl
         self.announcesExtendedSettings = announcesExtendedSettings

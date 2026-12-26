@@ -45,6 +45,7 @@ So the rule in Kumori is:
 
 - Up to 1080p at 60 fps: ask as the TV client, stream over WebRTC.
 - Anything above 1080p, or above 60 fps: ask as the native client, stream over NVST.
+- If a native rig answers but sends no picture, ask the same rig the other way first (one socket or two, see 05).
 - If the native route fails (refused, no picture, handshake error): fall back to the TV client at 1080p60 and tell the player in one plain sentence that the stream fell back and why.
 - Do not fall back when the network is down, when the session is gone, or on a reconnect to a rig that already streamed natively. None of these says anything about the route. After a failed mode change, go back to the mode that played.
 

@@ -97,7 +97,7 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 
 - The in stream menu is glass, opens with a longer, softer blur, and always opens with something focused.
 - Stats come in a compact line and a detailed mode. The detailed mode shows exact packets lost and resent, jitter, codec, decoder, display refresh and audio.
-- The low frame rate notice: about 5 seconds, at most once a minute, one natural sentence, then it animates out.
+- The low frame rate notice: not in a game's first 10 minutes, about 5 seconds, at most once a minute, one natural sentence, then it animates out.
 - Ending a game always asks first (`.endSessionConfirmation`), with Cancel focused first and Back cancelling.
 
 ## DESIGN-SYSTEM.md rules that are superseded

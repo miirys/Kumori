@@ -72,6 +72,11 @@ final class Player: ObservableObject {
     /// Set when a native 4K stream failed before its picture: the next native ask in this
     /// launch goes no higher than this, so 1440p is tried before the TV client's 1080p.
     private var nativeMaxHeight: Int?
+    /// How the rig is asked for the picture in this launch, when not in the way that worked last.
+    private var nativeWay: NativeWay?
+    /// Set once the first way brought no picture: what this launch was before the rig in hand was
+    /// asked the other way, for the fallback if that brings none either.
+    private var otherWayFrom: (resumed: ActiveSession?, fresh: Bool)?
     private var cloud: Cloudmatch?
     private var job: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
@@ -454,7 +459,9 @@ final class Player: ObservableObject {
                 }
                 // Only an answer from the session service says anything about the way the rig
                 // was asked for. With the network down, asking another way only led to 1080p.
-                end(error.localizedDescription, error: true, fallback: e?.gone == false)
+                // Nor does a rig that is gone, unless it went while it was asked the other way:
+                // the game was only just started then, and starts again.
+                end(error.localizedDescription, error: true, fallback: e.map { !$0.gone || otherWayFrom?.fresh == true } ?? false)
             }
         }
     }
@@ -505,6 +512,8 @@ final class Player: ObservableObject {
 
     private func startFresh(_ g: Game) {
         lastResume = nil
+        nativeWay = nil
+        otherWayFrom = nil
         claimed = false
         lastLive = nil
         playingSince = nil
@@ -648,6 +657,8 @@ final class Player: ObservableObject {
     /// was just asked for without a picture coming up, when this is the next way to try.
     func resume(_ a: ActiveSession, game g: Game?, insteadOf failed: (width: Int, height: Int, fps: Int)? = nil) {
         lastResume = a
+        nativeWay = nil
+        otherWayFrom = nil
         let step = a.status == 1 ? "Waiting for your session" : "Taking over your session"
         begin(g ?? app.game(for: a), step: step) { [self] cm in
             phase = .starting(step)
@@ -889,7 +900,8 @@ final class Player: ObservableObject {
             // The rate the HDMI output is switched to for this stream, not the fastest the TV
             // could take: the rig paces its frames to the refresh we report, and 7a1adc8
             // reported 120 Hz to a 60 Hz output.
-            audioChannelCount: nativeAudio, displayFPS: Self.displayRate(for: fps), muted: muted
+            audioChannelCount: nativeAudio, displayFPS: Self.displayRate(for: fps), muted: muted,
+            way: nativeWay ?? .preferred
         )
         screen.reset()
         screen.refreshNanos = UInt64(1_000_000_000 / Self.displayRate(for: fps))
@@ -994,6 +1006,8 @@ final class Player: ObservableObject {
         if liveSince == nil { liveSince = Date() }
         if playingSince == nil { playingSince = liveSince }
         if let asked { lastLive = (route, asked) }
+        native?.way.keep()
+        otherWayFrom = nil
         everLive = true
         // A new picture: a new entry for the history, with its own numbers.
         liveStartedAt = Date()
@@ -1087,8 +1101,8 @@ final class Player: ObservableObject {
     private func fallBack(_ message: String) -> Bool {
         guard route != .web, liveSince == nil else { return false }
         let g = game
-        let r = lastResume
-        guard r != nil || (routeFresh && g != nil) else { return false }
+        let (r, fresh) = otherWayFrom ?? (lastResume, routeFresh)
+        guard r != nil || (fresh && g != nil) else { return false }
         // Reconnecting to a rig that has streamed this way already. After a drop the network is
         // the likely cause, and the TV client's 1080p would be a worse picture for nothing. After
         // a mode change, the mode that did play is the one to go back to.
@@ -1101,12 +1115,20 @@ final class Player: ObservableObject {
             return true
         }
         settings.note4k("\(route.name.prefix(1).uppercased() + route.name.dropFirst()) failed before the first picture: \(message)")
+        // The rig answered but sent no picture. It is still there, so it is asked the other way
+        // before a new one is.
+        if let native, native.silent, otherWayFrom == nil, let s = session, s.ready {
+            otherWayFrom = (r, fresh)
+            nativeWay = native.way.other
+            trace?.record(.failed, TraceFields(codec: native.codec, note: "native: no packet of the picture, asking the rig the other way"))
+            reconnect(s, "Trying another way", mode: asked)
+            return true
+        }
         let s = session
         let cm = cloud
-        let fresh = routeFresh
         // A native 4K stream that failed steps down to native 1440p once, on a new rig,
-        // before the TV client's 1080p.
-        if route == .native, fresh, r == nil, let g, askedHeight > 1440, nativeMaxHeight == nil {
+        // before the TV client's 1080p. A rig that sends nothing at 4K sends nothing at 1440p.
+        if route == .native, fresh, r == nil, otherWayFrom == nil, let g, askedHeight > 1440, nativeMaxHeight == nil {
             nativeMaxHeight = 1440
             stopEngine()
             routeFresh = false
@@ -1443,6 +1465,8 @@ final class Player: ObservableObject {
         asked = nil
         claimed = false
         nativeMaxHeight = nil
+        nativeWay = nil
+        otherWayFrom = nil
         safeAttempt = false
         codecOverride = nil
         framesShown = 0
@@ -1468,7 +1492,9 @@ final class Player: ObservableObject {
         let settled = (liveStartedAt.map { Date().timeIntervalSince($0) } ?? 0) > 4
         let reason = settled ? health.update(now: now, target: streamFps, shown: s.shownFps, decoded: s.decodedFps, refresh: s.refreshHz) : nil
         if reason != belowTarget { belowTarget = reason }
-        if let reason, !settings.showStats, !lowNoticeShown, notice == nil, now - (health.lowSince ?? now) >= 10 {
+        // Signing in and loading run at any rate, so nothing is said in a game's first minutes.
+        let playedFor = playingSince.map { Date().timeIntervalSince($0) } ?? 0
+        if let reason, !settings.showStats, !lowNoticeShown, playedFor >= FrameHealth.quietSeconds, notice == nil, now - (health.lowSince ?? now) >= 10 {
             lowNoticeShown = true
             notice = FrameHealth.words(reason, target: streamFps, shown: s.shownFps, decoded: s.decodedFps, refresh: s.refreshHz)
         }
