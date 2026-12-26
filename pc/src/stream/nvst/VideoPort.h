@@ -28,6 +28,8 @@ public:
     // A packet that came in on the bundle's socket. True when it is one of the pictures'. Called on
     // the bundle's thread.
     bool offer(std::span<std::uint8_t> datagram);
+    // One that the bundle could open with its own key. Called on the bundle's thread as well.
+    void give(View packet);
     // Waits for the thread. After this nothing more is called.
     void stop();
     void setRtt(double ms) { m_rtt = ms; }

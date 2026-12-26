@@ -209,5 +209,7 @@ int main(int argc, char** argv)
     engine.loadFromModule("Kumori", "Main");
     if (!options.isSet(fixtures)) shell->model()->start();
     else if (const auto parts = options.value(page).split(u'/'); parts.first() == u"stream") showStream(shell, parts.value(1));
-    return QGuiApplication::exec();
+    const int code = QGuiApplication::exec();
+    qInfo("quit"); // a log without this line is from a run that crashed or was ended from outside
+    return code;
 }

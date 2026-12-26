@@ -1,6 +1,7 @@
 #include "stream/nvst/Bundle.h"
 
 #include "core/Thread.h"
+#include "stream/nvst/Pictures.h"
 #include "stream/nvst/Srtp.h"
 #include "stream/nvst/Stun.h"
 
@@ -10,6 +11,8 @@
 #include <openssl/x509.h>
 #include <usrsctp.h>
 
+#include <QLoggingCategory>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -18,6 +21,8 @@ namespace kumori {
 
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
+
+static Q_LOGGING_CATEGORY(bundleLog, "kumori.nvst.bundle")
 
 static constexpr std::uint16_t SctpPort = 5000;
 static constexpr std::uint32_t Establish = 50, Binary = 53; // what a message is: opening a channel, or data
@@ -381,7 +386,7 @@ void Bundle::establish()
     master.insert(master.end(), keys.begin() + std::ptrdiff_t(2 * key + salt), keys.end());
     policy.ssrc.type = ssrc_any_inbound;
     policy.key = master.data();
-    policy.window_size = 512;
+    policy.window_size = 4096; // packets sent again come long after their neighbours
     if (!openSrtp(&m_srtp, policy)) return fail("srtp refused the sound's key");
     makeAudio();
 
@@ -525,8 +530,8 @@ void Bundle::setMuted(bool muted)
 void Bundle::sound(std::span<std::uint8_t> packet)
 {
     if (packet.size() < 12 || (packet[1] >= 192 && packet[1] <= 223)) return;
-    // Some rigs send the pictures here too, locked with their own key. Until a sender has proven
-    // to be one or the other, both keys are tried.
+    // With one socket for everything the pictures come here too, locked with the sound's key or with
+    // their own. Until a sender has proven to be one or the other, both keys are tried.
     Reader head(packet);
     head.skip(8);
     const auto sender = head.be<std::uint32_t>();
@@ -535,10 +540,24 @@ void Bundle::sound(std::span<std::uint8_t> packet)
         return;
     }
     Bytes before;
-    if (m_soundFrom != sender) before.assign(packet.begin(), packet.end());
+    if (m_soundFrom != sender && m_pictureFrom != sender) before.assign(packet.begin(), packet.end());
     int size = int(packet.size());
     if (!m_srtp || srtp_unprotect(m_srtp, packet.data(), &size) != srtp_err_status_ok) {
         if (!before.empty() && onOther && onOther(before)) m_otherFrom = sender;
+        return;
+    }
+    const View opened = packet.first(std::size_t(size));
+    if (m_met.size() < 8 && m_met.insert(sender).second) {
+        // What it is, should it turn out to be neither sound nor a picture.
+        Reader shape(opened);
+        const auto first = shape.u8(), second = shape.u8();
+        shape.skip(10 + (first & 0x0f) * 4);
+        const int added = first & 0x10 ? shape.be<std::uint16_t>() : 0;
+        qCInfo(bundleLog) << "a sender: type" << (second & 0x7f) << "| extension" << Qt::hex << added << Qt::dec << "| bytes" << size;
+    }
+    if (Pictures::isOne(opened)) {
+        m_pictureFrom = sender;
+        if (onPicture) onPicture(opened);
         return;
     }
     m_soundFrom = sender;
@@ -550,7 +569,7 @@ void Bundle::sound(std::span<std::uint8_t> packet)
         if (now - m_firstSound < 2s) return;
         setLayout({});
     }
-    Reader r(packet.first(std::size_t(size)));
+    Reader r(opened);
     const auto b0 = r.u8();
     const int type = r.u8() & 0x7f;
     const auto sequence = r.be<std::uint16_t>();

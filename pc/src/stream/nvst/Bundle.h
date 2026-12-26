@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <thread>
 
@@ -56,6 +57,8 @@ public:
     std::function<void(std::uint16_t code, View payload)> onCommand;
     // A media packet that is not sound. True when somebody could use it.
     std::function<bool(std::span<std::uint8_t> packet)> onOther;
+    // A packet of a picture, locked with the same key as the sound and opened already.
+    std::function<void(View packet)> onPicture;
     std::function<void()> onTick; // a few times in each hundredth of a second at most
     std::function<void(const char* why)> onFailed;
 
@@ -110,7 +113,8 @@ private:
     std::unique_ptr<AudioOut> m_audio;
     std::optional<AudioLayout> m_layout;
     std::thread m_opening;
-    std::optional<std::uint32_t> m_soundFrom, m_otherFrom; // who sends which
+    std::optional<std::uint32_t> m_soundFrom, m_pictureFrom, m_otherFrom; // who sends which
+    std::set<std::uint32_t> m_met; // the senders that the log has
     std::atomic<int> m_heard{0}, m_replies{0}, m_sounds{0};
     std::chrono::steady_clock::time_point m_firstSound{};
     std::optional<std::pair<std::uint16_t, std::uint32_t>> m_lastSound;

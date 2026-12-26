@@ -52,11 +52,11 @@ struct EngineConfig {
     int audioChannels = 2;
     double displayHz = 60;
     bool muted = false;
-    // Which way a native stream is started, counted from 0. When one brings no picture, the next is
-    // tried: with what public accounts recommend, as the Apple TV app has done it, and with
-    // everything on one socket.
-    int way = 0;
-    static constexpr int Ways = 3;
+    // How a native stream is started. When one way brings no picture, the next is tried: with
+    // everything on one socket, as the Apple TV app has done it, and with what public accounts
+    // recommend for two sockets.
+    enum Way { OneSocket, AppleTv, TwoSockets, Ways };
+    int way = OneSocket;
     std::shared_ptr<PictureFeed> feed;
 };
 

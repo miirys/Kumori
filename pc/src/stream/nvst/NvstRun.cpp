@@ -23,7 +23,7 @@ static constexpr std::uint32_t Self = 0x4b554d4f; // what this side calls itself
 static Bytes three(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Writer(12).le(a).le(b).le(c).take(); }
 
 NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
-    : m_early(c.way == 1), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)), m_video(codec),
+    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)), m_video(codec),
       m_bundle(c.audioChannels, c.muted), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
 {
     m_decoder->onKeyframeNeeded = [this] { askForKeyframe(); };
@@ -34,6 +34,7 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     p.onKeyframeNeeded = [this] { askForKeyframe(); };
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
     m_bundle.onOther = [this](std::span<std::uint8_t> packet) { return m_video.offer(packet); };
+    m_bundle.onPicture = [this](View packet) { m_video.give(packet); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
 }

@@ -61,6 +61,8 @@ struct Rig {
     std::atomic<int> resent{0}, acks{0}, keys{0}, qos{0}, inputs{0}, pads{0}, reports{0}, punched{0}, wrongName{0};
     std::atomic<bool> control{false};
     std::atomic<bool> shared{false}; // the pictures go to the bundle's socket
+    std::array<std::uint8_t, 44> soundKey{};
+    std::atomic<bool> soundKeyed{false};
 
     const Peer& pictures() const { return shared ? bundlePeer : videoPeer; }
 
@@ -215,15 +217,15 @@ struct Rig {
                     if (shaken) {
                         std::uint8_t k[88];
                         SSL_export_keying_material(ssl, k, sizeof k, "EXTRACTOR-dtls_srtp", 19, nullptr, 0, 0);
-                        std::uint8_t master[44];
-                        std::memcpy(master, k + 32, 32);
-                        std::memcpy(master + 32, k + 76, 12);
+                        std::memcpy(soundKey.data(), k + 32, 32);
+                        std::memcpy(soundKey.data() + 32, k + 76, 12);
                         srtp_policy_t policy{};
                         srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
                         srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtcp);
                         policy.ssrc.type = ssrc_any_outbound;
-                        policy.key = master;
+                        policy.key = soundKey.data();
                         srtp_create(&audio, &policy);
+                        soundKeyed = true;
                     }
                 }
                 std::array<std::uint8_t, 4096> record;
@@ -279,13 +281,16 @@ struct Rig {
         const auto coded = picturesOf(clip);
         srtp_policy_t policy{};
         // RIG=long locks the pictures with the longer proof and does not say so. RIG=silent sends none.
-        // RIG=shared sends them to the bundle's socket and says so, RIG=nameless does it without
-        // naming a place for them, and RIG=asked only when it was announced (WAY=2).
-        if (qgetenv("RIG") == "long") srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
+        // Asked for one socket (WAY=0) it does what a real one did: they go to the bundle's socket,
+        // locked with the sound's key. RIG=shared offers that by itself and RIG=nameless names no
+        // place for them. Both keep the pictures' own key.
+        const bool own = !shared || qgetenv("RIG") == "shared" || qgetenv("RIG") == "nameless";
+        while (!own && !soundKeyed && !quit) std::this_thread::sleep_for(1ms);
+        if (!own || qgetenv("RIG") == "long") srtp_crypto_policy_set_aes_gcm_256_16_auth(&policy.rtp);
         else srtp_crypto_policy_set_aes_gcm_256_8_auth(&policy.rtp);
         policy.rtcp = policy.rtp;
         policy.ssrc.type = ssrc_any_outbound;
-        policy.key = key.data();
+        policy.key = own ? key.data() : soundKey.data();
         policy.window_size = 1024;
         policy.allow_repeat_tx = 1;
         srtp_ctx_t* srtp = nullptr;
@@ -400,7 +405,7 @@ static int serve(const QStringList& args)
                 rig.key.assign(key.begin(), key.end());
                 rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
                 rig.user = value("general.iceUserNameFragmentV2").toStdString();
-                rig.shared = value("general.enableUnifiedSocket") == u"1" && !qgetenv("RIG").isEmpty();
+                rig.shared = value("general.enableUnifiedSocket") == u"1";
                 fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
                         qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")));
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });

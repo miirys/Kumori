@@ -85,7 +85,7 @@ Codec NvstEngine::pick() const
     if (m_config.codec == u"hevc") return Codec::Hevc;
     if (m_config.codec == u"av1") return Codec::Av1;
     auto best = hardware::preferred({m_config.mode.width, m_config.mode.height}, m_config.mode.fps);
-    if (m_config.way == 1 && !best.empty()) best.erase(best.begin()); // it had its chance
+    if (m_config.way == EngineConfig::AppleTv && !best.empty()) best.erase(best.begin()); // it had its chance
     return best.empty() ? Codec::H264 : best.front();
 }
 
@@ -211,7 +211,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         step = 3;
         m_run = makeRun();
         if (!m_run->open()) co_return refuse(u"no sockets"_s);
-        bool shared = rig.shared || m_config.way == 2;
+        bool shared = rig.shared || m_config.way == EngineConfig::OneSocket;
         const int mine = shared ? m_run->bundle().port() : m_run->video().port();
         const QByteArray ports = "unicast;X-GS-ClientPort=" + QByteArray::number(mine) + '-' + QByteArray::number(mine + 1);
         // The rig lists "streamid=video/0" and is asked for "streamid=video/0/0". Older ones want
@@ -256,7 +256,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         deal.shared = shared;
         // By public accounts NVIDIA's app opens the way to the first port only. The Apple TV app
         // does it to all.
-        if (m_config.way == 1) for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
+        if (m_config.way == EngineConfig::AppleTv) for (int p = first + 1; p <= last && p < first + 16 && p <= 65535; ++p) deal.peers.push_back({peer.ip, std::uint16_t(p)});
         nvst::Announced ours;
         ours.key = rig.key;
         ours.keyId = rig.keyId;
@@ -279,7 +279,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         for (const auto& l : rig.surround) if (l.channels == m_config.audioChannels) deal.audio = l;
         if (const char* why = m_run->start(deal)) co_return refuse(QString::fromUtf8(why));
         m_link->attach(m_run.get());
-        if (m_config.way == 1 && !shared) m_run->video().punch();
+        if (m_config.way == EngineConfig::AppleTv && !shared) m_run->video().punch();
         m_shape = u"%1, name %2 long, one below the other's %3, %4 ports from %5, %6 kbps, way %7%8"_s.arg(codecName(m_codec)).arg(payload.size())
                       .arg(payload.empty() ? u"unknown"_s : nvst::countUp(payload) == rig.user ? u"yes"_s : u"no"_s).arg(last - first + 1).arg(peer.port).arg(m_config.kbps).arg(m_config.way).arg(shared ? u", one socket"_s : u""_s);
         qCInfo(nvstLog).noquote() << "agreed:" << m_shape << "| the rig says:" << rig.facts.constData();
@@ -292,7 +292,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         ours.localAddress = plainAddress(rtsps->localAddress());
         ours.bundlePort = m_run->bundle().port();
         ours.videoPort = peer.port;
-        ours.chroma = m_config.way == 1 ? 1 : 0;
+        ours.chroma = m_config.way == EngineConfig::AppleTv ? 1 : 0;
         ours.shared = shared;
         ours.strips = rig.strips;
         a = co_await rtsps->ask("ANNOUNCE", m_address, with({{"Content-Type", "application/sdp"}}), nvst::announcement(ours));
@@ -351,7 +351,7 @@ void NvstEngine::watch()
     } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
         fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);
-    } else if (quiet >= 1000 && (m_live || m_config.way == 1 || m_run->video().counters().packets)) {
+    } else if (quiet >= 1000 && (m_live || m_config.way == EngineConfig::AppleTv || m_run->video().counters().packets)) {
         m_run->askForKeyframe();
     }
 }
