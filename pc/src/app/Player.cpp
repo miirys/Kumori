@@ -23,7 +23,11 @@ static const QString Build = QStringLiteral(KUMORI_VERSION " " KUMORI_COMMIT);
 // What the service calls a game that is being updated. It also says so for a moment when it is not.
 static constexpr int Updating = 41;
 
-static bool wantsNative(const Mode& m) { return m.height > 1080 || m.fps > 60 || m.width > 1920; }
+static bool wantsNative(const Mode& m)
+{
+    static const bool web = qgetenv("KUMORI_ROUTE") == "web"; // for looking at the browser route where native works
+    return !web && (m.height > 1080 || m.fps > 60 || m.width > 1920);
+}
 
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
     : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>())

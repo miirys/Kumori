@@ -250,9 +250,10 @@ void WebRtcEngine::signIn()
         m_ruler.start(1000);
         emit progress(u"Waiting for the rig"_s);
     });
-    connect(s, &Signaling::offered, this, [this, s](const QString& sdp) {
+    connect(s, &Signaling::offered, this, [this, s](const QString& sdp, const QString& insisted) {
         if (s != m_signaling || m_answered || m_over) return;
         m_answered = true;
+        m_insisted = insisted;
         m_wait.stop();
         emit rigAnswered();
         answer(sdp);
@@ -421,7 +422,7 @@ void WebRtcEngine::sendAnswer()
     m_answerSent = true;
     m_gather.stop();
     const QString text = sdp::answer(QString::fromStdString(std::string(*local)), m_config.kbps);
-    m_signaling->sendAnswer(text, sdp::companion(m_config.mode, m_config.kbps, m_offer.codec, m_offer.partialMs, text));
+    m_signaling->sendAnswer(text, sdp::insisted(sdp::companion(m_config.mode, m_config.kbps, m_offer.codec, m_offer.partialMs, text), m_insisted));
     // The rig may never send candidates of its own. The session says where it listens.
     const auto& s = m_config.session;
     if (const QString ip = sdp::publicIp(s.mediaHost); s.mediaPort > 0 && !s.mediaHost.isEmpty()) {

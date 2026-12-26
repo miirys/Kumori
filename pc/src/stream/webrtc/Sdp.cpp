@@ -174,8 +174,8 @@ QString companion(const Mode& m, int kbps, Codec codec, int partialMs, const QSt
     a("vqos.resControl.cpmRtc.resolutionChangeHoldonMs", 999999);
     a("video.dx9EnableNv12", 1);
     a("video.dx9EnableHdr", 1);
-    a("vqos.qpg.enable", 1);
-    a("vqos.resControl.qp.qpg.featureSetting", 7);
+    // On, this seems to keep a still picture coarser than the bitrate allows.
+    a("vqos.resControl.qp.qpg.featureSetting", 0);
     a("bwe.useOwdCongestionControl", 1);
     a("vqos.bw.txRxLag.minFeedbackTxDeltaMs", 200);
     a("vqos.drc.bitrateIirFilterFactor", 18);
@@ -219,7 +219,7 @@ QString companion(const Mode& m, int kbps, Codec codec, int partialMs, const QSt
         a("vqos.dfc.qpMinUpperLimit", 180);
         a("vqos.dfc.qpMaxResThresholdAdj", 20);
         a("vqos.dfc.qpCodecThresholdAdj", 0);
-        a("video.minQp", 25);
+        a("video.minQp", 14); // as NVIDIA's PC app; lower is finer
         a("video.enableAv1RcPrecisionFactor", 1);
     }
     a("video.clientViewportWd", m.width);
@@ -245,6 +245,24 @@ QString companion(const Mode& m, int kbps, Codec codec, int partialMs, const QSt
     s += u"m=audio 0 RTP/AVP\na=msid:audio\nm=mic 0 RTP/AVP\na=msid:mic\na=rtpmap:0 PCMU/8000\n"_s;
     s += u"m=application 0 RTP/AVP\na=msid:input_1\na=ri.partialReliableThresholdMs:%1\n"_s.arg(partialMs);
     return s;
+}
+
+QString insisted(const QString& companion, const QString& overrides)
+{
+    // Only what the encoder does by itself. Others ask for reports that Kumori does not send.
+    static const QRegularExpression wanted(u"^(video|vqos)(?:\\[0\\])?\\.((?:adaptiveQuantization|qpDelta)\\.\\w+|enableAv1RcPrecisionFactor|videoSplitEncodeStripsPerFrame): *(\\d{1,9})$"_s);
+    QStringList lines = companion.split(u'\n');
+    const auto top = lines.indexOf(u"a=msid:fbc-video-0"_s);
+    if (top < 0) return companion;
+    for (const auto& l : linesOf(overrides)) {
+        const auto m = wanted.match(l.startsWith(u"a=") ? l.mid(2).trimmed() : l.trimmed());
+        if (!m.hasMatch()) continue;
+        const QString key = u"a=%1.%2:"_s.arg(m.captured(1), m.captured(2));
+        const auto ours = std::ranges::find_if(lines, [&](const QString& x) { return x.startsWith(key); });
+        if (ours != lines.end()) *ours = key + m.captured(3);
+        else lines.insert(top + 1, key + m.captured(3));
+    }
+    return lines.join(u'\n');
 }
 
 } // namespace kumori::sdp

@@ -30,5 +30,7 @@ QString value(const QString& sdp, const QString& prefix);
 // Says how much can be taken in, and asks for stereo.
 QString answer(const QString& sdp, int videoKbps);
 QString companion(const Mode& m, int kbps, Codec codec, int partialMs, const QString& answer);
+// The companion with what the rig insists on for how pictures are coded.
+QString insisted(const QString& companion, const QString& overrides);
 
 } // namespace kumori::sdp

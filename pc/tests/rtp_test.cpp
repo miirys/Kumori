@@ -1,6 +1,7 @@
 // Feeds the browser route's receiver packets in awkward orders and reads the reports it sends.
 
 #include "stream/webrtc/RtpVideo.h"
+#include "stream/webrtc/Sdp.h"
 
 #include <QTest>
 
@@ -101,6 +102,21 @@ private slots:
         video.tick(now += 20ms, 100);
         QCOMPARE(asked, 3);
         QCOMPARE(video.counters().lost, 0);
+    }
+
+    // What the rig insists on goes over Kumori's own settings, and only for how pictures are coded.
+    void rigInsists()
+    {
+        const QString ours = sdp::companion({2560, 1440, 120}, 100000, Codec::Av1, 300, QString());
+        QCOMPARE(sdp::insisted(ours, QString()), ours);
+        const auto lines = sdp::insisted(ours, QStringLiteral("video[0].adaptiveQuantization.spatialAQSetting:7\r\nvideo[0].enableAv1RcPrecisionFactor:0\r\n"
+            "vqos[0].qpDelta.qpDeltaMinPercent:60\r\nvideo[0].parseRtcClientBlobs:1\r\nvideo[1].videoSplitEncodeStripsPerFrame:63\r\n")).split(QLatin1Char('\n'));
+        const auto audio = lines.indexOf(QStringLiteral("m=audio 0 RTP/AVP"));
+        for (const char* l : {"a=video.adaptiveQuantization.spatialAQSetting:7", "a=video.enableAv1RcPrecisionFactor:0", "a=vqos.qpDelta.qpDeltaMinPercent:60"}) {
+            QCOMPARE(lines.count(QLatin1String(l)), 1);
+            QVERIFY(lines.indexOf(QLatin1String(l)) < audio);
+        }
+        QCOMPARE(lines.size(), ours.split(QLatin1Char('\n')).size() + 2);
     }
 };
 

@@ -156,7 +156,8 @@ struct WebRig {
         pc->onGatheringStateChange([this, s](rtc::PeerConnection::GatheringState g) {
             if (g != rtc::PeerConnection::GatheringState::Complete) return;
             QMetaObject::invokeMethod(s, [this, s] {
-                const QJsonObject offer{{u"type"_s, u"offer"_s}, {u"sdp"_s, QString::fromStdString(std::string(*pc->localDescription()))}};
+                const QJsonObject offer{{u"type"_s, u"offer"_s}, {u"sdp"_s, QString::fromStdString(std::string(*pc->localDescription()))},
+                                        {u"nvstServerOverrides"_s, u"video[0].adaptiveQuantization.spatialAQSetting:7\r\n"_s}};
                 const QJsonObject m{{u"ackid"_s, 2}, {u"peer_msg"_s, QJsonObject{{u"from"_s, 1}, {u"to"_s, 2}, {u"msg"_s, QString::fromUtf8(QJsonDocument(offer).toJson())}}}};
                 s->sendTextMessage(QString::fromUtf8(QJsonDocument(m).toJson()));
             });
@@ -168,6 +169,7 @@ struct WebRig {
             const auto m = QJsonDocument::fromJson(o[u"peer_msg"_s].toObject()[u"msg"_s].toString().toUtf8()).object();
             if (m[u"type"_s].toString() == u"answer") {
                 fprintf(stderr, "rig: answer, %d bytes and %d of settings\n", int(m[u"sdp"_s].toString().size()), int(m[u"nvstSdp"_s].toString().size()));
+                fprintf(stderr, "rig: what it insists on is %s\n", m[u"nvstSdp"_s].toString().contains(u"\na=video.adaptiveQuantization.spatialAQSetting:7\n") ? "there" : "missing");
                 pc->setRemoteDescription(rtc::Description(m[u"sdp"_s].toString().toStdString(), "answer"));
             }
         });
