@@ -63,8 +63,8 @@ final class NativeStreamTests: XCTestCase {
     /// On one socket the picture and the sound are locked with the same key. A packet of the
     /// picture was once taken for sound, and no picture came.
     func testAPacketOfThePictureOnTheSoundsSocketGoesToThePicture() throws {
-        let key = Data(repeating: 7, count: 16), salt = Data(repeating: 9, count: 12)
-        let srtp = try NvstAudioSrtp(masterKey: key, masterSalt: salt, profile: .aeadAes128Gcm)
+        let key = Data(repeating: 7, count: 32), salt = Data(repeating: 9, count: 12)
+        let srtp = try NvstAudioSrtp(masterKey: key, masterSalt: salt, profile: .aeadAes256Gcm8)
         let pipeline = try NvstAudioReceivePipeline(srtp: srtp)
         let got = Packets()
         pipeline.onVideoPacket = { got.add($0) }
@@ -83,14 +83,14 @@ final class NativeStreamTests: XCTestCase {
         XCTAssertEqual(pipeline.snapshot.replayDrops, 1)
 
         let receiver = try NvstVideoReceiver(handoff: NVSTVideoHandoff(
-            clientUDPPort: 5000, videoPeerIP: "203.0.113.9", videoPeerPort: 5004, srtpProfile: .aeadAes128Gcm,
+            clientUDPPort: 5000, videoPeerIP: "203.0.113.9", videoPeerPort: 5004, srtpProfile: .aeadAes256Gcm8,
             srtpAESKey: key, srtpSalt: salt, codec: .av1, rtpPayloadType: 96, rtpSSRC: 0, reorderWindowPackets: 32,
             maxAccessUnitBytes: 1 << 20, timeoutMilliseconds: 1000, pingVersion: nil, pingPayload: "PING",
             mjolnirUDPPort: nil, iceCredentials: nil))
         _ = receiver.process(opened: video)
-        _ = receiver.process(opened: video)
         XCTAssertEqual(receiver.snapshot.authenticatedPackets, 1)
-        XCTAssertEqual(receiver.snapshot.droppedPackets, 1)
+        guard case .dropped(.replayed)? = receiver.process(opened: video).first else { return XCTFail("taken twice") }
+        XCTAssertEqual(receiver.snapshot.authenticatedPackets, 1)
     }
 
     /// A packet sent again can come thousands of packets later at a high bitrate.
