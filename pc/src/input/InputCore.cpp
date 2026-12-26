@@ -131,7 +131,7 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
         const auto now = m_clock();
         if (m_dropped && now - *m_dropped < kDropAnswer)
             m_lingerUntil = now + kLongestGap;
-        else if (m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
+        else if (relative() && m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
             m_lingerUntil = now + kShortGap;
     }
     m_pointerDirty = true;
