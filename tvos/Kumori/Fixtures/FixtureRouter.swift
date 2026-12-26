@@ -17,8 +17,8 @@ import SwiftUI
 ///                             right, a, b) to LinkNavigator, one a second, then show
 ///                             `link-done` and the navigator's trace in `link-trace`
 ///   -linkDelay <seconds>      wait this long after settling before the script (default 1)
-///   -linkWait 1               also wait, up to 60 s, for the UI test to say it is ready
-///                             (`LinkScriptGate`), for tests that first move focus themselves
+///   -linkWait 1               also wait before each press, up to 60 s, for the UI test to ask
+///                             for it (`LinkScriptGate`)
 ///
 /// When the screen has settled it shows an invisible accessibility element called
 /// `ready-<name>`; UI tests wait for it before taking a screenshot.
@@ -77,25 +77,28 @@ struct FixtureConfig: Equatable {
     }
 }
 
-/// Lets a UI test say when the Link script may start. A fixed delay was a guess at how long the
-/// test's own remote presses take, and a slow simulator kept outlasting it.
+/// Lets a UI test ask for each press of the Link script, once it has seen where the last one went.
+/// Presses at fixed times were a guess at how fast the test can look, and a slow simulator kept
+/// missing steps.
 @MainActor
 enum LinkScriptGate {
     /// The Darwin notification the test posts. `LinkNavigationTests` uses the same name.
-    static let name = "kumori.fixture.link-start"
-    private static var open = false
+    static let name = "kumori.fixture.link-next"
+    /// Presses asked for and not made yet.
+    private static var asked = 0
 
     static func listen() {
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), nil,
-            { _, _, _, _, _ in Task { @MainActor in LinkScriptGate.open = true } },
+            { _, _, _, _, _ in Task { @MainActor in LinkScriptGate.asked += 1 } },
             name as CFString, nil, .deliverImmediately
         )
     }
 
     static func wait() async {
         let end = Date().addingTimeInterval(60)
-        while !open, !Task.isCancelled, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        while asked == 0, !Task.isCancelled, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        asked = max(0, asked - 1)
     }
 }
 
@@ -155,9 +158,9 @@ struct FixtureRoot: View {
             try? await Task.sleep(for: config.settle)
             ready = true
             guard !config.linkScript.isEmpty else { return }
-            if config.linkWait { await LinkScriptGate.wait() }
             try? await Task.sleep(for: .seconds(config.linkDelay))
             for step in config.linkScript {
+                if config.linkWait { await LinkScriptGate.wait() }
                 var r = PadReport()
                 switch step {
                 case "up": r.buttons = InputEncoder.up
@@ -173,8 +176,9 @@ struct FixtureRoot: View {
                 try? await Task.sleep(for: .milliseconds(120))
                 LinkNavigator.shared.handle(.neutral)
                 // Room for the UI test's focus poll, which walks the whole tree and can take
-                // over a second on a CI simulator: at 1 s apart it missed steps.
-                try? await Task.sleep(for: .seconds(2.5))
+                // over a second on a CI simulator: at 1 s apart it missed steps. A test that asks
+                // for each press only needs the move to be over.
+                try? await Task.sleep(for: .seconds(config.linkWait ? 1 : 2.5))
             }
             linkDone = true
         }
