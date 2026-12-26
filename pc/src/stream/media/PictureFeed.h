@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Evenness.h"
+
 #include <QtGlobal>
 
 #include <atomic>
@@ -49,6 +51,8 @@ public:
         std::scoped_lock hold(m_lock);
         m_deep = displayHz > streamFps * 0.97 ? 2 : 1;
         m_patience = int(displayHz / 3);
+        m_came.setFps(streamFps);
+        m_drawn.setFps(streamFps);
     }
 
     void offer(FramePtr frame)
@@ -59,6 +63,7 @@ public:
             m_waiting.pop_front();
             ++m_dropped;
         }
+        m_came.picture(Evenness::Clock::now());
         if (m_wake) m_wake();
     }
 
@@ -87,6 +92,7 @@ public:
         std::function<void()> first;
         {
             std::scoped_lock hold(m_lock);
+            m_drawn.picture(Evenness::Clock::now());
             if (m_presented++ == 0) first = std::exchange(m_first, nullptr);
         }
         if (first) first();
@@ -103,12 +109,20 @@ public:
         m_waiting.clear();
         m_left = 0;
         m_presented = m_dropped = 0;
+        m_came.reset();
+        m_drawn.reset();
         ++m_generation;
         if (m_wake) m_wake();
     }
 
     qint64 presented() const { return m_presented.load(); }
     qint64 dropped() const { return m_dropped.load(); }
+    // How evenly pictures came from the decoder and went to the window since this was last asked.
+    std::pair<Evenness::Report, Evenness::Report> evenness()
+    {
+        std::scoped_lock hold(m_lock);
+        return {m_came.take(), m_drawn.take()};
+    }
     // Changes when a new stream starts, so the window forgets the old picture.
     int generation() const { return m_generation.load(); }
 
@@ -119,6 +133,7 @@ private:
     std::function<void()> m_wake, m_tell, m_first;
     std::atomic<qint64> m_presented{0}, m_dropped{0};
     std::atomic<int> m_generation{0}, m_refused{0};
+    Evenness m_came, m_drawn;
 };
 
 } // namespace kumori

@@ -625,6 +625,10 @@ void Player::tick()
         return;
     }
     judge(now);
+    if (m_ticks % 15 == 0) {
+        const auto [came, drawn] = m_feed->evenness();
+        qCInfo(playerLog).noquote() << u"evenness: came late %1, longest %2 ms | drawn late %3, longest %4 ms | display %5 Hz"_s.arg(came.late).arg(came.longestMs, 0, 'f', 1).arg(drawn.late).arg(drawn.longestMs, 0, 'f', 1).arg(m_displayHz, 0, 'f', 2);
+    }
 
     if (m_input && m_input->lastActivityMs() > m_inputSeen) {
         m_inputSeen = m_input->lastActivityMs();

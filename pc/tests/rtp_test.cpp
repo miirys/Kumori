@@ -1,5 +1,6 @@
 // Feeds the browser route's receiver packets in awkward orders and reads the reports it sends.
 
+#include "stream/media/Evenness.h"
 #include "stream/webrtc/RtpVideo.h"
 #include "stream/webrtc/Sdp.h"
 
@@ -42,6 +43,30 @@ class RtpTest : public QObject {
     }
 
 private slots:
+    // One long pause and many short ones leave the same number of pictures, and must read apart.
+    void unevenPicturesShow()
+    {
+        Evenness e;
+        e.setFps(120);
+        auto now = Evenness::Clock::time_point(1h);
+        const auto pictures = [&](int n, std::chrono::microseconds step) { for (int i = 0; i < n; ++i) e.picture(now += step); };
+        pictures(100, 8333us);
+        QCOMPARE(e.take().late, 0);
+        pictures(1, 280ms);
+        pictures(100, 8333us);
+        const auto pause = e.take();
+        QCOMPARE(pause.late, 1);
+        QCOMPARE(pause.longestMs, 280.0);
+        for (int i = 0; i < 34; ++i) {
+            pictures(1, 16667us);
+            pictures(3, 8333us);
+        }
+        QCOMPARE(e.take().late, 34);
+        e.reset();
+        pictures(1, 5s);
+        QCOMPARE(e.take().late, 0);
+    }
+
     // A packet that comes after the report on its neighbours must not make them read as lost.
     void lateArrivals()
     {
