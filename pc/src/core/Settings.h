@@ -44,12 +44,12 @@ public:
     int fps() const { return value("fps", 60).toInt(); }
     int bitrate() const { return value("bitrate", 0).toInt(); }
     bool reflex() const { return value("reflex", true).toBool(); }
-    // The version in which the native connection last brought no picture, and when.
+    // Which form of the native connection last brought no picture, and when.
     QString nativeFailedIn() const { return value("nativeFailedIn").toString(); }
     QDateTime nativeFailedAt() const { return value("nativeFailedAt").toDateTime(); }
-    void setNativeFailed(const QString& version)
+    void setNativeFailed(const QString& route)
     {
-        keep("nativeFailedIn", version);
+        keep("nativeFailedIn", route);
         keep("nativeFailedAt", QDateTime::currentDateTimeUtc());
     }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }

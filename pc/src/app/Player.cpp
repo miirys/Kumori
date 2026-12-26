@@ -18,7 +18,8 @@ using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 
-static const QString Build = QStringLiteral(KUMORI_VERSION " " KUMORI_COMMIT);
+// Counted up whenever the native route changes, so that one it has failed with is tried again.
+static const QString NativeRoute = QStringLiteral("2");
 
 // What the service calls a game that is being updated. It also says so for a moment when it is not.
 static constexpr int Updating = 41;
@@ -300,9 +301,9 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
 
     CloudSession s;
     const bool native = wantsNative(t);
-    // Where the native connection brought no picture, it is left alone for a week or until the next
-    // version. Trying it costs a second rig every time.
-    if (m_settings->nativeFailedIn() == Build && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
+    // Where the native connection brought no picture, it is left alone for a week or until it has
+    // changed. Trying it costs a second rig every time.
+    if (m_settings->nativeFailedIn() == NativeRoute && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
     if (native && !m_noNative) {
         auto modes = ladder::native(t);
         if (m_nativeCeiling) modes.removeIf([&](const Mode& m) { return m.height > m_nativeCeiling; });
@@ -821,7 +822,7 @@ bool Player::fallBack(const QString& detail)
         reconnect(u"Trying another way"_s, m_asked);
         return true;
     }
-    if (silent) m_settings->setNativeFailed(Build);
+    if (silent) m_settings->setNativeFailed(NativeRoute);
     if (m_pickedUp && m_resumed) {
         const auto a = *m_resumed;
         const Mode tried = m_asked;
