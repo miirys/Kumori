@@ -112,6 +112,7 @@ struct AllowedMode {
 struct Membership {
     QString tier;
     QList<AllowedMode> modes;
+    QStringList frameMultipliers; // for DLSS frame generation, as "3X". Empty when it isn't said
     std::optional<double> hoursLeft;
     std::optional<double> hoursTotal; // this month's, with what was bought and carried over
     bool unlimited = false;

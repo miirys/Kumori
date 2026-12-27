@@ -27,7 +27,7 @@ PanePage {
     Group {
         title: "Frame Generation"
         Entry { title: "Model"; value: Name.preset(page.s.dlssFramesModel); picks: true; onClicked: page.host.choose("Frame Generation Model", Name.presets(Name.framing), () => page.s.dlssFramesModel, v => page.s.dlssFramesModel = v) }
-        Entry { title: "Multiplier"; value: Name.frames[page.s.dlssFrames]; picks: true; onClicked: page.host.choose("Frame Generation Multiplier", Name.options(Name.frames), () => page.s.dlssFrames, v => page.s.dlssFrames = v) }
+        Entry { title: "Multiplier"; value: Name.frames[page.s.dlssFrames]; picks: true; onClicked: page.host.choose("Frame Generation Multiplier", Name.options(Name.frames).map(o => App.player.framesAllowed(o.value) ? o : Object.assign(o, { can: false, note: "Not in your plan" })), () => page.s.dlssFrames, v => page.s.dlssFrames = v) }
     }
     // What has come of it in the game that is on, by the rig's own word.
     Group {

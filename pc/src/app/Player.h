@@ -129,6 +129,7 @@ public:
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
     Q_INVOKABLE QString modeNote(int lines, int fps) const;
     // The highest rate a size can have, up to this one.
+    Q_INVOKABLE bool framesAllowed(const QString& frames) const;
     Q_INVOKABLE int rateFor(int lines, int fps) const;
     // All that a mode sets: balanced, cinematic, competitive or saver.
     Q_INVOKABLE QVariantMap streamFor(const QString& mode) const;
@@ -235,6 +236,7 @@ private:
     Mode m_asked;
     int m_mbps = 0;
     bool m_reflex = true;
+    QJsonObject m_dlssAsked;
     QJsonObject m_dlssState; // empty until the rig says something about it
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;

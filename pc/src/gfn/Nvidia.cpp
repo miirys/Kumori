@@ -276,6 +276,10 @@ QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId)
     // Some accounts list every mode without flags. Then all of them are allowed.
     m.modes = entitled.isEmpty() ? all : entitled;
     std::ranges::sort(m.modes, [](const AllowedMode& a, const AllowedMode& b) { return std::tie(a.height, a.fps, a.width) > std::tie(b.height, b.fps, b.width); });
+    for (const auto& f : j["features"]["features"].array()) {
+        if (f["key"].string() != u"SUPPORTED_DLSS_FG_MULTIPLIERS") continue;
+        for (const auto& v : f["setValue"].array()) m.frameMultipliers << v.string().toUpper();
+    }
     m.tier = tierName(j["membershipTier"].string());
     if (const auto minutes = j["remainingTimeInMinutes"].number()) m.hoursLeft = *minutes / 60;
     // The whole month's, or what it is made of. Without either only the hours left are shown.

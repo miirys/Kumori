@@ -218,6 +218,13 @@ QString Player::modeNote(int lines, int fps) const
     return {};
 }
 
+// By the setting's name for a multiplier, such as "x4".
+bool Player::framesAllowed(const QString& frames) const
+{
+    const auto& m = m_app->membership();
+    return !frames.startsWith(u'x') || !m || m->frameMultipliers.isEmpty() || m->frameMultipliers.contains(frames.mid(1) + u'X');
+}
+
 int Player::rateFor(int lines, int fps) const
 {
     for (int r : {360, 240, 120}) if (r <= fps && modeAllowed(lines, r)) return r;
@@ -626,6 +633,7 @@ void Player::connectTo(const CloudSession& s)
     m_ticker.start();
     // A session picked up from the list is already running: its rig answers fast or not at all.
     m_dlssState = {};
+    m_dlssAsked = m_claimed ? QJsonObject() : m_settings->dlss().json();
     if (!s.dlss.isEmpty()) qCInfo(playerLog).noquote() << "DLSS, by the service:" << QJsonDocument(s.dlss).toJson(QJsonDocument::Compact);
     m_watchdog.start(m_resumed && !m_everLive ? 40000 : SignalingPolicy().preOfferMs + 10000);
     emit linkChanged();
@@ -702,23 +710,24 @@ void Player::heardFromRig(const QJsonObject& message)
     emit statsChanged();
 }
 
+// Which game takes which of them is up to the service. It leaves out the rest without a word.
 QVariantList Player::dlss() const
 {
     QVariantList out;
-    const auto add = [&](const QString& name, const char* model, const char* active, const QString& times = {}) {
+    const auto add = [&](const QString& name, QLatin1StringView model, QLatin1StringView active) {
+        if (!m_dlssAsked[model].toInt() && !m_session.dlss[model].toInt()) return;
         // In NVIDIA's numbers, where 2 is Preset A.
-        const int n = m_session.dlss[QLatin1StringView(model)].toInt();
-        if (!n) return;
-        QString value = n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
-        if (!times.isEmpty()) value = times;
-        if (m_dlssState.isEmpty()) value = u"Waiting"_s;
-        else if (!m_dlssState[QLatin1StringView(active)].toBool()) value = u"Not in use"_s;
+        const int n = m_session.dlss[model].toInt();
+        QString value = !n ? u"Not for this game"_s : n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
+        // The rig only speaks up once the game uses DLSS.
+        if (n && !m_dlssState.isEmpty()) value += m_dlssState[active].toBool() ? u", on"_s : u", off"_s;
+        const int times = m_dlssState[u"fgCurrentMultiplier"_s].toInt();
+        if (n && active == "fgOverrideActive"_L1 && times > 1) value += u", %1x"_s.arg(times);
         out << QVariantMap{{u"name"_s, name}, {u"value"_s, value}};
     };
-    add(u"Super Resolution"_s, "srModel", "srOverrideActive");
-    add(u"Ray Reconstruction"_s, "rrModel", "rrOverrideActive");
-    const int times = m_dlssState[u"fgCurrentMultiplier"_s].toInt();
-    add(u"Frame Generation"_s, "fgModel", "fgOverrideActive", times > 1 ? u"%1x"_s.arg(times) : QString());
+    add(u"Super Resolution"_s, "srModel"_L1, "srOverrideActive"_L1);
+    add(u"Ray Reconstruction"_s, "rrModel"_L1, "rrOverrideActive"_L1);
+    add(u"Frame Generation"_s, "fgModel"_L1, "fgOverrideActive"_L1);
     return out;
 }
 
