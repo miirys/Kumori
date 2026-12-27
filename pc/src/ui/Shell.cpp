@@ -15,6 +15,7 @@
 #include <QLoggingCategory>
 #include <QMouseEvent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
 #include <QScreen>
 #include <QSysInfo>
 
@@ -467,6 +468,12 @@ void Shell::nudge()
 bool Shell::atRest() const
 {
     return !m_moving && Frames::shared().state() == QAbstractAnimation::Stopped;
+}
+
+void Shell::make(int ms)
+{
+    const auto* engine = m_window ? qmlEngine(m_window.data()) : nullptr;
+    if (auto* c = engine ? engine->incubationController() : nullptr) c->incubateFor(ms);
 }
 
 void Shell::sleepIfIdle()

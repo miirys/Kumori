@@ -123,6 +123,8 @@ public:
     Q_INVOKABLE bool leaving();
     Q_INVOKABLE void stay() { nudge(); }
     Q_INVOKABLE bool atRest() const;
+    // Works on what is being made in small pieces for so many ms, on top of a third of each frame.
+    Q_INVOKABLE void make(int ms);
 
 signals:
     void modeChanged();

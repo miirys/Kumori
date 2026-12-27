@@ -64,6 +64,7 @@ Item {
     }
     // Finishing one at once holds up everything, so it is only for one that takes far too long.
     Timer { id: late; interval: 900; onTriggered: browse.hurry = true }
+    Timer { interval: 8; repeat: true; running: late.running; onTriggered: App.make(5) }
 
     Connections {
         target: Nav
@@ -183,7 +184,7 @@ Item {
                     readonly property Carry carry: Carry { parent: place }
                     Component.onCompleted: carry.put(0, 0, now ? 0 : 1)
                     enabled: now
-                    layer.enabled: carry.moving && visible
+                    layer.enabled: (carry.moving || carry.here < 0.99) && visible // also while it waits, drawn back
                     layer.live: now
                     layer.smooth: true
                     layer.mipmap: App.rich && !App.reduced

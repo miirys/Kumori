@@ -104,6 +104,8 @@ Window {
                 NumberAnimation { target: main; property: "opacity"; to: 1; duration: App.reduced ? 45 : 200 }
             }
         }
+        // Nothing on this thread moves under the opening, so it can make pages all the time.
+        Timer { interval: 3; repeat: true; running: opening.active && !!opening.item && !opening.item.leaving; onTriggered: App.make(12) }
         Component { id: browse; Browse {} }
         Component { id: signIn; SignIn {} }
         Loader {
