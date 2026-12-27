@@ -570,7 +570,8 @@ private slots:
         showsQuarters(picture(AV_PIX_FMT_NV12));
     }
 
-    // Filters come and go while pictures do, and each picture is still drawn.
+    // Filters come and go while pictures do, and each picture is still drawn. The next one waits for
+    // it, as a computer without a graphics chip takes longer over a filter than a picture lasts.
     void changesInFlight()
     {
         showsQuarters(picture(AV_PIX_FMT_NV12));
@@ -580,10 +581,11 @@ private slots:
             if (i % 7 == 0) item.setCorner(i % 2 ? 12 : 0);
             player.feed()->offer(picture(AV_PIX_FMT_NV12));
             QTest::qWait(16);
+            QTRY_VERIFY_WITH_TIMEOUT(player.feed()->presented() - before > i, 1000);
         }
         item.setCorner(0);
         none();
-        QVERIFY2(player.feed()->presented() - before >= 57 && player.feed()->dropped() - lost <= 1, qPrintable(QStringLiteral("%1 drawn, %2 dropped").arg(player.feed()->presented() - before).arg(player.feed()->dropped() - lost)));
+        QVERIFY2(player.feed()->presented() - before == 60 && player.feed()->dropped() == lost, qPrintable(QStringLiteral("%1 drawn, %2 dropped").arg(player.feed()->presented() - before).arg(player.feed()->dropped() - lost)));
         showsQuarters(picture(AV_PIX_FMT_NV12));
     }
 
