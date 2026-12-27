@@ -77,19 +77,19 @@ void Frames::updateCurrentTime(int)
 {
     if (m_stepping || m_clients.empty()) return;
     double dt = m_period;
-    if (m_first) m_clock.start();
+    if (m_first) m_clock.start(), m_owed = 0;
     else {
         dt = double(m_clock.nsecsElapsed()) / 1e9;
         if (dt < m_period * 0.3) return;
         m_clock.start();
         // The compositor can stop asking for frames without a change of focus.
-        if (dt > 0.1) {
-            dt = m_period;
-        }
+        if (dt > 0.1) dt = m_period, m_owed = 0;
         // Timers wake a little early or late, but pictures are shown a whole number of refreshes
-        // apart, so that is what everything moves by.
-        const double whole = std::round(dt / m_period);
-        if (whole >= 1 && std::abs(dt - whole * m_period) < m_period * 0.45) dt = whole * m_period;
+        // apart, so that is what everything moves by. What that leaves over counts for the next one,
+        // or a run of late frames would slow everything down.
+        const double passed = dt + m_owed, whole = std::round(passed / m_period);
+        dt = whole >= 1 ? whole * m_period : std::max(passed, m_period * 0.3);
+        m_owed = std::clamp(passed - dt, -0.5 * m_period, 0.5 * m_period);
         dt = std::min(dt, 1.0 / 20);
     }
     m_first = false;

@@ -22,6 +22,13 @@ Item {
     readonly property real headHeight: title ? heading.height + Theme.group : Theme.medium
     readonly property real rest: count * pitch - gap
     readonly property real room: width - 2 * Theme.safeX
+    // The places on screen or about to be. They change once for each place it slides and not on every
+    // frame, so the cards far along a long row cost nothing.
+    readonly property int from: Math.floor((slide.value - Theme.safeX - posterWidth) / pitch)
+    readonly property int till: Math.ceil((slide.value - Theme.safeX + width + posterWidth) / pitch) - 1
+    // At rest, those that one turn would bring are made as well, a little at a time.
+    property int ahead: 0
+    Timer { interval: 250; running: !shelf.out && !slide.moving && since.time >= since.end && !Nav.scrolling && (over.hovered || activeFocus); onTriggered: shelf.ahead = shelf.till + shelf.columns }
     property int openIndex: -1
     property int current: 0
     property int revision: 0
@@ -75,6 +82,7 @@ Item {
     onVisibleChanged: if (visible) begin()
     Component.onCompleted: begin()
 
+    readonly property bool still: !out && since.time >= since.end // nothing of it is
     // How much of a card that lies `left` is still to come.
     function veil(left) {
         if (out) return 1;
@@ -223,21 +231,24 @@ Item {
                 property Item before: null
                 readonly property var game: { shelf.revision; return shelf.games.at(shelf.first + index); }
                 readonly property alias card: loader.item
-                readonly property real about: Theme.safeX + index * shelf.pitch - slide.value
+                readonly property bool near: index >= shelf.from && index <= shelf.till
+                readonly property real about: near ? Theme.safeX + index * shelf.pitch - slide.value : 1e5
                 x: before ? before.x + before.width + shelf.gap : index * shelf.pitch
                 // The card sinks by 30 of its own; the rest is here, and up where it goes that way.
-                readonly property real veiled: card ? shelf.veil(about) : 0
+                readonly property real veiled: card && !shelf.still ? shelf.veil(about) : 0
                 y: veiled > 0 && !App.reduced ? (54 * shelf.side - 30) * card.dim : 0
                 width: card ? card.width : shelf.posterWidth
                 height: shelf.posterHeight
                 z: card ? card.z : 0
                 // How far out over either safe edge it is.
-                readonly property real out: Math.max(x + width - slide.value - shelf.room, slide.value - x) / width
+                readonly property real out: near ? Math.max(x + width - slide.value - shelf.room, slide.value - x) / width : 1
                 opacity: Math.max(0, Math.min(1, 1 - 1.5 * (out - 0.02)))
                 Loader {
                     id: loader
                     // Only what is on screen or about to be.
-                    active: slot.about < shelf.width + shelf.posterWidth && slot.about + shelf.pitch > -shelf.posterWidth || shelf.openIndex === slot.index || shelf.current === slot.index
+                    active: slot.near || early || shelf.openIndex === slot.index || shelf.current === slot.index
+                    readonly property bool early: slot.index > shelf.till && slot.index <= shelf.ahead
+                    asynchronous: early // no other, or a new row would be there before its cards
                     sourceComponent: Card {
                         game: slot.game
                         source: shelf.place + "|" + slot.game.id

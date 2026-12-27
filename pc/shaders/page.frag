@@ -20,6 +20,7 @@ layout(std140, binding = 0) uniform buf {
     float blurred;     // how far out of focus the tile's picture is
     float calm;        // how much a bright picture is held down
     float held;        // which part of a wide picture is kept: the tile's own at first, then the middle
+    vec4 part;         // which part of it this draws: left, top, width, height
 };
 layout(binding = 1) uniform sampler2D tile;
 layout(binding = 2) uniform sampler2D hero;
@@ -67,7 +68,7 @@ vec3 unfocused(vec2 at)
 
 void main()
 {
-    vec2 uv = qt_TexCoord0;
+    vec2 uv = part.xy + qt_TexCoord0 * part.zw;
     vec2 at = (uv - 0.5) / (1.0 + lean) + 0.5;
     at.y += rise;
     vec2 anchor = vec2(0.5, 0.3);

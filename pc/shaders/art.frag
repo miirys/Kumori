@@ -21,6 +21,7 @@ layout(std140, binding = 0) uniform buf {
     float glow;       // light on it, for the one that is pointed at
     vec2 focal;       // which part to keep, 0.5 0.5 for the middle
     float calm;       // 1 for a picture behind everything, which must not be bright
+    float part;       // how much of it this draws, from the top
 };
 layout(binding = 1) uniform sampler2D under;
 layout(binding = 2) uniform sampler2D over;
@@ -58,7 +59,7 @@ vec4 look(sampler2D t, vec2 at)
 
 void main()
 {
-    vec2 uv = qt_TexCoord0;
+    vec2 uv = vec2(qt_TexCoord0.x, qt_TexCoord0.y * part);
     vec4 c = empty;
     if (underAspect > 0.0) {
         vec4 t = look(under, fill(uv, underAspect)) * underAmount;

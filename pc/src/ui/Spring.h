@@ -57,7 +57,7 @@ protected:
 private:
     std::vector<Client*> m_clients;
     QElapsedTimer m_clock;
-    double m_period = 1.0 / 60;
+    double m_period = 1.0 / 60, m_owed = 0;
     bool m_first = true, m_stepping = false, m_inView = false;
 };
 

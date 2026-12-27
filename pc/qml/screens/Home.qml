@@ -78,8 +78,11 @@ Item {
                 ]
             }
             // The next one is ready before it is asked for.
+            // Drawn a point large and under everything, it is on the graphics card by then too.
             Image {
-                visible: false
+                z: -1
+                width: 1; height: 1
+                visible: status === Image.Ready && art.opacity === 1
                 asynchronous: true
                 mipmap: true
                 readonly property var game: home.turns > 1 ? home.app.banners.at((home.turn + 1) % home.turns) : null
