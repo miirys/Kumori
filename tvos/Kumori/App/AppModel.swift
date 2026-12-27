@@ -450,6 +450,8 @@ final class AppModel: ObservableObject {
         let onScreen: [Game] = Array(recent.prefix(8)) + Array((shelves.first?.games ?? []).prefix(8))
         let opening: [URL] = onScreen.compactMap { $0.tvHeroCard.remoteURL }
         TVImageCache.shared.prefetch(opening)
+        let logos: [URL] = onScreen.compactMap(\.tvLogo)
+        Task.detached(priority: .utility) { for u in logos { _ = await TVLogos.shared.load(u) } }
         let further: [Game] = shelves.flatMap { Array($0.games.prefix(10)) } + Array(games.prefix(40))
         var later: [URL] = []
         for g in further {

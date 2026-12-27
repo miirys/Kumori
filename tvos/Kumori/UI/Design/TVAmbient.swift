@@ -23,31 +23,31 @@ final class TVAmbient: ObservableObject {
         didSet { if frosts, !oldValue, image == nil { set(source) } }
     }
 
+    /// The background belongs to Home's banner, not to a tile further down. The banner's own
+    /// picture steps back while it doesn't.
+    @Published private(set) var onBanner = true
+
     /// Show `source` once focus has rested on it for a moment, so flicking along a shelf
     /// doesn't strobe the whole screen, and once its picture is ready.
-    func show(_ source: TVArtworkSource) {
-        pending?.cancel()
-        guard needs(source) else { return }
-        pending = Task { [weak self] in
-            try? await Task.sleep(for: TVAmbient.dwell)
-            guard !Task.isCancelled else { return }
-            let image = self?.frosts == true ? await TVAmbient.load(source) : nil
-            guard !Task.isCancelled else { return }
-            self?.image = image
-            self?.source = source
-        }
-    }
+    func show(_ source: TVArtworkSource, banner: Bool = false) { change(to: source, banner: banner, after: TVAmbient.dwell) }
 
     /// Show `source` as soon as its picture is ready, without the dwell. For the first frame
     /// of a screen.
-    func set(_ source: TVArtworkSource) {
+    func set(_ source: TVArtworkSource) { change(to: source, banner: true, after: .zero) }
+
+    private func change(to source: TVArtworkSource, banner: Bool, after dwell: Duration) {
         pending?.cancel()
-        guard source != self.source || needs(source) else { return }
+        guard needs(source) || banner != onBanner else { return }
         pending = Task { [weak self] in
-            let image = self?.frosts == true ? await TVAmbient.load(source) : nil
+            if dwell > .zero { try? await Task.sleep(for: dwell) }
+            guard !Task.isCancelled, let self else { return }
+            // At once: the banner's picture shouldn't wait for a frosted one.
+            if onBanner != banner { onBanner = banner }
+            guard needs(source) else { return }
+            let image = frosts ? await TVAmbient.load(source) : nil
             guard !Task.isCancelled else { return }
-            self?.image = image
-            self?.source = source
+            self.image = image
+            self.source = source
         }
     }
 

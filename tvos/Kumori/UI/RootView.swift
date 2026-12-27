@@ -3,20 +3,23 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceMotion) private var reduced
+    /// The opening is still over the first page.
+    @State private var opening = true
 
     var body: some View {
         ZStack {
             TVColor.canvas.ignoresSafeArea()
             if app.loading {
-                Splash().transition(.opacity)
+                Color.clear
             } else if app.signedIn {
                 MainView().transition(.opacity)
             } else {
                 SignInView().transition(.opacity)
             }
+            if opening { Splash(done: !app.loading) { opening = false } }
         }
-        // One quiet cross-fade between the three states. No zoom.
-        .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.loading)
+        // One quiet cross-fade between signing in and the app. The first page is made under the
+        // opening, which parts over it.
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.signedIn)
         .task { await app.start() }
         .background { StreamWatcher() }
@@ -124,7 +127,7 @@ struct MainView: View {
 
     private var tabs: some View {
         TabView(selection: $tab) {
-            HomeView(open: open, browse: { tab = .search })
+            HomeView(open: open, browse: { tab = .search }, active: tab == .home)
                 .environment(\.tvShelfColumn, homeColumn)
                 .tvTabEntrance(active: tab == .home)
                 .tabItem { Text("Home") }.tag(Tab.home)
@@ -249,18 +252,6 @@ private struct MainBackground: View {
             .onAppear { away = false; ambient.frosts = choices.dynamicBackground }
             .onDisappear { away = true }
             .onChange(of: choices.dynamicBackground) { _, now in ambient.frosts = now }
-    }
-}
-
-/// The wordmark, still, while the saved sign-in is checked. It is on screen for a moment, so
-/// it doesn't perform.
-struct Splash: View {
-    var body: some View {
-        Image("Wordmark")
-            .resizable()
-            .scaledToFit()
-            .frame(width: 420)
-            .accessibilityLabel("Kumori")
     }
 }
 

@@ -88,6 +88,10 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-49-stream-notice", "app-stream-notice", []),
         ("app-50-stream-keyboard", "app-stream-keyboard", []),
         ("app-51-settings-playtime", "app-settings-playtime", []),
+        ("app-51b-settings-playing", "app-settings-playing", []),
+        ("app-51c-settings-appearance", "app-settings-appearance", []),
+        ("app-51d-settings-picture", "app-settings-picture", []),
+        ("app-51e-settings-foot", "app-settings", ["-press", "foot"]),
         ("app-52-stream-menu-large-text", "app-stream-menu", ["-typeSize", "ax3"]),
         ("app-53-detail-large-text", "app-detail-running", ["-typeSize", "ax3"]),
         ("app-54-settings-large-text", "app-settings-stream", ["-typeSize", "ax3"]),
@@ -105,6 +109,8 @@ final class ScreenCaptureTests: XCTestCase {
             if let i = args.firstIndex(of: "-press") {
                 if args[i + 1] == "down" { presses = [.down, .down] }
                 if args[i + 1] == "down1" { presses = [.down] }
+                // Past the categories, to Sign Out.
+                if args[i + 1] == "foot" { presses = Array(repeating: .down, count: 10) }
                 args.removeSubrange(i...(i + 1))
             }
             let select = args.contains("-select")
@@ -123,6 +129,35 @@ final class ScreenCaptureTests: XCTestCase {
             FixtureHarness.capture(name, in: self)
             app.terminate()
         }
+    }
+
+    /// The opening parting over Home, and the banner turning, frame by frame.
+    func testCaptureOpeningAndBanner() {
+        var app = FixtureHarness.launch("app-opening")
+        for i in 0..<16 {
+            FixtureHarness.capture("open-\(String(format: "%02d", i))", in: self)
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        app.terminate()
+        app = FixtureHarness.launch("app-home")
+        FixtureHarness.press(.down)
+        XCUIRemote.shared.press(.left)
+        for i in 0..<4 {
+            Thread.sleep(forTimeInterval: 0.15)
+            FixtureHarness.capture("banner-\(i)-turning", in: self)
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        FixtureHarness.capture("banner-4-turned", in: self)
+        // A tile's lights on their way round, and at rest.
+        FixtureHarness.press(.down)
+        XCUIRemote.shared.press(.right)
+        for i in 0..<4 {
+            Thread.sleep(forTimeInterval: 0.12)
+            FixtureHarness.capture("tile-\(i)-arriving", in: self)
+        }
+        Thread.sleep(forTimeInterval: 2)
+        FixtureHarness.capture("tile-4-resting", in: self)
+        app.terminate()
     }
 
     /// Home's banner Details out and back, caught at several points of the way back, so a

@@ -449,6 +449,8 @@ struct TVArtwork: View {
 struct TVBackdrop: View {
     let source: TVArtworkSource
     var textEdge: Edge = .leading
+    /// How long one picture takes to replace another.
+    var crossing: Double = 0.18
 
     @Environment(\.tvReduceMotion) private var reduced
     @State private var shown: TVArtworkSource?
@@ -458,7 +460,7 @@ struct TVBackdrop: View {
             if let shown {
                 TVArtwork(source: shown, title: "", titleOnPlaceholder: false, fill: true, placeholder: false)
                     .id(shown)
-                    .transition(.tvCover(0.18))
+                    .transition(.tvCover(crossing))
             }
             TVScrim(edge: textEdge)
         }
@@ -481,7 +483,7 @@ struct TVBackdrop: View {
             // and the new picture pops in a moment later.
             if let url = source.remoteURL { _ = await TVImageCache.shared.load(url) }
             if Task.isCancelled { return }
-            withAnimation(TVMotion.artFade(reduced: reduced)) { shown = source }
+            withAnimation(reduced ? nil : .easeInOut(duration: crossing)) { shown = source }
         }
     }
 }

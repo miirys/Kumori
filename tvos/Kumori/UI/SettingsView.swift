@@ -1,14 +1,15 @@
-import Combine
 import SwiftUI
 
 // Settings (U07–U09), laid out for the whole screen the way the best TV apps do it: the
-// categories down the left, and the chosen category's page on a glass pane to the right.
+// categories down the left with the account at their foot, and the chosen category's page to
+// the right, in the same order and words as Kumori for PC.
 // Moving along the categories shows each page at once; Select or Right goes into it, Back
 // comes out. A choice opens its own page inside the pane, sliding in from the right.
 
 /// Every page Settings can show. Fixtures open a page directly by passing a path.
 enum SettingsRoute: Hashable {
-    case stream, dlss, controllers, account, playtime, about, debug
+    case stream, sound, playing, dlss, controllers, appearance, playtime, about, account
+    case debug, picture
     case mode, fps, codec, bitrate, region
     case dlssModel, dlssQuality, dlssRays, dlssFrames
     case launchLog
@@ -43,12 +44,7 @@ struct SettingsView: View {
     /// The soft fill behind the category on show glides from one category to the next.
     @Namespace private var railGlide
     @Environment(\.tvReduceMotion) private var reduced
-    @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var app: AppModel
-    @EnvironmentObject private var controllers: ControllerCenter
-    /// Controllers relayed by a connected Kumori Link box. Just the count, not the link itself:
-    /// it reports its round trip every second, and each report redrew all of Settings.
-    @State private var linkPads = 0
 
     @State private var signingOut = false
 
@@ -60,32 +56,33 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: SettingsMetrics.paneGap) {
-            // Rows and breaks sized so all seven categories and Sign Out fit under the tab
-            // bar: at the old sizes Playtime pushed Sign Out off the bottom of the screen.
-            VStack(alignment: .leading, spacing: 24) {
-                rail
-                // On its own under the categories, where it's easy to find.
-                // A row like the categories above it, with the same platter under focus, set apart
-                // by space, rather than a red pill that belonged to no other screen.
-                Button { signingOut = true } label: {
-                    SettingsRailItem(title: "Sign Out", icon: "rectangle.portrait.and.arrow.right", value: nil)
+            GeometryReader { geo in
+                // It only scrolls at the largest text sizes, where it no longer fits.
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        rail
+                        Spacer(minLength: TVTokens.group)
+                        foot
+                    }
+                    .frame(minHeight: geo.size.height, alignment: .top)
                 }
-                .buttonStyle(SettingsRailStyle(selected: false, glide: railGlide))
-                .accessibilityIdentifier("settings-sign-out")
-                // The categories sit this far inside their glass; the same here lines the
-                // symbols and platters up.
-                .padding(.horizontal, SettingsMetrics.railInset)
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             }
-                .frame(width: SettingsMetrics.railWidth, alignment: .leading)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .focusSection()
-                // Left from the pane lands on the category on show.
-                .defaultFocus($focus, .rail(category), priority: .userInitiated)
+            .frame(width: SettingsMetrics.railWidth)
+            .focusSection()
+            // Left from the pane lands on the category on show.
+            .defaultFocus($focus, .rail(category), priority: .userInitiated)
 
             paneContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.paneRadius, style: .continuous))
-                .tvLiquidGlass(radius: SettingsMetrics.paneRadius)
+                // A page scrolls away under the tab bar, and past the foot of the screen.
+                .mask {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.035),
+                                           .init(color: .black, location: 0.93), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .padding(.horizontal, -TVTokens.safeX)
+                }
                 .focusSection()
                 .onBack(perform: back)
         }
@@ -99,7 +96,6 @@ struct SettingsView: View {
         } message: {
             Text("Games still running in the cloud keep running.")
         }
-        .onReceive(Self.linkPadCount) { linkPads = $0 }
         .onChange(of: focus) { _, now in
             guard case .rail(let route)? = now, route != category, !settling else { return }
             show(category: route)
@@ -112,47 +108,42 @@ struct SettingsView: View {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if case .rail? = focus {} else if focus != nil { return }
                 // A choice page puts focus on its own choice.
-                if path.isEmpty { enterPane() }
+                if path.isEmpty { enterPane() } else if let first = Self.firstRow[current] { focus = .row(first) }
             }
         }
     }
 
-    /// The categories on their own pane of glass, in three groups: what the stream looks
-    /// like, what plays it, and the app. Each shows what it's set to under its name.
+    /// The categories, in three groups set apart by space: the stream, what plays it, and the app.
     private var rail: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            railGroup("Streaming", first: true) {
-                link(.stream, "Stream", "play.tv", value: streamSummary)
-                link(.dlss, "DLSS", "arrow.up.left.and.arrow.down.right", value: dlssSummary)
-            }
-            railGroup("Input") {
-                link(.controllers, "Controllers", "gamecontroller", value: controllerSummary)
-            }
-            railGroup("General") {
-                link(.account, "Account", "person.crop.circle", value: app.profile?.name)
-                link(.playtime, "Playtime", "clock", value: playtimeSummary)
-                link(.about, "About", "info.circle", value: "Version \(BuildInfo.current.version)")
-                link(.debug, "Debug", "ladybug", value: nil)
-            }
+        VStack(alignment: .leading, spacing: SettingsMetrics.railGap) {
+            link(.stream, "Stream", "play.tv")
+            link(.sound, "Sound", "speaker.wave.2")
+            link(.playing, "While Playing", "chart.bar")
+            link(.dlss, "DLSS", "square.stack.3d.up")
+            link(.controllers, "Controllers", "gamecontroller").padding(.top, SettingsMetrics.railBreak)
+            link(.appearance, "Appearance", "paintpalette").padding(.top, SettingsMetrics.railBreak)
+            link(.playtime, "Playtime", "stopwatch")
+            link(.about, "About", "info.circle")
         }
-        .padding(SettingsMetrics.railInset)
-        .padding(.bottom, 4)
-        // As tall as its categories, so the glass doesn't run on empty below them.
-        .tvLiquidGlass(radius: SettingsMetrics.paneRadius)
     }
 
-    private func railGroup<Links: View>(_ title: String, first: Bool = false,
-                                        @ViewBuilder links: () -> Links) -> some View {
-        VStack(alignment: .leading, spacing: SettingsMetrics.railGroupGap) {
-            Text(title)
-                .font(TVType.caption.weight(.semibold))
-                .foregroundStyle(TVColor.tertiary)
-                .padding(.leading, SettingsMetrics.railItemInset)
-                .padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
-            links()
+    /// The hours left, whose they are, and the way out.
+    private var foot: some View {
+        VStack(alignment: .leading, spacing: SettingsMetrics.railGap) {
+            HoursLeft()
+                .padding(.horizontal, SettingsMetrics.railItemInset)
+                .padding(.bottom, TVTokens.medium)
+            Button { enterPane() } label: { AccountRailItem() }
+                .buttonStyle(SettingsRailStyle(selected: category == .account, glide: railGlide))
+                .accessibilityAddTraits(category == .account ? .isSelected : [])
+                .focused($focus, equals: .rail(.account))
+                .accessibilityIdentifier("settings-account")
+            Button { signingOut = true } label: {
+                SettingsRailItem(title: "Sign Out", icon: "rectangle.portrait.and.arrow.right")
+            }
+            .buttonStyle(SettingsRailStyle(selected: false, glide: railGlide, danger: true))
+            .accessibilityIdentifier("settings-sign-out")
         }
-        .padding(.top, first ? 8 : SettingsMetrics.railGroupBreak)
     }
 
     private var current: SettingsRoute { path.last ?? category }
@@ -165,41 +156,10 @@ struct SettingsView: View {
         }
     }
 
-    private var dlssSummary: String {
-        settings.dlssModel == .game && settings.dlssQuality == .game && !settings.dlssRays && settings.dlssFrames == .game
-            ? "Game\u{2019}s choice" : "Custom"
-    }
-
-    private var playtimeSummary: String? {
-        guard let m = app.membership else { return nil }
-        if m.unlimited { return "Unlimited" }
-        return m.hoursLeft.map { "\(PlaytimeFormat.left(hours: $0)) left" }
-    }
-
-    private var streamSummary: String {
-        settings.mode.label
-    }
-
-    private static let linkPadCount = KumoriLink.shared.$status
-        .combineLatest(KumoriLink.shared.$controllers) { $0 == .connected ? $1 : 0 }
-        .removeDuplicates()
-
-    private var controllerSummary: String {
-        let names = Array(repeating: "Kumori Link", count: linkPads)
-            + controllers.pads.filter { !$0.isRemote }.map(\.name)
-        switch names.count {
-        case 0: return "None connected"
-        case 1: return names[0]
-        default: return "\(names.count) connected"
-        }
-    }
-
-    /// A category, with what its page is set to under the name.
-    private func link(_ route: SettingsRoute, _ title: String, _ icon: String, value: String?) -> some View {
-        Button { enterPane() } label: { SettingsRailItem(title: title, icon: icon, value: value) }
+    private func link(_ route: SettingsRoute, _ title: String, _ icon: String) -> some View {
+        Button { enterPane() } label: { SettingsRailItem(title: title, icon: icon) }
             .buttonStyle(SettingsRailStyle(selected: category == route, glide: railGlide))
             .accessibilityAddTraits(category == route ? .isSelected : [])
-            .accessibilityValue(value ?? "")
             .focused($focus, equals: .rail(route))
             .accessibilityIdentifier("settings-\(route)")
     }
@@ -234,7 +194,7 @@ struct SettingsView: View {
         // A second press while the page is still coming in mustn't stack it twice, or Back
         // would need two presses to leave it.
         change(.push) { if path.last != route { path.append(route) } }
-        settle {}
+        settle { if let first = Self.firstRow[route] { focus = .row(first) } }
     }
 
     /// Back inside the pane: out of a choice page to the row that opened it, or from a
@@ -287,22 +247,15 @@ struct SettingsView: View {
     }
 
     /// Where Select on a category puts focus.
-    private static let firstRow: [SettingsRoute: SettingsRoute] = [.stream: .mode, .dlss: .dlssModel, .debug: .displayChain]
+    private static let firstRow: [SettingsRoute: SettingsRoute] = [
+        .stream: .mode, .sound: .audio, .dlss: .dlssModel, .account: .picture, .debug: .displayChain,
+    ]
 }
 
 extension SettingsRoute {
     /// Where a category sits on the rail, top first.
     fileprivate var railOrder: Int {
-        switch self {
-        case .stream: return 0
-        case .dlss: return 1
-        case .controllers: return 2
-        case .account: return 3
-        case .playtime: return 4
-        case .about: return 5
-        case .debug: return 6
-        default: return 2
-        }
+        [.stream, .sound, .playing, .dlss, .controllers, .appearance, .playtime, .about, .account].firstIndex(of: self) ?? 0
     }
 }
 
@@ -323,9 +276,10 @@ private enum PaneMotion {
         if reduced { return .opacity }
         switch self {
         case .category(let down):
+            // The rows bring the motion themselves; the page only makes way.
             return .asymmetric(
-                insertion: .pane(y: down ? 22 : -22, scale: 0.985, blur: 18),
-                removal: .pane(y: down ? -14 : 14, scale: 1, blur: 12).animation(.easeIn(duration: 0.26))
+                insertion: .opacity.animation(.linear(duration: 0.01)),
+                removal: .pane(y: down ? -36 : 36, scale: 1, blur: 10).animation(.easeOut(duration: 0.22))
             )
         case .push:
             return .asymmetric(insertion: .pane(x: 96, scale: 0.99, blur: 14),
@@ -373,10 +327,10 @@ private struct SettingsReveal: ViewModifier {
             // Never quite invisible, so focus can land on a row while it arrives.
             .opacity(on ? 1 : 0.02)
             .blur(radius: on ? 0 : 8)
-            .offset(y: on ? 0 : 14)
+            .offset(y: on ? 0 : 44)
             .onAppear {
                 guard !reduced, !shown else { return }
-                let delay = 0.1 + Double(min(order, 10)) * 0.045
+                let delay = 0.06 + Double(min(order, 10)) * 0.055
                 withAnimation(TVMotion.settingsRow.delay(delay)) { shown = true }
             }
     }
@@ -407,32 +361,71 @@ extension EnvironmentValues {
 
 // MARK: Rail
 
-/// One category on the left: its symbol, its name, and what it's set to.
+/// One category on the left: its symbol and its name.
 private struct SettingsRailItem: View {
     let title: String
     let icon: String
-    let value: String?
-    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         HStack(spacing: 20) {
             Image(systemName: icon)
                 .font(TVType.callout.weight(.semibold))
-                .frame(width: 40)
+                .frame(width: 44)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .lineLimit(1)
-                if let value, !value.isEmpty {
-                    // A change made on the page shows here as it happens.
-                    Text(value)
-                        .font(TVType.detail.weight(.medium))
-                        .opacity(0.62)
-                        .lineLimit(1)
-                        .contentTransition(.interpolate)
+            Text(title).lineLimit(1)
+        }
+    }
+}
+
+/// The account: its picture, its name and its plan.
+private struct AccountRailItem: View {
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        HStack(spacing: 20) {
+            TVPortrait(size: 52).padding(.horizontal, -4)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(app.profile?.name ?? "Account").lineLimit(1)
+                if let plan = app.membership?.tier ?? app.profile?.tier {
+                    Text(plan).font(TVType.detail).opacity(0.66).lineLimit(1)
                 }
             }
-            .animation(reduced ? nil : .smooth(duration: 0.35), value: value)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+/// How much play time is left of the month's, over a bar.
+private struct HoursLeft: View {
+    @EnvironmentObject private var app: AppModel
+
+    var body: some View {
+        if let m = app.membership, m.unlimited || m.hoursLeft != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(m.unlimited ? "Unlimited play time" : "\(PlaytimeFormat.left(hours: m.hoursLeft ?? 0)) left")
+                        .foregroundStyle(TVColor.primary)
+                    Spacer(minLength: TVTokens.small)
+                    if let whole = m.hoursTotal, !m.unlimited {
+                        Text("of \(Int(whole.rounded())) h").foregroundStyle(TVColor.tertiary)
+                    }
+                }
+                .font(TVType.detail.weight(.semibold))
+                .lineLimit(1)
+                if let whole = m.hoursTotal, whole > 0, let left = m.hoursLeft, !m.unlimited {
+                    let share = min(1, max(0, left / whole))
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.16))
+                            Capsule().fill(share < 0.1 ? TVColor.low : Color.white.opacity(0.88))
+                                .frame(width: max(8, geo.size.width * share))
+                        }
+                    }
+                    .frame(height: 8)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings-hours")
         }
     }
 }
@@ -443,15 +436,18 @@ private struct SettingsRailItem: View {
 private struct SettingsRailStyle: ButtonStyle {
     let selected: Bool
     let glide: Namespace.ID
+    /// Red, but only once it has focus.
+    var danger = false
 
     func makeBody(configuration: Configuration) -> some View {
-        RailBody(configuration: configuration, selected: selected, glide: glide)
+        RailBody(configuration: configuration, selected: selected, glide: glide, danger: danger)
     }
 
     private struct RailBody: View {
         let configuration: ButtonStyleConfiguration
         let selected: Bool
         let glide: Namespace.ID
+        let danger: Bool
         @Environment(\.isFocused) private var focused
         @Environment(\.tvReduceMotion) private var reduced
 
@@ -460,7 +456,8 @@ private struct SettingsRailStyle: ButtonStyle {
             let lifted = focused && !reduced
             configuration.label
                 .font(TVType.body.weight(focused || selected ? .semibold : .regular))
-                .foregroundStyle(focused ? TVColor.ink : (selected ? TVColor.primary : TVColor.secondary))
+                .foregroundStyle(focused ? (danger ? TVColor.dangerInk : TVColor.ink) : (selected ? TVColor.primary : TVColor.secondary))
+                .environment(\.tvOnPlatter, focused)
                 .padding(.horizontal, SettingsMetrics.railItemInset)
                 .frame(maxWidth: .infinity, minHeight: SettingsMetrics.railRowHeight, alignment: .leading)
                 .background {
@@ -549,34 +546,30 @@ struct SettingsPage<Content: View>: View {
 }
 
 /// The measurements Settings shares, at the 1920 × 1080 point stage. Inside the safe area
-/// the categories' glass takes 460 points, then a gap, then the pane's glass fills the rest
-/// (1260 points), with its text column 64 points in from each side.
+/// the categories take 420 points, then a gap, then the page the rest, with its text column
+/// 32 points in from the edge of its groups.
 enum SettingsMetrics {
-    /// The categories' pane, glass included.
-    static let railWidth: CGFloat = 460
-    /// From the categories' glass to the platters inside it.
-    static let railInset: CGFloat = 20
+    static let railWidth: CGFloat = 420
     /// From a platter's edge to its symbol.
     static let railItemInset: CGFloat = 22
-    static let railRowHeight: CGFloat = 74
-    /// A category's platter, concentric with the glass around it.
-    static let railRadius: CGFloat = 24
-    /// Between the categories of one group.
-    static let railGroupGap: CGFloat = 6
-    /// Above every group after the first.
-    static let railGroupBreak: CGFloat = 20
-    static let paneGap: CGFloat = 40
-    static let paneRadius: CGFloat = 44
-    static let paneInsetX: CGFloat = 64
-    static let paneInsetTop: CGFloat = 52
+    static let railRowHeight: CGFloat = 66
+    static let railRadius: CGFloat = 20
+    /// Between the categories of one group, and what more there is between groups.
+    static let railGap: CGFloat = 4
+    static let railBreak: CGFloat = 20
+    static let paneGap: CGFloat = 72
+    static let paneInsetX: CGFloat = platterOutset + 8
+    static let paneInsetTop: CGFloat = 40
     /// How far a focused row's platter reaches past the text edge on each side.
     static let platterOutset: CGFloat = 28
-    static let rowHeight: CGFloat = 80
-    static let rowGap: CGFloat = 4
-    static let groupGap: CGFloat = 44
+    static let rowHeight: CGFloat = 78
+    static let groupGap: CGFloat = 40
     /// Below the tab bar.
     static let top: CGFloat = 24
     static let radius: CGFloat = 18
+    /// A group's own surface, concentric with the platters in it.
+    static let groupInset: CGFloat = 6
+    static let groupRadius: CGFloat = 24
 }
 
 /// One group of a page: its header, its rows and its note, all on the column's text edge.
@@ -592,10 +585,10 @@ private struct SettingsGroupView: View {
                     .font(TVType.caption.weight(.semibold))
                     .foregroundStyle(TVColor.tertiary)
                     .textCase(nil)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 18)
                     .settingsReveal(firstOrder)
             }
-            VStack(alignment: .leading, spacing: SettingsMetrics.rowGap) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(section.content.enumerated()), id: \.element.id) { index, row in
                     row
                         .font(TVType.body)
@@ -603,15 +596,47 @@ private struct SettingsGroupView: View {
                         .settingsReveal(firstOrder + index)
                 }
             }
+            // One surface for the whole group, so a list is one calm thing.
+            .background {
+                if !section.containerValues.settingsBare {
+                    SettingsGroupSurface()
+                        .padding(.horizontal, -SettingsMetrics.platterOutset - SettingsMetrics.groupInset)
+                        .padding(.vertical, -SettingsMetrics.groupInset)
+                        .settingsReveal(firstOrder)
+                }
+            }
             if !section.footer.isEmpty {
                 ForEach(section.footer) { $0 }
                     .font(TVType.detail)
                     .foregroundStyle(TVColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
+                    .padding(.top, 18)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@available(tvOS 18.0, *)
+extension ContainerValues {
+    /// The group holds no rows, so nothing lies under it.
+    @Entry var settingsBare = false
+}
+
+extension View {
+    /// For a group that is a header or a pair of buttons rather than a list.
+    @ViewBuilder func settingsBare() -> some View {
+        if #available(tvOS 18.0, *) { containerValue(\.settingsBare, true) } else { self }
+    }
+}
+
+/// What a group's rows lie on: a quiet lighter fill, with no edge.
+struct SettingsGroupSurface: View {
+    @Environment(\.tvReduceTransparency) private var opaque
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous)
+            .fill(Color.white.opacity(opaque ? 0.1 : 0.075))
     }
 }
 
@@ -646,13 +671,9 @@ private struct SettingsRowBody: View {
             .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowHeight, alignment: .leading)
             .padding(.horizontal, SettingsMetrics.platterOutset)
             .background {
-                ZStack {
-                    // At rest, a row is its own piece of glass on the pane.
-                    SettingsRowGlass(shape: shape)
-                    shape.fill(TVColor.platter)
-                        .opacity(focused ? 1 : 0)
-                        .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 26 : 0, y: lifted ? 14 : 0)
-                }
+                shape.fill(TVColor.platter)
+                    .opacity(focused ? 1 : 0)
+                    .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 26 : 0, y: lifted ? 14 : 0)
             }
             .contentShape(shape)
             .scaleEffect(lifted ? (configuration.isPressed ? 1.0 : 1.03) : 1)
@@ -662,27 +683,6 @@ private struct SettingsRowBody: View {
             .opacity(enabled ? 1 : 0.4)
             .animation(reduced ? TVMotion.reducedFade : TVMotion.lift, value: focused)
             .animation(reduced ? nil : .spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
-    }
-}
-
-/// A row's glass at rest: Liquid Glass where the system has it, else a lighter frosted band.
-struct SettingsRowGlass: View {
-    let shape: RoundedRectangle
-    @Environment(\.tvReduceTransparency) private var opaque
-
-    var body: some View {
-        if #available(tvOS 26.0, *), !opaque {
-            Color.clear.glassEffect(.regular, in: shape)
-        } else {
-            shape.fill(Color.white.opacity(opaque ? 0.1 : 0.07))
-                .overlay {
-                    // Only where it stands in for glass. Opaque rows are flat.
-                    if !opaque {
-                        shape.fill(LinearGradient(colors: [.white.opacity(0.07), .clear],
-                                                  startPoint: .top, endPoint: .center))
-                    }
-                }
-        }
     }
 }
 
@@ -744,33 +744,40 @@ struct SettingsRow: View {
     }
 }
 
-/// A setting that is on or off, as a row that says which, the way tvOS Settings does.
+/// A setting that is on or off, as a row with a switch.
 struct SettingsToggleRow: View {
     let title: String
+    var detail: String?
     @Binding var isOn: Bool
 
     var body: some View {
         Button { isOn.toggle() } label: {
-            SettingsRow(title: title, value: isOn ? "On" : "Off")
+            HStack(spacing: 0) {
+                SettingsRow(title: title, detail: detail)
+                TVSwitch(isOn: isOn)
+            }
         }
         .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 
-/// A row that shows a value and can't be selected.
-private struct InfoRow: View {
-    let title: String
-    let value: String
+/// White when on, with the knob gone over; no colour, and clear from across a room.
+struct TVSwitch: View {
+    let isOn: Bool
+    @Environment(\.tvOnPlatter) private var onPlatter
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: TVTokens.group) {
-            Text(title).foregroundStyle(TVColor.secondary)
-            Spacer(minLength: TVTokens.group)
-            Text(value).foregroundStyle(TVColor.primary).multilineTextAlignment(.trailing)
-        }
-        .font(TVType.body)
-        .frame(minHeight: SettingsMetrics.rowHeight)
-        .accessibilityElement(children: .combine)
+        Capsule()
+            .fill(onPlatter ? Color(white: isOn ? 0.09 : 0.66) : Color.white.opacity(isOn ? 0.92 : 0.2))
+            .frame(width: 74, height: 44)
+            .overlay(alignment: isOn ? .trailing : .leading) {
+                Circle()
+                    .fill(onPlatter ? Color.white : Color(white: isOn ? 0.1 : 0.86))
+                    .padding(5)
+            }
+            .animation(reduced ? TVMotion.reducedFade : .spring(response: 0.32, dampingFraction: 0.78), value: isOn)
+            .accessibilityHidden(true)
     }
 }
 
@@ -853,6 +860,10 @@ private struct SettingsDestination: View {
         switch route {
         case .stream: streamPage
         case .dlss: dlssPage
+        case .sound: soundPage
+        case .playing: playingPage
+        case .appearance: appearancePage
+        case .picture: PicturePage()
         case .controllers: ControllerStatusView()
         case .account: accountPage
         case .playtime: PlaytimePage()
@@ -974,26 +985,61 @@ private struct SettingsDestination: View {
             Section("Picture") {
                 link(.mode, "Resolution", value: settings.mode.resolution.label)
                 link(.fps, "Frame Rate", value: "\(settings.mode.fps) fps")
-                link(.codec, "Video Codec", value: settings.codec.label)
-                link(.bitrate, "Bitrate", value: Settings.bitrateLabel(settings.bitrateChoice))
-                Button { settings.cycleStats() } label: {
-                    SettingsRow(title: "Stats While Playing", value: settings.statsLabel)
-                }
-                .accessibilityValue(settings.statsLabel)
-                    .accessibilityIdentifier("settings-show-stats")
             }
-            Section("Sound") {
+            Section("Connection") {
+                link(.bitrate, "Bitrate", value: Settings.bitrateLabel(settings.bitrateChoice))
+                link(.codec, "Video Codec", value: settings.codec.label)
+                if !app.regions.isEmpty {
+                    link(.region, "Server Location", value: settings.regionLabel(app.regions))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var soundPage: some View {
+        SettingsPage(symbol: "speaker.wave.2", title: "Sound") {
+            Section {
                 link(.audio, "Surround Sound", value: settings.audioLayout.label)
             }
-            Section {
-                link(.idle, "End Idle Sessions", value: settings.idleMinutes > 0 ? "After \(IdleClock.label(settings.idleMinutes))" : "Off")
-            } header: {
-                Text("Playtime")
-            }
-            if !app.regions.isEmpty {
-                Section("Server") {
-                    link(.region, "Location", value: settings.regionLabel(app.regions))
+        }
+    }
+
+    @ViewBuilder private var playingPage: some View {
+        SettingsPage(symbol: "chart.bar", title: "While Playing") {
+            Section("Screen") {
+                Button { settings.cycleStats() } label: {
+                    SettingsRow(title: "Stats", value: settings.statsLabel)
                 }
+                .settingsFocus(.item(.playing, 0))
+                .accessibilityValue(settings.statsLabel)
+                .accessibilityIdentifier("settings-show-stats")
+                Button { settings.statsCorner = settings.statsCorner.next } label: {
+                    SettingsRow(title: "Stats Position", value: settings.statsCorner.label)
+                }
+                .accessibilityValue(settings.statsCorner.label)
+                .accessibilityIdentifier("settings-stats-position")
+            }
+            Section("Session") {
+                SettingsToggleRow(title: "Save Game Settings", detail: "Graphics changes you make in a game are there next time",
+                                  isOn: $settings.saveGameSettings)
+                    .accessibilityIdentifier("settings-save-game")
+                Button { nav?.open(.idle) } label: {
+                    SettingsRow(title: "End Idle Sessions", value: settings.idleMinutes > 0 ? "After \(IdleClock.label(settings.idleMinutes))" : "Off",
+                                detail: "Ends a game you have left alone, to save playtime", chevron: true)
+                }
+                .settingsFocus(.row(.idle))
+                .accessibilityIdentifier("settings-idle")
+            }
+        }
+    }
+
+    @ViewBuilder private var appearancePage: some View {
+        SettingsPage(symbol: "paintpalette", title: "Appearance") {
+            Section {
+                SettingsToggleRow(title: "Dynamic Background", detail: "Matches the game you\u{2019}re looking at",
+                                  isOn: $settings.dynamicBackground)
+                    .settingsFocus(.item(.appearance, 0))
+                    .accessibilityIdentifier("settings-dynamic-background")
             }
         }
     }
@@ -1012,8 +1058,15 @@ private struct SettingsDestination: View {
     @ViewBuilder private var accountPage: some View {
         SettingsPage(symbol: "person.crop.circle", title: "Account") {
             Section("Profile") {
-                ValueRow(title: "Name", value: app.profile?.name ?? "Unavailable")
-                    .settingsFocus(.item(.account, 0))
+                Button { nav?.open(.picture) } label: {
+                    HStack(spacing: TVTokens.group) {
+                        TVPortrait(size: 88)
+                        SettingsRow(title: app.profile?.name ?? "Unavailable", value: "Choose Picture", chevron: true)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .settingsFocus(.row(.picture))
+                .accessibilityIdentifier("settings-picture")
                 if let email = app.profile?.email, !email.isEmpty {
                     ValueRow(title: "Email", value: email)
                 }
@@ -1051,6 +1104,7 @@ private struct SettingsDestination: View {
             Section {
                 AboutHeader()
             }
+            .settingsBare()
             Section("Kumori") {
                 ValueRow(title: "Build", value: BuildInfo.current.build)
                     .settingsFocus(.item(.about, 0))
@@ -1066,6 +1120,9 @@ private struct SettingsDestination: View {
             Section("Service") {
                 ValueRow(title: "Streams From", value: "GeForce NOW")
                 ValueRow(title: "Server Location", value: settings.regionLabel(app.regions))
+                Button { nav?.open(.debug) } label: { SettingsRow(title: "Debug", chevron: true) }
+                    .settingsFocus(.row(.debug))
+                    .accessibilityIdentifier("settings-debug")
             }
             Section("Legal") {
                 // A row, so the remote can reach it: as plain text under the last row it could
