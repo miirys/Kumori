@@ -14,7 +14,23 @@ Column {
     property int awaited: 0
     Timer { interval: 4; repeat: true; running: rows.awaited > 0; onTriggered: App.make(2) }
 
+    // Of all it is asked for at once, Qt makes the last first, and the row about to come into sight would
+    // wait for those far away. So they are asked for one at a time, the nearest first.
+    property Item making: null
+    function next() {
+        if (making) return;
+        let best = null;
+        for (let i = 0; i < places.count; ++i) {
+            const s = places.itemAt(i);
+            if (s && s.warm && !s.due && (!best || s.away < best.away)) best = s;
+        }
+        making = best;
+        if (best) best.due = true;
+    }
+    function made(slot) { if (making === slot) { making = null; Qt.callLater(next); } }
+
     Repeater {
+        id: places
         model: Places { count: Math.ceil(rows.games.count / rows.columns) }
         ShelfSlot {
             id: slot
@@ -25,14 +41,24 @@ Column {
             placed: index === 0 || y > 0
             moving: rows.page && rows.page.moving
             onAwaitedChanged: rows.awaited += awaited ? 1 : -1
-            Component.onDestruction: if (awaited) rows.awaited--
-            sourceComponent: Shelf {
-                width: slot.width
-                games: rows.games
-                first: slot.index * rows.columns
-                most: rows.columns
-                place: rows.place
-                page: rows.page
+            property bool due: false
+            readonly property real away: Math.max(0, onPage, -onPage - height)
+            onSeenChanged: if (seen) due = true
+            onWarmChanged: { if (warm) Qt.callLater(rows.next); else { due = false; rows.made(slot); } }
+            onItemChanged: if (item) rows.made(slot)
+            Component.onCompleted: { if (seen) due = true; Qt.callLater(rows.next); }
+            Component.onDestruction: { if (awaited) rows.awaited--; rows.made(slot); }
+            sourceComponent: due ? row : null
+            Component {
+                id: row
+                Shelf {
+                    width: slot.width
+                    games: rows.games
+                    first: slot.index * rows.columns
+                    most: rows.columns
+                    place: rows.place
+                    page: rows.page
+                }
             }
         }
     }
