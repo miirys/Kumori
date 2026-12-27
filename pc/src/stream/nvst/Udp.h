@@ -25,6 +25,10 @@ public:
     std::uint16_t port() const { return m_port; }
     // Whether the network took it.
     bool send(View data, const Peer& to) const;
+    // Lets what is sent get no further than this many routers, and hears of it when one of them turns
+    // it back. 0 takes both away again. Linux only.
+    void limitHops(int hops) const;
+    std::intptr_t handle() const { return m_handle; }
     // Waits up to `ms` for something to read.
     bool wait(int ms) const;
     // What the system lets this socket hold, and how many datagrams it has thrown away for want of

@@ -84,6 +84,15 @@ bool Udp::open(int receiveBuffer)
     return true;
 }
 
+void Udp::limitHops([[maybe_unused]] int hops) const
+{
+#ifdef __linux__
+    const int far = hops ? hops : -1, hear = hops > 0; // -1 is the system's own number
+    ::setsockopt(m_handle, IPPROTO_IP, IP_TTL, &far, sizeof far);
+    ::setsockopt(m_handle, IPPROTO_IP, IP_RECVERR, &hear, sizeof hear); // turning it off drops what is left
+#endif
+}
+
 bool Udp::send(View data, const Peer& to) const
 {
     const sockaddr_in a = addressOf(to);

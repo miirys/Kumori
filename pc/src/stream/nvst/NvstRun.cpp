@@ -16,7 +16,7 @@ using namespace std::chrono_literals;
 Q_DECLARE_LOGGING_CATEGORY(nvstLog)
 
 // The commands of the control channels.
-enum Said : std::uint16_t { Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
+enum Said : std::uint16_t { Network = 0x101, Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
 enum Say : std::uint16_t {
     Ping = 0x200, PacingReport = 0x203, PictureAck = 0x204, Qos = 0x207, RtpStats = 0x208, RepeatStats = 0x20a, InputSwitch = 0x20b,
     WantKeyframe = 0x302, PointerInVideo = 0x308, PointerShapes = 0x30d, ChannelStats = 0x313, WantPackets = 0x317, Hello = 0x320, HelloToo = 0x321, CustomMessage = 0x10a,
@@ -38,6 +38,7 @@ NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
     m_bundle.onCommand = [this](std::uint16_t code, View payload) { heard(code, payload); };
     m_bundle.onOther = [this](std::span<std::uint8_t> packet) { return m_video.offer(packet); };
     m_bundle.onPicture = [this](View packet) { m_video.give(packet); };
+    m_bundle.onWait = [this] { return m_video.attend(); };
     m_bundle.onTick = [this] { tick(); };
     m_bundle.onFailed = [this](const char* why) { m_events.failed(why); };
 }
@@ -89,6 +90,22 @@ void NvstRun::heard(std::uint16_t code, View payload)
     noteCommand(code, payload);
     Reader r(payload);
     switch (code) {
+    case Network: {
+        // Which stream it is about comes fourth. The three marks out of a hundred came with a later version.
+        r.skip(4);
+        const auto use = r.le<std::uint32_t>(), rtt = r.le<std::uint32_t>(), stream = r.le<std::uint32_t>();
+        if (!r.ok() || stream || rtt > 5000) break;
+        m_told.use = use;
+        m_told.rtt = rtt;
+        ++m_told.times;
+        r.skip(4);
+        const auto bandwidth = r.le<std::uint32_t>(), loss = r.le<std::uint32_t>(), delay = r.le<std::uint32_t>();
+        if (!r.ok()) break;
+        m_told.bandwidth = bandwidth;
+        m_told.loss = loss;
+        m_told.delay = delay;
+        break;
+    }
     case SessionTimer:
         if (const int s = secondsLeft(payload); s >= 0) m_events.timeLeft(s);
         break;
@@ -247,8 +264,16 @@ void NvstRun::tick()
     if (m_toldAt == Clock::time_point{}) m_toldAt = now;
     if (now - m_toldAt >= 15s) {
         m_toldAt = now;
-        reports().start([r = m_video.rhythm(), c = m_video.counters()] {
+        reports().start([r = m_video.rhythm(), c = m_video.counters(), mine = m_bundle.replies() ? m_bundle.rttMs() : -1, channels = m_bundle.channelRttMs(), line = m_line.load(), told = m_told.rtt.load(), times = m_told.times.exchange(0),
+                         marks = std::array{m_told.bandwidth.load(), m_told.loss.load(), m_told.delay.load()}, use = m_told.use.load(), room = m_bundle.room()] {
             qCInfo(nvstLog).noquote() << QStringLiteral("the rig's own beat: late %1, longest %2 ms | on the way %3, %4 ms longer than the shortest | sway %5 ms, repaired %6, lost %7").arg(r.rig.late).arg(r.rig.longestMs, 0, 'f', 1).arg(r.way.middle, 0, 'f', 1).arg(r.way.high, 0, 'f', 1).arg(c.sway, 0, 'f', 1).arg(c.repaired).arg(c.lost);
+            // Whether what was repaired had been lost at all, and where in a picture it was missing.
+            qCInfo(nvstLog).noquote() << QStringLiteral("packets %1, thrown away here %2, not understood %3 | repaired in %4 blocks, first third %5, middle %6, last %7, most in a row %8 | came anyway %9, %10 ms after").arg(c.packets).arg(room.dropped).arg(c.unread).arg(c.mended).arg(c.where[0]).arg(c.where[1]).arg(c.where[2]).arg(c.longestRun).arg(c.cameAnyway).arg(r.after.middle, 0, 'f', 2)
+                                      << QStringLiteral("| out of order %1, asked for again %2, came %3 | a picture takes %4, %5 ms to come in").arg(c.disordered).arg(c.asked).arg(c.resent).arg(r.took.middle, 0, 'f', 1).arg(r.took.high, 0, 'f', 1);
+            const auto& w = r.worst;
+            qCInfo(nvstLog).noquote() << QStringLiteral("longest wait before the decoder %1 ms, %2 by the rig | its first packet %3 late, %4 to be whole, %5 behind others | of %6 packets and %7 for repair").arg(w.ms, 0, 'f', 1).arg(w.rig, 0, 'f', 1).arg(w.first, 0, 'f', 1).arg(w.whole, 0, 'f', 1).arg(w.behind, 0, 'f', 1).arg(w.packets).arg(w.repairs)
+                                      << QStringLiteral("| %1 sent again, %2 in a row, asked after %3, there after %4 | %5 worked out, %6 out of order | pictures that needed one sent again %7, which took %8, %9 ms").arg(w.again).arg(w.run).arg(w.askedAfter, 0, 'f', 1).arg(w.answeredAfter, 0, 'f', 1).arg(w.made).arg(w.swapped).arg(c.waited).arg(r.again.middle, 0, 'f', 1).arg(r.again.high, 0, 'f', 1);
+            qCInfo(nvstLog).noquote() << QStringLiteral("round trip %1 ms by the rig (told %2 times), %3 by the control channels, %4 by its answers to us, %5 by the control line | the rig's marks: bandwidth %6, loss %7, delay %8, %9 % in use").arg(told).arg(times).arg(channels, 0, 'f', 0).arg(mine, 0, 'f', 1).arg(line, 0, 'f', 1).arg(marks[0]).arg(marks[1]).arg(marks[2]).arg(use);
         });
     }
     if (!m_bundle.isOpen(Bundle::LooseControl)) return;

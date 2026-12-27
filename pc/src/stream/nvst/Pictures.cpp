@@ -10,14 +10,22 @@ namespace kumori {
 using namespace std::chrono_literals;
 
 // Packets often arrive a little out of order. Asking at once would have the rig send, and count as
-// lost, what is already on its way.
-static constexpr auto Grace = 4ms;
+// lost, what is already on its way. Once the last repair packet has gone by, only the order can still
+// be to blame, and a network that swaps none needs no more than the shorter wait.
+static constexpr auto Grace = 4ms, GracePast = 1ms;
 static constexpr int MostAsked = 3;
+// A few missing packets are asked for twice in short order. Whatever lost them may well take what
+// is sent again, and waiting to find that out costs another round trip.
+static constexpr auto Twice = 10ms;
+static constexpr std::size_t FewHoles = 24;
+static constexpr std::size_t MostMade = 512;
 static constexpr std::size_t MostHoles = 128; // more than this is an outage, and a fresh picture mends it sooner
 static constexpr int EnoughAgreed = 4;
 
 // Our clock at the rate of the one on the packets.
 static double ticks(Pictures::Clock::time_point t) { return std::chrono::duration<double>(t.time_since_epoch()).count() * 90000; }
+
+static double ms(Pictures::Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
 
 // ---- One packet ----
 
@@ -37,19 +45,33 @@ void Pictures::packet(View rtp, Clock::time_point now)
     const auto sequence16 = r.be<std::uint16_t>();
     const auto timestamp = r.be<std::uint32_t>(), ssrc = r.be<std::uint32_t>();
     r.skip((b0 & 0x0f) * 4);
-    if (!(b0 & 0x10) || r.be<std::uint16_t>() != 0x4753 || r.be<std::uint16_t>() != 4) return;
+    if (!(b0 & 0x10) || r.be<std::uint16_t>() != 0x4753 || r.be<std::uint16_t>() != 4) {
+        ++m_counters.unread;
+        return;
+    }
     const auto places = r.le<std::uint32_t>(), index = r.le<std::uint32_t>(), flags = r.le<std::uint32_t>(), shape = r.le<std::uint32_t>();
     View payload = r.rest();
-    if (!r.ok() || payload.empty()) return;
+    if (!r.ok() || payload.empty()) {
+        ++m_counters.unread;
+        return;
+    }
     if (b0 & 0x20 && payload.back() && payload.back() < payload.size()) payload = payload.first(payload.size() - payload.back());
     if (!m_counters.ssrc) m_counters.ssrc = ssrc;
-    if (ssrc != m_counters.ssrc) return;
+    if (ssrc != m_counters.ssrc) {
+        ++m_counters.unread;
+        return;
+    }
 
+    m_now = now;
     ++m_counters.packets;
     m_counters.bytes += qint64(rtp.size());
 
     // Where it is in the stream, and what that says is missing.
-    const std::int64_t sequence = m_highest ? *m_highest + std::int16_t(sequence16 - std::uint16_t(*m_highest)) : sequence16;
+    bool filled = false;
+    Hole late;
+    std::int64_t sequence = m_highest ? *m_highest + std::int16_t(sequence16 - std::uint16_t(*m_highest)) : sequence16;
+    // A later picture cannot have an earlier number: the network was away for more than half a round of them.
+    if (m_highest && sequence <= *m_highest && std::int32_t(index - m_newest) > 0) sequence += 65536;
     if (!m_highest || sequence > *m_highest) {
         if (m_highest && sequence > *m_highest + 1) {
             const auto gap = sequence - *m_highest - 1;
@@ -63,7 +85,7 @@ void Pictures::packet(View rtp, Clock::time_point now)
                 m_needKey = true;
                 if (onKeyframeNeeded) onKeyframeNeeded();
             } else {
-                for (auto s = *m_highest + 1; s < sequence; ++s) m_holes.emplace(s, Hole{now, {}, 0});
+                for (auto s = std::max(*m_highest, m_settled) + 1; s < sequence; ++s) m_holes.emplace(s, Hole{now, {}, {}, 0});
             }
         }
         m_highest = sequence;
@@ -78,6 +100,7 @@ void Pictures::packet(View rtp, Clock::time_point now)
             m_leastAt = now;
         } else if (now - m_leastAt >= 15s) {
             m_least = std::exchange(m_leastNext, transit);
+            m_swap /= 2;
             m_leastAt = now;
         }
         m_least = std::min(m_least, transit);
@@ -92,10 +115,24 @@ void Pictures::packet(View rtp, Clock::time_point now)
         ++m_counters.disordered;
         const auto hole = m_holes.find(sequence);
         if (hole == m_holes.end()) {
+            const auto made = m_made.find(sequence);
+            if (made != m_made.end()) {
+                ++m_counters.cameAnyway;
+                const double after = ms(now - made->second);
+                m_after.add(after);
+                if (after < m_rtt / 2) m_swap = std::max(m_swap, after);
+                m_made.erase(made);
+            }
             ++(m_next && index < *m_next ? m_counters.late : m_counters.twice);
             return;
         }
-        if (hole->second.asked) ++m_counters.resent;
+        if ((late = hole->second).asked) {
+            ++m_counters.resent;
+            m_again.add(ms(now - late.firstAt));
+        }
+        // One that is here before an answer can be was on its way all along.
+        if (const double after = ms(now - late.since); after < m_rtt / 2) m_swap = std::max(m_swap, after);
+        filled = true;
         m_holes.erase(hole);
     }
     // Where it is in its picture. The place counts packets with picture data and wraps at 24 bits.
@@ -104,7 +141,10 @@ void Pictures::packet(View rtp, Clock::time_point now)
     const int repairs = (sources * percent + 99) / 100;
     const bool isRepair = percent && shard >= sources;
     const bool grouped = percent && sources && sources + repairs <= fec::MaxShards && shard < sources + repairs;
-    if (isRepair && !grouped) return;
+    if (isRepair && !grouped) {
+        ++m_counters.unread;
+        return;
+    }
     if (isRepair) check(index, current, shard - sources, payload);
     if (m_next && index < *m_next) return;
     const auto [it, fresh] = m_frames.try_emplace(index);
@@ -113,9 +153,19 @@ void Pictures::packet(View rtp, Clock::time_point now)
         f.start = f.end = sequence;
         f.began = now;
         f.stamp = m_stamp + std::int32_t(timestamp - std::uint32_t(m_stamp));
+        f.lateBy = (ticks(now) - double(f.stamp) - m_least) / 90;
         m_counters.deepest = std::max(m_counters.deepest, std::uint32_t(m_frames.size()));
     }
     f.start = std::min(f.start, sequence - (grouped && !current ? shard : 0));
+    if (!m_newest || std::int32_t(index - m_newest) >= 0) m_newest = index;
+    if (grouped) m_passed = std::max(m_passed, sequence - shard + (shard == sources + repairs - 1 ? shard : -1));
+    if (filled && late.asked) {
+        f.again.push_back(sequence);
+        f.askedAfter = std::max(f.askedAfter, ms(late.firstAt - late.since));
+        f.answeredAfter = std::max(f.answeredAfter, ms(now - late.firstAt));
+    } else if (filled) {
+        ++f.swapped;
+    }
     f.end = std::max(f.end, grouped ? sequence - shard + sources + repairs - 1 : sequence);
     f.ended = now;
     if (!fresh) f.after += rtp.size();
@@ -139,13 +189,22 @@ void Pictures::packet(View rtp, Clock::time_point now)
     if (grouped) {
         b.sources = sources;
         b.repairs = repairs;
+        b.start = sequence - shard;
+        // Where a block is that lost every packet of its own follows from what came before it. Still
+        // scenes have pictures of a single packet.
+        if (isRepair && !b.present && !b.done) {
+            const Block* const before = current ? &f.blocks[std::size_t(current - 1)] : nullptr;
+            if (before && before->present && before->present == before->sources) b.first = before->first + before->sources, b.placed = true;
+            else if (!current && m_endPlace && m_next == index) b.first = *m_endPlace + 1, b.placed = true;
+        }
         if (b.present == sources) {
+            settle(b);
             if (!isRepair && m_agreed >= 0 && m_agreed < EnoughAgreed) {
                 m_sample = {index, current, repairs, {}};
                 for (const View v : sourcesOf(f, b)) m_sample.sources.emplace_back(v.begin(), v.end());
             }
-        } else if (!b.done && b.present && b.present + int(b.parity.size()) >= sources) {
-            repair(f, b);
+        } else if (!b.done && (b.present || b.placed) && b.present + int(b.parity.size()) >= sources) {
+            repair(f, b, now);
             // The first and last of a picture are known by where they are.
             if (b.done && !current) f.first = b.first;
             if (b.done && current == final) f.last = b.first + sources - 1;
@@ -172,7 +231,10 @@ std::vector<View> Pictures::sourcesOf(const Frame& f, const Block& b) const
     return out;
 }
 
-void Pictures::repair(Frame& f, Block& b)
+// The rest of a block that is whole need not come.
+void Pictures::settle(const Block& b) { m_holes.erase(m_holes.lower_bound(b.start), m_holes.lower_bound(b.start + b.sources + b.repairs)); }
+
+void Pictures::repair(Frame& f, Block& b, Clock::time_point now)
 {
     if (m_agreed < EnoughAgreed) return;
     b.done = true;
@@ -184,12 +246,22 @@ void Pictures::repair(Frame& f, Block& b)
         b.done = false;
         return;
     }
-    std::size_t next = 0;
-    for (std::size_t i = 0; i < have.size(); ++i) {
-        if (!have[i].empty()) continue;
-        put(f, b.first + std::int64_t(i), std::move(made[next++]));
+    // Read here, because `have` looks into the picture's own packets.
+    std::vector<std::size_t> gone;
+    for (std::size_t i = 0; i < have.size(); ++i) if (have[i].empty()) gone.push_back(i);
+    ++m_counters.mended;
+    for (std::size_t n = 0, run = 0; n < gone.size(); ++n) {
+        const auto i = gone[n];
+        put(f, b.first + std::int64_t(i), std::move(made[n]));
         ++m_counters.repaired;
+        ++f.made;
+        ++m_counters.where[i * 3 / have.size()];
+        run = n && gone[n - 1] + 1 == i ? run + 1 : 1;
+        m_counters.longestRun = std::max(m_counters.longestRun, int(run));
+        m_made.emplace(b.start + std::int64_t(i), now);
+        if (m_made.size() > MostMade) m_made.erase(m_made.begin());
     }
+    settle(b);
     b.present = b.sources;
     b.parity.clear();
 }
@@ -205,7 +277,11 @@ void Pictures::check(std::uint32_t frame, int block, int row, View data)
 
 // ---- Handing on ----
 
-void Pictures::forget(std::int64_t upTo) { m_holes.erase(m_holes.begin(), m_holes.upper_bound(upTo)); }
+void Pictures::forget(std::int64_t upTo)
+{
+    m_settled = std::max(m_settled, upTo);
+    m_holes.erase(m_holes.begin(), m_holes.upper_bound(upTo));
+}
 
 void Pictures::drain()
 {
@@ -222,6 +298,7 @@ void Pictures::drain()
         if (!due) return;
         auto node = m_frames.extract(it);
         m_next = index + 1;
+        m_endPlace = node.mapped().last;
         forget(node.mapped().end);
         hand(index, node.mapped());
     }
@@ -250,6 +327,24 @@ void Pictures::hand(std::uint32_t index, Frame& f)
         m_counters.sway = 3 * std::sqrt(m_swaySquared);
     }
     m_wholeAt = way;
+    m_took.add(ms(f.ended - f.began));
+    if (!f.again.empty()) ++m_counters.waited;
+    if (const double gap = ms(m_now - m_handedAt); m_handedAt != Clock::time_point{} && gap > m_worst.ms) {
+        m_worst = {gap, double(f.stamp - m_handedStamp) / 90, f.lateBy, ms(f.ended - f.began), ms(m_now - f.ended)};
+        for (const auto& b : f.blocks) m_worst.packets += b.sources, m_worst.repairs += b.repairs;
+        std::ranges::sort(f.again);
+        for (std::size_t i = 0, run = 0; i < f.again.size(); ++i) {
+            run = i && f.again[i - 1] + 1 == f.again[i] ? run + 1 : 1;
+            m_worst.run = std::max(m_worst.run, int(run));
+        }
+        m_worst.again = int(f.again.size());
+        m_worst.made = f.made;
+        m_worst.swapped = f.swapped;
+        m_worst.askedAfter = f.askedAfter;
+        m_worst.answeredAfter = f.answeredAfter;
+    }
+    m_handedAt = m_now;
+    m_handedStamp = f.stamp;
     ++m_counters.pictures;
     if (unit.data.empty()) m_needKey = true;
     if (unit.key) m_needKey = false;
@@ -260,8 +355,23 @@ void Pictures::hand(std::uint32_t index, Frame& f)
     onPicture(std::move(unit));
 }
 
+// When the end of a picture is lost, nothing shows it before the next one begins, which at 60 a second
+// is a long time. The packets that did come say how many there are.
+void Pictures::missTheEnd(Clock::time_point now)
+{
+    if (m_frames.empty() || !m_highest) return;
+    const Frame& f = m_frames.rbegin()->second;
+    const auto quiet = std::max<Clock::duration>(5ms, std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(m_counters.sway)));
+    if (f.end <= *m_highest || f.whole() || now - f.ended < quiet || f.end - *m_highest + std::int64_t(m_holes.size()) > std::int64_t(MostHoles)) return;
+    for (auto s = *m_highest + 1; s <= f.end; ++s) m_holes.emplace(s, Hole{f.ended, {}, {}, 0});
+    m_highest = f.end;
+}
+
 void Pictures::tick(Clock::time_point now, double rttMs)
 {
+    m_now = now;
+    if (rttMs > 0) m_rtt = rttMs;
+    missTheEnd(now);
     if (m_holes.empty()) {
         // Nothing is missing, yet the oldest picture never got whole: it began before we listened.
         if (m_frames.size() > 1 && !m_frames.begin()->second.whole()) giveUp();
@@ -269,18 +379,22 @@ void Pictures::tick(Clock::time_point now, double rttMs)
     }
     const auto rtt = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(rttMs > 0 ? rttMs : 30));
     const auto again = rtt + 5ms;
-    const auto longest = std::min<Clock::duration>(200ms, std::max<Clock::duration>(80ms, Grace + again));
+    // Long enough for a second try to come. A fresh picture would take longer still.
+    const auto longest = std::clamp<Clock::duration>(Grace + 2 * again, 80ms, 200ms);
     std::vector<std::uint16_t> wanted;
     bool lost = false;
+    const auto past = std::clamp<Clock::duration>(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(m_swap * 1.5)), GracePast, Grace);
+    const bool few = m_holes.size() <= FewHoles;
     for (auto& [sequence, hole] : m_holes) {
         if (now - hole.since > longest || (hole.asked == MostAsked && now - hole.askedAt > again)) {
             lost = true;
             break;
         }
-        if (hole.asked == MostAsked || (hole.asked ? now - hole.askedAt < again : now - hole.since < Grace)) continue;
+        if (hole.asked == MostAsked || (hole.asked ? now - hole.askedAt < (hole.asked == 1 && few ? Clock::duration(Twice) : again) : now - hole.since < (sequence <= m_passed ? past : Grace))) continue;
         if (wanted.size() == 64) break;
         wanted.push_back(std::uint16_t(sequence));
         if (hole.asked++) ++m_counters.askedAgain;
+        else hole.firstAt = now;
         hole.askedAt = now;
     }
     if (lost) {
@@ -305,6 +419,7 @@ void Pictures::giveUp()
         if (f.whole() || (f.start > hole && f.first)) break;
         upTo = std::max(upTo, f.end);
         m_next = it->first + 1;
+        m_endPlace.reset();
         m_frames.erase(it);
         broken = true;
     }
@@ -312,6 +427,7 @@ void Pictures::giveUp()
         // Whole pictures went missing in between.
         upTo = std::max(upTo, m_frames.begin()->second.start - 1);
         m_next = m_frames.begin()->first;
+        m_endPlace.reset();
         broken = true;
     }
     m_counters.lost += std::distance(m_holes.begin(), m_holes.upper_bound(upTo));

@@ -51,7 +51,7 @@ void RegionPing::ask(int run, int i)
     QString base = m_rows[i].url;
     if (!base.endsWith(u'/')) base += u'/';
     QNetworkRequest q(QUrl(base + u"v2/serverInfo"_s));
-    q.setTransferTimeout(4000);
+    q.setTransferTimeout(m_rows[i].tries ? 1500 : 4000); // once connected, a slower answer says nothing
     auto* reply = m_net->get(q);
     QElapsedTimer clock;
     clock.start();
@@ -64,7 +64,8 @@ void RegionPing::ask(int run, int i)
         ++row.tries;
         // The first answer pays for the connection; the best of the later ones is the distance.
         if (answered && row.tries > 1 && (row.ms < 0 || ms < row.ms)) row.ms = ms;
-        if (answered && row.tries < 4) return ask(run, i);
+        // One answer that got lost does not make a location unreachable that has answered before.
+        if (row.tries < 4 && (answered || (row.tries > 1 && row.ms < 0))) return ask(run, i);
         if (row.ms < 0) row.ms = -1;
         --m_left;
         emit changed();

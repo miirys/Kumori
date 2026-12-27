@@ -25,6 +25,12 @@ public:
         qint64 repaired = 0;  // worked out from repair packets
         qint64 disordered = 0, late = 0, twice = 0, gaps = 0;
         qint64 requests = 0, asked = 0, askedAgain = 0, resent = 0;
+        qint64 mended = 0;                  // blocks with a repaired packet in them
+        std::array<qint64, 3> where{};      // repaired in the first, middle and last third of a block
+        int longestRun = 0;                 // most repaired packets next to each other
+        qint64 cameAnyway = 0;              // came by themselves after they had been worked out
+        qint64 waited = 0;                  // pictures that needed a packet sent again
+        qint64 unread = 0;                  // from the pictures' sender, but not as we know them
         std::uint32_t longestGap = 0, deepest = 0;
         std::uint32_t timestamp = 0; // the newest packet's, 90 kHz
         std::int64_t highest = 0;    // its sequence number, counted on past 16 bits
@@ -46,13 +52,30 @@ public:
     // What there is to report since this was last asked.
     Timing timing(Clock::time_point now);
 
+    // The longest wait between two pictures as they are handed to the decoder, and what made it. When
+    // the screen saw a longer one, it came about after this.
+    struct Wait {
+        double ms = 0;     // since the picture before
+        double rig = 0;    // the same by the rig's clock
+        double first = 0;  // how much longer than the shortest way its first packet took
+        double whole = 0;  // from its first packet to its last missing one
+        double behind = 0; // from there until those before it were done
+        int packets = 0, repairs = 0; // what the rig sent of it
+        int again = 0, run = 0, made = 0, swapped = 0; // came when asked for and the most of those in a row, worked out, only out of order
+        double askedAfter = 0, answeredAfter = 0;      // the first request, and how long its packet took
+    };
+
     // For the log: how evenly the rig made its pictures, by its own clock, and how much longer than
     // the shortest way the first packet of each took to get here.
     struct Rhythm {
         Evenness::Report rig;
         Spread::Report way;
+        Spread::Report after; // how long after their repair packets came by themselves
+        Spread::Report again; // how long one that was asked for took
+        Wait worst;
+        Spread::Report took;  // from a picture's first packet to the one that made it whole
     };
-    Rhythm rhythm() { return {m_beat.take(), m_late.take()}; }
+    Rhythm rhythm() { return {m_beat.take(), m_late.take(), m_after.take(), m_again.take(), std::exchange(m_worst, {}), m_took.take()}; }
 
     explicit Pictures(Codec codec) : m_codec(codec) { m_beat.setFps(1000); } // measured against its own usual step
 
@@ -79,7 +102,8 @@ private:
     struct Block {
         int sources = 0, repairs = 0, present = 0;
         std::int64_t first = 0;    // place of its first packet
-        bool done = false;
+        std::int64_t start = 0;    // and its sequence number
+        bool done = false, placed = false;
         std::vector<std::pair<int, Bytes>> parity;
     };
     struct Frame {
@@ -90,15 +114,20 @@ private:
         Clock::time_point began{}, ended{}; // its first and its newest packet
         std::size_t after = 0; // bytes that came after the first packet
         std::int64_t stamp = 0;
+        std::vector<std::int64_t> again; // the packets that came because they were asked for
+        int made = 0, swapped = 0;
+        double lateBy = 0, askedAfter = 0, answeredAfter = 0; // for the log
         bool whole() const { return first && last && std::int64_t(parts.size()) == *last - *first + 1; }
     };
     struct Hole {
-        Clock::time_point since, askedAt;
+        Clock::time_point since, askedAt, firstAt; // seen, last asked for, first asked for
         int asked = 0;
     };
 
     bool put(Frame& f, std::int64_t place, Bytes data);
-    void repair(Frame& f, Block& b);
+    void repair(Frame& f, Block& b, Clock::time_point now);
+    void settle(const Block& b);
+    void missTheEnd(Clock::time_point now);
     void check(std::uint32_t frame, int block, int row, View parity);
     std::vector<View> sourcesOf(const Frame& f, const Block& b) const;
     void drain();
@@ -109,6 +138,13 @@ private:
     const Codec m_codec;
     std::map<std::uint32_t, Frame> m_frames;
     std::map<std::int64_t, Hole> m_holes;
+    std::map<std::int64_t, Clock::time_point> m_made; // the last ones that were worked out, and when
+    std::int64_t m_settled = -1;  // nothing up to here is needed any more
+    double m_swap = 0;            // how long packets have been overtaken by others lately, in ms
+    double m_rtt = 30;
+    std::int64_t m_passed = -1;   // up to here every repair packet has had its turn
+    std::uint32_t m_newest = 0;
+    std::optional<std::int64_t> m_endPlace; // the last place of the picture handed on last
     std::optional<std::uint32_t> m_next; // the picture that is due
     std::optional<std::int64_t> m_highest, m_place;
     bool m_needKey = true;
@@ -131,7 +167,10 @@ private:
     double m_swaySquared = 0;
     int m_swayed = 0;
     Evenness m_beat;
-    Spread m_late;
+    Spread m_late, m_after, m_again, m_took;
+    Wait m_worst;
+    Clock::time_point m_now{}, m_handedAt{};
+    std::int64_t m_handedStamp = 0;
     double m_kbps = 0;
     Counters m_counters;
 };

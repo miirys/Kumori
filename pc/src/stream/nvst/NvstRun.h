@@ -28,7 +28,7 @@ public:
     NvstRun(const EngineConfig& c, Codec codec, Events events);
     ~NvstRun();
 
-    bool open() { return m_video.open() && m_bundle.open(); }
+    bool open(std::unique_ptr<Udp> socket) { return m_video.open() && m_bundle.open(std::move(socket)); }
     const char* start(const NvstDeal& deal);
 
     // The rig has been told to play. Nothing is said on the control channel before that.
@@ -38,6 +38,19 @@ public:
     Bundle& bundle() { return m_bundle; }
     const VideoDecoder& decoder() const { return *m_decoder; }
     qint64 pictures() const { return m_pictures; }
+    // The way there and back as the rig measures it on the stream itself and tells us, which is the
+    // number NVIDIA's app shows. Before the first one, what the control channels or else the control
+    // connection (`line`) measure. Those two are longer: they hold the rig's time to answer.
+    double rttMs(double line) const
+    {
+        const double told = m_told.rtt;
+        return told > 0 ? told : m_bundle.rttMs() > 0 ? m_bundle.rttMs() : line;
+    }
+    void setRtt(double line)
+    {
+        m_line = line;
+        m_video.setRtt(rttMs(line));
+    }
     std::uint64_t micros() const { return std::uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - m_began).count()); }
     void askForKeyframe();
 
@@ -69,6 +82,11 @@ private:
     };
     std::atomic<Run> m_decoded{Run{0, 0}};
     std::atomic<bool> m_played{false};
+    std::atomic<double> m_line{-1};
+    // What the rig says of the network, about once a second.
+    struct {
+        std::atomic<std::uint32_t> rtt{0}, use{0}, bandwidth{0}, loss{0}, delay{0}, times{0};
+    } m_told;
 
     // The bundle's thread.
     int m_version = 0;
