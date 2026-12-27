@@ -14,6 +14,7 @@ two in step when you change a design.
 1. **Let tvOS do focus.** Use native buttons. Artwork goes inside a `.borderless` button with
    `.hoverEffect(.highlight)` on the image (that is what `TVLockup` does). The system lifts,
    lights and tilts it. Never add your own scale, shadow, ring, glow or sheen on focus.
+   Game tiles are the exception: `TVGameTile` has its own lift, with two lights in its edge.
 2. **One safe edge.** `TVPage` owns the horizontal safe area. Inside it, every shelf, grid and
    heading insets by exactly `TVTokens.safeX` (80 pt). Never add the safe inset twice. Artwork
    and video may bleed to the screen edge; text and buttons never do. A full-screen view that is *not*
@@ -60,6 +61,8 @@ two in step when you change a design.
 | `TVArtwork`, `TVArtworkSource`, `TVBackdrop` | `UI/Design/TVArtwork.swift` | Artwork in a fixed frame; full-bleed backdrop with dwell and scrim |
 | `GeneratedArt` | `UI/Design/GeneratedArt.swift` | Painted stand-in key art with a title treatment, for fixtures |
 | `TVPage`, `TVLockup`, `TVShelf`, `TVGrid`, `TVSectionHeader`, `TVHeroBlock` | `UI/Design/TVLockups.swift` | Page layout, focusable game tiles, shelves, grids, hero |
+| `TVGameTile`, `TVTileShelf` | `UI/Design/TVGameTile.swift` | Wide game tiles with their logos, and rows of them |
+| `TVGleam`, `TVAmbientBackdrop` | `UI/Design/TVGleam.swift`, `TVAmbient.swift` | The lights in an edge; the background |
 | `TVStatusView` | `UI/Design/TVStatus.swift` | Loading / empty / error with actions |
 | `BrowseMemory` | `UI/Design/BrowseMemory.swift` | Back restoration by stable ID, nearest-neighbour fallback |
 | `EndSessionConfirmation` | `UI/EndSessionConfirmation.swift` | The one destructive confirmation |

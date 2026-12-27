@@ -221,6 +221,16 @@ final class AppFocusTests: XCTestCase {
         check(app, is: "settings-stream", "Back from the Stream page returns to the Stream row")
     }
 
+    /// The lights are put into the system's tab bar, which a later tvOS may build another way.
+    func testTheOpenTabIsLit() {
+        let app = FixtureHarness.launch("app-home")
+        let tree = app.staticTexts["bar-tree"].label
+        let note = XCTAttachment(string: tree)
+        note.lifetime = .keepAlways
+        add(note)
+        XCTAssertTrue(tree.contains("(lit)"), "The open tab wasn't found in the bar:\n\(tree)")
+    }
+
     /// Rows that change in place: a switch and one that steps through its values.
     func testSettingsWhilePlaying() {
         let app = FixtureHarness.launch("app-settings")

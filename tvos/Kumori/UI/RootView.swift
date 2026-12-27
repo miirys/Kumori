@@ -62,7 +62,18 @@ extension EnvironmentValues {
 
 /// The four places in the app, on the system tab bar so the Siri Remote works as people expect.
 struct MainView: View {
-    enum Tab: Hashable { case home, library, search, settings }
+    enum Tab: Int, Hashable {
+        case home, library, search, settings
+
+        var title: String {
+            switch self {
+            case .home: return "Home"
+            case .library: return "Library"
+            case .search: return "Search"
+            case .settings: return "Settings"
+            }
+        }
+    }
 
     @State private var tab: Tab
     @State private var detail: Game?
@@ -111,6 +122,7 @@ struct MainView: View {
                 // The dark that comes up with the picture is enough.
             if let gameStage { GamePageStageView(stage: gameStage) }
         }
+        .background { TabBarLight(title: tab.title, index: tab.rawValue) }
         .environment(\.tvAmbient, ambient)
         // Something to show from the first frame, before anything has focus, and once the
         // library arrives.
@@ -130,18 +142,18 @@ struct MainView: View {
             HomeView(open: open, browse: { tab = .search }, active: tab == .home)
                 .environment(\.tvShelfColumn, homeColumn)
                 .tvTabEntrance(active: tab == .home)
-                .tabItem { Text("Home") }.tag(Tab.home)
+                .tabItem { Text(Tab.home.title) }.tag(Tab.home)
             LibraryView(open: open, browse: { tab = .search })
                 .environment(\.tvShelfColumn, libraryColumn)
                 .tvTabEntrance(active: tab == .library)
-                .tabItem { Text("Library") }.tag(Tab.library)
+                .tabItem { Text(Tab.library.title) }.tag(Tab.library)
             SearchView(open: open, initialText: searchText)
                 .environment(\.tvShelfColumn, searchColumn)
                 .tvTabEntrance(active: tab == .search)
-                .tabItem { Text("Search") }.tag(Tab.search)
+                .tabItem { Text(Tab.search.title) }.tag(Tab.search)
             SettingsView(path: settingsPath)
                 .tvTabEntrance(active: tab == .settings)
-                .tabItem { Text("Settings") }.tag(Tab.settings)
+                .tabItem { Text(Tab.settings.title) }.tag(Tab.settings)
         }
         .environment(\.tvZoomSources, zoomSources)
         .environment(\.tvZoomHeldSource, detailSource)
