@@ -27,7 +27,7 @@ class StreamPicture : public QQuickItem {
     Q_PROPERTY(bool fine READ fine WRITE setFine NOTIFY treatmentChanged)
     // Colour that keeps to the edges of what it belongs to. It takes a quarter of a millisecond on a
     // small chip, so one that cannot keep up goes without.
-    Q_PROPERTY(bool close MEMBER m_close NOTIFY treatmentChanged)
+    Q_PROPERTY(bool close READ close WRITE setClose NOTIFY treatmentChanged)
     // How much crisper than it came the picture is drawn, from 0 to 1.
     Q_PROPERTY(double crisp READ crisp WRITE setCrisp NOTIFY treatmentChanged)
     // What else is done to it on the way to the screen.
@@ -45,6 +45,8 @@ public:
     QSize streamSize() const { return m_streamSize; }
     bool fine() const { return m_fine; }
     void setFine(bool on);
+    bool close() const { return m_close; }
+    void setClose(bool on);
     double crisp() const { return m_crisp; }
     void setCrisp(double amount);
     void setFilters(Filters* filters);
@@ -77,6 +79,8 @@ private:
     double m_crisp = 0;
     Filters* m_filters = nullptr;
     double m_corner = 0;
+    bool m_warm = false; // what filters need has been made ready
+    QMetaObject::Connection m_shown;
     bool m_hidden = false; // has been out of sight since it was last drawn
 };
 

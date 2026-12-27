@@ -14,11 +14,11 @@ Windows asks about the unsigned file once: More info, then Run anyway.
 ## Linux and Windows
 
 - A new look: liquid glass, wide tiles with each game's own logo, a background that follows the game you're looking at, and a new opening
-- Overlay, a new tab in the menu while you play: the game steps back into a frame and you set filters such as sharpening, colour and contrast beside it. Keep profiles, copy one as text and paste it into someone else's Kumori
+- Overlay, a new tab in the menu while you play: the game steps back into a frame and you set filters beside it, from Sharpen and Details to Color and Night Mode. Keep profiles, export one as text and import it in someone else's Kumori
 - Save Game Settings keeps the graphics changes you make in a game for next time. Turn it off to start from NVIDIA's settings each time, which helps on a shared account
 - The stats are one list you can read, with your rig by its usual name
 - Settings are sorted again, with your playtime and account at the foot
-- A controller reaches everything, and the shoulder buttons change tabs
+- A controller reaches everything, with letters on screen to type with, and the shoulder buttons change tabs
 - The video keeps up better: less delay, fewer uneven frames, cleaner colour edges and 10-bit colour where your screen has it
 
 ## Not tested yet

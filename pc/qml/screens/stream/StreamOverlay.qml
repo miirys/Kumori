@@ -162,9 +162,10 @@ Item {
                 onClicked: overlay.filters.pick(index)
             }
         }
-        Line { title: "New Profile"; tail: "plus"; onClicked: { if (overlay.filters.create() < 0) return; overlay.opened = ""; overlay.go("filters"); } }
+        Line { title: "New Profile"; tail: "plus"; enabled: !profiles.full; detail: enabled ? "" : "Delete one to make room"; onClicked: { if (overlay.filters.create() < 0) return; overlay.opened = ""; overlay.go("filters"); } }
         Line {
             title: "Import from Clipboard"
+            enabled: !profiles.full
             onClicked: {
                 const name = overlay.filters.paste();
                 missing.open = name === "";
@@ -230,7 +231,7 @@ Item {
         Up { title: "Rename" }
         Item {
             width: parent.width
-            height: 190
+            height: 190 + (letters.visible ? letters.height + 18 : 0)
             Rectangle {
                 x: 16; y: 8
                 width: parent.width - 32
@@ -239,7 +240,7 @@ Item {
                 color: field.activeFocus ? "#52000000" : "#33000000"
                 TextInput {
                     id: field
-                    readonly property bool landing: true
+                    readonly property bool landing: !App.pad
                     anchors { left: parent.left; right: parent.right; margins: 24; verticalCenter: parent.verticalCenter }
                     activeFocusOnTab: true
                     font.family: "Kumori Text"
@@ -249,14 +250,15 @@ Item {
                     selectedTextColor: Theme.primary
                     selectByMouse: true
                     clip: true
-                    maximumLength: 40
+                    maximumLength: 32
                     Accessible.name: "Profile name"
-                    Keys.onReturnPressed: naming.save()
+                    Keys.onReturnPressed: if (!App.pad || !letters.first()) naming.save()
                     Keys.onEnterPressed: naming.save()
                     Words { visible: !field.text && !field.preeditText; text: "Profile name"; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
-            Action { x: 16; y: 102; width: parent.width - 32; bright: true; text: "Save"; textSize: Theme.caption + 1; enabled: field.text.trim() !== "" || activeFocus; onClicked: if (field.text.trim() !== "") naming.save() }
+            Letters { id: letters; x: 16; y: 102; width: parent.width - 32; tall: 54; into: field }
+            Action { x: 16; y: letters.y + (letters.visible ? letters.height + 18 : 0); width: parent.width - 32; bright: true; text: "Save"; textSize: Theme.caption + 1; enabled: field.text.trim() !== "" || activeFocus; onClicked: if (field.text.trim() !== "") naming.save() }
         }
     }
 

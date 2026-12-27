@@ -8,6 +8,8 @@
 
 #include <vector>
 
+class QTimer;
+
 namespace kumori {
 
 class Settings;
@@ -43,6 +45,7 @@ public:
     };
 
     explicit Filters(Settings* settings, QObject* parent = nullptr);
+    ~Filters() override;
 
     QVariantList kinds() const;
     QVariantList stack() const;
@@ -82,8 +85,12 @@ private:
     std::vector<Profile> m_profiles;
     int m_profile = 0;
     bool m_on = true, m_bare = false;
+    QTimer* m_later;
+    bool m_unwritten = false;
     Filter* find(const QString& id);
+    QString unique(const QString& name, int except = -1) const;
     void keep();
+    void write();
 };
 
 } // namespace kumori

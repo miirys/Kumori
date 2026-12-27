@@ -8,7 +8,8 @@ FocusScope {
     signal closed()
     property var behind // what its glass looks through
     property string sent
-    Component.onCompleted: { Nav.push(panel); swell.open = true; field.forceActiveFocus(Qt.OtherFocusReason); }
+    Component.onCompleted: { Nav.push(panel); swell.open = true; start(); }
+    function start() { if (!letters.first()) field.forceActiveFocus(Qt.OtherFocusReason); }
     Component.onDestruction: Nav.pop(panel)
     function leave() { swell.open = false; }
     Keys.onEscapePressed: leave()
@@ -20,7 +21,7 @@ FocusScope {
         if (enter) App.tapKey(0x0d);
         field.clear();
         sent = "Typed " + n + (n === 1 ? " character" : " characters") + (enter ? " and pressed Enter" : "");
-        field.forceActiveFocus(Qt.OtherFocusReason);
+        if (!App.pad) field.forceActiveFocus(Qt.OtherFocusReason);
     }
 
     Swell { id: swell; onGone: panel.closed() }
@@ -73,6 +74,8 @@ FocusScope {
                 }
             }
             Item { width: 1; height: 28 }
+            Letters { id: letters; width: parent.width; tall: 58; into: field }
+            Item { width: 1; height: 28; visible: letters.visible }
             Row {
                 spacing: 18
                 Action { under: panel.behind.clear; over: panel.behind.frost; text: "Send"; icon: "upload-simple"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(false) }

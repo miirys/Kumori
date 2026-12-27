@@ -50,7 +50,7 @@ Item {
                 onTextChanged: { App.model.search(text); view.jump(0); }
                 onActiveFocusChanged: if (activeFocus) { Nav.column = -1; view.scrollTo(0); }
                 Keys.onEscapePressed: e => { if (text) text = ""; else e.accepted = false; }
-                Keys.onReturnPressed: App.move(Nav.scope, Qt.Key_Down)
+                Keys.onReturnPressed: { if (!App.pad || !letters.first()) App.move(Nav.scope, Qt.Key_Down); }
                 Keys.onEnterPressed: App.move(Nav.scope, Qt.Key_Down)
                 Words { visible: !field.text && !field.preeditText; text: "Search by title"; size: Theme.title; weight: Font.Bold; font.letterSpacing: -0.8; color: "#80ffffff"; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -77,6 +77,8 @@ Item {
                 Behavior on color { ColorAnimation { duration: 140 } }
             }
         }
+
+        Letters { id: letters; x: Theme.safeX; width: 900; into: field; plain: true; onActiveFocusChanged: if (activeFocus) view.scrollTo(0) }
 
         Item {
             width: view.width
