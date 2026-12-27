@@ -274,6 +274,7 @@ void AppModel::endSignIn(const QString& note, bool)
     m_library.clear();
     m_shelves.clear();
     m_sessions.clear();
+    m_elsewhere.clear();
     m_listed.clear();
     m_ending.clear();
     m_ended.clear();
@@ -822,6 +823,7 @@ void AppModel::addPlayed(const Game& g, int seconds)
     m_settings->keep("streamed", m);
     const auto from = QDateTime::currentDateTimeUtc().addSecs(-seconds);
     m_history = PlayHistory::remember({{g.title, from.toString(Qt::ISODateWithMs), seconds, from, true}});
+    m_accountHistoryAt = {}; // the account's list has something new as well
     emit historyChanged();
     arrange();
 }
@@ -831,6 +833,7 @@ void AppModel::addPlayed(const Game& g, int seconds)
 #ifdef Q_OS_LINUX
 void AppModel::readAccountHistory()
 {
+    findPlayed();
     if (!m_signedIn || m_accountHistory != u"ok" || (m_accountHistoryAt.isValid() && m_accountHistoryAt.secsTo(now()) < 600)) return;
     askHelper({});
 }
@@ -870,6 +873,7 @@ void AppModel::askHelper(const QString& display)
             m_history = PlayHistory::account(list);
             m_historyChecked = true;
             emit historyChanged();
+            findPlayed();
         }
         m_accountHistory = state == u"ok" || state == u"sign-in" ? state : u"error"_s;
         emit accountHistoryChanged();
@@ -888,7 +892,7 @@ void AppModel::findHelper()
     });
 }
 #else
-void AppModel::readAccountHistory() {}
+void AppModel::readAccountHistory() { findPlayed(); }
 void AppModel::signInToAccount(const QString&) {}
 void AppModel::endAccountSignIn() {}
 void AppModel::askHelper(const QString&) {}
@@ -925,7 +929,37 @@ Game AppModel::gameTitled(const QString& title) const
 {
     const QString key = playtime::key(title);
     for (const auto& g : m_library) if (playtime::key(g.title) == key) return g;
-    return {};
+    return m_elsewhere.value(key);
+}
+
+// A game can be played and then leave the library. Its picture and page are looked up by its title.
+QCoro::Task<void> AppModel::findPlayed()
+{
+    if (!m_signedIn || !m_loaded || m_fixtures) co_return;
+    QStringList titles;
+    for (const auto& t : m_history.games) {
+        if (titles.size() >= 24) break;
+        if (gameTitled(t.title).valid() || m_elsewhere.contains(t.key)) continue;
+        m_elsewhere.insert(t.key, {});
+        titles << t.title;
+    }
+    const int epoch = m_epoch;
+    bool any = false;
+    for (const QString& title : titles) {
+        const QString key = playtime::key(title);
+        try {
+            const QString token = co_await serviceToken();
+            if (m_vpc.isEmpty()) m_vpc = (co_await nvidia::serverInfo(m_base, token)).vpcId;
+            const auto found = co_await nvidia::search(token, m_vpc, title);
+            if (epoch != m_epoch) co_return;
+            for (const auto& g : found) if (playtime::key(g.title) == key) { m_elsewhere[key] = g; break; }
+            any = any || m_elsewhere[key].valid();
+        } catch (const ApiError&) {
+            if (epoch != m_epoch) co_return;
+            m_elsewhere.remove(key);
+        }
+    }
+    if (any) emit historyChanged();
 }
 
 QVariantMap AppModel::playSummary() const

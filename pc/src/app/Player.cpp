@@ -13,6 +13,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #endif
+#include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QScreen>
 
@@ -196,9 +197,12 @@ std::optional<std::pair<Route, Mode>> Player::recall(const QString& id) const
     return std::pair(*route, m);
 }
 
+// The most GeForce NOW sends at a size, whatever the plan.
+static int fastest(int lines) { return lines > 1440 ? 120 : lines > 1080 ? 240 : 360; }
+
 bool Player::modeAllowed(int lines, int fps) const
 {
-    if (lines > 1440 && fps > 120) return false;
+    if (fps > fastest(lines)) return false;
     const auto& m = m_app->membership();
     if (!m || m->modes.isEmpty()) return true;
     return std::ranges::any_of(m->modes, [&](const AllowedMode& a) { return a.height >= lines && a.fps >= fps; });
@@ -206,13 +210,37 @@ bool Player::modeAllowed(int lines, int fps) const
 
 QString Player::modeNote(int lines, int fps) const
 {
-    if (lines > 1440 && fps > 120) return u"Up to 1440p"_s;
+    if (fps > fastest(lines)) return fps > 240 ? u"Up to 1080p"_s : u"Up to 1440p"_s;
     if (!modeAllowed(lines, fps)) return u"Not in your plan"_s;
     const int hz = int(std::lround(m_displayHz));
     if (fps > hz + 1) return u"Shown at %1 Hz"_s.arg(hz);
     if (m_displaySize.height() < lines) return u"Shown at %1"_s.arg(linesName(m_displaySize.height()));
     return {};
 }
+
+int Player::rateFor(int lines, int fps) const
+{
+    for (int r : {360, 240, 120}) if (r <= fps && modeAllowed(lines, r)) return r;
+    return 60;
+}
+
+// What NVIDIA's app calls its modes, for the display Kumori is on and what the plan has.
+QVariantMap Player::streamFor(const QString& mode) const
+{
+    const auto lines = [&](int most) {
+        for (int n : {2160, 1440, 1080}) if (n <= most && n <= m_displaySize.height() && modeAllowed(n, 60)) return n;
+        return 720;
+    };
+    const auto make = [&](int lines, int fps, int mbps, bool fine, bool finer) {
+        return QVariantMap{{u"lines"_s, lines}, {u"fps"_s, rateFor(lines, fps)}, {u"bitrate"_s, mbps}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, fine ? u"enhanced"_s : u"standard"_s}, {u"hudSharpness"_s, finer}, {u"reflex"_s, true}};
+    };
+    if (mode == u"competitive") return make(lines(1080), 360, 0, false, false);
+    if (mode == u"cinematic") return make(lines(2160), 120, 100, true, true);
+    if (mode == u"saver") return make(720, 60, 12, true, false);
+    return make(lines(2160), std::max(60, int(std::lround(m_displayHz)) + 1), 0, true, false);
+}
+
+void Player::useMode(const QString& mode) { m_settings->useStream(mode, streamFor(mode)); }
 
 QVariantMap Player::modeFor(const Game& g) const
 {
@@ -577,6 +605,7 @@ void Player::connectTo(const CloudSession& s)
     connect(e, &StreamEngine::inputReady, this, [this] { note(u"input ready"_s); });
     connect(e, &StreamEngine::rumble, m_pads, &Pads::rumble);
     connect(e, &StreamEngine::timeWarning, this, &Player::sessionEnds);
+    connect(e, &StreamEngine::told, this, &Player::heardFromRig);
     connect(e, &StreamEngine::stopped, this, [this, e](const QString& words, const QString& detail, Ending how) {
         if (e != m_engine) return;
         if (how == Ending::Taken) {
@@ -596,6 +625,8 @@ void Player::connectTo(const CloudSession& s)
     m_unlisted = 0;
     m_ticker.start();
     // A session picked up from the list is already running: its rig answers fast or not at all.
+    m_dlssState = {};
+    if (!s.dlss.isEmpty()) qCInfo(playerLog).noquote() << "DLSS, by the service:" << QJsonDocument(s.dlss).toJson(QJsonDocument::Compact);
     m_watchdog.start(m_resumed && !m_everLive ? 40000 : SignalingPolicy().preOfferMs + 10000);
     emit linkChanged();
     e->start();
@@ -659,6 +690,36 @@ void Player::sessionEnds(int seconds)
     m_endMark = mark;
     const int mins = SessionEnd::minutes(seconds);
     emit notice(u"Your session ends in %1 %2"_s.arg(mins).arg(mins == 1 ? u"minute"_s : u"minutes"_s));
+}
+
+void Player::heardFromRig(const QJsonObject& message)
+{
+    const QString kind = message[u"messageType"_s].toString();
+    const auto state = QJsonDocument::fromJson(message[u"data"_s].toString().toUtf8()).object();
+    if (kind != u"DlssState" || state.isEmpty() || state == m_dlssState) return;
+    m_dlssState = state;
+    qCInfo(playerLog).noquote() << "DLSS, by the rig:" << QJsonDocument(state).toJson(QJsonDocument::Compact);
+    emit statsChanged();
+}
+
+QVariantList Player::dlss() const
+{
+    QVariantList out;
+    const auto add = [&](const QString& name, const char* model, const char* active, const QString& times = {}) {
+        // In NVIDIA's numbers, where 2 is Preset A.
+        const int n = m_session.dlss[QLatin1StringView(model)].toInt();
+        if (!n) return;
+        QString value = n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
+        if (!times.isEmpty()) value = times;
+        if (m_dlssState.isEmpty()) value = u"Waiting"_s;
+        else if (!m_dlssState[QLatin1StringView(active)].toBool()) value = u"Not in use"_s;
+        out << QVariantMap{{u"name"_s, name}, {u"value"_s, value}};
+    };
+    add(u"Super Resolution"_s, "srModel", "srOverrideActive");
+    add(u"Ray Reconstruction"_s, "rrModel", "rrOverrideActive");
+    const int times = m_dlssState[u"fgCurrentMultiplier"_s].toInt();
+    add(u"Frame Generation"_s, "fgModel", "fgOverrideActive", times > 1 ? u"%1x"_s.arg(times) : QString());
+    return out;
 }
 
 void Player::touched()

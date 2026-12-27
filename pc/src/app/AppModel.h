@@ -291,10 +291,14 @@ private:
     PlayHistory m_history;
     bool m_historyChecked = false;
     void findHelper();
+    QCoro::Task<void> findPlayed();
     void askHelper(const QString& display);
     int m_accountCall = 0;
     QString m_accountHistory = QStringLiteral("none");
     QDateTime m_accountHistoryAt;
+    // Games that were played but are not in the library, by simplified title. One that GeForce NOW
+    // no longer has stays invalid and is not asked for again.
+    QHash<QString, Game> m_elsewhere;
 };
 
 } // namespace kumori

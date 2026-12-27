@@ -6,15 +6,36 @@ PanePage {
     title: "DLSS"
     readonly property var s: App.settings
     Group {
-        Entry { title: "Model"; value: Name.models[page.s.dlssModel]; picks: true; onClicked: page.host.choose("DLSS Model", Name.options(Name.models), () => page.s.dlssModel, v => page.s.dlssModel = v) }
+        title: "Super Resolution"
+        Entry { title: "Model"; value: Name.preset(page.s.dlssModel); picks: true; onClicked: page.host.choose("Super Resolution Model", Name.presets(Name.scaling), () => page.s.dlssModel, v => page.s.dlssModel = v) }
         Entry { title: "Quality"; value: Name.qualities[page.s.dlssQuality]; picks: true; onClicked: page.host.choose("DLSS Quality", Name.options(Name.qualities), () => page.s.dlssQuality, v => page.s.dlssQuality = v) }
-        Entry {
-            title: "Ray Reconstruction"; value: page.s.dlssRays ? "Recommended model" : "Game’s choice"; picks: true
-            onClicked: page.host.choose(title, [{ value: false, text: "Game’s choice" }, { value: true, text: "Recommended model", note: "Performance or Ultimate" }], () => page.s.dlssRays, v => page.s.dlssRays = v)
+        Fold {
+            open: page.s.dlssQuality === "custom"
+            Slide {
+                width: parent.width; below: true
+                title: "Input Resolution"; said: Name.percent(page.s.dlssScale); label: title + ", " + said
+                from: 33; to: 100; stride: 5
+                value: page.s.dlssScale
+                onMoved: v => page.s.dlssScale = v
+            }
         }
-        Entry {
-            title: "Frame Generation"; value: Name.frames[page.s.dlssFrames]; picks: true
-            onClicked: page.host.choose(title, Name.options(Name.frames).map(o => Object.assign(o, { note: o.value[0] === "x" ? "Ultimate, RTX 5080" : "" })), () => page.s.dlssFrames, v => page.s.dlssFrames = v)
+    }
+    Group {
+        title: "Ray Reconstruction"
+        Entry { title: "Model"; value: Name.preset(page.s.dlssRays); picks: true; onClicked: page.host.choose("Ray Reconstruction Model", Name.presets(Name.rays), () => page.s.dlssRays, v => page.s.dlssRays = v) }
+    }
+    Group {
+        title: "Frame Generation"
+        Entry { title: "Model"; value: Name.preset(page.s.dlssFramesModel); picks: true; onClicked: page.host.choose("Frame Generation Model", Name.presets(Name.framing), () => page.s.dlssFramesModel, v => page.s.dlssFramesModel = v) }
+        Entry { title: "Multiplier"; value: Name.frames[page.s.dlssFrames]; picks: true; onClicked: page.host.choose("Frame Generation Multiplier", Name.options(Name.frames), () => page.s.dlssFrames, v => page.s.dlssFrames = v) }
+    }
+    // What has come of it in the game that is on, by the rig's own word.
+    Group {
+        visible: App.player.active && App.player.dlss.length > 0
+        title: "In This Game"
+        Repeater {
+            model: App.player.dlss
+            Entry { required property var modelData; told: true; title: modelData.name; value: modelData.value }
         }
     }
 }

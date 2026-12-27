@@ -404,6 +404,7 @@ CloudSession Cloudmatch::parse(const J& j, const QString& base)
     out.gpu = s["gpuType"].string();
     out.finerHud = s["finalizedStreamingFeatures"]["hudStreamingMode"].integer().value_or(0) == 1;
     out.tenBit = s["finalizedStreamingFeatures"]["bitDepth"].integer().value_or(0) == 1;
+    out.dlss = s["finalizedStreamingFeatures"]["dlssOverrides"].raw().toObject();
     out.modeFromServer = s["monitorSettings"].at(0).isObject();
     const J monitor = out.modeFromServer ? s["monitorSettings"].at(0) : s["sessionRequestData"]["clientRequestMonitorSettings"].at(0);
     out.mode = {int(monitor["widthInPixels"].integer().value_or(0)), int(monitor["heightInPixels"].integer().value_or(0)), int(monitor["framesPerSecond"].integer().value_or(0))};

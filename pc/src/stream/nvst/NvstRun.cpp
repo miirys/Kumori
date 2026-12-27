@@ -109,6 +109,13 @@ void NvstRun::heard(std::uint16_t code, View payload)
     case SessionTimer:
         if (const int s = secondsLeft(payload); s >= 0) m_events.timeLeft(s);
         break;
+    case CustomMessage: {
+        const auto from = std::ranges::find(payload, std::uint8_t('{'));
+        QByteArray text(reinterpret_cast<const char*>(payload.data()) + (from - payload.begin()), qsizetype(payload.end() - from));
+        while (text.endsWith('\0')) text.chop(1);
+        if (const auto o = QJsonDocument::fromJson(text).object(); !o.isEmpty()) m_events.told(o);
+        break;
+    }
     case Ended: {
         const auto why = r.be<std::uint32_t>();
         m_events.ended(r.ok() ? why : 0);

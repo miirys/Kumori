@@ -76,6 +76,8 @@ Item {
         else App.enter(front);
     }
     function signOut() { asking.active = true; }
+    // Something a page asks, over everything.
+    function ask(url, about, then) { question.then = then; question.setSource(url, about ?? {}); }
     function inPane() {
         for (let i = Window.window ? Window.window.activeFocusItem : null; i; i = i.parent) if (i === pane) return true;
         return false;
@@ -220,6 +222,20 @@ Item {
             yes: "Sign Out"
             onAgreed: App.model.signOut()
             onClosed: asking.active = false
+        }
+    }
+
+    Loader {
+        id: question
+        parent: Nav.scopeRoot
+        anchors.fill: parent
+        z: 100
+        property var then
+        Connections {
+            target: question.item
+            ignoreUnknownSignals: true
+            function onAgreed() { question.then?.(); }
+            function onClosed() { question.source = ""; }
         }
     }
 

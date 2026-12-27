@@ -378,7 +378,9 @@ void WebRtcEngine::answer(const QString& raw)
             c->onMessage([this](rtc::message_variant m) {
                 const QByteArray text = std::holds_alternative<std::string>(m) ? QByteArray::fromStdString(std::get<std::string>(m))
                                                                                 : QByteArray(reinterpret_cast<const char*>(std::get<rtc::binary>(m).data()), qsizetype(std::get<rtc::binary>(m).size()));
-                const QJsonValue left = QJsonDocument::fromJson(text).object()[u"timerNotification"_s].toObject()[u"secondsLeft"_s];
+                const QJsonObject said = QJsonDocument::fromJson(text).object();
+                if (const auto o = said[u"customMessage"_s].toObject(); !o.isEmpty()) QMetaObject::invokeMethod(this, [this, o] { emit told(o); }, Qt::QueuedConnection);
+                const QJsonValue left = said[u"timerNotification"_s].toObject()[u"secondsLeft"_s];
                 if (left.isDouble() && left.toInt() >= 0) QMetaObject::invokeMethod(this, [this, s = left.toInt()] { emit timeWarning(s); }, Qt::QueuedConnection);
             });
         });

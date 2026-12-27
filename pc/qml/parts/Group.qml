@@ -5,6 +5,7 @@ import Kumori
 Column {
     id: group
     property string title
+    property string aside // at the other end of its title
     property color ground: "#13ffffff" // none on glass, which is a surface already
     default property alias rows: list.data
     readonly property Item surface: face
@@ -19,6 +20,7 @@ Column {
         weight: Font.DemiBold
         color: Theme.tertiary
         Accessible.role: Accessible.Heading
+        Words { visible: text !== ""; x: group.width - 56 - width; text: group.aside; size: Theme.caption; weight: Font.DemiBold; color: Theme.tertiary; font.features: ({ "tnum": 1 }) }
     }
     Rectangle {
         id: face

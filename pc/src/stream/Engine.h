@@ -4,6 +4,7 @@
 #include "stream/InputLink.h"
 
 #include <QFuture>
+#include <QJsonObject>
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
 
@@ -100,6 +101,8 @@ signals:
     void inputReady();
     void rumble(int slot, double low, double high, int ms);
     void timeWarning(int seconds);
+    // What a rig says beside the stream, as NVIDIA's app gets it: messageType, data and the like.
+    void told(const QJsonObject& message);
     // `words` is for the player, `detail` for the log.
     void stopped(const QString& words, const QString& detail, kumori::Ending how);
 

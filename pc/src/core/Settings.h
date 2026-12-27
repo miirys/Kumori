@@ -36,7 +36,9 @@ class Settings : public QObject {
     Q_PROPERTY(bool keyboardGrab READ keyboardGrab WRITE setKeyboardGrab NOTIFY changed)
     Q_PROPERTY(QString dlssModel READ dlssModel WRITE setDlssModel NOTIFY changed)
     Q_PROPERTY(QString dlssQuality READ dlssQuality WRITE setDlssQuality NOTIFY changed)
-    Q_PROPERTY(bool dlssRays READ dlssRays WRITE setDlssRays NOTIFY changed)
+    Q_PROPERTY(int dlssScale READ dlssScale WRITE setDlssScale NOTIFY changed)
+    Q_PROPERTY(QString dlssRays READ dlssRays WRITE setDlssRays NOTIFY changed)
+    Q_PROPERTY(QString dlssFramesModel READ dlssFramesModel WRITE setDlssFramesModel NOTIFY changed)
     Q_PROPERTY(QString dlssFrames READ dlssFrames WRITE setDlssFrames NOTIFY changed)
     Q_PROPERTY(bool fullscreen READ fullscreen WRITE setFullscreen NOTIFY changed)
     Q_PROPERTY(bool discord READ discord WRITE setDiscord NOTIFY changed)
@@ -45,6 +47,9 @@ class Settings : public QObject {
     Q_PROPERTY(QString statsCorner READ statsCorner WRITE setStatsCorner NOTIFY changed)
     Q_PROPERTY(int deadZone READ deadZone WRITE setDeadZone NOTIFY changed)
     Q_PROPERTY(int vibration READ vibration WRITE setVibration NOTIFY changed)
+    // The mode the stream settings were last set to together, or none once one of them was changed.
+    Q_PROPERTY(QString streamMode READ streamMode NOTIFY streamModeChanged)
+    Q_PROPERTY(QStringList streamProfiles READ streamProfiles NOTIFY streamModeChanged)
     // Goes up when a game's store is changed.
     Q_PROPERTY(int storeRevision READ storeRevision NOTIFY changed)
     Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
@@ -81,8 +86,20 @@ public:
     bool keyboardGrab() const { return value("keyboardGrab", false).toBool(); }
     QString dlssModel() const { return value("dlssModel", QStringLiteral("game")).toString(); }
     QString dlssQuality() const { return value("dlssQuality", QStringLiteral("game")).toString(); }
-    bool dlssRays() const { return value("dlssRays", false).toBool(); }
-    QString dlssFrames() const { return value("dlssFrames", QStringLiteral("game")).toString(); }
+    int dlssScale() const { return value("dlssScale", 67).toInt(); }
+    // Before 1.7.1 this was a switch.
+    QString dlssRays() const
+    {
+        const QString v = value("dlssRays", QStringLiteral("game")).toString();
+        return v == u"true" ? QStringLiteral("recommended") : v == u"false" ? QStringLiteral("game") : v;
+    }
+    // And these two were one.
+    QString dlssFramesModel() const { return value("dlssFramesModel", value("dlssFrames", QStringLiteral("game")).toString() == u"game" ? QStringLiteral("game") : QStringLiteral("recommended")).toString(); }
+    QString dlssFrames() const
+    {
+        const QString v = value("dlssFrames", QStringLiteral("game")).toString();
+        return v == u"recommended" ? QStringLiteral("game") : v;
+    }
     bool fullscreen() const { return value("fullscreen", true).toBool(); }
     bool discord() const { return value("showOnDiscord", true).toBool(); }
     // In hundredths, as are the next two.
@@ -111,9 +128,11 @@ public:
     void setMouseSpeed(double v) { set("mouseSpeed", v); }
     void setKeyboardGrab(bool v) { set("keyboardGrab", v); }
     void setDlssModel(const QString& v) { set("dlssModel", v); }
-    void setDlssQuality(const QString& v) { set("dlssQuality", v); }
-    void setDlssRays(bool v) { set("dlssRays", v); }
-    void setDlssFrames(const QString& v) { set("dlssFrames", v); }
+    void setDlssQuality(const QString& v);
+    void setDlssScale(int v) { set("dlssScale", v); }
+    void setDlssRays(const QString& v) { set("dlssRays", v); }
+    void setDlssFramesModel(const QString& v);
+    void setDlssFrames(const QString& v);
     void setFullscreen(bool v) { set("fullscreen", v); }
     void setDiscord(bool v) { set("showOnDiscord", v); }
     void setVolume(int v) { set("volume", v); }
@@ -123,6 +142,17 @@ public:
     void setVibration(int v) { set("vibration", v); }
     void setReduceMotion(bool v) { set("reduceMotion", v); }
     void setDynamicBackground(bool v) { set("dynamicBackground", v); }
+
+    // Every setting of the stream at once, under the name of a mode or of a profile that was saved.
+    QString streamMode() const;
+    QStringList streamProfiles() const { return value("streamProfiles").toMap().keys(); }
+    void useStream(const QString& name, const QVariantMap& values);
+    Q_INVOKABLE void useProfile(const QString& name);
+    Q_INVOKABLE void saveProfile(const QString& name);
+    Q_INVOKABLE void deleteProfile(const QString& name);
+    // What was set by hand before a mode was picked.
+    Q_INVOKABLE bool hasCustom() const { return !value("streamCustom").toMap().isEmpty(); }
+    Q_INVOKABLE void useCustom();
 
     // Off, compact, detailed, and round again.
     Q_INVOKABLE void cycleStats();
@@ -148,8 +178,10 @@ public:
 signals:
     void changed();
     void modeChanged();
+    void streamModeChanged();
 
 private:
+    QVariantMap stream() const;
     void set(const char* key, const QVariant& v, bool mode = false);
     QSettings m_store;
     int m_storeRevision = 0;

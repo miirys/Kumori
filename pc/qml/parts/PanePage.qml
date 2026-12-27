@@ -20,9 +20,11 @@ Page {
         const ends = [], faces = [];
         let end = -1;
         const row = (y, height) => { if (end >= 0) ends.push((end + y) / 2); end = y + height; };
-        for (const c of list.children) {
+        const all = (from, down) => { for (const c of from.children) {
             if (!c.visible || c.height <= 0) continue;
-            const y = topSpace + c.y, face = c instanceof Group ? c.surface : c instanceof Rectangle ? c : null;
+            const y = down + c.y;
+            if (c.lays) { all(c.lays, y); continue; } // more of the same inside
+            const face = c instanceof Group ? c.surface : c instanceof Rectangle ? c : null;
             if (!face) { row(y, c.height); continue; }
             if (face.height <= 0) { row(y, c.height); continue; }
             const top = face === c ? y : y + face.y;
@@ -30,7 +32,8 @@ Page {
             faces.push([top, top + face.height]);
             if (face === c) row(y, c.height);
             else for (const r of c.lines.children) if (r.visible && r.height > 0) row(top + r.y, r.height);
-        }
+        } };
+        all(list, topSpace);
         return { ends: ends, faces: faces, foot: end + 80 }; // with the bar beside it
     }
     // The row an item is in, or else the first one in sight.

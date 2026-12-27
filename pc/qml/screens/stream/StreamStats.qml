@@ -166,6 +166,11 @@ Item {
                     Fact { turn: 3; name: "Frames Dropped"; value: stats.n(stats.s.dropped, 0) }
                     Item { visible: App.player.rig !== ""; width: 1; height: 12 }
                     Fact { turn: 4; name: "Rig"; value: App.player.rig; visible: value !== "" }
+                    Item { visible: App.player.dlss.length > 0; width: 1; height: 12 }
+                    Repeater {
+                        model: App.player.dlss.length
+                        Fact { required property int index; readonly property var about: App.player.dlss[index] ?? ({}); turn: 5; name: about.name ?? ""; value: about.value ?? "" }
+                    }
                     Words {
                         visible: text !== ""
                         opacity: all.part(5)

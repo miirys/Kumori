@@ -346,11 +346,11 @@ FocusScope {
                 landing: true
                 title: "Resolution"; value: Name.lines(menu.lines); picks: true
                 onClicked: menu.choose(title, [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: App.player.modeAllowed(n, 60), note: App.player.modeNote(n, 60) })),
-                    () => menu.preset(menu.lines), v => { menu.lines = v === menu.preset(menu.playing.width) ? menu.playing.width : v; if (!App.player.modeAllowed(v, menu.fps)) menu.fps = App.player.modeAllowed(v, 120) ? 120 : 60; })
+                    () => menu.preset(menu.lines), v => { menu.lines = v === menu.preset(menu.playing.width) ? menu.playing.width : v; menu.fps = App.player.rateFor(v, menu.fps); })
             }
             Line {
                 title: "Frame Rate"; value: menu.fps + " fps"; picks: true
-                onClicked: menu.choose(title, [240, 120, 60].map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(menu.lines, n), note: App.player.modeNote(menu.lines, n) })), () => menu.fps, v => menu.fps = v)
+                onClicked: menu.choose(title, Name.rates.map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(menu.lines, n), note: App.player.modeNote(menu.lines, n) })), () => menu.fps, v => menu.fps = v)
             }
             Slide {
                 width: parent.width; below: true; soft: "#dedede"

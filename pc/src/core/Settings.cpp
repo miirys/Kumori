@@ -2,6 +2,8 @@
 
 #include <QUuid>
 
+#include <algorithm>
+
 namespace kumori {
 
 using namespace Qt::StringLiterals;
@@ -9,6 +11,7 @@ using namespace Qt::StringLiterals;
 Settings::Settings(QObject* parent) : QObject(parent), m_store(QSettings::IniFormat, QSettings::UserScope, u"kumori"_s, u"kumori"_s)
 {
     connect(this, &Settings::modeChanged, this, &Settings::changed);
+    connect(this, &Settings::changed, this, &Settings::streamModeChanged);
 }
 
 void Settings::set(const char* key, const QVariant& v, bool mode)
@@ -73,15 +76,108 @@ DlssOverrides Settings::dlss() const
         for (const auto& [k, n] : table) if (v == QLatin1String(k)) return n;
         return 0;
     };
+    const auto model = [](const QString& v) { return v == u"recommended" ? 1 : v.size() == 1 ? v[0].unicode() - u'a' + 2 : 0; };
     DlssOverrides d;
-    d.srMode = pick(dlssQuality(), {{"dlaa", 5}, {"quality", 3}, {"balanced", 2}, {"performance", 1}, {"ultra", 4}});
-    d.srModel = pick(dlssModel(), {{"recommended", 1}, {"k", 12}, {"l", 13}, {"m", 14}});
-    // A quality mode needs a model, so it gets the recommended one.
+    d.srMode = pick(dlssQuality(), {{"dlaa", 5}, {"quality", 3}, {"balanced", 2}, {"performance", 1}, {"ultra", 4}, {"custom", 6}});
+    d.srScale = dlssScale();
+    d.srModel = model(dlssModel());
+    d.rrModel = model(dlssRays());
+    d.fgModel = model(dlssFramesModel());
+    d.fgMultiplier = pick(dlssFrames(), {{"x3", 3}, {"x4", 4}, {"x5", 5}, {"x6", 6}});
+    // Neither does anything while the model is left to the game, so it gets the recommended one.
     if (d.srModel == 0 && d.srMode != 0) d.srModel = 1;
-    d.rrModel = dlssRays() ? 1 : 0;
-    d.fgModel = dlssFrames() == u"game" ? 0 : 1;
-    d.fgMultiplier = pick(dlssFrames(), {{"x3", 3}, {"x4", 4}});
+    if (d.fgModel == 0 && d.fgMultiplier != 0) d.fgModel = 1;
     return d;
+}
+
+// With ray reconstruction it is that model which scales the picture up, so it needs one as well.
+void Settings::setDlssQuality(const QString& v)
+{
+    set("dlssQuality", v);
+    if (v == u"game") return;
+    if (dlssModel() == u"game") setDlssModel(u"recommended"_s);
+    if (dlssRays() == u"game") setDlssRays(u"recommended"_s);
+}
+
+void Settings::setDlssFramesModel(const QString& v)
+{
+    set("dlssFramesModel", v);
+    if (v == u"game" || dlssFrames() == u"game") set("dlssFrames", u"game"_s);
+}
+
+void Settings::setDlssFrames(const QString& v)
+{
+    const QString model = dlssFramesModel(); // which an older setting may still stand for
+    set("dlssFramesModel", v != u"game" && model == u"game" ? u"recommended"_s : model);
+    set("dlssFrames", v);
+}
+
+// ---- Modes and profiles ----
+
+QVariantMap Settings::stream() const
+{
+    return {{u"lines"_s, lines()}, {u"fps"_s, fps()}, {u"bitrate"_s, bitrate()}, {u"codec"_s, codec()}, {u"upscaling"_s, upscaling()}, {u"hudSharpness"_s, hudSharpness()}, {u"reflex"_s, reflex()}};
+}
+
+// As written down, where a number may have become text.
+static bool alike(const QVariantMap& a, const QVariantMap& b)
+{
+    const auto keys = a.keys();
+    return std::ranges::all_of(keys, [&](const QString& k) { return a[k].toString() == b[k].toString(); });
+}
+
+QString Settings::streamMode() const
+{
+    return alike(stream(), value("streamModeValues").toMap()) ? value("streamMode").toString() : QString();
+}
+
+void Settings::useStream(const QString& name, const QVariantMap& values)
+{
+    if (streamMode().isEmpty()) keep("streamCustom", stream());
+    setBitrate(values[u"bitrate"_s].toInt());
+    setCodec(values[u"codec"_s].toString());
+    setUpscaling(values[u"upscaling"_s].toString());
+    setHudSharpness(values[u"hudSharpness"_s].toBool());
+    setReflex(values[u"reflex"_s].toBool());
+    setLines(values[u"lines"_s].toInt());
+    setFps(values[u"fps"_s].toInt());
+    keep("streamMode", name);
+    keep("streamModeValues", stream());
+    emit streamModeChanged();
+}
+
+void Settings::useProfile(const QString& name)
+{
+    const auto all = value("streamProfiles").toMap();
+    if (all.contains(name)) useStream(u"saved/"_s + name, all[name].toMap());
+}
+
+void Settings::saveProfile(const QString& text)
+{
+    const QString name = text.simplified();
+    if (name.isEmpty()) return;
+    auto all = value("streamProfiles").toMap();
+    all[name] = stream();
+    keep("streamProfiles", all);
+    keep("streamMode", u"saved/"_s + name);
+    keep("streamModeValues", stream());
+    emit streamModeChanged();
+}
+
+// What it was set to stays, only without a name.
+void Settings::deleteProfile(const QString& name)
+{
+    auto all = value("streamProfiles").toMap();
+    all.remove(name);
+    keep("streamProfiles", all);
+    if (value("streamMode").toString() == u"saved/"_s + name) keep("streamMode", QString());
+    emit streamModeChanged();
+}
+
+void Settings::useCustom()
+{
+    if (!hasCustom() || streamMode().isEmpty()) return;
+    useStream({}, value("streamCustom").toMap());
 }
 
 int Settings::audioChannels(int carried) const

@@ -152,6 +152,7 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
         for (const auto& r : readRumble(payload)) here([this, r] { emit rumble(r.slot, r.low, r.high, r.ms); });
     };
     e.timeLeft = [this, here](int seconds) { here([this, seconds] { emit timeWarning(seconds); }); };
+    e.told = [this, here](const QJsonObject& message) { here([this, message] { emit told(message); }); };
     e.ended = [this, here](std::uint32_t why) {
         here([this, why] {
             if (!m_live) qCInfo(nvstLog).noquote() << "the rig ended it before a picture came:" << QString::number(why, 16) << "|" << m_shape;

@@ -44,6 +44,8 @@ class Player : public QObject {
     Q_PROPERTY(QSize asked READ asked NOTIFY statsChanged) // lines and frame rate of the stream on now
     Q_PROPERTY(int bitrate READ bitrate NOTIFY statsChanged) // what the stream on now was asked to stay under, in Mbps; 0 is automatic
     Q_PROPERTY(bool reflex READ reflex NOTIFY statsChanged) // as the game on now was started
+    // Each DLSS setting the game on now was started with, and what the rig says has come of it.
+    Q_PROPERTY(QVariantList dlss READ dlss NOTIFY statsChanged)
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY statsChanged)
     Q_PROPERTY(QString playedFor READ playedFor NOTIFY statsChanged)
     // This session's time: what is left of it as words, and how much is used, from 0 to 1. Nothing
@@ -84,6 +86,7 @@ public:
     bool timeLow() const;
     int bitrate() const { return m_mbps; }
     bool reflex() const { return m_reflex; }
+    QVariantList dlss() const;
     QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
@@ -125,6 +128,11 @@ public:
     // Whether the plan has this mode, and what to say beside it: "Not in your plan", "Shown at 60 Hz".
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
     Q_INVOKABLE QString modeNote(int lines, int fps) const;
+    // The highest rate a size can have, up to this one.
+    Q_INVOKABLE int rateFor(int lines, int fps) const;
+    // All that a mode sets: balanced, cinematic, competitive or saver.
+    Q_INVOKABLE QVariantMap streamFor(const QString& mode) const;
+    Q_INVOKABLE void useMode(const QString& mode);
     // The picture a game will come up with: "4K", 120. One that is running keeps its own.
     Q_INVOKABLE QVariantMap modeFor(const kumori::Game& g) const;
     // The window is closing. Emits `quitReady` once the session is dealt with.
@@ -159,6 +167,7 @@ private:
     // `instead` is the mode it was just asked for without a picture, when this is the next way to try.
     void resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead = {});
     void sessionEnds(int seconds);
+    void heardFromRig(const QJsonObject& message);
     void sayHint();
     void begin(const Game& g, Obtain obtain);
     QCoro::Task<void> work(int run, Obtain obtain);
@@ -226,6 +235,7 @@ private:
     Mode m_asked;
     int m_mbps = 0;
     bool m_reflex = true;
+    QJsonObject m_dlssState; // empty until the rig says something about it
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
     bool m_pickedUp = false; // the game was running before Play was pressed here

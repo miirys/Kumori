@@ -16,11 +16,27 @@ html, body { overflow-x: hidden !important; }
     .box-container, .box-content, .section, .forms-container, .log-in, .form, .row, .form-group { width: 100% !important; max-width: none !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
     .box-content { padding: 4px 6px 0 !important; box-sizing: border-box !important; }
     .navigation.v2, .navigation.v2 * { height: auto !important; text-align: left !important; justify-content: flex-start !important; padding: 0 !important; margin: 0 !important; }
+    .navigation.v2 { margin: 0 0 14px !important; }
     #page_new_title, #page_new_title * { font-family: "Kumori Display", "Kumori Text", sans-serif !important; font-size: 31px !important; font-weight: 700 !important; line-height: 38px !important; white-space: normal !important; }
-    .hint-title { margin: 6px 0 18px !important; padding: 0 !important; }
+    .hint-title { margin: -8px 0 18px !important; padding: 0 !important; }
     .hint-title, .hint-title * { text-align: left !important; color: #ffffffb3 !important; font-size: 16px !important; font-weight: 400 !important; line-height: 22px !important; }
     .navigation.v2, .hint-title, form, router-outlet, signin-identifier, nv-third-party-login, .body-text { padding: 0 !important; }
     form, .body-text { margin: 0 !important; width: 100% !important; max-width: none !important; }
+
+    /* What the other steps say: under the title and in line with it, as on the first */
+    .text-container, .form-title, .form-description, .detail, .description { max-width: none !important; margin: 0 !important; padding: 0 !important; }
+    .text-container, .form-title, .body-text, .body-text p, .description, .detail, .status-indicator, .message-box, .forms-container.text-center { text-align: left !important; }
+    p.body-text, .body-text p, div.form-description, .body-text:not(form):not(:has(input, button)), .description, .detail { font-size: 16px !important; line-height: 22px !important; }
+    p.body-text, .body-text p, div.form-description, .description, .detail, .body-text:not(form), .body-text:not(form) :not(a, a *) { color: #ffffffb3 !important; }
+    p.body-text, div.form-description { margin: -8px 0 18px !important; }
+    .message-box ~ p.body-text, .message-box ~ * p.body-text, * ~ p.body-text { margin-top: 0 !important; }
+    .body-text a, .description a, .body-text a * { color: #fff !important; }
+    .status-indicator { margin: 0 0 18px !important; font-size: 16px !important; line-height: 22px !important; color: #fff !important; }
+    .status-indicator::before { display: none !important; }
+    .error-indicator { display: none !important; }
+    .nv-circular-progress-indicator-container { display: flex !important; justify-content: flex-start !important; margin: 18px 0 !important; padding: 0 !important; }
+    .message-box { box-sizing: border-box !important; width: 100% !important; margin: 0 0 18px !important; padding: 14px 18px !important; border: 0 !important; border-radius: 16px !important; background-color: #ffffff1a !important; font-size: 15px !important; line-height: 21px !important; }
+    .action-buttons { display: flex !important; flex-direction: column !important; width: 100% !important; margin: 6px 0 0 !important; padding: 0 !important; text-align: left !important; }
 
     /* Fields */
     .mat-mdc-form-field { display: block !important; width: 100% !important; margin: 0 !important; }
@@ -59,8 +75,13 @@ html, body { overflow-x: hidden !important; }
     button.btn:hover:not(:disabled) { background-color: #fff !important; }
     button.btn:disabled { background-color: #ffffff1a !important; }
     button.btn:disabled * { color: #ffffff66 !important; }
-    button.alt-btn, button.secondary-btn { background-color: #ffffff1a !important; }
-    button.alt-btn *, button.secondary-btn * { color: #fff !important; }
+    button.btn:disabled { color: #ffffff66 !important; }
+    .btn.alt-btn, .btn.secondary-btn { background-color: #ffffff1a !important; }
+    .btn.alt-btn:not(:disabled, .show-more *), .btn.alt-btn:not(:disabled, .show-more *) *, .btn.secondary-btn:not(:disabled), .btn.secondary-btn:not(:disabled) * { color: #fff !important; }
+    .btn.alt-btn:hover:not(:disabled), .btn.secondary-btn:hover:not(:disabled) { background-color: #ffffff33 !important; }
+    /* Where there is a way out beside the way on, the way on comes first. */
+    .buttons-container:has(> .alt-btn), .action-buttons { display: flex !important; flex-direction: column !important; }
+    .buttons-container > .alt-btn, .action-buttons > .alt-btn { order: 1 !important; }
     .third-party-options-splitter { height: auto !important; margin: 4px 0 10px !important; padding: 0 !important; border: 0 !important; }
     .third-party-options-splitter * { position: static !important; width: auto !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; text-align: center !important; font-size: 14px !important; line-height: 20px !important; color: #ffffff80 !important; }
     .third-party-options-splitter::before, .third-party-options-splitter::after, .third-party-options-splitter *::before, .third-party-options-splitter *::after { display: none !important; }
@@ -89,6 +110,17 @@ html, body { overflow-x: hidden !important; }
     a:hover, .redirect-text:not(.show-more) a:hover { color: #fff !important; }
     :focus-visible { outline: 2px solid #fff !important; outline-offset: -2px !important; }
     input:focus-visible { outline: 0 !important; }
+    /* What it says for a moment, and what it asks */
+    .mat-mdc-snack-bar-container { box-sizing: border-box !important; width: 100% !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; padding: 0 6px 6px !important; }
+    .mat-mdc-snack-bar-container .mdc-snackbar__surface { box-sizing: border-box !important; width: 100% !important; min-width: 0 !important; max-width: none !important; padding: 0 !important; border-radius: 16px !important; background-color: #2c2c2e !important; }
+    .mat-mdc-snack-bar-container .mdc-snackbar__label { width: 100% !important; padding: 14px 18px !important; text-align: left !important; }
+    .mat-mdc-snack-bar-container .mdc-snackbar__label * { display: block !important; margin: 0 !important; padding: 0 !important; text-align: left !important; font-size: 15px !important; line-height: 21px !important; color: #fff !important; }
+    .cdk-overlay-container .mat-mdc-dialog-surface { box-sizing: border-box !important; padding: 24px !important; text-align: left !important; }
+    .cdk-overlay-container .mat-mdc-dialog-surface :is(.mat-mdc-dialog-title, .mat-mdc-dialog-content, .mat-mdc-dialog-actions, h1, h2, h3, h4, p, div) { text-align: left !important; }
+    .cdk-overlay-container .mat-mdc-dialog-surface .mat-mdc-dialog-title { color: #fff !important; font: 700 22px/28px "Kumori Display", "Kumori Text", sans-serif !important; }
+    .cdk-overlay-container .mat-mdc-dialog-title::before { height: 0 !important; }
+    .cdk-overlay-container .mat-mdc-dialog-surface :is(.mat-mdc-dialog-title, .mat-mdc-dialog-content, .mat-mdc-dialog-actions) { margin: 0 !important; padding: 0 0 18px !important; }
+    .cdk-overlay-container .mat-mdc-dialog-surface .mat-mdc-dialog-actions { display: flex !important; flex-direction: column !important; padding: 0 !important; }
     .cdk-overlay-container .mat-mdc-select-panel, .cdk-overlay-container .mat-mdc-autocomplete-panel, .cdk-overlay-container .mdc-dialog__surface, .cdk-overlay-container .mat-mdc-dialog-surface { background-color: #242426 !important; border-radius: 16px !important; }
     a#external_login_btn_google .logo-holder { background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%220.98em%22 height=%221em%22 viewBox=%220 0 256 262%22%3E%3Cpath fill=%22%234285f4%22 d=%22M255.878 133.451c0-10.734-.871-18.567-2.756-26.69H130.55v48.448h71.947c-1.45 12.04-9.283 30.172-26.69 42.356l-.244 1.622l38.755 30.023l2.685.268c24.659-22.774 38.875-56.282 38.875-96.027%22/%3E%3Cpath fill=%22%2334a853%22 d=%22M130.55 261.1c35.248 0 64.839-11.605 86.453-31.622l-41.196-31.913c-11.024 7.688-25.82 13.055-45.257 13.055c-34.523 0-63.824-22.773-74.269-54.25l-1.531.13l-40.298 31.187l-.527 1.465C35.393 231.798 79.49 261.1 130.55 261.1%22/%3E%3Cpath fill=%22%23fbbc05%22 d=%22M56.281 156.37c-2.756-8.123-4.351-16.827-4.351-25.82c0-8.994 1.595-17.697 4.206-25.82l-.073-1.73L15.26 71.312l-1.335.635C5.077 89.644 0 109.517 0 130.55s5.077 40.905 13.925 58.602z%22/%3E%3Cpath fill=%22%23eb4335%22 d=%22M130.55 50.479c24.514 0 41.05 10.589 50.479 19.438l36.844-35.974C195.245 12.91 165.798 0 130.55 0C79.49 0 35.393 29.301 13.925 71.947l42.211 32.783c10.59-31.477 39.891-54.251 74.414-54.251%22/%3E%3C/svg%3E") center / 20px 20px no-repeat !important; }
     a#external_login_btn_microsoft .logo-holder { background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221em%22 height=%221em%22 viewBox=%220 0 256 256%22%3E%3Cpath fill=%22%23f1511b%22 d=%22M121.666 121.666H0V0h121.666z%22/%3E%3Cpath fill=%22%2380cc28%22 d=%22M256 121.666H134.335V0H256z%22/%3E%3Cpath fill=%22%2300adef%22 d=%22M121.663 256.002H0V134.336h121.663z%22/%3E%3Cpath fill=%22%23fbbc09%22 d=%22M256 256.002H134.335V134.336H256z%22/%3E%3C/svg%3E") center / 19px 19px no-repeat !important; }

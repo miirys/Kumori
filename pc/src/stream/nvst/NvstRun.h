@@ -21,6 +21,7 @@ public:
         std::function<void(InputLink::CursorSource source, View payload)> cursor;
         std::function<void(View payload)> rumble;
         std::function<void(int seconds)> timeLeft;
+        std::function<void(const QJsonObject& message)> told;
         std::function<void(std::uint32_t why)> ended;
         std::function<void(const char* why)> failed;
     };

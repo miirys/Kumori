@@ -3,6 +3,7 @@
 // which of them Kumori asks and what it makes of the answers, and nothing about NVIDIA's own.
 
 #include "app/StreamHealth.h"
+#include "core/Settings.h"
 #include "gfn/Cloudmatch.h"
 #include "pretend.h"
 
@@ -10,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSettings>
 #include <QSslKey>
 #include <QSslServer>
 #include <QSslSocket>
@@ -118,7 +120,77 @@ private slots:
         }
     }
 
-    void initTestCase() { trustIdentity(m_dir.path()); }
+    // What NVIDIA's own app sends for the same choices.
+    void dlssIsAskedFor()
+    {
+        QSettings(QSettings::IniFormat, QSettings::UserScope, u"kumori"_s, u"kumori"_s).clear();
+        Settings s;
+        QCOMPARE(s.dlss().json(), (QJsonObject{{u"srMode"_s, 0}, {u"srModel"_s, 0}, {u"srScale"_s, 100}, {u"rrModel"_s, 0}, {u"fgMode"_s, 0}, {u"fgModel"_s, 0}, {u"fgMultiplier"_s, 0}}));
+        const QList<std::pair<QString, int>> presets{{u"a"_s, 2}, {u"f"_s, 7}, {u"j"_s, 11}, {u"k"_s, 12}, {u"l"_s, 13}, {u"m"_s, 14}};
+        for (const auto& [name, number] : presets) {
+            s.setDlssModel(name);
+            QCOMPARE(s.dlss().json()[u"srModel"_s].toInt(), number);
+        }
+        s.setDlssQuality(u"custom"_s);
+        s.setDlssScale(58);
+        s.setDlssRays(u"d"_s);
+        s.setDlssFrames(u"x6"_s);
+        QCOMPARE(s.dlss().json(), (QJsonObject{{u"srMode"_s, 6}, {u"srModel"_s, 14}, {u"srScale"_s, 58}, {u"rrModel"_s, 5}, {u"fgMode"_s, 1}, {u"fgModel"_s, 1}, {u"fgMultiplier"_s, 6}}));
+        s.setDlssFramesModel(u"game"_s);
+        QCOMPARE(s.dlss().json()[u"fgMultiplier"_s].toInt(), 0);
+    }
+    void olderDlssSettings()
+    {
+        QSettings store(QSettings::IniFormat, QSettings::UserScope, u"kumori"_s, u"kumori"_s);
+        store.clear();
+        store.setValue("dlssRays", true);
+        store.setValue("dlssFrames", u"x4"_s);
+        store.sync();
+        Settings s;
+        QCOMPARE(s.dlssRays(), u"recommended"_s);
+        QCOMPARE(s.dlssFramesModel(), u"recommended"_s);
+        QCOMPARE(s.dlssFrames(), u"x4"_s);
+    }
+    void modesAndProfiles()
+    {
+        QSettings(QSettings::IniFormat, QSettings::UserScope, u"kumori"_s, u"kumori"_s).clear();
+        const QVariantMap fast{{u"lines"_s, 1080}, {u"fps"_s, 360}, {u"bitrate"_s, 0}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, u"standard"_s}, {u"hudSharpness"_s, false}, {u"reflex"_s, true}};
+        {
+            Settings s;
+            QCOMPARE(s.streamMode(), QString());
+            s.setLines(1440);
+            s.setFps(120);
+            s.useStream(u"competitive"_s, fast);
+            QCOMPARE(s.streamMode(), u"competitive"_s);
+            QCOMPARE(s.fps(), 360);
+            // Any change makes it a custom one, and undoing the change brings the mode back.
+            s.setFps(240);
+            QCOMPARE(s.streamMode(), QString());
+            s.setFps(360);
+            QCOMPARE(s.streamMode(), u"competitive"_s);
+            s.useCustom();
+            QCOMPARE(s.lines(), 1440);
+            QCOMPARE(s.fps(), 120);
+            s.saveProfile(u"  Couch / TV "_s);
+            QCOMPARE(s.streamMode(), u"saved/Couch / TV"_s);
+            s.useStream(u"competitive"_s, fast);
+        }
+        Settings s; // and after a restart
+        QCOMPARE(s.streamMode(), u"competitive"_s);
+        s.useProfile(u"Couch / TV"_s);
+        QCOMPARE(s.streamMode(), u"saved/Couch / TV"_s);
+        QCOMPARE(s.lines(), 1440);
+        s.deleteProfile(u"Couch / TV"_s);
+        QVERIFY(s.streamProfiles().isEmpty());
+        QCOMPARE(s.streamMode(), QString());
+        QCOMPARE(s.lines(), 1440);
+    }
+
+    void initTestCase()
+    {
+        trustIdentity(m_dir.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
+    }
     void init()
     {
         rig = std::make_unique<Service>(m_dir.path());

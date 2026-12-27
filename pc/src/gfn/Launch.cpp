@@ -81,7 +81,7 @@ static void add(QList<Mode>& out, const Mode& m)
 static QList<int> rates(int fps)
 {
     QList<int> out{fps};
-    for (int r : {240, 120, 60}) {
+    for (int r : {360, 240, 120, 60}) {
         if (r < fps) out << r;
     }
     return out;
@@ -129,11 +129,9 @@ QJsonObject DlssOverrides::json() const
 {
     // A model left to the game leaves its mode to the game as well.
     const int mode = srModel == 0 ? 0 : srMode;
-    const int scale = mode == 1 ? 50 : mode == 2 ? 58 : mode == 3 ? 67 : mode == 4 ? 33 : 100;
+    const int scale = mode == 1 ? 50 : mode == 2 ? 58 : mode == 3 ? 67 : mode == 4 ? 33 : mode == 6 ? std::clamp(srScale, 33, 100) : 100;
     const bool dynamic = fgModel != 0 && fgMultiplier >= 3 && fgMultiplier <= 6;
-    QJsonObject o{{u"srMode"_s, mode}, {u"srModel"_s, srModel}, {u"srScale"_s, scale}, {u"rrModel"_s, rrModel}, {u"fgMode"_s, dynamic ? 1 : 0}, {u"fgModel"_s, fgModel}};
-    if (dynamic) o[u"fgMultiplier"_s] = fgMultiplier;
-    return o;
+    return {{u"srMode"_s, mode}, {u"srModel"_s, srModel}, {u"srScale"_s, scale}, {u"rrModel"_s, rrModel}, {u"fgMode"_s, dynamic ? 1 : 0}, {u"fgModel"_s, fgModel}, {u"fgMultiplier"_s, dynamic ? fgMultiplier : 0}};
 }
 
 static QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
