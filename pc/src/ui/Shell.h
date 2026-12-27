@@ -95,8 +95,8 @@ public:
     Q_PROPERTY(bool demo MEMBER m_demo CONSTANT)
     void setDemo() { m_demo = true; }
     void setStartPage(const QString& p) { m_startPage = p; }
-    // Goes easy on a graphics card that can't keep up: the same screens, with plain fades where
-    // others blur.
+    // Without a graphics card the same screens have plain fades where others blur. Nothing else ever
+    // takes the glass away: frames are late for many reasons, and the answer is to draw them faster.
     void setGraphics(bool software);
     // "1600x900", or empty to go by the settings.
     void setWindowed(const QString& size) { m_windowed = size; }
@@ -145,7 +145,6 @@ protected:
 private:
     enum class Mode { Mouse, Keys, Pad };
     Shell();
-    void setRich(bool rich);
     void setMode(Mode m);
     void setPointing(bool on);
     void setRushing(bool on);
@@ -173,7 +172,7 @@ private:
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;
     Awake m_screen;
-    bool m_awake = true, m_rich = true, m_struggled = false, m_mayRecover = false, m_fromPad = false, m_demo = false, m_pointing = true;
+    bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false, m_pointing = true;
     QTimer m_idle;
     // The pointer's speed in widths of the window a second, and the timers that notice it stop.
     double m_speed = 0;

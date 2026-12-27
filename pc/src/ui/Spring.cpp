@@ -71,8 +71,6 @@ void Frames::setInView(bool inView)
     if (m_inView == inView) return;
     m_inView = inView;
     m_first = true;
-    m_judged = m_late = m_strikes = 0;
-    m_returned.start();
 }
 
 void Frames::updateCurrentTime(int)
@@ -86,12 +84,8 @@ void Frames::updateCurrentTime(int)
         m_clock.start();
         // The compositor can stop asking for frames without a change of focus.
         if (dt > 0.1) {
-            m_returned.start();
-            m_judged = m_late = m_strikes = 0;
             dt = m_period;
         }
-        // The desktop's own switching keeps the graphics card busy for a second or two.
-        if (m_inView && m_returned.elapsed() >= 3000) judge(dt);
         // Timers wake a little early or late, but pictures are shown a whole number of refreshes
         // apart, so that is what everything moves by.
         const double whole = std::round(dt / m_period);
@@ -104,19 +98,6 @@ void Frames::updateCurrentTime(int)
     m_stepping = false;
     std::erase(m_clients, nullptr);
     if (m_clients.empty()) stop();
-}
-
-// One busy moment, such as pictures loading, says nothing about the graphics card. Several long
-// stretches of movement in a row that each miss every fifth frame do.
-void Frames::judge(double dt)
-{
-    if (!struggling) return;
-    ++m_judged;
-    if (dt > m_period * 1.6 && dt > 1.0 / 90) ++m_late;
-    if (m_judged < 150) return;
-    m_strikes = m_late * 5 > m_judged ? m_strikes + 1 : 0;
-    m_judged = m_late = 0;
-    if (m_strikes >= 4) std::exchange(struggling, nullptr)();
 }
 
 void Spring::setTo(double v)

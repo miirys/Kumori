@@ -4,7 +4,6 @@
 #include "stream/media/PictureFeed.h"
 #include "ui/Spring.h"
 
-#include <QDateTime>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -192,20 +191,8 @@ Shell* Shell::create(QQmlEngine*, QJSEngine*)
 
 void Shell::setGraphics(bool software)
 {
-    // Frames are also late when something else has the graphics card, so that is never held against it
-    // for long: Kumori tries again when the player comes back to it, and if that fails too, tomorrow.
-    if (software || QDateTime::currentDateTimeUtc() < m_settings.value("plainUntil").toDateTime()) return setRich(false);
-    Frames::shared().struggling = [this] {
-        setRich(false);
-        m_mayRecover = !std::exchange(m_struggled, true);
-        if (!m_mayRecover) m_settings.keep("plainUntil", QDateTime::currentDateTimeUtc().addDays(1));
-    };
-}
-
-void Shell::setRich(bool rich)
-{
-    if (m_rich == rich) return;
-    m_rich = rich;
+    if (m_rich == !software) return;
+    m_rich = !software;
     emit richChanged();
 }
 
@@ -353,10 +340,6 @@ void Shell::checkView()
     m_hidden = !exposed;
     if (here == Frames::shared().inView()) return;
     Frames::shared().setInView(here);
-    if (here && std::exchange(m_mayRecover, false)) {
-        setRich(true);
-        setGraphics(false);
-    }
     // Leave the background still until the player does something.
     if (!here) sleepIfIdle();
 }
