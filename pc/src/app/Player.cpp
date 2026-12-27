@@ -1,5 +1,6 @@
 #include "app/Player.h"
 
+#include "core/Thread.h"
 #include "stream/media/Hardware.h"
 
 #include "input/StreamInput.h"
@@ -8,6 +9,10 @@
 
 #include <QCoroFuture>
 #include <QCoroTimer>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#endif
 #include <QLoggingCategory>
 #include <QScreen>
 
@@ -33,9 +38,22 @@ static bool wantsNative(const Mode& m)
     return !web && (m.height > 1080 || m.fps > 60 || m.width > 1920);
 }
 
+#ifdef Q_OS_LINUX
+// Most desktops keep better priorities from ordinary programs, but give a few to those that ask.
+static void askDesktop(int process, int thread, int nice)
+{
+    auto call = QDBusMessage::createMethodCall(u"org.freedesktop.portal.Desktop"_s, u"/org/freedesktop/portal/desktop"_s, u"org.freedesktop.portal.Realtime"_s, u"MakeThreadHighPriorityWithPID"_s);
+    call << quint64(process) << quint64(thread) << nice;
+    QDBusConnection::sessionBus().send(call);
+}
+#endif
+
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
     : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>())
 {
+#ifdef Q_OS_LINUX
+    askToHurry = askDesktop;
+#endif
     m_clock.start();
     m_watchdog.setSingleShot(true);
     m_ticker.setInterval(1000);

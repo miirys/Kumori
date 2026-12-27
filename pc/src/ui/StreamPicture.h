@@ -81,6 +81,7 @@ private:
     double m_crisp = 0;
     Filters* m_filters = nullptr;
     double m_corner = 0;
+    QThread* m_hurried = nullptr; // the thread that draws the window, once it goes ahead of others
     bool m_warm = false; // what filters need has been made ready
     QMetaObject::Connection m_shown;
     bool m_hidden = false; // has been out of sight since it was last drawn

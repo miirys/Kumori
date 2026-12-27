@@ -1,6 +1,7 @@
 #include "ui/StreamPicture.h"
 
 #include "app/Player.h"
+#include "core/Thread.h"
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
 #include "ui/SmallPictures.h"
@@ -897,6 +898,7 @@ QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
 {
     m_line->asked = false;
     m_line->window = QThread::currentThread() != thread() ? window() : nullptr;
+    if (m_line->window && std::exchange(m_hurried, QThread::currentThread()) != QThread::currentThread()) hurryThread(); // it draws the game now
     auto* node = static_cast<PictureNode*>(old);
     const bool over = !m_feed || (node && node->generation() != m_feed->generation());
     // The last picture of a stream that is over stays up until it has been out of sight or the next
