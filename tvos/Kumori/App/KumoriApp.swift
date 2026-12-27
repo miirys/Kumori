@@ -19,7 +19,8 @@ struct KumoriApp: App {
         _player = State(initialValue: Player(app: app, settings: settings))
         // Hands back the TV's own HDMI mode if the last run quit while holding 120 Hz.
         HDMIMode.start()
-        TVGlowBackdrop.prewarm()
+        Splash.prewarm()
+        TVShaders.prewarm()
     }
 
     var body: some Scene {

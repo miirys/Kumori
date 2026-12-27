@@ -176,17 +176,12 @@ struct TVGrid<Item: Identifiable, Cell: View>: View {
     }
 }
 
-/// The text and actions of a hero: one game, its title, a line of metadata and the actions
-/// that launch *that* game. It sits inside the safe edge at a fixed position, so the buttons
-/// never move while artwork loads or the backdrop changes.
-struct TVHeroBlock<Actions: View>: View {
+/// The words of a hero: one game, its title and a line of metadata.
+struct TVHeroWords: View {
     let title: String
     var eyebrow: String?
     var metadata: String?
     var summary: String?
-    @ViewBuilder let actions: () -> Actions
-
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVTokens.medium) {
@@ -205,6 +200,26 @@ struct TVHeroBlock<Actions: View>: View {
             if let summary {
                 Text(summary).font(TVType.body).foregroundStyle(TVColor.secondary).lineLimit(3)
             }
+        }
+        .frame(maxWidth: TVTokens.heroTextWidth, alignment: .leading)
+    }
+}
+
+/// The text and actions of a hero: one game, its title, a line of metadata and the actions
+/// that launch *that* game. It sits inside the safe edge at a fixed position, so the buttons
+/// never move while artwork loads or the backdrop changes.
+struct TVHeroBlock<Actions: View>: View {
+    let title: String
+    var eyebrow: String?
+    var metadata: String?
+    var summary: String?
+    @ViewBuilder let actions: () -> Actions
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: TVTokens.medium) {
+            TVHeroWords(title: title, eyebrow: eyebrow, metadata: metadata, summary: summary)
             // One layout that changes shape, not two copies of the buttons: ViewThatFits
             // builds both and can swap between them as text changes, and a swap takes focus
             // away from whichever button had it.

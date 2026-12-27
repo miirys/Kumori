@@ -31,11 +31,9 @@ enum TVMotion {
     /// A Settings page replacing another on the pane: unhurried, and settling slowly at the
     /// end rather than stopping.
     static let settingsPage = Animation.spring(duration: 0.72, bounce: 0)
-    /// A Home card opening into a banner under focus, and closing again when focus leaves.
-    // Opening and closing share one curve: one card opens as its neighbour closes, and
-    // with matching curves the row's width holds steady, so the cards beside them glide
-    // instead of jostling.
-    static let cardOpen = Animation.spring(duration: 0.46, bounce: 0)
+    /// A game tile coming up under focus, a little past its size and back, and going down again.
+    static let tileUp = Animation.spring(response: 0.44, dampingFraction: 0.7)
+    static let tileDown = Animation.spring(response: 0.44, dampingFraction: 0.9)
     /// One row of a Settings page arriving, after the page itself.
     static let settingsRow = Animation.spring(duration: 0.62, bounce: 0)
 
@@ -304,10 +302,11 @@ extension EnvironmentValues {
 extension View {
     /// Marks this view as where a game's page opens from: the page grows out of it and
     /// shrinks back into it on Back. `lift` and `anchor` describe the scale the view draws
-    /// with while focused, so the page lines up with what is on screen, not the layout box.
+    /// with while focused, and `rise` how far up it goes, so the page lines up with what is on
+    /// screen, not the layout box.
     func tvZoomSource(_ id: String, art: TVArtworkSource, radius: CGFloat = TVTokens.artRadius,
-                      lift: CGFloat = 1, anchor: UnitPoint = .center) -> some View {
-        modifier(TVZoomSourceMark(id: id, art: art, radius: radius, lift: lift, anchor: anchor))
+                      lift: CGFloat = 1, rise: CGFloat = 0, anchor: UnitPoint = .center) -> some View {
+        modifier(TVZoomSourceMark(id: id, art: art, radius: radius, lift: lift, rise: rise, anchor: anchor))
     }
 }
 
@@ -316,6 +315,7 @@ private struct TVZoomSourceMark: ViewModifier {
     let art: TVArtworkSource
     let radius: CGFloat
     let lift: CGFloat
+    let rise: CGFloat
     let anchor: UnitPoint
     @Environment(\.tvZoomSources) private var sources
     @Environment(\.tvZoomHeldSource) private var held
@@ -327,7 +327,7 @@ private struct TVZoomSourceMark: ViewModifier {
                 // Grow the box the way the focused view does, about its anchor.
                 let w = frame.width * lift, h = frame.height * lift
                 let drawn = CGRect(x: frame.minX - (w - frame.width) * anchor.x,
-                                   y: frame.minY - (h - frame.height) * anchor.y,
+                                   y: frame.minY - (h - frame.height) * anchor.y - rise,
                                    width: w, height: h)
                 sources?.sources[id] = .init(frame: drawn, art: art, radius: radius * lift, id: id, hub: sources)
             }

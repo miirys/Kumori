@@ -252,6 +252,13 @@ final class Settings: ObservableObject {
     /// The sensitivities the picker steps through, as multiples of the default pointer speed.
     static let mouseSensitivities: [Double] = [0.35, 0.5, 0.7, 1.0, 1.3, 1.6, 2.0]
 
+    /// Whether the background matches the game being looked at. Off, two soft lights wander there.
+    @Published var dynamicBackground: Bool { didSet { store.set(dynamicBackground, forKey: "dynamicBackground") } }
+
+    /// The picture each account goes by here, as an artwork address by user id. Kept on this
+    /// Apple TV only: NVIDIA has none.
+    @Published var portraits: [String: String] { didSet { store.set(portraits, forKey: "portraits") } }
+
     /// The mouse sensitivity as a percentage of the default, e.g. "70%".
     var mouseSensitivityLabel: String { "\(Int((mouseSensitivity * 100).rounded()))%" }
 
@@ -319,6 +326,8 @@ final class Settings: ObservableObject {
         audioLayout = AudioLayout(rawValue: store.string(forKey: "audioLayout") ?? "") ?? .auto
         storeChoice = store.dictionary(forKey: "storeChoice") as? [String: String] ?? [:]
         mouseSensitivity = (store.object(forKey: "mouseSensitivity") as? Double).flatMap { Self.mouseSensitivities.contains($0) ? $0 : nil } ?? 1.0
+        portraits = store.dictionary(forKey: "portraits") as? [String: String] ?? [:]
+        dynamicBackground = store.object(forKey: "dynamicBackground") as? Bool ?? true
         dlssModel = DlssModel(rawValue: store.string(forKey: "dlssModel") ?? "") ?? .game
         dlssQuality = DlssQuality(rawValue: store.string(forKey: "dlssQuality") ?? "") ?? .game
         dlssRays = store.bool(forKey: "dlssRays")

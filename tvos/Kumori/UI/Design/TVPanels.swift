@@ -19,6 +19,9 @@ extension TVColor {
     /// Ending something, on the light platter: #C4161C, 5.9:1 on the platter.
     static let dangerInk = Color(red: 0xC4 / 255, green: 0x16 / 255, blue: 0x1C / 255)
 
+    /// Nearly used up, such as the month's play time: #FFC74D.
+    static let low = Color(red: 1, green: 0xC7 / 255, blue: 0x4D / 255)
+
     /// The focused platter: white, a touch brighter at the top, as the system's are lit.
     static let platter = LinearGradient(colors: [Color(white: 0.98), Color(white: 0.89)],
                                         startPoint: .top, endPoint: .bottom)

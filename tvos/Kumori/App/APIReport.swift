@@ -251,6 +251,7 @@ struct APIReport {
                 "rayReconstruction": settings.dlssRays, "frameGeneration": settings.dlssFrames.label,
             ],
             "route4k": settings.route4k.map(\.rawValue) ?? "none",
+            "dynamicBackground": settings.dynamicBackground,
             "failedRoutes4k": settings.failedRoutes.map(\.rawValue).sorted(),
         ]
     }

@@ -101,7 +101,7 @@ The second half of the bug log: the interface, the account, library and settings
 
 ### Down from a card landed a card or two to the right
 - Cause: a row noted where the focused card was in the moment focus arrived, while the card on its left was still open and had not closed yet.
-- Fix: take off the width the closing card gives back, then note the place again once the row has settled (`TVExpandingShelf`).
+- Fix: take off the width the closing card gives back, then note the place again once the row has settled (`TVExpandingShelf`, since replaced by `TVTileShelf`).
 
 ### The four buttons on "The stream stopped" ran out of the panel
 - Cause: a fixed size row, wide enough for three. The fourth appears only when the game may still be running and a safer mode is on offer, so no screenshot showed it.
@@ -110,7 +110,7 @@ The second half of the bug log: the interface, the account, library and settings
 
 ### A card at the end of a row opened off the screen
 - Cause: Down onto a card near the right edge finds the row already in view, so the system does not scroll, and the card then opens to the right past the edge. Seen in the simulator.
-- Fix: the row scrolls with the card as it grows, holding its right edge on the safe edge (`TVExpandingShelf`).
+- Fix: the row scrolls with the card as it grows, holding its right edge on the safe edge (`TVExpandingShelf`, since replaced by `TVTileShelf`).
 
 ### Select on Account, Playtime, About or Controllers relied on the system to pick a row
 - Symptom: in the simulator, focus asked for that way stayed on the tab bar.
@@ -126,7 +126,7 @@ The second half of the bug log: the interface, the account, library and settings
 ### A focused card turned black when its wide picture was missing
 - Symptom: a card opened under focus and its poster faded out over nothing.
 - Cause: the wide picture counted as ready once its download had ended, also when it had failed or there was no address for it.
-- Fix: the poster stays unless the wide picture really came. One that failed is asked for again the next time the card opens (`TVExpandingCard`).
+- Fix: the poster stays unless the wide picture really came. One that failed is asked for again the next time the card opens (`TVExpandingCard`, since replaced by `TVGameTile`).
 - Avoid: "finished" is not "arrived". Check what a load returned.
 
 ### Back from a choice page jumped into it again

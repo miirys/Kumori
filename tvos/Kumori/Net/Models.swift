@@ -37,6 +37,9 @@ struct Game: Identifiable, Hashable {
     let boxArt: String?
     /// Landscape art for tiles.
     let banner: String?
+    /// The game's own logo, on nothing: the image server gives it as a picture with see-through
+    /// parts only when it isn't asked for a JPEG.
+    let logo: String?
     let variants: [Variant]
     let summary: String?
     /// In-game screenshots, for the game page's lower section. Often empty.
@@ -69,11 +72,11 @@ struct Game: Identifiable, Hashable {
     init?(_ j: J) {
         guard let id = j["id"].string, let title = j["title"].string else { return nil }
         let images = j["images"]
-        func image(_ width: Int, _ keys: String...) -> String? {
+        func image(_ width: Int, _ keys: String..., format: String = "jpg") -> String? {
             for k in keys {
                 guard let url = images[k].firstString?.trimmingCharacters(in: .whitespaces), !url.isEmpty else { continue }
                 // NVIDIA's image server resizes on request.
-                return url.contains("img.nvidiagrid.net") ? "\(url);f=jpg;w=\(width)" : url
+                return url.contains("img.nvidiagrid.net") ? "\(url);f=\(format);w=\(width)" : url
             }
             return nil
         }
@@ -81,9 +84,12 @@ struct Game: Identifiable, Hashable {
         self.title = title
         publisher = j["publisherName"].string ?? j["developerName"].string
         genres = j["genres"].array.compactMap(\.string).map(Self.genreLabel)
-        hero = image(3840, "MARQUEE_HERO_IMAGE", "HERO_IMAGE", "KEY_ART", "FEATURE_IMAGE", "SCREENSHOTS")
+        // The marquee is a strip only 620 lines high for most games, which the image server
+        // enlarges to whatever is asked for. The hero has the shape of a screen.
+        hero = image(3840, "HERO_IMAGE", "MARQUEE_HERO_IMAGE", "SCREENSHOTS", "KEY_ART", "FEATURE_IMAGE")
         boxArt = image(720, "GAME_BOX_ART", "KEY_IMAGE")
         banner = image(1280, "TV_BANNER", "KEY_ART", "HERO_IMAGE", "FEATURE_IMAGE")
+        logo = image(640, "GAME_LOGO", format: "webp")
         var seen = Set<String>()
         screenshots = images["SCREENSHOTS"].array.compactMap { s -> String? in
             guard let url = s.string?.trimmingCharacters(in: .whitespaces), !url.isEmpty, seen.insert(url).inserted else { return nil }

@@ -22,10 +22,16 @@ final class AppFocusTests: XCTestCase {
         check(app, is: "hero-details", "Right from Resume")
         FixtureHarness.press(.right)
         check(app, is: "hero-end", "Right from Details")
+        // Past the last button the banner turns to the next game, which has nothing to end.
         FixtureHarness.press(.right)
-        check(app, is: "hero-end", "Right from the last button stays put")
-        FixtureHarness.press(.left, times: 2)
-        check(app, is: "hero-play", "Left twice back to Resume")
+        Thread.sleep(forTimeInterval: 0.8)
+        check(app, is: "hero-details", "Right from End Game turns the banner")
+        FixtureHarness.press(.left)
+        check(app, is: "hero-play", "Left to the next game's Play")
+        FixtureHarness.press(.left)
+        Thread.sleep(forTimeInterval: 0.8)
+        check(app, is: "hero-play", "Left from Play turns back to the running game")
+        XCTAssertTrue(app.buttons["hero-end"].exists, "Turned back, the running game can be ended")
 
         FixtureHarness.press(.up)
         checkTabBar(app, "Up from Resume reaches the tab bar")
@@ -75,6 +81,12 @@ final class AppFocusTests: XCTestCase {
         check(app, is: "hero-play", "starts on Play")
         FixtureHarness.press(.right)
         check(app, is: "hero-details", "Right from Play")
+        let dots = app.descendants(matching: .any)["hero-dots"].firstMatch
+        let first = dots.label
+        FixtureHarness.press(.right)
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertNotEqual(dots.label, first, "Right from Details didn't turn the banner")
+        check(app, is: "hero-details", "the turned banner keeps focus on Details")
         FixtureHarness.press(.down)
         check(app, hasPrefix: "lockup-", "Down from Details reaches a shelf")
         FixtureHarness.press(.up)
@@ -141,7 +153,7 @@ final class AppFocusTests: XCTestCase {
 
     /// Select on a category goes into its page, whichever page it is.
     func testSelectEntersEveryCategory() {
-        for name in ["stream", "dlss", "controllers", "account", "playtime", "about", "debug"] {
+        for name in ["stream", "sound", "playing", "dlss", "controllers", "appearance", "playtime", "about", "account"] {
             let app = FixtureHarness.launch("app-settings")
             enter(app, "settings-\(name)")
             FixtureHarness.press(.menu)
@@ -152,12 +164,12 @@ final class AppFocusTests: XCTestCase {
 
     /// Goes down the categories to `id` and presses Select, then waits for focus to be in its page.
     private func enter(_ app: XCUIApplication, _ id: String, line: UInt = #line) {
-        let rail = ["stream", "dlss", "controllers", "account", "playtime", "about", "debug", "sign-out"].map { "settings-" + $0 }
+        let rail = ["stream", "sound", "playing", "dlss", "controllers", "appearance", "playtime", "about", "account", "sign-out"].map { "settings-" + $0 }
         // A page opened by the fixture may already have focus: come out to the categories.
         // Down first: Left on the tab bar would change tabs.
         XCTAssertTrue(pressUntil(app, .down, times: 1) { rail.contains($0) } || pressUntil(app, .left, times: 3) { rail.contains($0) },
                       "Never reached the categories (on \(focused(app)))", line: line)
-        if !pressUntil(app, .down, times: 8, { $0 == id }) { _ = pressUntil(app, .up, times: 8) { $0 == id } }
+        if !pressUntil(app, .down, times: 10, { $0 == id }) { _ = pressUntil(app, .up, times: 10) { $0 == id } }
         check(app, is: id, "on the category", line: line)
         FixtureHarness.press(.select)
         Thread.sleep(forTimeInterval: 1.0)
@@ -185,7 +197,7 @@ final class AppFocusTests: XCTestCase {
         let app = FixtureHarness.launch("app-settings")
         reachContent(app, prefix: "settings-")
         check(app, is: "settings-stream", "starts on Stream")
-        let order = ["settings-dlss", "settings-controllers", "settings-account", "settings-playtime", "settings-about", "settings-debug"]
+        let order = ["sound", "playing", "dlss", "controllers", "appearance", "playtime", "about", "account", "sign-out"].map { "settings-" + $0 }
         for id in order {
             FixtureHarness.press(.down)
             check(app, is: id, "Down to \(id)")
@@ -201,16 +213,56 @@ final class AppFocusTests: XCTestCase {
         FixtureHarness.press(.select)
         XCTAssertTrue(app.buttons["settings-mode"].waitForExistence(timeout: 3), "Stream page didn't open")
         check(app, is: "settings-mode", "Stream page starts on Resolution")
-        for id in ["settings-fps", "settings-codec", "settings-bitrate", "settings-show-stats"] {
+        for id in ["settings-fps", "settings-bitrate", "settings-codec", "settings-region"] {
             FixtureHarness.press(.down)
             check(app, is: id, "Down to \(id)")
         }
-        let before = app.buttons["settings-show-stats"].value as? String
-        FixtureHarness.press(.select)
-        let after = app.buttons["settings-show-stats"].value as? String
-        XCTAssertNotEqual(before, after, "Select on Show Stats didn't switch it (\(before ?? "nil"))")
         FixtureHarness.press(.menu)
         check(app, is: "settings-stream", "Back from the Stream page returns to the Stream row")
+    }
+
+    /// The lights are put into the system's tab bar, which a later tvOS may build another way.
+    func testTheOpenTabIsLit() {
+        let app = FixtureHarness.launch("app-home")
+        let tree = app.staticTexts["bar-tree"].label
+        let note = XCTAttachment(string: tree)
+        note.lifetime = .keepAlways
+        add(note)
+        print(tree)
+        XCTAssertTrue(tree.contains("(lit)"), "The open tab wasn't found in the bar:\n\(tree)")
+    }
+
+    /// Rows that change in place: a switch and one that steps through its values.
+    func testSettingsWhilePlaying() {
+        let app = FixtureHarness.launch("app-settings")
+        enter(app, "settings-playing")
+        check(app, is: "settings-show-stats", "starts on Stats")
+        for (id, below) in [("settings-show-stats", 0), ("settings-stats-position", 1), ("settings-save-game", 1)] {
+            FixtureHarness.press(.down, times: below)
+            check(app, is: id, "Down to \(id)")
+            let before = app.buttons[id].value as? String
+            FixtureHarness.press(.select)
+            Thread.sleep(forTimeInterval: 0.4)
+            let after = app.buttons[id].value as? String
+            XCTAssertNotEqual(before, after, "Select on \(id) didn't change it (\(before ?? "nil"))")
+        }
+        FixtureHarness.press(.menu)
+        check(app, is: "settings-playing", "Back returns to While Playing")
+    }
+
+    /// About leads to Debug, and Back comes out one step at a time.
+    func testDebugOpensFromAbout() {
+        let app = FixtureHarness.launch("app-settings")
+        enter(app, "settings-about")
+        XCTAssertTrue(pressUntil(app, .down, times: 14) { $0 == "settings-debug" }, "Never reached Debug (on \(focused(app)))")
+        FixtureHarness.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertNotEqual(focused(app), "settings-debug", "Select didn't open Debug")
+        FixtureHarness.press(.menu)
+        Thread.sleep(forTimeInterval: 1.0)
+        check(app, is: "settings-debug", "Back from Debug returns to its row")
+        FixtureHarness.press(.menu)
+        check(app, is: "settings-about", "and then to About")
     }
 
     /// Back twice in quick succession from a choice page ends on the category, not on the row
@@ -351,6 +403,24 @@ final class AppFocusTests: XCTestCase {
             check(app, is: "detail-play", "The next page, after Back at \(wait) s")
             closePage()
             check(app, hasPrefix: "lockup-", "Back on the library after \(wait) s")
+        }
+        app.terminate()
+    }
+
+    /// Pages opened, turned back and opened again, one after another, each looked at the moment
+    /// it has gone. The app once stopped answering right there, for good.
+    func testPagesOpenedAndClosedManyTimes() {
+        let app = FixtureHarness.launch("app-library")
+        reachContent(app, prefix: "lockup-")
+        continueAfterFailure = false
+        for i in 1...25 {
+            XCUIRemote.shared.press(.select)
+            XCUIRemote.shared.press(.menu)
+            Thread.sleep(forTimeInterval: 0.1)
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: 2.5)
+            if focused(app).hasPrefix("detail-") { closePage() }
+            check(app, hasPrefix: "lockup-", "Page #\(i) closed")
         }
         app.terminate()
     }
