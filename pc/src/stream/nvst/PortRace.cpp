@@ -28,8 +28,9 @@ static constexpr auto Round = 75ms;
 // Far routers answer only a dozen or so at once, so after the first round only the best are asked.
 static constexpr std::size_t Finalists = 4;
 static constexpr int Rounds = 4;
-// Less than this is chance, and more so where a single answer has to do.
-static constexpr double WorthIt = 2, WorthItOnce = 4;
+// Less than this is chance. One answer will do: a port's answers stay within 1 ms or so of each other,
+// and the odd one out is late, never early.
+static constexpr double WorthIt = 2;
 
 static double middle(std::vector<double> v)
 {
@@ -77,13 +78,11 @@ std::unique_ptr<Udp> PortRace::take()
         m_told += ' ' + QByteArray::number(ms, 'f', 1) + '/' + QByteArray::number(m_runners[i].ms.size());
         if (ms < 0) continue;
         all.push_back(ms);
-        // One that has proven itself goes before one that answered once.
-        const bool proven = m_runners[i].ms.size() > 1, before = least >= 0 && m_runners[best].ms.size() > 1;
-        if (least < 0 || (proven == before ? ms < least : proven)) best = i, least = ms;
+        if (least < 0 || ms < least) best = i, least = ms;
     }
     // A first one that went unanswered is taken to be like most.
     const double first = m_runners[0].ms.empty() ? middle(all) : middle(m_runners[0].ms);
-    if (least < 0 || first - least < (m_runners[best].ms.size() > 1 ? WorthIt : WorthItOnce)) best = 0;
+    if (least < 0 || first - least < WorthIt) best = 0;
     m_told += " | took number " + QByteArray::number(best + 1);
     auto chosen = std::move(m_runners[best].socket);
     m_runners.clear();
