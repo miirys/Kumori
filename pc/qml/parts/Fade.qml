@@ -5,12 +5,13 @@ import Kumori
 Item {
     id: fade
     property bool on: false
+    property bool held: false // stays as it is while it takes its own leave
     property alias sourceComponent: loader.sourceComponent
     property alias item: loader.item
     property int span: 250
-    opacity: on ? 1 : 0
+    opacity: on || held ? 1 : 0
     visible: opacity > 0
     enabled: on
     Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : fade.span; easing.type: Easing.InOutQuad } }
-    Loader { id: loader; anchors.fill: parent; active: fade.on || fade.opacity > 0 }
+    Loader { id: loader; anchors.fill: parent; active: fade.on || fade.held || fade.opacity > 0 }
 }

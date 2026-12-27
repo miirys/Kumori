@@ -46,8 +46,10 @@ public:
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
     bool pointerSeen() const override { return m_cursors.seen(); }
-    void cursor(CursorSource source, View payload)
+    void cursor(int generation, CursorSource source, View payload)
     {
+        std::shared_lock hold(m_lock);
+        if (generation != m_generation) return;
         // How each message begins, for the log.
         const QByteArray start = QByteArray(reinterpret_cast<const char*>(payload.data()), std::min<qsizetype>(qsizetype(payload.size()), 12)).toHex(' ');
         if (m_noted < 60 && std::exchange(m_lastStart, start) != start) {
@@ -61,12 +63,21 @@ public:
     {
         std::unique_lock hold(m_lock);
         m_run = run;
-        if (!run) m_version = 0;
+        if (!run) {
+            ++m_generation;
+            m_version = 0;
+        }
     }
-    void setVersion(int v) { m_version = v; }
+    int generation() const { return m_generation; }
+    void setVersion(int generation, int v)
+    {
+        std::shared_lock hold(m_lock);
+        if (generation == m_generation) m_version = v;
+    }
 
 private:
     std::atomic<int> m_version{0};
+    int m_generation = 0;
     mutable std::shared_mutex m_lock;
     NvstRun* m_run = nullptr;
     CursorInbox m_cursors;
@@ -86,7 +97,7 @@ NvstEngine::~NvstEngine()
 {
     // The application may be closing, so there may be no event loop left to wait with.
     m_over = true;
-    if (m_rtsps && m_agreed) m_rtsps->sayAndLeave("TEARDOWN", m_address, m_common);
+    if (m_rtsps && m_agreed && !m_handedOver) m_rtsps->sayAndLeave("TEARDOWN", m_address, m_common);
     takeDown();
     m_down.waitForFinished();
     delete std::exchange(m_rtsps, nullptr);
@@ -99,6 +110,8 @@ Codec NvstEngine::pick() const
     if (m_config.codec == u"h264") return Codec::H264;
     if (m_config.codec == u"hevc") return Codec::Hevc;
     if (m_config.codec == u"av1") return Codec::Av1;
+    // NVIDIA's own app has ten bits in HEVC. Whether the rigs do it in AV1 is not known.
+    if (m_config.deep) return Codec::Hevc;
     auto best = hardware::preferred({m_config.mode.width, m_config.mode.height}, m_config.mode.fps);
     if (m_config.way == EngineConfig::AppleTv && !best.empty()) best.erase(best.begin()); // it had its chance
     return best.empty() ? Codec::H264 : best.front();
@@ -122,13 +135,18 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
 {
     // Each of these comes from one of the stream's threads. The engine outlives them all, because
     // it waits for them when it goes.
-    const auto here = [this](auto work) { QMetaObject::invokeMethod(this, std::move(work), Qt::QueuedConnection); };
-    NvstRun::Events e;
-    e.inputVersion = [this, here](int version) {
-        m_link->setVersion(version);
-        here([this] { if (!m_over) emit inputReady(); });
+    const int generation = m_link->generation();
+    const auto here = [this, generation](auto work) {
+        QMetaObject::invokeMethod(this, [this, generation, work = std::move(work)] {
+            if (!m_over && m_link->generation() == generation) work();
+        }, Qt::QueuedConnection);
     };
-    e.cursor = [link = std::weak_ptr(m_link)](InputLink::CursorSource source, View payload) { if (const auto l = link.lock()) l->cursor(source, payload); };
+    NvstRun::Events e;
+    e.inputVersion = [this, here, generation](int version) {
+        m_link->setVersion(generation, version);
+        here([this] { emit inputReady(); });
+    };
+    e.cursor = [link = std::weak_ptr(m_link), generation](InputLink::CursorSource source, View payload) { if (const auto l = link.lock()) l->cursor(generation, source, payload); };
     e.rumble = [this, here](View payload) {
         for (const auto& r : readRumble(payload)) here([this, r] { emit rumble(r.slot, r.low, r.high, r.ms); });
     };
@@ -136,7 +154,9 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
     e.ended = [this, here](std::uint32_t why) {
         here([this, why] {
             if (!m_live) qCInfo(nvstLog).noquote() << "the rig ended it before a picture came:" << QString::number(why, 16) << "|" << m_shape;
-            if (why == 0x8003000e) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s, Ending::Paused);
+            // Another client connected, or the account signed in somewhere else.
+            if (why == 0x8003001e || why == 0x80030016) fail(u"The session was taken over by another device."_s, u"taken over, %1"_s.arg(why, 0, 16), Ending::Taken);
+            else if (why == 0x8003000e) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s, Ending::Paused);
             else fail(u"The rig ended the stream."_s, u"ended by the rig, %1"_s.arg(why, 0, 16), Ending::Over);
         });
     };
@@ -310,7 +330,11 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         ours.videoPort = peer.port;
         ours.chroma = m_config.way == EngineConfig::AppleTv ? 1 : 0;
         ours.shared = shared;
+        ours.deep = m_config.deep && m_codec == Codec::Hevc && !ours.chroma;
         ours.strips = rig.strips;
+        ours.finerHud = m_config.session.finerHud;
+        qCInfo(nvstLog) << "bits:" << (ours.deep ? 10 : 8);
+        qCInfo(nvstLog) << "finer signs and text:" << (ours.finerHud ? "on" : m_config.session.finerHud ? "left out" : "not offered");
         a = co_await rtsps->ask("ANNOUNCE", m_address, with({{"Content-Type", "application/sdp"}}), nvst::announcement(ours));
         if (gone()) co_return refuse(u"called off"_s);
         if (a.code != 200) co_return refuse(u"ANNOUNCE gave %1"_s.arg(a.code));
@@ -383,10 +407,10 @@ void NvstEngine::watch()
     }
 }
 
-void NvstEngine::setMuted(bool muted)
+void NvstEngine::setVolume(float volume)
 {
-    m_config.muted = muted;
-    if (m_run) m_run->bundle().setMuted(muted);
+    m_config.volume = volume;
+    if (m_run) m_run->bundle().setVolume(volume);
 }
 
 void NvstEngine::requestKeyframe()
@@ -431,7 +455,7 @@ QFuture<void> NvstEngine::close()
     QList<QFuture<void>> ends;
     if (m_down.isStarted()) ends << m_down;
     // The rig has to have let go of the session before it can be picked up again.
-    if (m_rtsps && std::exchange(m_agreed, false)) ends << m_rtsps->ask("TEARDOWN", m_address, m_common, {}, 2000).then([](const QFuture<Rtsps::Answer>&) {});
+    if (m_rtsps && std::exchange(m_agreed, false) && !m_handedOver) ends << m_rtsps->ask("TEARDOWN", m_address, m_common, {}, 2000).then([](const QFuture<Rtsps::Answer>&) {});
     if (ends.isEmpty()) return QtFuture::makeReadyVoidFuture();
     return QtFuture::whenAll(ends.begin(), ends.end()).then([](const QList<QFuture<void>>&) {});
 }

@@ -25,9 +25,9 @@ namespace kumori {
 class Bundle {
 public:
     // The rig knows each channel by its number as well as its name.
-    enum Channel : std::uint16_t { Control = 0, LooseControl = 6, Input = 10 };
+    enum Channel : std::uint16_t { Control = 0, Custom = 2, LooseControl = 6, Input = 10 };
 
-    Bundle(int channels, bool muted) : m_wanted(channels), m_muted(muted) {}
+    Bundle(int channels, float volume) : m_wanted(channels), m_volume(volume) {}
     ~Bundle();
 
     bool open();
@@ -45,7 +45,7 @@ public:
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
     // The rig has said yes to every channel a stream needs.
     bool ready() const { return m_asking && (m_open & m_asking) == m_asking; }
-    void setMuted(bool muted);
+    void setVolume(float volume);
     // The rig may change what it sends during a game.
     void setLayout(const AudioLayout& layout);
     int audioChannels() const { return m_heard; }
@@ -85,7 +85,7 @@ private:
     void fail(const char* why);
 
     const int m_wanted;
-    std::atomic<bool> m_muted;
+    std::atomic<float> m_volume;
     Udp m_socket;
     NvstDeal m_deal;
     std::string m_fingerprint;

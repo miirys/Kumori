@@ -77,14 +77,14 @@ private:
 class WebRtcMedia final : public rtc::MediaHandler {
 public:
     WebRtcMedia(const EngineConfig& c, const sdp::Offer& o)
-        : m_audioPayload(o.audioPayload), m_decoder(o.codec, QSize(c.mode.width, c.mode.height), c.feed),
+        : m_audioPayload(o.audioPayload),
           m_video({o.codec, o.payload, o.resend, o.feedbackExtension, o.wantsBitrate, c.kbps},
                   [this](AccessUnit u) {
                       ++m_frames;
                       m_decoder.submit(std::move(u));
                   },
                   [this](Bytes b) { report(std::move(b)); }),
-          m_muted(c.muted)
+          m_decoder(o.codec, QSize(c.mode.width, c.mode.height), c.feed), m_volume(c.volume)
     {
         m_decoder.onKeyframeNeeded = [this] { m_video.askForKeyframe(); };
         m_chase = std::thread([this] { chase(); });
@@ -122,11 +122,11 @@ public:
     }
     void setRtt(double ms) { m_rtt = ms; }
     double rtt() const { return m_rtt; }
-    void setMuted(bool on)
+    void setVolume(float volume)
     {
         std::scoped_lock hold(m_lock);
-        m_muted = on;
-        if (m_audio) m_audio->setMuted(on);
+        m_volume = volume;
+        if (m_audio) m_audio->setVolume(volume);
     }
     void askForKeyframe() { m_video.askForKeyframe(); }
     const VideoDecoder& decoder() const { return m_decoder; }
@@ -169,9 +169,12 @@ private:
     void chase()
     {
         // Opening the sound device can take a moment, so it happens here.
-        auto audio = std::make_unique<AudioOut>(AudioLayout{}, m_muted);
         std::unique_lock hold(m_lock);
-        audio->setMuted(m_muted);
+        const float volume = m_volume;
+        hold.unlock();
+        auto audio = std::make_unique<AudioOut>(AudioLayout{}, volume);
+        hold.lock();
+        audio->setVolume(m_volume);
         m_audio = std::move(audio);
         while (!m_quit) {
             m_wake.wait_for(hold, std::chrono::milliseconds(4));
@@ -188,13 +191,14 @@ private:
     const int m_audioPayload;
     std::atomic<qint64> m_frames{0};
     std::atomic<double> m_rtt{-1};
-    VideoDecoder m_decoder;
     RtpVideo m_video;
+    VideoDecoder m_decoder; // can ask the receiver for a keyframe until its thread stops
     std::mutex m_lock, m_trackLock;
     std::condition_variable m_wake;
     std::shared_ptr<rtc::Track> m_track, m_sendTrack;
     std::unique_ptr<AudioOut> m_audio;
-    bool m_muted, m_quit = false;
+    float m_volume;
+    bool m_quit = false;
     std::thread m_chase;
 };
 
@@ -494,16 +498,21 @@ void WebRtcEngine::heard(const QByteArray& message)
     for (const auto& e : events) emit rumble(e.slot, e.low, e.high, e.ms);
 }
 
-void WebRtcEngine::setMuted(bool muted)
+void WebRtcEngine::setVolume(float volume)
 {
-    m_config.muted = muted;
-    if (m_media) m_media->setMuted(muted);
+    m_config.volume = volume;
+    if (m_media) m_media->setVolume(volume);
 }
 
 void WebRtcEngine::requestKeyframe()
 {
     if (m_media) m_media->askForKeyframe();
     if (m_signaling) m_signaling->askForKeyframe();
+}
+
+qint64 WebRtcEngine::packetsReceived() const
+{
+    return m_media ? m_media->counters().packets : 0;
 }
 
 StreamStats WebRtcEngine::stats()

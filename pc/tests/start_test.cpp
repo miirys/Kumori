@@ -11,17 +11,22 @@
 #include "pretend.h"
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
+#include "stream/media/VideoDecoder.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSemaphore>
 #include <QSslKey>
 #include <QSslServer>
 #include <QSslSocket>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
+#include <csignal>
 
 using namespace kumori;
 using namespace Qt::StringLiterals;
@@ -39,6 +44,11 @@ class StartTest : public QObject {
     QByteArray m_pointer;   // POINTER for the native rigs
     QByteArray m_kept;      // what the last one kept of its pointer settings
     bool m_alive = false;
+    int m_status = 3, m_checksUntilReturn = 0;
+    QString m_rigMode;
+    bool m_deep = false;     // ten bits were asked for, and the service agrees to them
+    bool m_deepFails = false; // but the rig sends no picture then
+    QString m_clip;
     QJsonObject m_place;
 
     std::unique_ptr<Settings> settings;
@@ -58,9 +68,11 @@ class StartTest : public QObject {
         auto p = std::make_unique<QProcess>();
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert(u"POINTER"_s, QString::fromUtf8(m_pointer));
+        if (!m_rigMode.isEmpty()) env.insert(u"RIG"_s, m_rigMode);
         if (native && !m_kept.isEmpty()) env.insert(u"KEPT"_s, QString::fromUtf8(m_kept));
+        if (m_deep && m_deepFails) env.insert(u"RIG"_s, u"silent"_s);
         p->setProcessEnvironment(env);
-        const QString beside = QCoreApplication::applicationDirPath(), clip = qEnvironmentVariable("CLIP");
+        const QString beside = QCoreApplication::applicationDirPath(), clip = m_clip;
         if (native) p->start(beside + u"/rig"_s, {u"--serve"_s, clip, m_dir.path(), u"0"_s, u"0"_s});
         else p->start(beside + u"/webrig"_s, {u"--serve"_s, clip, m_dir.path()});
         p->waitForReadyRead(5000);
@@ -83,14 +95,15 @@ class StartTest : public QObject {
             const bool native = !body.contains("GSStreamerType");
             m_asked << QString::fromUtf8(method) + (native ? u" native"_s : u" web"_s);
             m_alive = true;
+            m_deep = body.contains("\"bitDepth\":1");
             makeRig(native);
         } else if (method != "GET") {
             m_asked << QString::fromUtf8(method);
         }
-        const QJsonObject s{{u"sessionId"_s, u"s1"_s}, {u"status"_s, m_alive ? 3 : 0}, {u"connectionInfo"_s, QJsonArray{m_place}},
+        const QJsonObject s{{u"sessionId"_s, u"s1"_s}, {u"sessionRequestData"_s, QJsonObject{{u"appId"_s, u"100"_s}}}, {u"status"_s, m_alive ? m_status : 0}, {u"connectionInfo"_s, QJsonArray{m_place}}, {u"finalizedStreamingFeatures"_s, QJsonObject{{u"bitDepth"_s, m_deep ? 1 : 0}}},
                             {u"iceServerConfiguration"_s, QJsonObject{{u"iceServers"_s, QJsonArray{QJsonObject{{u"urls"_s, u"stun:127.0.0.1:9"_s}}}}}}};
         Q_UNUSED(head)
-        return QJsonDocument(QJsonObject{{u"requestStatus"_s, QJsonObject{{u"statusCode"_s, 1}}}, {u"session"_s, s}}).toJson(QJsonDocument::Compact);
+        return QJsonDocument(QJsonObject{{u"requestStatus"_s, QJsonObject{{u"statusCode"_s, 1}}}, {u"session"_s, s}, {u"sessions"_s, m_alive ? QJsonArray{s} : QJsonArray()}}).toJson(QJsonDocument::Compact);
     }
 
     static Game game()
@@ -157,7 +170,12 @@ private slots:
                 if (buffer.size() < head + 4 + length) return;
                 const QByteArray whole = std::exchange(buffer, {});
                 const QByteArray out = answer(whole.first(whole.indexOf(' ')), whole.first(head), whole.sliced(head + 4));
-                s->write("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+                const auto reply = [s, out] { s->write("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out); };
+                if (m_checksUntilReturn && whole.startsWith("GET /v2/session ") && !--m_checksUntilReturn) {
+                    ::kill(pid_t(m_rigs.back()->processId()), SIGCONT);
+                    m_alive = true;
+                    QTimer::singleShot(250, s, reply);
+                } else reply();
             });
         });
         connect(&m_draw, &QTimer::timeout, this, [this] {
@@ -173,6 +191,11 @@ private slots:
         m_said.clear();
         m_kept.clear();
         m_pointer.clear();
+        m_rigMode.clear();
+        m_status = 3;
+        m_checksUntilReturn = 0;
+        m_deep = m_deepFails = false;
+        m_clip = qEnvironmentVariable("CLIP");
         open();
     }
     void cleanup()
@@ -183,6 +206,22 @@ private slots:
         close();
         for (auto& r : m_rigs) r->kill(), r->waitForFinished();
         m_rigs.clear();
+    }
+
+    void missingFromTheCatalogue()
+    {
+        model->m_listed = {{u"s1"_s, u"100"_s, 3, {}, {}}, {u"s2"_s, u"200"_s, 3, {}, {}}};
+        model->showSessions();
+        QVERIFY(model->heroRunning());
+        QVERIFY(!model->hero().valid());
+        const auto target = model->bannerToEnd();
+        std::reverse(model->m_listed.begin(), model->m_listed.end());
+        model->showSessions();
+        const auto session = model->sessionFor(target);
+        QVERIFY(session);
+        QCOMPARE(session->sessionId, u"s1"_s);
+        model->hideWhileEnding(u"s1"_s);
+        QVERIFY(!model->sessionFor(target));
     }
 
     void theRigNamesItsPointer()
@@ -212,6 +251,193 @@ private slots:
         QTest::qWait(2000);
         QVERIFY(live());
         QCOMPARE(m_asked, QStringList{u"POST native"_s});
+    }
+    // Ten bits, which need a video chip and a clip of their own: CLIP_DEEP, in HEVC.
+    void tenBits_data()
+    {
+        QTest::addColumn<bool>("fails");
+        QTest::newRow("with a picture") << false;
+        QTest::newRow("without one") << true;
+    }
+    void tenBits()
+    {
+        QFETCH(bool, fails);
+        m_clip = qEnvironmentVariable("CLIP_DEEP");
+        if (!QFile::exists(m_clip) || !hardware::decodesDeep(Codec::Hevc, {2560, 1440})) QSKIP("no clip or no chip for it");
+        m_deepFails = fails;
+        settings->keep("codec", u"hevc"_s);
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 25000));
+        for (auto& r : m_rigs) read(*r);
+        QVERIFY(m_said.contains("10 bits"));
+        QCOMPARE(m_said.contains("8 bits"), fails);
+        QCOMPARE(settings->deepFailed(), fails);
+        QCOMPARE(m_asked, fails ? QStringList({u"POST native"_s, u"PUT native"_s}) : QStringList{u"POST native"_s});
+    }
+    void tenBitsAfterChangingMode()
+    {
+        const auto deep = qEnvironmentVariable("CLIP_DEEP");
+        if (!QFile::exists(deep) || !hardware::decodesDeep(Codec::Hevc, {2560, 1440})) QSKIP("no clip or no chip for it");
+        settings->keep("lines", 1080);
+        settings->keep("fps", 120);
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        m_deepFails = true;
+        m_clip = deep;
+        settings->keep("codec", u"hevc"_s);
+        player->changeStream(1440, 60, 0);
+        QVERIFY(wait([this] { return live(); }, 25000));
+        QCOMPARE(player->asked(), QSize(1440, 60));
+        QVERIFY(settings->deepFailed());
+        QVERIFY(!m_deep);
+        QCOMPARE(m_asked, QStringList({u"POST native"_s, u"PUT native"_s, u"PUT native"_s}));
+    }
+    // With B pictures in CLIP the decoder holds the first one back.
+    void firstPicture()
+    {
+        QFile clip(m_clip);
+        QVERIFY(clip.open(QIODevice::ReadOnly));
+        const auto pictures = picturesOf(clip.readAll());
+        QVERIFY(!pictures.empty());
+        QSemaphore ready;
+        VideoDecoder::Stamp first;
+        VideoDecoder decoder(Codec::H264, {1280, 720}, std::make_shared<PictureFeed>());
+        decoder.onDecoded = [&](const VideoDecoder::Stamp& stamp) {
+            if (!first.frame) {
+                first = stamp;
+                ready.release();
+            }
+        };
+        const auto start = PictureFeed::Clock::now();
+        for (std::size_t i = 0; i < pictures.size() && i < 12; ++i) {
+            const auto& p = pictures[i];
+            decoder.submit({Bytes(p.begin(), p.end()), i == 0, std::uint32_t(i + 1), start + std::chrono::milliseconds(i)});
+        }
+        QVERIFY(ready.tryAcquire(1, 5000));
+        QCOMPARE(first.frame, 1u);
+        QCOMPARE(first.bytes, std::uint32_t(pictures.front().size()));
+        QCOMPARE(first.came, start);
+    }
+    void pacingAfterGap()
+    {
+        m_rigMode = u"gap"_s;
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QVERIFY(wait([this] {
+            read(*m_rigs.back());
+            return m_said.contains("pacing after gap");
+        }, 6000));
+        QVERIFY(!m_said.contains("a wrong pacing report"));
+    }
+    void changingDisplays()
+    {
+        StreamStats s;
+        s.width = 2560;
+        s.height = 1440;
+        s.targetFps = 120;
+        player->showFixture(Player::Phase::Live, {}, 0, game(), s, false);
+        const auto feed = player->feed();
+        const auto pair = [&] {
+            const auto now = PictureFeed::Clock::now();
+            feed->offer({}, {}, now);
+            feed->offer({}, {}, now);
+            bool more = false;
+            feed->take(more, now);
+            return more;
+        };
+        player->setDisplay({}, 120);
+        QVERIFY(pair());
+        player->setDisplay({}, 60);
+        QVERIFY(!pair());
+    }
+    void takenOver()
+    {
+        m_rigMode = u"taken"_s;
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 14000));
+        QVERIFY(player->takenOver());
+        QVERIFY(player->holdsSession()); // for Play Here
+        QTest::qWait(1000);
+        QVERIFY(m_alive);
+        QCOMPARE(m_asked, QStringList{u"POST native"_s});
+    }
+    // Its line for words has long been down, so that says nothing about a gap in the pictures.
+    void gapWithoutALine()
+    {
+        m_rigMode = u"mute"_s;
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QTest::qWait(7000);
+        read(*m_rigs.back());
+        QVERIFY(m_said.contains("closed its line"));
+        QVERIFY(live());
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        QTest::qWait(5000);
+        ::kill(pid_t(m_rigs.back()->processId()), SIGCONT);
+        QTest::qWait(2000);
+        QVERIFY(live());
+    }
+    // The rig falls silent, but the service has the game running: it went to another device.
+    void takenWithoutAWord()
+    {
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 18000));
+        QVERIFY(player->takenOver());
+        QVERIFY(player->holdsSession());
+    }
+    void overWithoutAWord()
+    {
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        m_alive = false;
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 14000));
+        QVERIFY(!player->takenOver());
+        QVERIFY(!player->failed());
+    }
+    void paused_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::newRow("4") << 4;
+        QTest::newRow("5") << 5;
+        QTest::newRow("6") << 6;
+    }
+    void paused()
+    {
+        QFETCH(int, status);
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        m_status = status;
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 14000));
+        QVERIFY(player->failed());
+        QVERIFY(player->holdsSession());
+        QVERIFY(!player->takenOver());
+    }
+    void pictureBeforeReply()
+    {
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        m_alive = false;
+        m_checksUntilReturn = 2;
+        QVERIFY(wait([this] { return m_alive; }, 12000));
+        QTest::qWait(1500);
+        QVERIFY(live());
+    }
+    // A cable that was pulled says nothing about another device.
+    void hiccup()
+    {
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        QTest::qWait(9500);
+        ::kill(pid_t(m_rigs.back()->processId()), SIGCONT);
+        QTest::qWait(4000);
+        QVERIFY(live());
     }
     void closingKeepsTheGame()
     {

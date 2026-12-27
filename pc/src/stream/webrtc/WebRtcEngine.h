@@ -32,10 +32,11 @@ public:
 
     void start() override;
     QFuture<void> close() override;
-    void setMuted(bool muted) override;
+    void setVolume(float volume) override;
     void requestKeyframe() override;
     std::shared_ptr<InputLink> input() override;
     StreamStats stats() override;
+    qint64 packetsReceived() const override;
 
 private:
     void signIn();

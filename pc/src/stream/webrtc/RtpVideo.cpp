@@ -203,7 +203,7 @@ void RtpVideo::packet(View rtp, Clock::time_point now)
     const bool marker = b1 & 0x80;
 
     {
-        std::scoped_lock hold(m_lock);
+        std::unique_lock hold(m_lock);
         if (transport) {
             std::int64_t s = *transport;
             if (m_arrivalHighest) s = *m_arrivalHighest + std::int16_t(std::uint16_t(*transport) - std::uint16_t(*m_arrivalHighest));
@@ -230,13 +230,25 @@ void RtpVideo::packet(View rtp, Clock::time_point now)
             // A resent packet starts with the number it had the first time.
             store(extend(std::uint16_t(payload[0] << 8 | payload[1])), timestamp, marker, payload.subspan(2), now, true);
         }
+        dispatch(hold);
     }
+}
+
+// A packet and a timeout can each finish a picture. Whoever started handing them on
+// keeps going until both lots have reached the decoder.
+void RtpVideo::dispatch(std::unique_lock<std::mutex>& hold)
+{
+    if (m_sending || m_ready.empty()) return;
+    m_sending = true;
     std::vector<AccessUnit> ready;
-    {
-        std::scoped_lock hold(m_lock);
+    while (!m_ready.empty()) {
         ready.swap(m_ready);
+        hold.unlock();
+        for (auto& u : ready) m_onUnit(std::move(u));
+        ready.clear();
+        hold.lock();
     }
-    for (auto& u : ready) m_onUnit(std::move(u));
+    m_sending = false;
 }
 
 void RtpVideo::store(std::int64_t s, std::uint32_t timestamp, bool marker, View payload, Clock::time_point now, bool resent)
@@ -322,9 +334,8 @@ void RtpVideo::giveUp(Clock::time_point now)
 
 void RtpVideo::tick(Clock::time_point now, double rttMs)
 {
-    std::vector<AccessUnit> ready;
     {
-        std::scoped_lock hold(m_lock);
+        std::unique_lock hold(m_lock);
         if (!m_highest) return;
         // What the rig really took the last few times beats any other measure.
         const double way = m_resendMs > 0 ? m_resendMs : rttMs > 0 ? rttMs : 40;
@@ -359,9 +370,8 @@ void RtpVideo::tick(Clock::time_point now, double rttMs)
             m_bitrateAt = now;
             sendBitrate();
         }
-        ready.swap(m_ready);
+        dispatch(hold);
     }
-    for (auto& u : ready) m_onUnit(std::move(u));
 }
 
 void RtpVideo::askForKeyframe()

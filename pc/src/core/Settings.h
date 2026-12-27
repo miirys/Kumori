@@ -23,6 +23,12 @@ class Settings : public QObject {
     Q_PROPERTY(bool reflex READ reflex WRITE setReflex NOTIFY changed)
     Q_PROPERTY(QString codec READ codec WRITE setCodec NOTIFY changed)
     Q_PROPERTY(QString region READ region WRITE setRegion NOTIFY changed)
+    Q_PROPERTY(QString upscaling READ upscaling WRITE setUpscaling NOTIFY changed)
+    // Has the rig send what the game draws on top, such as menus, maps and text, more clearly.
+    Q_PROPERTY(bool hudSharpness READ hudSharpness WRITE setHudSharpness NOTIFY changed)
+    // What is changed in a game's own graphics settings is there again the next time. Without it every
+    // session starts from what NVIDIA recommends.
+    Q_PROPERTY(bool saveGameSettings READ saveGameSettings WRITE setSaveGameSettings NOTIFY changed)
     Q_PROPERTY(QString stats READ stats WRITE setStats NOTIFY changed)
     Q_PROPERTY(int idleMinutes READ idleMinutes WRITE setIdleMinutes NOTIFY changed)
     Q_PROPERTY(QString audioLayout READ audioLayout WRITE setAudioLayout NOTIFY changed)
@@ -34,9 +40,16 @@ class Settings : public QObject {
     Q_PROPERTY(QString dlssFrames READ dlssFrames WRITE setDlssFrames NOTIFY changed)
     Q_PROPERTY(bool fullscreen READ fullscreen WRITE setFullscreen NOTIFY changed)
     Q_PROPERTY(bool discord READ discord WRITE setDiscord NOTIFY changed)
+    Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY changed)
+    Q_PROPERTY(bool muteAway READ muteAway WRITE setMuteAway NOTIFY changed)
+    Q_PROPERTY(QString statsCorner READ statsCorner WRITE setStatsCorner NOTIFY changed)
+    Q_PROPERTY(int deadZone READ deadZone WRITE setDeadZone NOTIFY changed)
+    Q_PROPERTY(int vibration READ vibration WRITE setVibration NOTIFY changed)
     // Goes up when a game's store is changed.
     Q_PROPERTY(int storeRevision READ storeRevision NOTIFY changed)
     Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
+    // The background takes after the game last looked at.
+    Q_PROPERTY(bool dynamicBackground READ dynamicBackground WRITE setDynamicBackground NOTIFY changed)
 
 public:
     explicit Settings(QObject* parent = nullptr);
@@ -53,8 +66,14 @@ public:
         keep("nativeFailedIn", route);
         keep("nativeFailedAt", QDateTime::currentDateTimeUtc());
     }
+    // Ten bits brought no picture. It is tried again after a week.
+    bool deepFailed() const { return value("deepFailedAt").toDateTime().daysTo(QDateTime::currentDateTimeUtc()) < 7 && value("deepFailedAt").isValid(); }
+    void setDeepFailed() { keep("deepFailedAt", QDateTime::currentDateTimeUtc()); }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
     QString region() const { return value("region").toString(); }
+    QString upscaling() const { return value("upscaling", QStringLiteral("enhanced")).toString(); }
+    bool hudSharpness() const { return value("hudSharpness", false).toBool(); }
+    bool saveGameSettings() const { return value("saveGameSettings", true).toBool(); }
     QString stats() const { return value("stats", QStringLiteral("off")).toString(); }
     int idleMinutes() const { return value("idleMinutes", 30).toInt(); }
     QString audioLayout() const { return value("audioLayout", QStringLiteral("auto")).toString(); }
@@ -66,7 +85,14 @@ public:
     QString dlssFrames() const { return value("dlssFrames", QStringLiteral("game")).toString(); }
     bool fullscreen() const { return value("fullscreen", true).toBool(); }
     bool discord() const { return value("showOnDiscord", true).toBool(); }
+    // In hundredths, as are the next two.
+    int volume() const { return value("volume", 100).toInt(); }
+    bool muteAway() const { return value("muteAway", false).toBool(); }
+    QString statsCorner() const { return value("statsCorner", QStringLiteral("topRight")).toString(); }
+    int deadZone() const { return value("deadZone", 10).toInt(); }
+    int vibration() const { return value("vibration", 100).toInt(); }
     bool reduceMotion() const { return value("reduceMotion", false).toBool(); }
+    bool dynamicBackground() const { return value("dynamicBackground", true).toBool(); }
 
     int storeRevision() const { return m_storeRevision; }
 
@@ -76,6 +102,9 @@ public:
     void setReflex(bool v) { set("reflex", v); }
     void setCodec(const QString& v) { set("codec", v); }
     void setRegion(const QString& v) { set("region", v); }
+    void setUpscaling(const QString& v) { set("upscaling", v); }
+    void setHudSharpness(bool v) { set("hudSharpness", v); }
+    void setSaveGameSettings(bool v) { set("saveGameSettings", v); }
     void setStats(const QString& v) { set("stats", v); }
     void setIdleMinutes(int v) { set("idleMinutes", v); }
     void setAudioLayout(const QString& v) { set("audioLayout", v); }
@@ -87,7 +116,13 @@ public:
     void setDlssFrames(const QString& v) { set("dlssFrames", v); }
     void setFullscreen(bool v) { set("fullscreen", v); }
     void setDiscord(bool v) { set("showOnDiscord", v); }
+    void setVolume(int v) { set("volume", v); }
+    void setMuteAway(bool v) { set("muteAway", v); }
+    void setStatsCorner(const QString& v) { set("statsCorner", v); }
+    void setDeadZone(int v) { set("deadZone", v); }
+    void setVibration(int v) { set("vibration", v); }
     void setReduceMotion(bool v) { set("reduceMotion", v); }
+    void setDynamicBackground(bool v) { set("dynamicBackground", v); }
 
     // Off, compact, detailed, and round again.
     Q_INVOKABLE void cycleStats();

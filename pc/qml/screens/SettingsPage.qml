@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Kumori
 
 // Settings: categories on the left, the chosen one's page on the right. The page follows the
@@ -9,71 +8,78 @@ Item {
     property bool current: false
     readonly property real at: 0
     readonly property var categories: [
-        { id: "stream", title: "Stream", icon: "television", url: "SettingsStream.qml", group: "Streaming" },
-        { id: "dlss", title: "DLSS", icon: "sparkle", url: "SettingsDlss.qml" },
-        { id: "controllers", title: "Controllers", icon: "game-controller", url: "SettingsControllers.qml", group: "Input" },
+        { id: "stream", title: "Stream", icon: "monitor-play", url: "SettingsStream.qml" },
+        { id: "sound", title: "Sound", icon: "speaker-high", url: "SettingsSound.qml" },
+        { id: "playing", title: "While Playing", icon: "chart-bar", url: "SettingsPlaying.qml" },
+        { id: "dlss", title: "DLSS", icon: "stack-simple", url: "SettingsDlss.qml" },
+        { id: "controllers", title: "Controllers", icon: "game-controller", url: "SettingsControllers.qml", apart: true },
         { id: "keyboard", title: "Mouse and Keyboard", icon: "keyboard", url: "SettingsKeyboard.qml" },
-        { id: "account", title: "Account", icon: "user-circle", url: "SettingsAccount.qml", group: "General" },
-        { id: "playtime", title: "Playtime", icon: "clock", url: "SettingsPlaytime.qml" },
+        { id: "appearance", title: "Appearance", icon: "palette", url: "SettingsAppearance.qml", apart: true },
+        { id: "playtime", title: "Playtime", icon: "timer", url: "SettingsPlaytime.qml" },
         { id: "about", title: "About", icon: "info", url: "SettingsAbout.qml" },
-        { id: "debug", title: "Debug", icon: "bug", url: "SettingsDebug.qml" }
+        { id: "account", title: "Account", icon: "user-circle", url: "SettingsAccount.qml", foot: true }
     ]
     property int category: Math.max(0, categories.findIndex(c => c.id === App.startPage.split("/")[1]))
     property var slots: []           // the category's page, and those opened from it on top
     readonly property var front: slots.length ? slots[slots.length - 1] : null
 
-    Component.onCompleted: put(categories[category].url, {}, Qt.vector4d(0, 22, 0.985, 18))
+    Component.onCompleted: put(categories[category].url, {})
     function toTop() { if (front && front.page) front.page.scrollTo(0); }
-    function first() { rows.itemAt(category).forceActiveFocus(Qt.OtherFocusReason); }
+    function first() { const row = rows.itemAt(category); if (row) row.forceActiveFocus(Qt.OtherFocusReason); }
+    // The tab is being opened: the page comes a little behind the categories.
+    function arrive(way) { if (front) front.carry.trail(64 * way, 0); }
 
-    function value(id) {
-        const s = App.settings;
-        switch (id) {
-        case "stream": return Name.lines(s.lines) + " at " + s.fps + " fps";
-        case "dlss": return s.dlssModel === "game" && s.dlssQuality === "game" && !s.dlssRays && s.dlssFrames === "game" ? "Game's choice" : "Custom";
-        case "controllers": return App.pads.count === 0 ? "None connected" : App.pads.count === 1 ? App.pads.list[0].name : App.pads.count + " connected";
-        case "keyboard": return App.shortcuts.standard ? "Standard shortcuts" : "Custom shortcuts";
-        case "account": return App.model.userName;
-        case "playtime": return App.model.unlimited ? "Unlimited" : App.model.timeLeft ? App.model.timeLeft + " left" : "";
-        case "about": return "Version " + App.version;
-        }
-        return "";
-    }
-
-    function put(url, props, from) {
+    function put(url, props) {
         const slot = slotMaker.createObject(pages);
         const p = Object.assign({ host: settings, current: true }, props);
         slot.load(url, p);
-        slot.come(from);
         slots = slots.concat([slot]);
         return slot;
     }
     function show(i) {
         if (i === category && slots.length === 1) return;
-        const down = i >= category;
-        for (const s of slots) if (s.parked) s.destroy(); else s.go(Qt.vector4d(0, down ? -14 : 14, 1, 12), false);
+        const way = i >= category ? 1 : -1, old = front;
+        for (const s of slots) if (s !== old) s.destroy();
         slots = [];
         category = i;
-        put(categories[i].url, {}, Qt.vector4d(0, down ? 22 : -22, 0.985, 18));
+        const next = put(categories[i].url, {});
+        // Going through them quickly, each goes on from where the one before had got to, so that
+        // there is always one to read and never a queue.
+        if (old && old.busy && !old.readable) next.relieve(old);
+        else {
+            if (old) old.go(0, -36 * way, false);
+            next.come(0, 64 * way);
+        }
     }
     function open(url, props) {
-        if (!front || front.v < 0.3) return; // a second press while the page is still coming in
+        if (!front || !front.readable) return; // a second press while the page is still coming in
         const from = front;
         from.last = inPane() ? Window.window.activeFocusItem : null;
-        const slot = put(url, Object.assign({ deeper: true }, props), Qt.vector4d(96, 0, 0.99, 14));
-        from.go(Qt.vector4d(-72, 0, 0.98, 10), true);
+        const slot = put(url, Object.assign({ deeper: true }, props));
+        slot.come(96, 0);
+        from.go(-56, 0, true);
         App.enter(slot);
     }
-    function choose(title, options, read, write) { open("SettingsChoice.qml", { title: title, options: options, read: read, write: write }); }
+    // A menu of choices, over the row that was pressed.
+    function choose(title, options, read, write) {
+        const row = Window.window.activeFocusItem;
+        if (!row) return;
+        if (menu.item && !menu.item.done) return;
+        if (menu.item && menu.ask.row === row) { menu.item.come(); return; } // still on its way out
+        menu.active = false;
+        menu.ask = { row: row, options: options, read: read, write: write };
+        menu.active = true;
+    }
     function back() {
         if (slots.length < 2) { first(); return; }
         const gone = front;
         slots = slots.slice(0, -1);
-        gone.go(Qt.vector4d(72, 0, 0.98, 10), false);
-        front.come(Qt.vector4d(-96, 0, 0.99, 14));
+        gone.go(96, 0, false);
+        front.come(-56, 0);
         if (front.last && front.last.visible) front.last.forceActiveFocus(Qt.OtherFocusReason);
         else App.enter(front);
     }
+    function signOut() { asking.active = true; }
     function inPane() {
         for (let i = Window.window ? Window.window.activeFocusItem : null; i; i = i.parent) if (i === pane) return true;
         return false;
@@ -84,10 +90,13 @@ Item {
     Column {
         id: rail
         // On a very wide window both stay together in the middle, so a row's value is near its name.
-        x: Math.max(Theme.safeX, (Theme.w - 2000) / 2)
+        x: Math.max(Theme.safeX, (Theme.w - 1760) / 2)
         y: 140
-        width: 460
-        spacing: 24
+        width: 420
+        readonly property real each: Theme.h < 1160 ? 58 : 68
+        // The hours and the account keep to the bottom, over who it is, and never come too near the rest.
+        readonly property real free: Math.max(28, Theme.h - y - 44 - list.rest - time - 2 * each - 4 - 22 - who.height)
+        readonly property real time: gone.visible ? gone.height + 20 : 0
         Keys.onPressed: e => {
             if (e.key === Qt.Key_Right) { e.accepted = true; if (settings.front) App.enter(settings.front); }
             else if (e.key === Qt.Key_Up && !App.move(rail, Qt.Key_Up)) { e.accepted = true; Nav.goTo("tabs"); }
@@ -96,27 +105,17 @@ Item {
             else if (e.key === Qt.Key_Left) e.accepted = true;
         }
 
-        Glass {
+        Item {
             width: parent.width
-            height: list.height + 48
-            radius: 44
-            // The selected category's fill glides from one to the next.
-            Rectangle {
-                id: fill
-                readonly property Item row: rows.made > settings.category ? rows.itemAt(settings.category) : null
-                x: 20
-                y: list.y + glide.value
-                width: parent.width - 40
-                height: 68
-                radius: 24
-                color: "#1fffffff"
-                Spring { id: glide; response: App.reduced ? 0.09 : 0.4; damping: 0.9; near: 0.05; to: fill.row ? fill.row.y + fill.row.above : 0; onToChanged: if (value === 0) snap(to) }
-            }
+            height: leaving.y + rail.each
+            // One patch stays on the category that is open, a fainter one goes along with the pointer.
+            Glide { target: rows.made > settings.category ? rows.itemAt(settings.category).line : null; inset: 0; radius: 18; strength: 0.09 }
+            Glide { target: rail.under; inset: 0; radius: 18; strength: 0.06 }
             Column {
                 id: list
-                x: 20
-                y: 28
-                width: parent.width - 40
+                width: parent.width
+                // Everything above the account.
+                readonly property real rest: (settings.categories.length - 1) * (rail.each + 4) - 4 + settings.categories.filter(c => c.apart).length * 24
                 Repeater {
                     id: rows
                     // Counts them as they come, which can be some time after `count` says they are there.
@@ -127,43 +126,63 @@ Item {
                         id: spot
                         required property int index
                         readonly property var about: settings.categories[index]
-                        readonly property real above: about.group ? (index ? 56 : 40) : 6
+                        readonly property real above: about.foot ? rail.free + rail.time : about.apart ? 28 : index ? 4 : 0
+                        readonly property alias line: name
                         width: list.width
-                        height: above + 68
+                        height: above + rail.each
                         activeFocusOnTab: false
-                        Words {
-                            visible: !!spot.about.group
-                            x: 22
-                            y: spot.above - 40
-                            text: spot.about.group ?? ""
-                            size: Theme.caption
-                            weight: Font.DemiBold
-                            color: Theme.tertiary
-                        }
                         RailRow {
+                            id: name
                             focus: true
                             y: spot.above
                             width: parent.width
                             title: spot.about.title
                             icon: spot.about.icon
-                            value: settings.value(spot.about.id)
                             selected: spot.index === settings.category
+                            onHoveredChanged: if (hovered) rail.under = name; else if (rail.under === name) rail.under = null
                             onPicked: settings.show(spot.index)
                             onClicked: { settings.show(spot.index); if (!App.mouse && settings.front) App.enter(settings.front); }
                         }
                     }
                 }
             }
+            RailRow {
+                id: leaving
+                readonly property bool over: hovered && App.mouse || lit
+                y: who.y + who.height + 14
+                width: parent.width
+                title: "Sign Out"
+                icon: "sign-out"
+                danger: true
+                onOverChanged: if (over) rail.under = leaving; else if (rail.under === leaving) rail.under = null
+                onClicked: settings.signOut()
+            }
+            // In line with the icons and with where the rows end.
+            Hours { id: gone; x: 22; y: list.rest + rail.free; width: parent.width - 44; run: settings.current }
+            // Whose account it is.
+            Item {
+                id: who
+                y: list.height + 14
+                x: 22
+                width: parent.width - 44
+                height: 56
+                Portrait { id: face; size: 56 }
+                Column {
+                    anchors { left: face.right; leftMargin: 16; right: parent.right; verticalCenter: face.verticalCenter }
+                    spacing: 1
+                    Words { width: parent.width; text: App.model.userName || "Your account"; size: 25; weight: Font.DemiBold; elide: Text.ElideRight }
+                    Words { visible: text !== ""; width: parent.width; text: App.model.tier; size: 20; color: Theme.tertiary; elide: Text.ElideRight }
+                }
+            }
         }
-        RailRow { x: 20; width: parent.width - 40; title: "Sign Out"; icon: "sign-out"; onClicked: asking.active = true }
+        property Item under: null
     }
 
     Item {
         id: pane
-        x: rail.x + rail.width + 40
-        y: 140
-        width: Theme.w - rail.x - x
-        height: Theme.h - y - Theme.safeY
+        x: rail.x + rail.width + 64
+        width: Math.min(1276, Theme.w - Theme.safeX - x)
+        height: parent.height
         Keys.onPressed: e => {
             if (e.key === Qt.Key_Escape || e.key === Qt.Key_Back) {
                 if (settings.slots.length < 2 && App.mouse) return;
@@ -180,11 +199,19 @@ Item {
                 if (!App.move(settings.front, e.key) && e.key === Qt.Key_Down && settings.front.page) settings.front.page.scrollTo(settings.front.page.most);
             }
         }
-        Glass { anchors.fill: parent; radius: 44 }
-        Item { id: pages; anchors.fill: parent; clip: true }
+        Item { id: pages; anchors.fill: parent }
         TapHandler { acceptedButtons: Qt.BackButton; onTapped: if (settings.slots.length > 1) settings.back() }
     }
 
+    Loader {
+        id: menu
+        property var ask: null
+        parent: Nav.scopeRoot
+        anchors.fill: parent
+        active: false
+        z: 90
+        sourceComponent: Pick { row: menu.ask.row; options: menu.ask.options; read: menu.ask.read; write: menu.ask.write; onClosed: menu.active = false }
+    }
     Loader {
         id: asking
         parent: Nav.scopeRoot
@@ -192,7 +219,6 @@ Item {
         active: false
         z: 100
         sourceComponent: Confirm {
-            icon: "sign-out"
             question: "Sign out of GeForce NOW?"
             about: "Games still running in the cloud keep running."
             yes: "Sign Out"
@@ -205,26 +231,19 @@ Item {
         id: row
         property string title
         property string icon
-        property string value
         property bool selected: false
+        property bool danger: false // red once you are on it, and not before
         signal picked()
-        label: title + (value ? ", " + value : "")
+        label: title
         landing: selected
-        height: 68
+        height: rail.each
         followsPointer: false
+        scale: App.reduced ? 1 : 1 - 0.02 * push.value
+        Spring { id: push; to: row.pressed && App.mouse ? 1 : 0; response: 0.22; damping: 0.8 }
         onActiveFocusChanged: if (activeFocus && !App.mouse) picked()
-        z: lit ? 1 : 0
-        scale: App.reduced ? 1 : 1 + 0.03 * lift.value
-        Spring { id: lift; to: row.lit && !App.mouse ? 1 : 0; response: 0.44; damping: 0.84 }
-        Rectangle { anchors.fill: parent; radius: 24; color: "#14ffffff"; opacity: row.hovered && App.mouse && !row.selected ? 1 : 0; Behavior on opacity { NumberAnimation { duration: 110 } } }
-        Platter { id: platter; on: row.lit && !App.mouse; radius: 24 }
-        Icon { x: 22; anchors.verticalCenter: parent.verticalCenter; name: row.icon; size: 34; color: Theme.mix(Theme.primary, Theme.ink, platter.amount) }
-        Column {
-            x: 82
-            width: parent.width - x - 22
-            anchors.verticalCenter: parent.verticalCenter
-            Words { width: parent.width; text: row.title; size: 27; weight: Font.DemiBold; color: Theme.mix(Theme.primary, Theme.ink, platter.amount) }
-            Words { visible: text !== ""; width: parent.width; text: row.value; size: 21; color: Theme.mix(Theme.tertiary, Theme.inkSecondary, platter.amount) }
-        }
+        Spring { id: chosen; to: row.selected || row.hovered && App.mouse || row.danger && row.lit ? 1 : 0; response: App.reduced ? 0.09 : 0.3; damping: 1 }
+        readonly property color ink: Theme.mix(Theme.secondary, danger ? Theme.danger : Theme.primary, chosen.value)
+        Icon { x: 22; anchors.verticalCenter: parent.verticalCenter; name: row.icon; size: 30; color: row.ink }
+        Words { x: 72; width: parent.width - x - 16; anchors.verticalCenter: parent.verticalCenter; text: row.title; size: 27; weight: Font.DemiBold; color: row.ink }
     }
 }

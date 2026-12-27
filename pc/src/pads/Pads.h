@@ -38,12 +38,14 @@ public:
     void setLeading(bool on);
     unsigned connected() const { return m_slots; }
 
-    // The game has the controllers from `play` until `stop`.
-    void play(std::shared_ptr<InputLink> link);
+    // While connecting the rig sees the controllers at rest, just as over the menu.
+    void play(std::shared_ptr<InputLink> link, bool paused = false);
     void stop();
     // Kumori's menu is open over the game: it sees every controller at rest.
     void setPaused(bool paused);
     void setPointerSpeed(double speed) { m_pointerSpeed = speed; }
+    // How far a stick moves before it counts, and how strongly a game may shake: parts of one.
+    void setFeel(double deadZone, double strength) { m_deadZone = deadZone, m_strength = strength; }
     void rumble(int slot, double low, double high, int ms);
 
     // Live state on the Controllers page costs a redraw per report, so only while it is open.
@@ -76,6 +78,7 @@ private:
         Chord chord;
         std::uint16_t navDown = 0;
         std::int64_t navNext = 0;
+        bool scrolling = false;
         int battery = -1;
         bool rumbles = false;
     };
@@ -93,11 +96,13 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_quit{false}, m_watch{false};
     std::atomic<double> m_pointerSpeed{1};
+    std::atomic<double> m_deadZone = 0.1, m_strength = 1;
     std::atomic<unsigned> m_slots{0};
     std::atomic<bool> m_leadingSeen{false};
 
     mutable std::mutex m_lock; // everything below
     std::map<std::uint32_t, Device> m_devices;
+    int m_watched = -1;
     PadSender m_sender;
     bool m_playing = false, m_paused = false, m_pointerOn = false;
     PadPointer m_pointer;

@@ -78,6 +78,10 @@ class AppModel : public QObject {
     Q_PROPERTY(QString tier READ tier NOTIFY accountChanged)
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY accountChanged)
     Q_PROPERTY(bool unlimited READ unlimited NOTIFY accountChanged)
+    Q_PROPERTY(double hoursShare READ hoursShare NOTIFY accountChanged)
+    Q_PROPERTY(QString hoursText READ hoursText NOTIFY accountChanged)
+    Q_PROPERTY(QString hoursLeft READ hoursLeft NOTIFY accountChanged)
+    Q_PROPERTY(QString hoursWhole READ hoursWhole NOTIFY accountChanged)
 
     Q_PROPERTY(QString signInCode READ signInCode NOTIFY challengeChanged)
     Q_PROPERTY(QString signInAddress READ signInAddress NOTIFY challengeChanged)
@@ -89,6 +93,7 @@ class AppModel : public QObject {
     Q_PROPERTY(kumori::ShelfList* home READ home CONSTANT)
     Q_PROPERTY(kumori::GameList* library READ library CONSTANT)
     Q_PROPERTY(kumori::GameList* recent READ recent CONSTANT)
+    Q_PROPERTY(kumori::GameList* banners READ banners CONSTANT)
     Q_PROPERTY(bool empty READ empty NOTIFY heroChanged)
     Q_PROPERTY(kumori::GameList* results READ results CONSTANT)
     Q_PROPERTY(QString searchState READ searchState NOTIFY searchChanged)
@@ -111,6 +116,11 @@ public:
     QString email() const { return m_profile.email; }
     QString tier() const { return m_membership ? m_membership->tier : QString(); }
     QString timeLeft() const;
+    // How much of the month's hours is left, from 0 to 1, or -1 when that is not known or has no end.
+    double hoursShare() const;
+    QString hoursLeft() const;  // "86 h left"
+    QString hoursWhole() const; // "of 115 h", or nothing
+    QString hoursText() const { return hoursWhole().isEmpty() ? hoursLeft() : hoursLeft() + u' ' + hoursWhole(); }
     bool unlimited() const { return m_membership && m_membership->unlimited; }
     const std::optional<Membership>& membership() const { return m_membership; }
     // Seconds of play left, counted down from `live` while a stream plays. Nothing when unknown.
@@ -126,6 +136,8 @@ public:
     ShelfList* home() { return &m_home; }
     GameList* library() { return &m_sorted; }
     GameList* recent() { return &m_recentList; }
+    // What Home's banner turns through: the game it opens on, then the last ones played.
+    GameList* banners() { return &m_banners; }
     GameList* results() { return &m_results; }
     bool empty() const { return m_library.isEmpty() && m_shelves.isEmpty() && m_sessions.isEmpty(); }
     QString searchState() const { return m_searchState; }
@@ -143,6 +155,7 @@ public:
     Q_INVOKABLE void search(const QString& text);
     // The window is back in front after a while: the running games and the time left have moved on.
     Q_INVOKABLE void cameBack();
+    Q_INVOKABLE kumori::Game bannerToEnd() const;
     Q_INVOKABLE bool isRunning(const kumori::Game& g) const { return sessionFor(g).has_value(); }
     // "Played yesterday" and "142 hours on Steam", for the game page.
     Q_INVOKABLE QString playedLine(const kumori::Game& g) const;
@@ -155,6 +168,9 @@ public:
     // ---- For the player ----
     QCoro::Task<QString> serviceToken(bool force = false);
     QCoro::Task<void> refreshSessions();
+    // What the server says of a session just now: its status, 0 when it is not listed, and nothing
+    // when the server cannot be reached.
+    QCoro::Task<std::optional<int>> askAbout(QString sessionId);
     QCoro::Task<void> refreshMembership();
     QCoro::Task<void> refreshLibrary();
     const QList<ActiveSession>& sessions() const { return m_sessions; }
@@ -239,6 +255,7 @@ private:
     Game m_hero;
     ShelfList m_home;
     GameList m_recentList{this};
+    GameList m_banners{this};
     GameList m_sorted, m_results;
 
     QString m_searchState = QStringLiteral("idle");

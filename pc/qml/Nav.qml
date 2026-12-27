@@ -22,9 +22,14 @@ QtObject {
     property GameMotion motion: null
     // What tiles measure themselves against, and the game the background shows.
     property Item scopeRoot: null
+    property Item page: null  // all of what is on the stage, without the dialogs over it
     property var backdrop: null
+    property var ground: null // a small copy of the background, for the glass that lies on it
     property var banner: null // Home's: where its words are, for the page that grows out of them
     property string looked: "" // the tile that is open now
+    property bool opening: false // the opening is over the page, which holds still until it has gone
+
+    property var glint: null  // where the light on an edge is, or was last, for the next one to take it from there
 
     signal openGame(var game, string source)
     signal goTo(string place)
@@ -37,10 +42,11 @@ QtObject {
         layers.push({ layer: layer, back: w ? w.activeFocusItem : null, below: scope });
         scope = layer;
     }
-    function pop(layer) {
+    function pop(layer, back) {
         for (let i = layers.length - 1; i >= 0; --i) {
             if (layers[i].layer !== layer) continue;
             const was = layers[i];
+            if (back && back.visible && back.enabled) was.back = back;
             const top = i === layers.length - 1;
             layers.splice(i, 1);
             if (!top) {

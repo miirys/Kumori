@@ -51,6 +51,11 @@ StreamInput::~StreamInput()
         m_window->unsetCursor();
 }
 
+QScreen* StreamInput::screen() const
+{
+    return m_window ? m_window->screen() : nullptr;
+}
+
 void StreamInput::attach(QQuickWindow* window)
 {
     if (m_window == window)
@@ -246,7 +251,8 @@ bool StreamInput::holdBackKey(QKeyEvent& event)
         return event.isAutoRepeat() ? m_heldBack.contains(code) : m_heldBack.erase(code) > 0;
     if (event.isAutoRepeat() && m_heldBack.contains(code))
         return true;
-    const bool before = m_shortcutTime && std::int32_t(std::uint32_t(event.timestamp()) - *m_shortcutTime) <= 0;
+    // Kumori's own, from Tab or a controller, carry no time and are never old.
+    const bool before = m_shortcutTime && event.timestamp() && std::int32_t(std::uint32_t(event.timestamp()) - *m_shortcutTime) <= 0;
     if (!before && (m_menuOpen || !m_active))
         return false;
     if (event.type() == QEvent::KeyPress)

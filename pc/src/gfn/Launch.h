@@ -32,10 +32,11 @@ struct Mode {
 // "4K at 120 fps", "1440p at 60 fps". Ultrawide pictures are named by their size.
 QString modeName(const Mode& m);
 QString linesName(int height);
+// "4080h / L40S" is what the service calls it. People know it as an RTX 4080.
+QString rigName(const QString& gpu);
 
 struct Identity {
     QString userAgent, clientType, streamer, deviceMake, deviceOs, deviceType, deviceModel, platformName;
-    bool persistsSettings = false;
     static Identity of(Route r);
     static QString clientVersion();
 };
@@ -78,6 +79,8 @@ struct LaunchRequest {
     DlssOverrides dlss;
     int audioChannels = 2;
     bool reflex = true;
+    bool saveSettings = true; // keep what is changed in the game's own graphics settings
+    bool finerHud = false; // a clearer HUD, which only the native connection can carry
     bool hdr = false;
     bool tenBit = false;
     // The player is holding a controller: launchers open their controller view. Without one the

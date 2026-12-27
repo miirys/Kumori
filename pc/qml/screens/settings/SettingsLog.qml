@@ -7,7 +7,7 @@ PanePage {
     Group {
         Repeater {
             model: App.player.trace
-            Entry { required property string modelData; required property int index; title: modelData; order: index }
+            Entry { required property string modelData; required property int index; title: modelData }
         }
     }
     Action { x: 0; text: "Copy"; icon: "copy"; onClicked: App.copy(App.player.trace.join("\n")) }

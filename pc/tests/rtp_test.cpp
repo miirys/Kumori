@@ -43,6 +43,40 @@ class RtpTest : public QObject {
     }
 
 private slots:
+    void newStreamForgetsTheWait()
+    {
+        PictureFeed feed;
+        const auto at = Clock::now() - 10ms;
+        bool more = false;
+        feed.offer({}, {}, at);
+        feed.take(more, at);
+        feed.shown();
+        QVERIFY(feed.waitMs() > 0);
+        feed.reset();
+        QCOMPARE(feed.waitMs(), 0.0);
+    }
+
+    // A new picture arrives while the two after a gap are being handed on.
+    void recoveryKeepsOrder()
+    {
+        auto now = Clock::now();
+        std::vector<int> seen;
+        const auto numbered = [](int n) {
+            auto b = packet(n);
+            b.back() = std::uint8_t(n);
+            return b;
+        };
+        RtpVideo video({.payload = 96}, [&](AccessUnit u) {
+            seen.push_back(u.data.back());
+            if (seen.back() == 3) video.packet(numbered(5), now);
+        }, [](Bytes) {});
+        video.packet(numbered(1), now);
+        video.packet(numbered(3), now);
+        video.packet(numbered(4), now);
+        video.tick(now += 300ms, 20);
+        QCOMPARE(seen, (std::vector<int>{1, 3, 4, 5}));
+    }
+
     // One long pause and many short ones leave the same number of pictures, and must read apart.
     void unevenPicturesShow()
     {

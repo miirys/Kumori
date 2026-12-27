@@ -1,14 +1,20 @@
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Window
 import Kumori
 
-// The in-game menu. The game goes on behind frosted glass; on the left what to do with it, on the
-// right the stream's settings. A new picture is chosen first and applied with one press, so the
-// stream reconnects once.
+// The in-game menu, down the left with the game going on beside it: a bar with its pages, the open
+// page, only as tall as what is on it, and the ways out. They are one body of glass, and each runs
+// out of the one above it like a drop. What can change under way does so at once. A new picture
+// is chosen first and applied with one press, so the stream reconnects once.
 FocusScope {
     id: menu
     property Item source
+    // While the stream stands back from the menu: what the menu lies on then, where the picture
+    // stands in the window, and how far it is on its way there.
+    property Item ground
+    property rect display
+    property real stood: 0
+    property bool clear: false
     signal gone()
     readonly property var s: App.settings
     readonly property size playing: App.player.asked
@@ -16,6 +22,7 @@ FocusScope {
     property int fps: 0
     property int mbps: 0
     readonly property bool restaged: App.player.phase === Player.Live && (lines !== playing.width || fps !== playing.height)
+    readonly property bool waits: staged && at === 1 // chosen, and shown where it was
     readonly property bool staged: restaged || App.player.phase === Player.Live && mbps !== App.player.bitrate
     readonly property string picked: Name.lines(lines) + " at " + fps + " fps"
     property bool shown: false
@@ -24,258 +31,422 @@ FocusScope {
     property string played
     onCountedChanged: if (counted) played = counted
 
+    readonly property var pages: [
+        { title: "Game", icon: "play-circle", body: game },
+        { title: "Stream", icon: "monitor-play", body: stream },
+        { title: "Sound", icon: "speaker-high", body: sound },
+        { title: "Stats", icon: "chart-bar", body: numbers },
+        { title: "Controls", icon: "game-controller", body: controls },
+        { title: "Overlay", icon: "stack-simple", body: overlay }
+    ]
+    property int at: 0
+    readonly property real wide: 520
+    readonly property real apart: 12
+    readonly property real corner: 44
+    readonly property bool stoodBack: shown && at === 5 // the picture is seen whole as it is changed
+    readonly property real home: 28 + wide
+    readonly property bool previews: shown && at === 3 // the stats are seen as they are chosen
+    readonly property real edge: panel.x + panel.width // how far it reaches in over the game
+    readonly property real covered: edge + (choice.item?.spread ?? 0) // and with its choices open
+    readonly property var rates: [0, 15, 20, 30, 40, 50, 60, 75, 85, 100] // Mbps, 0 is automatic
+
     function open() {
-        lines = Name.standard(playing.width);
+        lines = playing.width; // 1600 on an ultrawide display that asked for 4K
         fps = playing.height;
         mbps = App.player.bitrate;
+        const asked = App.startPage.split("/").slice(1);
+        at = Math.max(0, ["game", "stream", "sound", "stats", "controls", "overlay"].findIndex(n => asked.includes(n)));
         shown = true;
         Nav.push(menu);
-        resume.forceActiveFocus(Qt.OtherFocusReason);
+        enter();
     }
     function close() {
         shown = false;
         typing.active = false;
         ending.active = false;
+        erasing.active = false;
+        if (choice.item) choice.item.leave();
     }
+    function enter() { const p = leaves.itemAt(at); if (p && p.item) App.enter(p.item); }
+    function turnTo(i) { at = i; }
+    function choose(title, options, read, write) {
+        const row = Window.window.activeFocusItem;
+        if (!row) return;
+        if (choice.item && !choice.item.done) return;
+        if (choice.item && choice.ask.row === row) { choice.item.come(); return; } // still on its way out
+        choice.active = false;
+        choice.ask = { row: row, options: options, read: read, write: write };
+        choice.active = true;
+    }
+    // What a stream of this height was asked for as. An ultrawide display makes 1600 lines of 4K.
+    function preset(n) { return n > 1440 ? 2160 : Name.standard(n); }
+    function apply() { App.player.changeStream(restaged ? preset(lines) : lines, fps, mbps); }
     function askEnd() { ending.active = true; }
     Component.onDestruction: Nav.pop(menu)
     function leave() { App.player.menuOpen = false; }
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
-
-    Swell { id: left; open: menu.shown; onGone: menu.gone() }
-    Swell { id: right; Timer { interval: 60; running: menu.shown; onTriggered: right.open = true } Connections { target: menu; function onShownChanged() { if (!menu.shown) right.open = false; } } }
-    NumberAnimation on frost { id: arrive; running: false }
-    property real frost: 0
-    onShownChanged: { arrive.stop(); arrive.to = shown ? 1 : 0; arrive.duration = App.reduced ? 90 : 320; arrive.easing.type = Easing.OutQuad; arrive.start(); }
-
-    // The moving picture, small and out of focus.
-    Item {
-        anchors.fill: parent
-        opacity: menu.frost
-        Loader {
-            anchors.fill: parent
-            active: App.rich
-            sourceComponent: Item {
-                ShaderEffectSource { id: small; sourceItem: menu.source; width: 480; height: 270; textureSize: Qt.size(480, 270); live: true; smooth: true; visible: false }
-                MultiEffect {
-                    source: small
-                    width: 480
-                    height: 270
-                    transform: Scale { xScale: menu.width / 480; yScale: menu.height / 270 }
-                    blurEnabled: true
-                    blurMax: 32
-                    blur: 1
-                    saturation: 0.15
-                    autoPaddingEnabled: false
-                }
-            }
-        }
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0; color: App.rich ? "#75000000" : "#c8080808" }
-                GradientStop { position: 1; color: App.rich ? "#b3000000" : "#e0080808" }
-            }
-        }
+    // A controller's shoulder buttons go to the page beside, from wherever the focus is.
+    Keys.onPressed: e => shoulder(e)
+    function shoulder(e) {
+        const by = e.key === Qt.Key_PageUp ? -1 : e.key === Qt.Key_PageDown ? 1 : 0;
+        if (!by || !App.pad || Nav.scope !== menu) return;
+        e.accepted = true;
+        const i = at + by;
+        if (e.isAutoRepeat || i < 0 || i >= pages.length) return;
+        const bar = tabs.itemAt(at).activeFocus;
+        turnTo(i);
+        const page = leaves.itemAt(i).item;
+        if (bar || !page || !App.enter(page)) tabs.itemAt(i).forceActiveFocus(Qt.OtherFocusReason);
     }
+
+    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) menu.gone() }
+    Component.onCompleted: slide.snap(0)
+
+    Behind { id: beside; page: menu.clear ? menu.ground : menu.source; area: Qt.rect(0, 0, 56 + menu.wide, Theme.h) }
+    // What is asked over the menu may lie anywhere.
+    readonly property alias behind: behind
+    Behind { id: behind; page: typing.active || ending.active || erasing.active ? menu.source : null }
     Shield { onOutside: menu.leave() }
+    // Pressed, the picture shows itself as it came.
+    MouseArea {
+        id: glimpse
+        x: menu.display.x / Theme.unit; y: menu.display.y / Theme.unit
+        width: menu.display.width / Theme.unit; height: menu.display.height / Theme.unit
+        enabled: menu.clear && menu.stoodBack
+        onPressedChanged: App.filters.bare = pressed
+    }
+    Words {
+        x: glimpse.x + (glimpse.width - width) / 2
+        y: glimpse.y + glimpse.height + 22
+        text: "Original"
+        size: Theme.detail
+        weight: Font.DemiBold
+        color: Theme.secondary
+        visible: opacity > 0.004
+        opacity: App.filters.bare && menu.clear ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+    }
 
     Item {
-        anchors.centerIn: parent
-        width: 600 + 80 + 1080
-        height: Math.max(about.height, stream.height)
+        id: panel
+        x: App.reduced ? 28 : 28 - (1 - slide.value) * (width + 56)
+        y: 28
+        width: menu.wide
+        height: Math.max(body.y + body.height, foot.y + foot.height)
+        opacity: App.reduced ? slide.value : 1
 
-        Column {
-            id: about
-            width: 600
-            anchors.verticalCenter: parent.verticalCenter
-            opacity: Math.max(0.02, left.shown)
-            scale: left.grow
-            Item {
-                width: 352
-                height: 198
-                RectangularShadow { anchors.fill: parent; radius: 20; blur: 48; offset.y: 12; color: "#73000000" }
-                Rectangle { anchors.fill: parent; radius: 20; color: Theme.placeholder }
-                Art { anchors.fill: parent; radius: 20; source: App.player.game.valid ? App.player.game.card : "" }
+        // The page drops out of the bar, and what is under it out of the page.
+        Spring { id: drop; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.5 : 0.24; damping: menu.shown && !App.reduced ? 0.8 : 1 }
+        Spring { id: bud; to: menu.shown && foot.wanted > 0 ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.46 : 0.26; damping: to && !App.reduced ? 0.8 : 1 }
+        Spring { id: tall; to: body.wanted; response: App.reduced ? 0.09 : 0.36; damping: 0.86; near: 0.05 }
+        Spring { id: long; to: foot.wanted > 0 ? foot.wanted : foot.last; response: App.reduced ? 0.09 : 0.36; damping: 0.86; near: 0.05 }
+        Component.onCompleted: { drop.snap(0); bud.snap(0); tall.snap(body.wanted); long.snap(foot.wanted); }
+
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } // a press between its rows is not one outside it
+        Glass {
+            anchors.fill: parent
+            under: beside.clear
+            over: beside.frost
+            liquid: true
+            shade: "#0e0e10"
+            tint: under ? 0.36 : 0.97
+            lift: 0.05 * menu.stood // there is little light under it then
+            most: 0.3
+            rim: 1.2
+            reach: 38
+            radius: bar.height / 2
+            corners: Qt.point(menu.corner, menu.corner)
+            shapeA: Qt.vector4d(0, 0, width, bar.height)
+            shapeB: Qt.vector4d(0, body.y, width, body.height)
+            shapeC: Qt.vector4d(0, foot.y, width, foot.height)
+            melt: Qt.point(70 * Math.max(0, 1 - drop.value), 70 * Math.max(0, 1 - bud.value) * Math.min(1, 8 * Math.max(0, bud.value))) // gone, it leaves no mark in the page
+        }
+
+        // ---- The pages' icons ----
+        Item {
+            id: bar
+            width: parent.width
+            height: 88
+            Lens {
+                readonly property Item tab: tabs.made > menu.at ? tabs.itemAt(menu.at) : null
+                span: tab && tab.width > 0 ? Qt.point(icons.x + tab.x, icons.x + tab.x + tab.width) : Qt.point(0, 0)
+                inset: 8
+                lit: !!tab && tab.lit
             }
-            Words { width: parent.width; topPadding: 30; text: App.player.game.valid ? App.player.game.title : "Game"; size: Theme.title; weight: Font.Bold; wrapMode: Text.WordWrap; maximumLineCount: 2; Accessible.role: Accessible.Heading }
-            Words { visible: text !== ""; topPadding: 8; text: menu.played ? "Playing for " + menu.played : ""; size: Theme.callout - 1; color: Theme.secondary }
-            Item { width: 1; height: 28 }
-            Rectangle {
-                width: parent.width
-                height: 140
-                radius: 28
-                color: "#17ffffff"
-                Row {
-                    y: 22
-                    Fact { title: "Time Left"; value: App.player.timeLeft || "Unavailable"; note: App.model.unlimited ? "On your plan" : "This month"; low: App.player.timeLow }
-                    Fact {
-                        readonly property int minutes: Math.floor(Math.ceil(App.player.idleIn) / 60)
-                        title: "Idle Timer"
-                        value: App.player.idleIn < 0 ? "Off" : minutes >= 1 ? minutes + " min" : "Under a minute"
-                        note: App.player.idleIn < 0 ? "Turn on in Settings" : "Without input"
-                        low: App.player.idleLeft >= 0
+            Row {
+                id: icons
+                x: 8
+                y: 8
+                property int last: 0 // the page before this one
+                Repeater {
+                    id: tabs
+                    property int made: 0
+                    onItemAdded: made++
+                    model: menu.pages.length
+                    Press {
+                        id: tab
+                        required property int index
+                        readonly property bool now: index === menu.at
+                        label: menu.pages[index].title
+                        width: (bar.width - 16) / menu.pages.length
+                        height: bar.height - 16
+                        landing: now
+                        followsPointer: false
+                        onActiveFocusChanged: if (activeFocus && !App.mouse) menu.turnTo(index)
+                        onClicked: { menu.turnTo(index); if (App.mouse) forceActiveFocus(Qt.MouseFocusReason); else menu.enter(); }
+                        Accessible.role: Accessible.PageTab
+                        Accessible.selected: now
+                        Spring { id: bright; to: tab.now || tab.hovered && App.mouse ? 1 : 0; response: App.reduced ? 0.09 : 0.3; damping: 1 }
+                        readonly property color rest: "#d2d2d2"
+                        readonly property color ink: Theme.mix(rest, Theme.primary, bright.value)
+                        Icon { x: (parent.width - width) / 2; y: 8; name: menu.pages[tab.index].icon + (tab.now ? "-fill" : ""); size: 32; color: tab.ink }
+                        Words { width: parent.width; y: 41; horizontalAlignment: Text.AlignHCenter; text: menu.pages[tab.index].title; size: 17; weight: Font.DemiBold; color: tab.ink }
                     }
                 }
-            }
-            Item { width: 1; height: 40 }
-            Column {
-                width: parent.width
-                spacing: 14
-                Action { id: resume; width: parent.width; height: 80; centred: false; text: "Resume"; icon: "play"; onClicked: menu.leave() }
-                Action { width: parent.width; height: 80; centred: false; text: "Leave Game Running"; icon: "sign-out"; onClicked: App.player.leave() }
-                Action { id: end; width: parent.width; height: 80; centred: false; text: "End Game"; icon: "power"; danger: true; onClicked: menu.askEnd() }
             }
         }
 
-        Column {
-            id: stream
-            x: 680 + 48
-            width: 1080 - 96
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 34
-            opacity: Math.max(0.02, right.shown)
-            scale: right.grow
-            Lot {
-                title: "Resolution"
-                Chips {
-                    options: [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: App.player.modeAllowed(n, menu.fps) || App.player.modeAllowed(n, 60) }))
-                    value: menu.lines
-                    onPicked: v => { menu.lines = v; if (!App.player.modeAllowed(v, menu.fps)) menu.fps = 60; }
+        // ---- The page ----
+        Item {
+            id: body
+            readonly property Item open: { leaves.made; const l = leaves.itemAt(menu.at); return l ? l.item : null; }
+            readonly property real wanted: open ? open.implicitHeight + 24 : 200
+            y: bar.height + menu.apart - (1 - drop.value) * 90
+            width: parent.width
+            height: Math.max(0, tall.value * Math.min(1, 0.2 + 0.8 * drop.value))
+            opacity: Math.max(0, Math.min(1, drop.value * 2 - 0.9))
+            clip: tall.moving || drop.moving
+            Keys.onPressed: e => { if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) e.accepted = true; }
+            Repeater {
+                id: leaves
+                property int made: 0
+                model: menu.pages.length
+                Loader {
+                    id: leaf
+                    required property int index
+                    readonly property bool now: index === menu.at
+                    x: 12
+                    y: 12
+                    width: body.width - 24
+                    asynchronous: index !== menu.at
+                    onLoaded: leaves.made++
+                    enabled: now
+                    // The old page is gone before the next can be read through it.
+                    Spring { id: how; to: leaf.now ? 1 : 0; response: App.reduced ? 0.09 : leaf.now ? 0.36 : 0.14; damping: 1 }
+                    opacity: leaf.now ? Math.max(0, how.value * 1.5 - 0.5) : how.value
+                    visible: leaf.now || opacity > 0.004
+                    transform: Translate { x: App.reduced ? 0 : (leaf.index > menu.at || leaf.now && leaf.index > leaf.from ? 1 : -1) * 28 * (1 - how.value) }
+                    property int from: 0
+                    onNowChanged: if (now) from = icons.last
+                    sourceComponent: menu.pages[index].body
                 }
             }
-            Lot {
-                title: "Frame Rate"
-                Chips {
-                    options: [60, 120, 240].map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(menu.lines, n) }))
-                    value: menu.fps
-                    onPicked: v => menu.fps = v
-                }
+            Marker { }
+        }
+
+        // ---- The ways out, or a picture that was chosen and waits ----
+        Item {
+            id: foot
+            readonly property real ways: menu.at === 0 ? outs.height : 0
+            readonly property real wanted: menu.waits ? 96 : ways ? ways + 24 : 0
+            property real last: 0
+            onWantedChanged: if (wanted > 0) last = wanted
+            y: body.y + body.height + menu.apart * Math.min(1, bud.value) - (1 - bud.value) * 90
+            width: parent.width
+            height: Math.max(0, long.value * bud.value)
+            opacity: Math.max(0, Math.min(1, bud.value * 2 - 0.9))
+            visible: bud.value > 0.01
+            clip: long.moving || bud.moving
+            Keys.onPressed: e => { if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) e.accepted = true; }
+            Action {
+                id: go
+                x: 12; y: 12
+                width: parent.width - 24
+                visible: opacity > 0.004
+                opacity: menu.waits ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                enabled: menu.waits
+                bright: true
+                text: menu.restaged ? "Switch to " + menu.picked : "Reconnect at " + (menu.mbps ? menu.mbps + " Mbps" : "automatic bitrate")
+                textSize: Theme.caption + 1
+                onClicked: menu.apply()
             }
-            Lot {
-                title: "Bitrate"
-                note: Name.bitrate(menu.mbps)
-                Row {
-                    spacing: 14
-                    Slide {
-                        width: 984 - 14 - auto.width
-                        label: "Bitrate, " + Name.bitrate(menu.mbps)
-                        from: 10; to: 100; step: 5
-                        value: menu.mbps || 50
-                        idle: menu.mbps === 0
-                        onMoved: v => menu.mbps = v
-                    }
-                    Action { id: auto; width: (984 - 14 * 3) / 4; height: 76; text: "Automatic"; selected: menu.mbps === 0; onClicked: menu.mbps = 0 }
-                }
+            Column {
+                id: outs
+                x: 12
+                y: 12
+                width: parent.width - 24
+                enabled: menu.at === 0
+                visible: opacity > 0.004
+                opacity: menu.at === 0 ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                Line { icon: "sign-out-bold"; title: "Leave Game Running"; onClicked: App.player.leave() }
+                Line { icon: "x"; title: "End Game"; danger: true; onClicked: menu.askEnd() }
             }
+            Marker { }
+        }
+    }
+    onAtChanged: Qt.callLater(() => icons.last = at)
+
+    // The one highlight of the rows around it.
+    component Marker: Glide {
+        id: marker
+        readonly property Item focused: Window.activeFocusItem
+        readonly property Item row: {
+            const f = focused;
+            if (!f || f.glides !== true) return null;
+            for (let i = f.parent; i && i.marks !== true; i = i.parent) if (i === marker.parent) return f; // one that scrolls has its own
+            return null;
+        }
+        target: row
+        on: row !== null && row.lit
+        inset: 0
+        radius: menu.corner - 12 // runs along the corner it lies in
+        strength: 0.13
+    }
+
+    // ---- Game ----
+    component Leaf: Column { width: parent ? parent.width : 0 }
+    component Note: Words { x: 28; topPadding: 20; bottomPadding: 6; size: 21; weight: Font.DemiBold; color: "#c4c4c4"; Accessible.role: Accessible.Heading }
+    component Line: Entry { soft: "#dedede"; height: detail ? implicitHeight : 66 }
+
+    Component {
+        id: game
+        Leaf {
+            Item { width: 1; height: 18 }
+            Words { x: 28; width: parent.width - 56; text: App.player.game.valid ? App.player.game.title : "Game"; size: 36; weight: Font.Bold; wrapMode: Text.WordWrap; maximumLineCount: 2; lineHeight: 0.98; Accessible.role: Accessible.Heading }
+            // How long it has been, and how much of the session is left against the longest the plan allows.
             Item {
                 width: parent.width
-                height: 76
-                Words { visible: !menu.staged; anchors.verticalCenter: parent.verticalCenter; text: "Streaming in " + menu.picked; size: Theme.detail; color: Theme.tertiary }
-                Action { visible: menu.staged; width: parent.width; height: 76; selected: true; text: menu.restaged ? "Switch to " + menu.picked : menu.mbps ? "Allow up to " + menu.mbps + " Mbps" : "Use the automatic bitrate"; icon: "arrows-clockwise"; onClicked: App.player.changeStream(menu.lines, menu.fps, menu.mbps) }
-            }
-            Lot {
-                title: "Options"
-                Grid {
-                    columns: 3
-                    spacing: 16
-                    Tile { icon: "gauge"; title: "Stats"; value: Name.stats[menu.s.stats] ?? "Off"; onClicked: menu.s.cycleStats() }
-                    Tile { icon: App.player.muted ? "speaker-slash" : "speaker-high"; title: "Sound"; value: App.player.muted ? "Off" : "On"; onClicked: App.player.muted = !App.player.muted }
-                    Tile { id: type; icon: "keyboard"; title: "Type in the Game"; onClicked: typing.active = true }
-                    Tile {
-                        icon: "lightning"
-                        title: "NVIDIA Reflex"
-                        value: menu.playing.height < 120 ? "At 120 fps and up" : menu.s.reflex === App.player.reflex ? (menu.s.reflex ? "On" : "Off") : menu.s.reflex ? "On from the next launch" : "Off from the next launch"
-                        onClicked: menu.s.reflex = !menu.s.reflex
-                    }
-                    Tile { icon: "television"; title: "Refresh Picture"; onClicked: { App.player.refreshPicture(); menu.leave(); } }
-                    Tile { icon: "frame-corners"; title: "Full Screen"; value: menu.Window.window?.full ? "On" : "Off"; onClicked: menu.Window.window.toggleFull() }
+                height: App.player.sessionLeft !== "" ? 82 : menu.played ? 48 : 16
+                readonly property color ink: App.player.sessionLow ? "#ffc74d" : Theme.primary
+                Words {
+                    id: lasting
+                    readonly property string whole: /^\d/.test(menu.played) ? "Playing for " + menu.played : menu.played ? "Just started" : ""
+                    x: 28; y: 8
+                    width: parent.width - 56 - (remains.visible ? remains.implicitWidth + 16 : 0)
+                    text: measure.advanceWidth <= width ? whole : menu.played // with little room, the time alone
+                    size: Theme.detail; color: "#c4c4c4"; font.features: ({ "tnum": 1 })
+                    TextMetrics { id: measure; font: lasting.font; text: lasting.whole }
                 }
+                Words { id: remains; visible: App.player.sessionLeft !== ""; x: menu.played ? parent.width - 28 - width : 28; y: 8; text: App.player.sessionLeft + " left"; size: Theme.detail; weight: Font.DemiBold; color: parent.ink; font.features: ({ "tnum": 1 }) }
+                Rectangle {
+                    visible: App.player.sessionLeft !== ""
+                    x: 28; y: 48
+                    width: parent.width - 56
+                    height: 6
+                    radius: 3
+                    color: "#30ffffff"
+                    Accessible.role: Accessible.ProgressBar
+                    Accessible.name: App.player.sessionLeft + " left in this session"
+                    Rectangle { width: Math.max(6, parent.width * (1 - App.player.sessionUsed)); height: 6; radius: 3; color: parent.parent.ink }
+                }
+            }
+            Line { landing: true; icon: "play"; title: "Resume"; onClicked: menu.leave() }
+            Line { icon: "cursor-text"; title: "Type in the Game"; onClicked: typing.active = true }
+            Line { icon: "arrow-clockwise"; title: "Refresh Picture"; onClicked: { App.player.refreshPicture(); menu.leave(); } }
+            Line { icon: "arrows-out-simple"; title: "Full Screen"; toggles: true; on: menu.Window.window?.full ?? false; onClicked: menu.Window.window.toggleFull() }
+        }
+    }
+    Component {
+        id: stream
+        Leaf {
+            Line {
+                landing: true
+                title: "Resolution"; value: Name.lines(menu.lines); picks: true
+                onClicked: menu.choose(title, [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: App.player.modeAllowed(n, 60), note: App.player.modeNote(n, 60) })),
+                    () => menu.preset(menu.lines), v => { menu.lines = v === menu.preset(menu.playing.width) ? menu.playing.width : v; if (!App.player.modeAllowed(v, menu.fps)) menu.fps = App.player.modeAllowed(v, 120) ? 120 : 60; })
+            }
+            Line {
+                title: "Frame Rate"; value: menu.fps + " fps"; picks: true
+                onClicked: menu.choose(title, [240, 120, 60].map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(menu.lines, n), note: App.player.modeNote(menu.lines, n) })), () => menu.fps, v => menu.fps = v)
+            }
+            Slide {
+                width: parent.width; below: true; soft: "#dedede"
+                title: "Bitrate"; said: Name.bitrate(menu.mbps); label: title + ", " + said
+                from: 0; to: menu.rates.length - 1
+                value: menu.rates.reduce((best, n, i) => Math.abs(n - menu.mbps) < Math.abs(menu.rates[best] - menu.mbps) ? i : best, 0)
+                onMoved: i => menu.mbps = menu.rates[i]
+            }
+            Line {
+                title: "Upscaling"; value: Name.upscaling[menu.s.upscaling]; picks: true
+                onClicked: menu.choose(title, Name.options(Name.upscaling), () => menu.s.upscaling, v => menu.s.upscaling = v)
+            }
+            Note { text: "From the Next Launch" }
+            Line { title: "HUD Sharpness"; toggles: true; on: menu.s.hudSharpness; onClicked: menu.s.hudSharpness = !menu.s.hudSharpness }
+            Line { title: "NVIDIA Reflex"; toggles: true; on: menu.s.reflex; onClicked: menu.s.reflex = !menu.s.reflex }
+        }
+    }
+    Component {
+        id: sound
+        Leaf {
+            Slide { height: 66; landing: true; soft: "#dedede"; width: parent.width; title: "Volume"; said: Name.percent(menu.s.volume); label: title + ", " + said; from: 0; to: 100; step: 5; value: menu.s.volume; onMoved: v => menu.s.volume = v }
+            Line { title: "Mute"; toggles: true; on: App.player.muted; onClicked: App.player.muted = !App.player.muted }
+            Line { title: "Mute in the Background"; toggles: true; on: menu.s.muteAway; onClicked: menu.s.muteAway = !menu.s.muteAway }
+        }
+    }
+    Component {
+        id: numbers
+        Leaf {
+            Line { landing: true; title: "Show"; value: Name.stats[menu.s.stats] ?? "Off"; picks: true; onClicked: menu.choose(title, Name.options(Name.stats), () => menu.s.stats, v => menu.s.stats = v) }
+            Line { title: "Position"; enabled: menu.s.stats !== "off"; value: Name.corners[menu.s.statsCorner] ?? "Top right"; picks: true; onClicked: menu.choose(title, Name.options(Name.corners), () => menu.s.statsCorner, v => menu.s.statsCorner = v) }
+        }
+    }
+    Component {
+        id: controls
+        Leaf {
+            id: feel
+            readonly property var speeds: [0.35, 0.5, 0.7, 1, 1.3, 1.6, 2]
+            Line { landing: true; title: "Send System Keys"; toggles: true; on: menu.s.keyboardGrab; onClicked: menu.s.keyboardGrab = !menu.s.keyboardGrab }
+            Note { text: "Controller" }
+            Line { title: "Stick Dead Zone"; value: Name.percent(menu.s.deadZone); picks: true; onClicked: menu.choose(title, [0, 5, 10, 15, 20, 25].map(n => ({ value: n, text: Name.percent(n), note: n === 10 ? "Default" : "" })), () => menu.s.deadZone, v => menu.s.deadZone = v) }
+            Line { title: "Vibration"; value: Name.vibration[menu.s.vibration] ?? "Full"; picks: true; onClicked: menu.choose(title, [100, 50, 0].map(n => ({ value: n, text: Name.vibration[n] })), () => menu.s.vibration, v => menu.s.vibration = v) }
+            Line {
+                title: "Mouse Mode Speed"; value: Math.round(menu.s.mouseSpeed * 100) + "%"; picks: true
+                onClicked: menu.choose(title, feel.speeds.map(v => ({ value: v, text: Math.round(v * 100) + "%", note: v === 1 ? "Default" : "" })), () => feel.speeds.find(v => Math.abs(v - menu.s.mouseSpeed) < 0.01) ?? 1, v => menu.s.mouseSpeed = v)
             }
         }
     }
+    Component {
+        id: overlay
+        StreamOverlay {
+            now: menu.stoodBack
+            corner: menu.corner - 12
+            onWantsGone: name => { erasing.name = name; erasing.active = true; }
+            room: menu.height - bar.height - menu.apart - 24 - 2 * panel.y
+            rests: Qt.point(28 + 12, panel.y + bar.height + menu.apart + 12)
+        }
+    }
 
-    Loader { id: typing; anchors.fill: parent; active: false; sourceComponent: StreamTyping { onClosed: typing.active = false } }
+    Loader {
+        id: choice
+        property var ask: null
+        anchors.fill: parent
+        active: false
+        sourceComponent: Pick { page: menu.source; edge: menu.edge; row: choice.ask.row; options: choice.ask.options; read: choice.ask.read; write: choice.ask.write; onClosed: choice.active = false }
+    }
+    Loader { id: typing; anchors.fill: parent; active: false; sourceComponent: StreamTyping { behind: menu.behind; onClosed: typing.active = false } }
+    Loader {
+        id: erasing
+        property string name
+        property bool agreed: false
+        anchors.fill: parent
+        active: false
+        onActiveChanged: if (active) agreed = false
+        sourceComponent: Confirm {
+            behind: menu.behind
+            question: "Delete " + erasing.name + "?"
+            about: "Its filters and what they are set to will be lost."
+            yes: "Delete"
+            onAgreed: erasing.agreed = true
+            onClosed: { const page = leaves.itemAt(5).item, sure = erasing.agreed; erasing.active = false; if (sure) page.erase(); }
+        }
+    }
     Loader {
         id: ending
         anchors.fill: parent
         active: false
-        sourceComponent: EndDialog { game: App.player.game.valid ? App.player.game.title : "this game"; onAgreed: App.player.quit(); onClosed: ending.active = false }
-    }
-
-    component Lot: Column {
-        id: lot
-        property string title
-        property string note
-        spacing: 16
-        width: parent.width
-        Row {
-            spacing: 14
-            Words { text: lot.title; size: Theme.detail; weight: Font.DemiBold; color: Theme.tertiary; Accessible.role: Accessible.Heading }
-            Words { visible: text !== ""; text: lot.note; size: Theme.detail; color: Theme.secondary; font.features: ({ "tnum": 1 }) }
-        }
-    }
-    component Chips: Row {
-        id: chips
-        property var options
-        property int value
-        signal picked(int v)
-        spacing: 14
-        Repeater {
-            model: chips.options.length
-            Action {
-                required property int index
-                readonly property var option: chips.options[index]
-                width: (984 - 14 * 3) / 4
-                height: 76
-                text: option.text
-                enabled: option.can
-                selected: option.value === chips.value
-                landing: selected
-                onClicked: chips.picked(option.value)
-            }
-        }
-    }
-    component Fact: Item {
-        id: fact
-        property string title
-        property string value
-        property string note
-        property bool low: false
-        width: 300
-        height: 96
-        Column {
-            x: 28
-            width: parent.width - 40
-            spacing: 5
-            Words { text: fact.title; size: Theme.detail; weight: Font.DemiBold; color: Theme.tertiary }
-            Words { width: parent.width; text: fact.value; size: Theme.callout; weight: Font.DemiBold; color: fact.low ? "#ffc74d" : Theme.primary; font.features: ({ "tnum": 1 }) }
-            Words { width: parent.width; text: fact.note; size: Theme.detail; color: Theme.secondary }
-        }
-    }
-    component Tile: Press {
-        id: tile
-        property string icon
-        property string title
-        property string value
-        readonly property color ink: Theme.mix(Theme.primary, Theme.ink, platter.amount)
-        label: title + (value ? ", " + value : "")
-        width: (984 - 32) / 3
-        height: 140
-        z: lit ? 1 : 0
-        scale: App.reduced ? 1 : 1 + 0.03 * lift.value - 0.03 * push.value
-        Spring { id: lift; to: tile.lit ? 1 : 0; response: 0.44; damping: 0.84 }
-        Spring { id: push; to: tile.pressed && tile.lit ? 1 : 0; response: 0.2; damping: 1 }
-        Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: "#1fffffff" }
-        Platter { id: platter; on: tile.lit }
-        Icon { x: 26; y: 20; name: tile.icon; size: 34; color: tile.ink }
-        Column {
-            x: 26
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 18
-            Words { text: tile.title; size: Theme.callout - 2; weight: Font.DemiBold; color: tile.ink }
-            Words { visible: text !== ""; text: tile.value; size: Theme.detail; color: tile.ink; opacity: 0.62 }
-        }
+        sourceComponent: EndDialog { behind: menu.behind; game: App.player.game.valid ? App.player.game.title : "this game"; onAgreed: if (App.player.phase === Player.Live) App.player.quit(); onClosed: ending.active = false }
     }
 }

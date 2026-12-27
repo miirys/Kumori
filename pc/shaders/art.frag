@@ -20,6 +20,7 @@ layout(std140, binding = 0) uniform buf {
     float dim;
     float glow;       // light on it, for the one that is pointed at
     vec2 focal;       // which part to keep, 0.5 0.5 for the middle
+    float calm;       // 1 for a picture behind everything, which must not be bright
 };
 layout(binding = 1) uniform sampler2D under;
 layout(binding = 2) uniform sampler2D over;
@@ -33,16 +34,38 @@ vec2 fill(vec2 uv, float aspect)
 
 float ramp(float a, float b, float x) { return clamp((x - a) / (b - a), 0.0, 1.0); }
 
+// Holds a bright picture down to the dark the app is in, and leaves a dark one alone. How bright it
+// is comes from its own small copies: around here, so that detail keeps its contrast, and overall.
+vec3 calmed(vec3 c, vec3 around, vec3 all)
+{
+    const vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    // A flat field of one strong colour is as loud as a white one, whatever its grey says.
+    float a = max(dot(around, grey), 0.55 * max(around.r, max(around.g, around.b)));
+    float b = max(dot(all, grey), 0.55 * max(all.r, max(all.g, all.b)));
+    float y = mix(a, b, 0.45);
+    float over = max(0.0, y - 0.24);
+    c *= 0.24 / (0.24 + 0.7 * over) * (1.0 - 0.2 * over);
+    float g = dot(c, grey);
+    return mix(vec3(g), c, 1.0 - 0.22 * clamp(over * 2.5, 0.0, 1.0));
+}
+
+vec4 look(sampler2D t, vec2 at)
+{
+    vec4 c = texture(t, at);
+    if (calm > 0.0) c.rgb = mix(c.rgb, calmed(c.rgb, textureLod(t, at, 6.0).rgb, textureLod(t, vec2(0.5), 12.0).rgb), calm);
+    return c;
+}
+
 void main()
 {
     vec2 uv = qt_TexCoord0;
     vec4 c = empty;
     if (underAspect > 0.0) {
-        vec4 t = texture(under, fill(uv, underAspect)) * underAmount;
+        vec4 t = look(under, fill(uv, underAspect)) * underAmount;
         c = t + c * (1.0 - t.a);
     }
     if (overAspect > 0.0) {
-        vec4 t = texture(over, fill(uv, overAspect)) * overAmount;
+        vec4 t = look(over, fill(uv, overAspect)) * overAmount;
         c = t + c * (1.0 - t.a);
     }
     float up = 1.0 - uv.y;

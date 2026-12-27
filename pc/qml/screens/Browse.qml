@@ -1,16 +1,21 @@
 import QtQuick
+import QtQuick.Effects
 import Kumori
 
 // Everything there is when signed in: the four tabs, what is behind them, and an open game's page.
 Item {
     id: browse
     property int tab: ["home", "library", "search", "settings"].indexOf(App.startPage.split("/")[0]) > 0 ? ["home", "library", "search", "settings"].indexOf(App.startPage.split("/")[0]) : 0
-    property int before: tab
+    property int up: tab             // the page in place, which stays until the chosen one is made
+    property int hand: 0             // focus goes along: 1 into the page, 2 from the tabs
+    property bool landed: false
+    property bool hurry: false
     property var game: null
-    readonly property Item page: pages.count > tab && pages.itemAt(tab) ? pages.itemAt(tab).item : null
+    readonly property Item page: pages.made > tab && pages.itemAt(tab) ? pages.itemAt(tab).item : null
     readonly property bool settings: tab === 3
+    property string part: ""         // of Settings, to open it at
 
-    Component.onCompleted: { Nav.motion = growth; Nav.push(browse); if (page) page.first(); openFromStart(); }
+    Component.onCompleted: { up = tab; landed = true; Nav.motion = growth; Nav.push(browse); if (page) page.first(); openFromStart(); }
     Component.onDestruction: { Nav.pop(browse); Nav.motion = null; }
 
     function openFromStart() {
@@ -18,18 +23,51 @@ Item {
         if (parts[0] === "game") Nav.openGame(App.model.hero, "");
     }
 
-    function choose(i, byHand) {
-        if (i === tab) { if (byHand && page) page.toTop(); return; }
+    function choose(i, byHand, fromTabs, at) {
+        part = at || "";
+        if (i === tab) {
+            if (part && page) { toPart(); page.first(); }
+            else if (byHand && page) page.toTop();
+            return;
+        }
+        hand = byHand ? fromTabs ? 2 : 1 : 0;
+        hurry = false;
         tab = i;
         Nav.column = -1;
-        Nav.scrolling = false;
         tabs.upward = true;
-        if (byHand && page) page.first();
+        turn();
     }
+    // Every page is carried by itself, so a third tab, or the way back, just gives new orders to
+    // those still on their way.
+    function turn() {
+        const next = pages.itemAt(tab), old = pages.itemAt(up);
+        if (up === tab) next.carry.arrive(0, 0, 0.3, 0.36);
+        else if (next.status !== Loader.Ready) { old.carry.wait(); late.restart(); return; }
+        else {
+            if (part) toPart();
+            const way = tab > up ? 1 : -1;
+            if (!next.carry.shown && next.item.arrive) next.item.arrive(way);
+            old.carry.leave(-72 * way, 0, 0.34);
+            next.carry.arrive(132 * way, 0, 0.36, 0.5);
+            up = tab;
+        }
+        late.stop();
+        // Focusing the search field or the first shelf would scroll it back into view.
+        if (hand === 2 && page.at > 0) page.forceActiveFocus();
+        else if (hand) page.first();
+        hand = 0;
+    }
+    function toPart() {
+        const all = page.categories, i = all.findIndex(c => c.id === part);
+        part = "";
+        if (i >= 0) page.show(i);
+    }
+    // One that takes longer to make is finished at once, by now with nothing moving.
+    Timer { id: late; interval: 180; onTriggered: browse.hurry = true }
 
     Connections {
         target: Nav
-        function onGoTo(place) { if (place === "tabs") App.enter(tabs); else browse.choose(["home", "library", "search", "settings"].indexOf(place), true); }
+        function onGoTo(place) { if (place === "tabs") tabs.enter(); else browse.choose(["home", "library", "search", "settings"].indexOf(place), true); }
         function onOpenGame(game, source) { browse.open(game, source); }
     }
 
@@ -38,9 +76,10 @@ Item {
     Timer {
         id: soon
         interval: 400
-        running: App.model.loaded
+        running: App.model.loaded && !growth.artVisible && !App.player.active && !Nav.opening
         onTriggered: {
-            if (growth.artVisible || App.player.active) { restart(); return; } // not while something moves
+            if (growth.artVisible || App.player.active) return;
+            if (Nav.scrolling || !App.atRest()) { restart(); return; }
             while (browse.ahead < pages.count - 1) {
                 browse.ahead++;
                 if (pages.itemAt(browse.ahead).status !== Loader.Ready) return;
@@ -50,88 +89,112 @@ Item {
 
     // ---- A game's page ----
 
-    GameMotion { id: growth; onGone: browse.closed() }
+    GameMotion { id: growth; direct: App.mouse; onGone: browse.closed() }
     function open(g, source) {
         if (!g || !g.valid) return;
-        if (gamePage.active) {
+        if (growth.artVisible) {
             // One still on its way out makes room at once.
             if (!gamePage.item.leaving) return;
             closed();
         }
-        game = g;
         Nav.held = source;
         Nav.backdrop = g;
         const at = source && source.indexOf("hero|") !== 0 ? Nav.tile(source) : null;
         picture.tile = at || Qt.rect(0, 0, 0, 0);
-        if (at) picture.tile = at;
+        game = g;
+        gamePage.asynchronous = false; // one still being made ahead is finished at once
         gamePage.active = true;
+        gamePage.item.begin();
     }
     function closed() {
-        gamePage.active = false;
-        game = null;
-        release.restart();
+        const t = Nav.tiles[Nav.held];
+        Nav.pop(gamePage.item, t);
+        if (t && t.back) t.back();
+        Nav.held = "";
     }
-    // Focus finds its way back to the tile before it may close.
+    // One page serves every game. It is made in small pieces while nothing moves, so that opening
+    // the first game is not held up by it, and given up while a game is played.
     Timer {
-        id: release
-        interval: 60
+        interval: 700
+        repeat: true
+        running: !growth.artVisible && gamePage.active === App.player.active && (App.player.active || browse.ahead >= pages.count - 1 && App.model.hero.valid)
         onTriggered: {
-            if (gamePage.active) return;
-            const t = Nav.tiles[Nav.held];
-            if (t && t.back) t.back();
-            Nav.held = "";
+            if (App.player.active) { gamePage.active = false; browse.game = null; return; }
+            if (!App.model.hero.valid || Nav.scrolling || !App.atRest()) return;
+            browse.game = App.model.hero;
+            gamePage.asynchronous = true;
+            gamePage.active = true;
         }
     }
-
-    Ambient { anchors.fill: parent; visible: !growth.covers && !light.solid; covered: growth.covers || browse.settings || App.player.active }
-    SettingsLight { id: light; anchors.fill: parent; shown: browse.settings; covered: growth.covers || App.player.active; readonly property bool solid: ground >= 1 }
 
     Item {
         id: under
         anchors.fill: parent
-        visible: !growth.covers
+        // Keep the tree in place. Changing visibility wakes every shelf on the first frame back.
+        opacity: growth.covers ? 0 : 1
         focus: true
 
+        // Everything the tab bar can hang over.
         Item {
             id: content
             anchors.fill: parent
- 
+
+            Item {
+                id: ground
+                anchors.fill: parent
+                Ambient { id: ambient; anchors.fill: parent; visible: light.opacity < 1; covered: growth.artVisible || App.player.active || Nav.scrolling || Nav.opening }
+                Rectangle {
+                    id: light
+                    anchors.fill: parent
+                    color: "#080808"
+                    opacity: dark.value
+                    Spring { id: dark; to: browse.up === 3 ? 0.55 : 0; response: 0.5; damping: 1; near: 0.002 }
+                }
+            }
+            Under {
+                id: copy
+                sourceItem: ground
+                // Refresh the background before the tabs and banner need it again.
+                live: !App.player.active && (!growth.artVisible || (growth.leaving && growth.grow < 0.65))
+                Component.onCompleted: Nav.ground = copy
+                Component.onDestruction: if (Nav.ground === copy) Nav.ground = null
+            }
+
+            // Drawn once, unseen, so that the first change of tab does not wait for its shader.
+            Turn { width: 1; height: 1; source: copy; carry: Carry { Component.onCompleted: put(0, 0, 1) } }
+
             Repeater {
                 id: pages
+                property int made: 0 // its count is known before they are there
+                onItemAdded: made++
                 model: ["Home", "Library", "Search", "SettingsPage"]
-                // The page on show leaves before the next one comes, so two are never seen through
-                // each other. Each fades as one picture, not piece by piece.
+                // The old one sinks back as the new one comes up, and only one's words show at a time.
                 Loader {
                     id: place
                     required property int index
                     required property string modelData
                     property bool seen: index === browse.tab
                     readonly property bool now: index === browse.tab
-                    property real shown: 0
-                    Component.onCompleted: shown = now ? 1 : 0
-                    onNowChanged: {
-                        if (now) { seen = true; away.stop(); come.restart(); }
-                        else { come.stop(); away.restart(); }
-                    }
-                    SequentialAnimation {
-                        id: come
-                        PauseAnimation { duration: App.reduced ? 45 : 120 }
-                        NumberAnimation { target: place; property: "shown"; to: 1; duration: App.reduced ? 45 : 300; easing.type: Easing.OutCubic }
-                    }
-                    NumberAnimation { id: away; target: place; property: "shown"; to: 0; duration: App.reduced ? 45 : 120; easing.type: Easing.InQuad }
-                    opacity: shown
+                    onNowChanged: if (now) seen = true
+                    readonly property Carry carry: Carry { parent: place }
+                    Component.onCompleted: carry.put(0, 0, now ? 0 : 1)
                     enabled: now
-                    layer.enabled: shown > 0 && shown < 1
+                    layer.enabled: carry.moving && visible
+                    layer.live: now
+                    layer.smooth: true
+                    layer.mipmap: App.rich && !App.reduced
+                    layer.effect: Turn { carry: place.carry }
                     layer.textureSize: Theme.pixels(width, height)
                     anchors.fill: parent
                     // The other pages are made in small pieces once this one is up, so that going to
                     // one for the first time does not stop everything for a moment.
                     active: seen || index <= browse.ahead
-                    asynchronous: !seen
+                    asynchronous: browse.landed && !(now && browse.hurry)
                     onStatusChanged: if (status === Loader.Ready && index <= browse.ahead) soon.restart()
-                    visible: now || shown > 0
+                    onLoaded: if (browse.landed && now && browse.up !== index) browse.turn()
+                    visible: now || carry.shown
                     source: modelData + ".qml"
-                    Binding { target: item; property: "current"; value: now && !gamePage.active; when: item !== null }
+                    Binding { target: item; property: "current"; value: now && !growth.artVisible; when: item !== null }
                 }
             }
         }
@@ -141,16 +204,29 @@ Item {
             id: tabs
             anchors.horizontalCenter: parent.horizontalCenter
             current: browse.tab
+            ground: content
             z: 10
             readonly property bool near: edge.hovered && App.mouse
             property real last: 0
             property bool upward: true
             readonly property real at: browse.page && browse.page.at !== undefined ? browse.page.at : 0
             onAtChanged: { if (Math.abs(at - last) > 6) { upward = at < last; last = at; } }
-            shown: at < 60 || upward && App.mouse || near || pointed && App.mouse || activeFocus
-            onChosen: i => browse.choose(i, App.mouse)
+            property bool wanted: false
+            function enter() {
+                if (visible) App.enter(tabs);
+                else wanted = true;
+            }
+            onVisibleChanged: if (visible && wanted) {
+                wanted = false;
+                if (Nav.scope === browse) App.enter(tabs);
+            }
+            shown: wanted || at < 60 || upward && App.mouse || near || pointed && App.mouse || activeFocus || account.active || face.over || face.activeFocus && !App.mouse
+            onChosen: i => browse.choose(i, App.mouse, true)
             // Down lands on the category on show, never somewhere in its page.
             Keys.onDownPressed: e => { if (browse.settings && browse.page) browse.page.first(); else e.accepted = false; }
+            // The arrows choose as they go, so past the last tab it is always Settings that is open.
+            Keys.onRightPressed: e => { if (browse.settings) face.call(); else e.accepted = false; }
+            Keys.onUpPressed: face.call()
             Item {
                 parent: under
                 width: under.width
@@ -158,12 +234,90 @@ Item {
                 HoverHandler { id: edge }
             }
         }
+
+        // Whose account it is. It comes and goes with the tabs, and makes way for Settings.
+        Press {
+            id: face
+            readonly property bool over: hovered && App.mouse
+            readonly property bool on: !browse.settings || called || account.active
+            property bool called: false // by the keys, from Settings
+            readonly property real shine: 0.16 * Math.max(0, Math.min(1, rise.value))
+            function call() { called = true; forceActiveFocus(Qt.OtherFocusReason); }
+            function rest() { if (!activeFocus && !account.active) called = false; }
+            function ask() {
+                forceActiveFocus(Qt.OtherFocusReason); // which has it back when the panel closes
+                if (account.item) account.item.come(); // still on its way out
+                else account.active = true;
+            }
+            label: "Account"
+            // From a page Up goes to the tabs, also where this is nearer.
+            activeFocusOnTab: tabs.activeFocus || activeFocus
+            followsPointer: false
+            z: 10
+            x: Theme.w - Theme.safeX - width
+            y: tabs.y + (tabs.height - height) / 2
+            width: tabs.tabHeight
+            height: width
+            visible: tabs.visible && (on || there.value > 0.01)
+            enabled: on
+            opacity: Math.max(0, Math.min(1, there.value))
+            transform: Translate { x: App.reduced ? 0 : 40 * (1 - there.value) }
+            scale: App.reduced ? 1 : 1 + 0.12 * rise.value - 0.06 * push.value
+            onActiveFocusChanged: Qt.callLater(rest)
+            onClicked: ask()
+            Keys.onLeftPressed: App.enter(tabs)
+            Keys.onRightPressed: {}
+            Keys.onUpPressed: {}
+            Keys.onDownPressed: if (browse.page) browse.page.first()
+            Spring { id: there; to: face.on ? 1 : 0; response: App.reduced ? 0.09 : 0.36; damping: 1 }
+            Spring { id: rise; to: face.over || face.lit ? 1 : 0; response: App.reduced ? 0.09 : 0.4; damping: 0.78 }
+            Spring { id: push; to: face.pressed ? 1 : 0; response: 0.2; damping: 1 }
+            HoverHandler { blocking: true } // nor is what lies under this one pointed at
+            RectangularShadow { anchors.fill: parent; radius: width / 2; blur: 22; offset.y: 5; color: "#40000000" }
+            Portrait { size: face.width; shine: face.shine; Accessible.ignored: true }
+        }
+    }
+    Loader {
+        id: account
+        parent: Nav.scopeRoot
+        anchors.fill: parent
+        active: false
+        z: 90
+        sourceComponent: AccountMenu {
+            button: face
+            onSettingsAsked: browse.choose(3, true, false, "account")
+            onSignOutAsked: asking.active = true
+            onClosed: { Qt.callLater(face.rest); account.active = false; } // which takes the panel with it, so last
+        }
+    }
+    Loader {
+        id: asking
+        parent: Nav.scopeRoot
+        anchors.fill: parent
+        active: false
+        z: 100
+        sourceComponent: Confirm {
+            question: "Sign out of GeForce NOW?"
+            about: "Games still running in the cloud keep running."
+            yes: "Sign Out"
+            onAgreed: App.model.signOut()
+            onClosed: asking.active = false
+        }
+    }
+    // Here and not in Settings, as the player may have gone on while a picture was being read.
+    Loader {
+        parent: Nav.scopeRoot
+        anchors.fill: parent
+        active: Profile.editing && !App.player.active
+        z: 100
+        sourceComponent: PictureCrop { onClosed: Profile.leave() }
     }
 
     GameStage { id: picture; anchors.fill: parent; game: browse.game; motion: growth; visible: growth.artVisible && browse.game !== null }
     Loader {
         id: gamePage
         active: false
+        visible: growth.artVisible
         anchors.fill: parent
         sourceComponent: GamePage { game: browse.game; motion: growth; stage: picture }
     }
@@ -171,13 +325,21 @@ Item {
     // Back goes to the tabs, and from there to Home.
     Keys.onEscapePressed: back()
     Keys.onBackPressed: back()
+    // The shoulder buttons go to the tab beside this one from wherever the focus is.
+    Keys.onPressed: e => shoulder(e)
+    function shoulder(e) {
+        const way = e.key === Qt.Key_PageDown ? 1 : e.key === Qt.Key_PageUp ? -1 : 0;
+        if (!way || !App.pad || growth.artVisible) return;
+        e.accepted = true;
+        if (!e.isAutoRepeat && tab + way >= 0 && tab + way < pages.count) choose(tab + way, true, tabs.activeFocus || face.activeFocus);
+    }
     function back() {
         if (tabs.activeFocus || App.mouse) {
             if (tab !== 0) choose(0, true);
             else if (page) page.toTop();
         } else {
             if (page) page.toTop();
-            App.enter(tabs);
+            tabs.enter();
         }
     }
     Shortcut { sequences: ["Ctrl+F", "/"]; enabled: Nav.scope === browse && !App.player.active; onActivated: browse.choose(2, true) }

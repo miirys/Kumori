@@ -17,6 +17,7 @@
 
 class QKeyEvent;
 class QQuickWindow;
+class QScreen;
 
 namespace kumori {
 
@@ -54,6 +55,7 @@ public:
 
     // The window the stream is shown in, for as long as the stream lives.
     void attach(QQuickWindow* window);
+    QScreen* screen() const;
 
     // A transport came up, or was replaced after a reconnect. Null when it went away.
     void setLink(std::shared_ptr<InputLink> link);

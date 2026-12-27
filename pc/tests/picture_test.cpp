@@ -2,15 +2,29 @@
 // graphics driver, but one that runs on the processor will do.
 
 #include "app/Player.h"
+#include "core/Filters.h"
+#include "core/Settings.h"
 #include "stream/media/PictureFeed.h"
+#include "ui/GameMotion.h"
 #include "ui/StreamPicture.h"
 
 #include <QGuiApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QSignalSpy>
 #include <QImage>
 #include <QQuickWindow>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTest>
+#include <rhi/qrhi.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <thread>
 
 extern "C" {
@@ -63,12 +77,64 @@ static FramePtr picture(AVPixelFormat format)
     return f;
 }
 
+// Any picture, one colour for each dot, in the full range.
+static FramePtr painted(QSize size, const std::function<QColor(int, int)>& at)
+{
+    FramePtr f(av_frame_alloc());
+    f->format = AV_PIX_FMT_NV12;
+    f->width = size.width();
+    f->height = size.height();
+    f->colorspace = AVCOL_SPC_BT709;
+    f->color_range = AVCOL_RANGE_JPEG;
+    f->chroma_location = AVCHROMA_LOC_TOPLEFT;
+    av_frame_get_buffer(f.get(), 0);
+    for (int y = 0; y < size.height(); ++y) for (int x = 0; x < size.width(); ++x) {
+        const QColor c = at(x, y);
+        const double r = c.redF(), g = c.greenF(), b = c.blueF(), l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        f->data[0][y * f->linesize[0] + x] = std::uint8_t(std::lround(l * 255));
+        if (x % 2 || y % 2) continue;
+        auto* uv = f->data[1] + y / 2 * f->linesize[1] + x;
+        uv[0] = std::uint8_t(std::clamp(std::lround((b - l) / 1.8556 * 255 + 128), 0l, 255l));
+        uv[1] = std::uint8_t(std::clamp(std::lround((r - l) / 1.5748 * 255 + 128), 0l, 255l));
+    }
+    return f;
+}
+
+static double lightOf(QColor c) { return 0.2126 * c.red() + 0.7152 * c.green() + 0.0722 * c.blue(); }
+
 class PictureTest : public QObject {
     Q_OBJECT
 
     QQuickWindow window;
     StreamPicture item{window.contentItem()};
     Player player{nullptr, nullptr, nullptr};
+    Settings settings;
+    Filters filters{&settings};
+
+    using Values = std::vector<std::pair<const char*, double>>;
+    void use(const char* kind, const Values& values)
+    {
+        const auto id = QString::fromLatin1(kind);
+        filters.remove(id);
+        filters.add(id);
+        for (const auto& k : filters.kinds()) if (k.toMap()[QStringLiteral("id")] == id) for (const auto& s : k.toMap()[QStringLiteral("sliders")].toList()) filters.set(id, s.toMap()[QStringLiteral("id")].toString(), s.toMap()[QStringLiteral("rest")].toDouble());
+        for (const auto& [slider, v] : values) filters.set(id, QString::fromLatin1(slider), v);
+    }
+    void none() { for (const auto& f : filters.stack()) filters.remove(f.toMap()[QStringLiteral("id")].toString()); }
+    QImage look(FramePtr frame)
+    {
+        const qint64 before = player.feed()->presented();
+        player.feed()->offer(std::move(frame));
+        for (int i = 0; i < 200 && player.feed()->presented() == before; ++i) QTest::qWait(5);
+        return window.grabWindow();
+    }
+    // The colour in the middle of one of the picture's dots.
+    QColor seen(const QImage& image, double x, double y) { return image.pixelColor(int((x + 0.5) * image.width() / Width), int((y + 0.5) * image.height() / Height)); }
+    QColor flat(QColor c, const char* kind, const Values& values)
+    {
+        use(kind, values);
+        return seen(look(painted({Width, Height}, [&](int, int) { return c; })), 64, 32);
+    }
 
     void showsQuarters(FramePtr frame)
     {
@@ -87,11 +153,27 @@ class PictureTest : public QObject {
     }
 
 private slots:
+    void scrollAtDifferentRefreshRates()
+    {
+        GameMotion slow, fast;
+        for (auto* page : {&slow, &fast}) {
+            page->open({}, {}, {});
+            page->setScroll(500);
+        }
+        for (int i = 0; i < 4; ++i) slow.frame(1.0 / 60);
+        for (int i = 0; i < 16; ++i) fast.frame(1.0 / 240);
+        const auto lower = [](const GameMotion& page) { return page.links().at(GameMotion::Lower).value<ChainLink*>()->dy; };
+        QVERIFY(lower(fast) < 500);
+        QCOMPARE(lower(slow), lower(fast));
+    }
+
     void initTestCase()
     {
         window.resize(Width * 4, Height * 4);
         item.setSize(window.size());
         item.setPlayer(&player);
+        item.setVisible(false); // as in the app, where it comes into sight with a stream
+        item.setVisible(true);
         connect(&window, &QQuickWindow::sceneGraphInitialized, &window, [this] { StreamPicture::describe(&window); }, Qt::DirectConnection);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
@@ -112,6 +194,53 @@ private slots:
     {
         QFETCH(int, format);
         showsQuarters(picture(AVPixelFormat(format)));
+    }
+
+    // Neither finer scaling nor crisper dots may change what is flat.
+    void treated()
+    {
+        for (const double crisp : {0.0, 1.0}) for (const bool fine : {false, true}) {
+            item.setCrisp(crisp);
+            item.setFine(fine);
+            showsQuarters(picture(AV_PIX_FMT_NV12));
+        }
+        item.setCrisp(0);
+        item.setFine(false);
+    }
+
+    // Colour belongs to the pixels it was taken from: red ends where the grey below it begins.
+    void coloursInPlace_data()
+    {
+        QTest::addColumn<int>("format");
+        QTest::newRow("eight bits") << int(AV_PIX_FMT_NV12);
+        QTest::newRow("ten bits") << int(AV_PIX_FMT_P010);
+    }
+    void coloursInPlace()
+    {
+        QFETCH(int, format);
+        FramePtr f = picture(AVPixelFormat(format));
+        f->color_range = AVCOL_RANGE_JPEG;
+        f->chroma_location = AVCHROMA_LOC_TOPLEFT;
+        const bool deep = format == AV_PIX_FMT_P010;
+        const auto put = [&](int plane, int x, int y, int value) {
+            auto* line = f->data[plane] + y * f->linesize[plane];
+            if (deep) reinterpret_cast<std::uint16_t*>(line)[x] = std::uint16_t(value << 8);
+            else line[x] = std::uint8_t(value);
+        };
+        for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) put(0, x, y, y < 34 ? 54 : 128);
+        for (int y = 0; y < Height / 2; ++y) for (int x = 0; x < Width / 2; ++x) {
+            put(1, x * 2, y, y * 2 < 34 ? 99 : 128);
+            put(1, x * 2 + 1, y, y * 2 < 34 ? 255 : 128);
+        }
+        player.feed()->reset();
+        QTest::qWait(50);
+        player.feed()->offer(std::move(f));
+        QTRY_VERIFY(player.feed()->presented() > 0);
+        const QImage seen = window.grabWindow();
+        const auto at = [&](int y) { return seen.pixelColor(64 * seen.width() / Width, (2 * y + 1) * seen.height() / Height / 2); };
+        const QColor red = at(32), grey = at(34);
+        QVERIFY2(red.red() > 245 && red.green() < 10 && red.blue() < 10, qPrintable(red.name()));
+        QVERIFY2(std::abs(grey.red() - grey.green()) < 4 && std::abs(grey.blue() - grey.green()) < 4, qPrintable(grey.name()));
     }
 
     // The interface does nothing for a quarter of a second, and the stream must not notice.
@@ -137,7 +266,7 @@ private slots:
         PictureFeed feed;
         bool more = false;
         auto now = PictureFeed::Clock::time_point(1h);
-        const auto offer = [&](int n) { for (int i = 0; i < n; ++i) feed.offer(picture(AV_PIX_FMT_NV12), now += 8ms); };
+        const auto offer = [&](int n) { for (int i = 0; i < n; ++i) feed.offer(picture(AV_PIX_FMT_NV12), {}, now += 8ms); };
         offer(3);
         QVERIFY(feed.take(more, now += 8ms));
         QCOMPARE(feed.dropped(), 2);
@@ -165,6 +294,421 @@ private slots:
         item.setVisible(true);
         QTest::qWait(50);
         QVERIFY(corner() != red);
+    }
+
+    // ---- Filters ----
+
+    // The first filter of all has its program ready, so the frame that brings it is like any other.
+    void firstUse()
+    {
+        item.setFilters(&filters);
+        std::atomic<qint64> longest = 0;
+        QElapsedTimer clock;
+        const auto start = connect(&window, &QQuickWindow::beforeSynchronizing, &window, [&] { clock.start(); }, Qt::DirectConnection);
+        const auto end = connect(&window, &QQuickWindow::afterRendering, &window, [&] { longest = std::max<qint64>(longest, clock.nsecsElapsed()); }, Qt::DirectConnection);
+        const auto took = [&] {
+            longest = 0;
+            look(picture(AV_PIX_FMT_NV12));
+            return double(longest) / 1e6;
+        };
+        took();
+        const double before = took();
+        use("details", {{"clarity", 50}, {"bloom", 50}});
+        const double first = took(), second = took();
+        item.setCorner(20);
+        const double corner = took();
+        item.setCorner(0);
+        disconnect(start);
+        disconnect(end);
+        none();
+        qInfo() << "ms for a frame: before" << before << "first filter" << first << "next" << second << "first corner" << corner;
+    }
+
+    // Nothing in use, or nothing that does anything, is the very same picture.
+    void nothingInUse()
+    {
+        const auto scene = [] { return painted({Width, Height}, [](int x, int y) { return QColor((x * 37 + y * 11) % 256, (x * 2) % 256, (y * 53) % 256); }); };
+        item.setFilters(nullptr);
+        none();
+        const QImage plain = look(scene());
+        item.setFilters(&filters);
+        QCOMPARE(look(scene()), plain);
+        for (const auto& k : filters.kinds()) use(k.toMap()[QStringLiteral("id")].toByteArray().constData(), {});
+        QCOMPARE(look(scene()), plain);
+        use("brightness", {{"gamma", 60}});
+        QVERIFY(look(scene()) != plain);
+        filters.setBare(true);
+        QCOMPARE(look(scene()), plain);
+        filters.setBare(false);
+        filters.setFilterOn(QStringLiteral("brightness"), false);
+        QCOMPARE(look(scene()), plain);
+        none();
+    }
+
+    // The other program has to come to the same colours when it is asked for next to nothing.
+    void sameColours()
+    {
+        const auto scene = [] { return painted({Width, Height}, [](int x, int y) { return QColor((x * 37 + y * 11) % 256, (x * 2) % 256, (y * 53) % 256); }); };
+        item.setFilters(&filters);
+        const QImage plain = look(scene());
+        use("letterbox", {{"size", 1}});
+        const QImage other = look(scene());
+        int most = 0;
+        for (int y = 40; y < plain.height() - 40; ++y) for (int x = 0; x < plain.width(); ++x) {
+            const QColor a = plain.pixelColor(x, y), b = other.pixelColor(x, y);
+            most = std::max({most, std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())});
+        }
+        none();
+        QVERIFY2(most <= 1, qPrintable(QString::number(most)));
+    }
+
+    void filtersDoWhatTheySay()
+    {
+        const QColor grey(110, 110, 110), pale(150, 120, 110), dark(40, 40, 40), light(215, 215, 215), red(200, 40, 40);
+        const auto l = [&](QColor c, const char* kind, const Values& v) { return lightOf(flat(c, kind, v)); };
+        const auto greyish = [](QColor c, double tolerance) { return std::max({c.red(), c.green(), c.blue()}) - std::min({c.red(), c.green(), c.blue()}) <= tolerance; };
+
+        QVERIFY(l(grey, "brightness", {{"exposure", 100}}) > 140 && l(grey, "brightness", {{"exposure", -100}}) < 80);
+        QVERIFY(l(grey, "brightness", {{"gamma", 100}}) > 140 && l(grey, "brightness", {{"gamma", -100}}) < 80);
+        QVERIFY(l(dark, "brightness", {{"contrast", 100}}) < 34 && l(light, "brightness", {{"contrast", 100}}) > 224);
+        QVERIFY(l(dark, "brightness", {{"contrast", -100}}) > 46 && l(light, "brightness", {{"contrast", -100}}) < 206);
+        QVERIFY(l(dark, "brightness", {{"shadows", 100}}) > 65 && l(dark, "brightness", {{"shadows", -100}}) < 20);
+        QVERIFY(std::abs(l(light, "brightness", {{"shadows", 100}}) - 215) < 15);
+        QVERIFY(l(light, "brightness", {{"highlights", -100}}) < 190 && l(light, "brightness", {{"highlights", 100}}) > 225);
+        QVERIFY(std::abs(l(dark, "brightness", {{"highlights", -100}}) - 40) < 10);
+        none();
+
+        const QColor vivid = flat(pale, "color", {{"vibrance", 100}}), faded = flat(pale, "color", {{"vibrance", -100}});
+        QVERIFY(vivid.red() - vivid.blue() > 60 && greyish(faded, 2));
+        QVERIFY(std::abs(lightOf(vivid) - lightOf(pale)) < 6);
+        const QColor warm = flat(light, "color", {{"temperature", 100}}), cold = flat(light, "color", {{"temperature", -100}});
+        QVERIFY(warm.red() > warm.blue() + 30 && cold.blue() > cold.red() + 30);
+        const QColor green = flat(light, "color", {{"tint", 120}, {"tintAmount", 100}}), blue = flat(light, "color", {{"tint", 240}, {"tintAmount", 100}});
+        QVERIFY(green.green() > green.red() + 40 && green.green() > green.blue() + 40);
+        QVERIFY(blue.blue() > blue.red() + 40 && blue.blue() > blue.green() + 40);
+        none();
+
+        const QColor night = flat(light, "night", {{"amount", 100}});
+        QVERIFY(night.red() > 200 && night.blue() < 110 && night.green() > night.blue());
+        none();
+        QVERIFY(greyish(flat(red, "mono", {{"amount", 100}}), 2));
+        none();
+        for (const char* eye : {"protan", "deutan", "tritan"}) {
+            QVERIFY(greyish(flat(grey, "colorblind", {{eye, 100}}), 3));
+            QVERIFY(std::abs(l(grey, "colorblind", {{eye, 100}}) - 110) < 3);
+        }
+        const QColor helped = flat(red, "colorblind", {{"protan", 100}});
+        QVERIFY(helped.blue() > 60);
+        none();
+        const QColor sepia = flat(light, "film", {{"sepia", 100}});
+        QVERIFY(sepia.red() > sepia.green() && sepia.green() > sepia.blue() + 15);
+        none();
+
+        const auto white = [] { return painted({Width, Height}, [](int, int) { return QColor(230, 230, 230); }); };
+        use("vignette", {{"amount", 100}});
+        QImage image = look(white());
+        QVERIFY(lightOf(seen(image, 64, 32)) > 225 && lightOf(seen(image, 1, 1)) < 60);
+        none();
+        use("letterbox", {{"size", 100}});
+        image = look(white());
+        QCOMPARE(seen(image, 64, 2), QColor(0, 0, 0));
+        QCOMPARE(seen(image, 64, 14), QColor(0, 0, 0));
+        QVERIFY(lightOf(seen(image, 64, 17)) > 225);
+        none();
+        use("film", {{"grain", 100}});
+        image = look(white());
+        double least = 255, most = 0;
+        for (int x = 100; x < 400; ++x) least = std::min(least, lightOf(image.pixelColor(x, 100))), most = std::max(most, lightOf(image.pixelColor(x, 100)));
+        QVERIFY(most - least > 15);
+        none();
+    }
+
+    // Steps get steeper, faint ones stay as they are, and nothing goes far past what is there.
+    void sharpens_data()
+    {
+        QTest::addColumn<QByteArray>("kind");
+        QTest::addColumn<QByteArray>("slider");
+        QTest::newRow("Sharpen") << QByteArray("sharpen") << QByteArray("amount");
+        QTest::newRow("Sharpen+") << QByteArray("sharpenPlus") << QByteArray("amount");
+        QTest::newRow("Details") << QByteArray("details") << QByteArray("sharpen");
+    }
+    void sharpens()
+    {
+        QFETCH(QByteArray, kind);
+        QFETCH(QByteArray, slider);
+        const auto texture = [](int by) { return painted({Width, Height}, [=](int x, int) { const int v = 120 + (x / 2 % 2 ? by : -by); return QColor(v, v, v); }); };
+        const auto edge = [] { return painted({Width, Height}, [](int x, int) { const int v = x < 64 ? 80 : 180; return QColor(v, v, v); }); };
+        const auto depth = [&](const QImage& i) { return lightOf(seen(i, 66, 32)) - lightOf(seen(i, 65, 32)); };
+        none();
+        const double before = depth(look(texture(15))), faint = depth(look(texture(1)));
+        use(kind.constData(), {{slider.constData(), 100}});
+        const double after = depth(look(texture(15)));
+        QVERIFY2(after > before * 1.3, qPrintable(QStringLiteral("%1 to %2").arg(before).arg(after)));
+        QVERIFY(std::abs(depth(look(texture(1))) - faint) <= 1);
+        const QImage image = look(edge());
+        for (int x = 50; x < 78; ++x) QVERIFY2(lightOf(seen(image, x, 32)) > 80 - 14 && lightOf(seen(image, x, 32)) < 180 + 14, qPrintable(QStringLiteral("%1 at %2").arg(lightOf(seen(image, x, 32))).arg(x)));
+        none();
+    }
+
+    void details()
+    {
+        // Fine texture on two grounds, the left one dark and the right one light.
+        const QSize size(640, 360);
+        const auto scene = [&] { return painted(size, [](int x, int y) { const int v = (x < 320 ? 60 : 190) + ((x / 4 + y / 4) % 2 ? 12 : -12); return QColor(v, v, v); }); };
+        const auto spread = [&](const QImage& i, double from, double to) {
+            double sum = 0, squares = 0;
+            int n = 0;
+            for (int x = int(from * i.width()); x < int(to * i.width()); ++x) for (int y = i.height() / 3; y < i.height() / 2; ++y, ++n) { const double v = lightOf(i.pixelColor(x, y)); sum += v; squares += v * v; }
+            return std::pair{sum / n, std::sqrt(squares / n - sum / n * sum / n)};
+        };
+        none();
+        const auto [darkness, texture] = spread(look(scene()), 0.1, 0.3);
+        use("details", {{"clarity", 100}});
+        QImage image = look(scene());
+        QVERIFY2(spread(image, 0.1, 0.3).second > texture * 1.5, qPrintable(QStringLiteral("%1 from %2").arg(spread(image, 0.1, 0.3).second).arg(texture)));
+        // No halo: by the strong edge each side is as light as far from it.
+        for (const auto [side, away] : {std::pair{0.47, 0.1}, {0.51, 0.7}}) {
+            const double halo = spread(image, side, side + 0.02).first - spread(image, away, away + 0.2).first;
+            QVERIFY2(std::abs(halo) < 5, qPrintable(QString::number(halo)));
+        }
+        use("details", {{"clarity", -100}});
+        QVERIFY(spread(look(scene()), 0.1, 0.3).second < texture * 0.6);
+        use("details", {{"toning", 100}});
+        image = look(scene());
+        QVERIFY(spread(image, 0.1, 0.3).first > darkness + 4 && spread(image, 0.7, 0.9).first < 186);
+        use("details", {{"toning", -100}});
+        QVERIFY(spread(look(scene()), 0.1, 0.3).first < darkness - 4);
+        none();
+
+        // A lamp on black lights what is around it, a little less further out, and upright.
+        const auto lamp = [&] { return painted(size, [](int x, int y) { return std::hypot(x - 200, y - 90) < 24 ? QColor(255, 200, 120) : QColor(20, 20, 20); }); };
+        use("details", {{"bloom", 100}});
+        image = look(lamp());
+        const auto at = [&](int x, int y) { return image.pixelColor(x * image.width() / size.width(), y * image.height() / size.height()); };
+        QVERIFY2(lightOf(at(230, 90)) > lightOf(at(270, 90)) + 4 && lightOf(at(270, 90)) > lightOf(at(600, 90)), qPrintable(at(230, 90).name() + at(270, 90).name() + at(600, 90).name()));
+        QVERIFY(at(230, 90).red() > at(230, 90).blue());
+        QVERIFY(std::abs(lightOf(at(600, 270)) - 20) < 3 && std::abs(lightOf(at(200, 270)) - 20) < 3);
+        none();
+
+        const auto lines = [&] { return painted(size, [](int, int y) { return y / 2 % 2 ? QColor(200, 200, 200) : QColor(50, 50, 50); }); };
+        use("tilt", {{"blur", 100}, {"area", 20}});
+        image = look(lines());
+        const auto depth = [&](double from, double to) { double least = 255, most = 0; for (int y = int(from * image.height()); y < int(to * image.height()); ++y) { const double v = lightOf(image.pixelColor(image.width() / 2, y)); least = std::min(least, v), most = std::max(most, v); } return most - least; };
+        QVERIFY2(depth(0.48, 0.52) > 100 && depth(0.02, 0.08) < 12 && depth(0.92, 0.98) < 12, qPrintable(QStringLiteral("%1 %2 %3").arg(depth(0.48, 0.52)).arg(depth(0.02, 0.08)).arg(depth(0.92, 0.98))));
+        none();
+        showsQuarters(picture(AV_PIX_FMT_NV12));
+    }
+
+    // Whatever is asked for, black stays black, white is not left out, and greys are grey.
+    void blackStaysBlack()
+    {
+        const auto scene = [] { return painted({Width, Height}, [](int x, int) { return x < 64 ? QColor(0, 0, 0) : QColor(255, 255, 255); }); };
+        for (const auto& k : filters.kinds()) {
+            const auto kind = k.toMap();
+            const QByteArray id = kind[QStringLiteral("id")].toByteArray();
+            for (const auto& s : kind[QStringLiteral("sliders")].toList()) for (const char* end : {"from", "to"}) {
+                const QByteArray slider = s.toMap()[QStringLiteral("id")].toByteArray();
+                use(id.constData(), {});
+                filters.reset(QString::fromLatin1(id));
+                filters.set(QString::fromLatin1(id), QString::fromLatin1(slider), s.toMap()[QString::fromLatin1(end)].toDouble());
+                if (id == "tilt" || slider == "bloom") continue; // light spills, as it should
+                const QImage image = look(scene());
+                for (const int x : {2, 30, 61}) QVERIFY2(lightOf(seen(image, x, 32)) == 0, qPrintable(QStringLiteral("%1 %2 %3: %4 at %5").arg(QString::fromLatin1(id), QString::fromLatin1(slider), QString::fromLatin1(end), seen(image, x, 32).name()).arg(x)));
+                if (id == "brightness") QVERIFY(lightOf(seen(image, 120, 32)) > (slider == "exposure" && *end == 'f' ? 125 : 250));
+                if (id == "brightness" || id == "sharpen" || id == "details") QVERIFY(seen(image, 120, 32).red() == seen(image, 120, 32).blue());
+            }
+            none();
+        }
+    }
+
+    // Dark steps pulled apart by a filter must not turn into bands.
+    void noBands()
+    {
+        const QSize size(1024, 512);
+        const auto scene = [&] { return painted(size, [](int x, int) { const int v = 8 + x / 64; return QColor(v, v, v); }); };
+        use("brightness", {{"shadows", 100}, {"exposure", 100}, {"gamma", 100}});
+        const QImage image = look(scene());
+        double before = -1, jump = 0;
+        for (int from = 0; from + 32 <= image.width(); from += 32) {
+            double sum = 0;
+            for (int x = from; x < from + 32; ++x) for (int y = 0; y < image.height(); y += 2) sum += lightOf(image.pixelColor(x, y));
+            sum /= 32 * (image.height() / 2);
+            if (before >= 0) jump = std::max(jump, sum - before);
+            before = sum;
+        }
+        // Each step is four or so levels high, and the noise in it as wide.
+        double least = 255, most = 0;
+        for (int x = 40; x < 60; ++x) for (int y = 0; y < 100; ++y) least = std::min(least, lightOf(image.pixelColor(x, y))), most = std::max(most, lightOf(image.pixelColor(x, y)));
+        qInfo() << "a step" << jump << "its noise" << most - least;
+        QVERIFY(most - least >= jump * 0.7);
+        none();
+    }
+
+    void corners()
+    {
+        const auto white = [] { return painted({Width, Height}, [](int, int) { return QColor(255, 255, 255); }); };
+        window.setColor(Qt::black);
+        item.setCorner(40);
+        for (const double scale : {1.0, 0.7}) {
+            item.setTransformOrigin(QQuickItem::TopLeft);
+            item.setScale(scale);
+            const QImage image = look(white());
+            const double ratio = double(image.width()) / window.width() * scale;
+            const auto at = [&](double x, double y) { return lightOf(image.pixelColor(int(x * ratio), int(y * ratio))); };
+            QCOMPARE(at(2, 2), 0);
+            QCOMPARE(at(8, 8), 0);
+            QVERIFY(at(16, 16) > 250 && at(256, 4) > 250 && at(4, 128) > 250);
+            QCOMPARE(at(510, 2), 0);
+            QCOMPARE(at(2, 254), 0);
+            int between = 0; // along the round part there are dots that are partly covered
+            for (int y = 0; y < int(40 * ratio); ++y) for (int x = 0; x < int(40 * ratio); ++x) { const double v = lightOf(image.pixelColor(x, y)); between += v > 20 && v < 235; }
+            QVERIFY2(between > 15 && between < 200, qPrintable(QString::number(between)));
+        }
+        item.setScale(1);
+        item.setCorner(0);
+        window.setColor(Qt::white);
+        showsQuarters(picture(AV_PIX_FMT_NV12));
+    }
+
+    // Filters come and go while pictures do, and each picture is still drawn. The next one waits for
+    // it, as a computer without a graphics chip takes longer over a filter than a picture lasts.
+    void changesInFlight()
+    {
+        showsQuarters(picture(AV_PIX_FMT_NV12));
+        const qint64 before = player.feed()->presented(), lost = player.feed()->dropped();
+        for (int i = 0; i < 60; ++i) {
+            if (i % 5 == 0) use("details", {{"clarity", i % 2 ? 80 : 0}});
+            if (i % 7 == 0) item.setCorner(i % 2 ? 12 : 0);
+            player.feed()->offer(picture(AV_PIX_FMT_NV12));
+            QTest::qWait(16);
+            QTRY_VERIFY_WITH_TIMEOUT(player.feed()->presented() - before > i, 1000);
+        }
+        item.setCorner(0);
+        none();
+        QVERIFY2(player.feed()->presented() - before == 60 && player.feed()->dropped() == lost, qPrintable(QStringLiteral("%1 drawn, %2 dropped").arg(player.feed()->presented() - before).arg(player.feed()->dropped() - lost)));
+        showsQuarters(picture(AV_PIX_FMT_NV12));
+    }
+
+    // Between two pictures too, a change is on the screen without waiting for the next one.
+    void changesAtOnce()
+    {
+        look(picture(AV_PIX_FMT_NV12));
+        QTest::qWait(100);
+        QSignalSpy drawn(&window, &QQuickWindow::frameSwapped);
+        item.setClose(false);
+        QTRY_VERIFY_WITH_TIMEOUT(drawn.count() > 0, 1000);
+        QTest::qWait(100);
+        drawn.clear();
+        item.setClose(true);
+        QTRY_VERIFY_WITH_TIMEOUT(drawn.count() > 0, 1000);
+    }
+
+    // SHOW=folder draws the pictures in it with each filter, for looking at.
+    void shown()
+    {
+        const QString folder = qEnvironmentVariable("SHOW");
+        if (folder.isEmpty()) QSKIP("only for looking at");
+        item.setFilters(&filters);
+        const QDir dir(folder);
+        const QString only = qEnvironmentVariable("ONLY");
+        for (const auto& file : dir.entryList({QStringLiteral("in-*")}, QDir::Files)) {
+            const QImage image(dir.filePath(file));
+            const QSize size(image.width() / 2 * 2, image.height() / 2 * 2);
+            window.resize(size);
+            item.setSize(size);
+            const auto draw = [&](const QString& name) {
+                look(painted(size, [&](int x, int y) { return image.pixelColor(x, y); }));
+                look(painted(size, [&](int x, int y) { return image.pixelColor(x, y); })).save(dir.filePath(QStringLiteral("out-%1-%2.png").arg(file.section(u'-', 1).section(u'.', 0, 0), name)));
+            };
+            QTest::qWait(200);
+            none();
+            draw(QStringLiteral("none"));
+            for (const auto& k : filters.kinds()) for (const auto& s : k.toMap()[QStringLiteral("sliders")].toList()) for (const QString& end : {QStringLiteral("from"), QStringLiteral("to")}) {
+                const QByteArray id = k.toMap()[QStringLiteral("id")].toByteArray(), slider = s.toMap()[QStringLiteral("id")].toByteArray();
+                if (s.toMap()[end] == s.toMap()[QStringLiteral("rest")] || (!only.isEmpty() && !only.contains(QString::fromLatin1(id)))) continue;
+                use(id.constData(), {{slider.constData(), s.toMap()[end].toDouble()}});
+                if (slider == "size" || slider == "area" || slider == "place" || slider == "tint") filters.reset(QString::fromLatin1(id)), filters.set(QString::fromLatin1(id), QString::fromLatin1(slider), s.toMap()[end].toDouble());
+                if (slider == "tint") filters.set(QString::fromLatin1(id), QStringLiteral("tintAmount"), 100);
+                draw(QString::fromLatin1(id + "-" + slider + "-") + end);
+                none();
+            }
+            item.setCorner(24);
+            item.setScale(0.7);
+            draw(QStringLiteral("corner"));
+            item.setCorner(0);
+            item.setScale(1);
+        }
+    }
+
+    // COST=1 measures what each filter takes of the graphics card at 1440p, by its own clock
+    // (QSG_RHI_PROFILE=1). Six pictures at once, or the chip never leaves its lowest speed.
+    void cost()
+    {
+        if (!qEnvironmentVariableIsSet("COST")) QSKIP("only when asked");
+        const QSize size(2560, 1440);
+        window.resize(size);
+        constexpr int Count = 6;
+        item.setVisible(false);
+        std::vector<std::unique_ptr<Player>> players;
+        std::vector<std::unique_ptr<StreamPicture>> items;
+        for (int i = 0; i < Count; ++i) {
+            players.push_back(std::make_unique<Player>(nullptr, nullptr, nullptr));
+            auto& one = items.emplace_back(std::make_unique<StreamPicture>(window.contentItem()));
+            one->setSize(size);
+            one->setOpacity(0.99); // so that those on top do not cover the others
+            one->setFilters(&filters);
+            one->setPlayer(players.back().get());
+        }
+        std::vector<FramePtr> scenes;
+        for (int n = 0; n < 4; ++n) scenes.push_back(painted(size, [n](int x, int y) { const int v = ((x * 7 + n * 31) ^ (y * 13)) & 255; return QColor(v, (x + n * 9) / 11 % 256, (y + v) % 256); }));
+        std::mutex lock;
+        std::vector<double> times;
+        std::atomic<int> drawn = 0;
+        connect(&window, &QQuickWindow::afterRendering, &window, [&] {
+            ++drawn;
+            const double t = window.swapChain()->currentFrameCommandBuffer()->lastCompletedGpuTime() * 1000;
+            const std::lock_guard hold(lock);
+            if (t > 0) times.push_back(t / Count);
+        }, Qt::DirectConnection);
+        struct Case { const char* name; std::vector<std::pair<const char*, Values>> filters; double corner = 0, scale = 1; };
+        std::vector<Case> cases{{"none", {}}, {"none, colour not close", {}}, {"sharpen", {{"sharpen", {{"amount", 100}}}}}, {"sharpen+", {{"sharpenPlus", {{"amount", 100}, {"texture", 100}}}}}, {"clarity and toning", {{"details", {{"clarity", 100}, {"toning", 50}}}}}, {"bloom", {{"details", {{"bloom", 100}}}}}, {"brightness", {{"brightness", {{"shadows", 50}, {"gamma", 20}}}}}, {"color", {{"color", {{"vibrance", 50}, {"temperature", 30}}}}}, {"vignette", {{"vignette", {{"amount", 50}}}}}, {"tilt", {{"tilt", {{"blur", 100}, {"area", 30}}}}}, {"film", {{"film", {{"grain", 50}, {"sepia", 50}}}}}, {"corner", {}, 24, 1}, {"corner at 0.7", {}, 24, 0.7}};
+        Case all{"everything", {}};
+        for (std::size_t i = 2; i < cases.size(); ++i) for (const auto& f : cases[i].filters) if (std::string_view(f.first) != "details") all.filters.push_back(f);
+        all.filters.push_back({"details", {{"sharpen", 100}, {"clarity", 100}, {"toning", 50}, {"bloom", 50}}});
+        for (const char* one : {"night", "mono"}) all.filters.push_back({one, {{"amount", 50}}});
+        all.filters.push_back({"colorblind", {{"deutan", 100}}});
+        all.filters.push_back({"letterbox", {{"size", 20}}});
+        cases.push_back(all);
+        all.name = "everything but Tilt-Shift";
+        std::erase_if(all.filters, [](const auto& f) { return std::string_view(f.first) == "tilt"; });
+        cases.push_back(all);
+        std::map<const char*, std::vector<double>> found;
+        for (int turn = 0; turn < 3; ++turn) for (const auto& c : cases) {
+            none();
+            for (const auto& [kind, values] : c.filters) use(kind, values);
+            for (auto& one : items) one->setCorner(c.corner), one->setScale(c.scale), one->setClose(std::string_view(c.name) != "none, colour not close");
+            // A new picture only now and then, so that copying it up does not hide the rest. The
+            // small copies are made only then, and INTEL_MEASURE=draw,file=... shows what they take.
+            for (int i = 0; i < 64; ++i) {
+                if (i == 12) { const std::lock_guard hold(lock); times.clear(); }
+                if (i % 8 == 0) for (auto& p : players) p->feed()->offer(FramePtr(av_frame_clone(scenes[std::size_t(i / 8) % 4].get())));
+                const int before = drawn;
+                window.update();
+                for (int n = 0; n < 50 && drawn == before; ++n) QTest::qWait(1);
+            }
+            const std::lock_guard hold(lock);
+            std::ranges::sort(times);
+            if (!times.empty()) found[c.name].push_back(times[times.size() / 2]);
+        }
+        for (const auto& c : cases) {
+            QString line;
+            for (const double t : found[c.name]) line += QStringLiteral(" %1").arg(t, 0, 'f', 3);
+            const auto low = [&](const char* name) { return found[name].empty() ? 0 : std::ranges::min(found[name]); };
+            line += QStringLiteral("  +%1").arg(low(c.name) - low("none"), 0, 'f', 3);
+            qInfo().noquote() << QString::fromLatin1(c.name).leftJustified(26) << line;
+        }
+        none();
+        item.setVisible(true);
     }
 
 #ifdef Q_OS_WIN
@@ -252,6 +796,8 @@ int main(int argc, char** argv)
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #endif
     QGuiApplication app(argc, argv);
+    QTemporaryDir home; // not what the player has kept
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, home.path());
     PictureTest test;
     return QTest::qExec(&test, argc, argv);
 }

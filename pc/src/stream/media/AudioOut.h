@@ -6,10 +6,11 @@
 #include <QString>
 
 #include <array>
-#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <vector>
 
 struct SDL_AudioStream;
@@ -30,12 +31,12 @@ AudioLayout inSpeakerOrder(AudioLayout layout);
 // rather than by cutting anything out.
 class AudioOut {
 public:
-    AudioOut(const AudioLayout& layout, bool muted);
+    AudioOut(const AudioLayout& layout, float volume);
     ~AudioOut();
 
     // One packet, in the order it arrived. Lost ones are filled in.
     void push(std::uint16_t sequence, View payload);
-    void setMuted(bool muted);
+    void setVolume(float volume);
 
     int channels() const { return m_layout.channels; }
 
@@ -43,12 +44,17 @@ public:
     static int deviceChannels();
 
 private:
+    bool open();
     void decode(View payload, bool rescue);
     double inHand() const;
     void fill();
 
     const AudioLayout m_layout;
     std::mutex m_lock;
+    std::condition_variable m_wake;
+    std::thread m_retry;
+    bool m_quit = false;
+    float m_volume;
     OpusMSDecoder* m_decoder = nullptr;
     SDL_AudioStream* m_stream = nullptr;
     std::vector<float> m_samples;

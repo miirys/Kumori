@@ -51,6 +51,18 @@ Pictures::Counters VideoPort::counters() const
     return m_counters;
 }
 
+Pictures::Timing VideoPort::timing()
+{
+    std::scoped_lock hold(m_work);
+    return m_pictures.timing(Pictures::Clock::now());
+}
+
+Pictures::Rhythm VideoPort::rhythm()
+{
+    std::scoped_lock hold(m_work);
+    return m_pictures.rhythm();
+}
+
 bool VideoPort::take(std::span<std::uint8_t> datagram)
 {
     int size = int(datagram.size());
@@ -65,6 +77,7 @@ void VideoPort::give(View packet)
     if (m_quit) return;
     ++m_heard.shared;
     m_pictures.packet(packet, Pictures::Clock::now());
+    chase(Pictures::Clock::now());
 }
 
 bool VideoPort::offer(std::span<std::uint8_t> datagram)
@@ -72,7 +85,19 @@ bool VideoPort::offer(std::span<std::uint8_t> datagram)
     std::scoped_lock hold(m_work);
     if (m_quit || !m_srtp || datagram.size() <= 12 || !take(datagram)) return false;
     ++m_heard.shared;
+    chase(Pictures::Clock::now());
     return true;
+}
+
+// Asks for what is missing. Where pictures come on the bundle's socket this one is silent and its
+// thread mostly asleep, so the packets that do come set it off as well.
+void VideoPort::chase(Pictures::Clock::time_point now)
+{
+    if (now - m_chased < 1ms) return;
+    m_chased = now;
+    m_pictures.tick(now, m_rtt);
+    std::scoped_lock hold(m_lock);
+    m_counters = m_pictures.counters();
 }
 
 bool VideoPort::unlock(std::span<std::uint8_t> datagram, int& size)
@@ -95,7 +120,7 @@ void VideoPort::run()
     using Clock = Pictures::Clock;
     const std::string user = m_deal.videoUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 2048> buffer;
-    Clock::time_point punchAt{}, began{}, ticked{};
+    Clock::time_point punchAt{}, began{};
     const auto ask = [this](const std::string& name, const Peer& to) { ++(m_socket.send(stun::request(name, m_deal.remotePassword), to) ? m_heard.sent : m_heard.unsent); };
     int punches = 0;
     while (!m_quit) {
@@ -140,12 +165,8 @@ void VideoPort::run()
             }
         }
         now = Clock::now();
-        if (now - ticked < 1ms) continue;
-        ticked = now;
         std::scoped_lock work(m_work);
-        m_pictures.tick(now, m_rtt);
-        std::scoped_lock hold(m_lock);
-        m_counters = m_pictures.counters();
+        chase(now);
     }
 }
 

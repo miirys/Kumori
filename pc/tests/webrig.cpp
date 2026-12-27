@@ -224,7 +224,7 @@ int main(int argc, char** argv)
     config.session.serverHost = u"127.0.0.1"_s;
     config.session.ice = {IceServer{{u"stun:127.0.0.1:9"_s}, {}, {}}}; // nobody there, and nobody outside is asked
     config.mode = {1280, 720, 60};
-    config.muted = true;
+    config.volume = 0;
     config.feed = std::make_shared<PictureFeed>();
     int shown = 0, left = 0;
     bool ready = false;

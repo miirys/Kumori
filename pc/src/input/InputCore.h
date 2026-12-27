@@ -9,6 +9,7 @@
 #include <QSize>
 
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <set>
@@ -76,6 +77,13 @@ public:
 private:
     void update();
     void press(std::uint16_t vk);
+    struct Change {
+        std::uint16_t key = 0, modifiers = 0;
+        std::optional<MouseButton> button;
+        bool down = false;
+    };
+    void send(Change change);
+    void retry();
     void releaseHeld();
     void sendMovement();
     void sendPosition(bool ordered);
@@ -132,6 +140,7 @@ private:
     std::set<std::uint16_t> m_keys;
     std::set<std::uint16_t> m_heldModifiers; // down on the desk, whoever is listening
     std::set<MouseButton> m_buttons;
+    std::deque<Change> m_pending;
     std::uint16_t m_modifiers = 0;
     std::uint8_t m_locks = 0;
     std::optional<std::uint8_t> m_sentLocks;

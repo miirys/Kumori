@@ -101,9 +101,12 @@ std::optional<Game> Game::from(const J& j)
     for (const auto& e : j["genres"].array()) {
         if (const auto s = e.string(); !s.isEmpty()) g.genres << genreLabel(s);
     }
-    g.hero = image(3840, {"MARQUEE_HERO_IMAGE", "HERO_IMAGE", "KEY_ART", "FEATURE_IMAGE", "SCREENSHOTS"});
+    // The marquee is a strip only 620 lines high for most games, which the image server enlarges to
+    // whatever is asked for. The hero has the shape of a screen, and every game has one.
+    g.hero = image(3840, {"HERO_IMAGE", "MARQUEE_HERO_IMAGE", "SCREENSHOTS", "KEY_ART", "FEATURE_IMAGE"});
     g.boxArt = image(720, {"GAME_BOX_ART", "KEY_IMAGE"});
     g.banner = image(1280, {"TV_BANNER", "KEY_ART", "HERO_IMAGE", "FEATURE_IMAGE"});
+    g.logo = image(640, {"GAME_LOGO"});
     for (const auto& s : images["SCREENSHOTS"].array()) {
         const QString url = s.string().trimmed();
         if (const QString shot = sized(url, 1280); !url.isEmpty() && g.screenshots.size() < 8 && !g.screenshots.contains(shot)) g.screenshots << shot;

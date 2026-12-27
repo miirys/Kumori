@@ -1,0 +1,165 @@
+#version 440
+// Glass over a picture: what lies under it, softened, bent where the edge curves away and calm
+// enough for words. The middle is flat; within `bend` of the edge it is a round lens, which pulls
+// in what lies further along and splits its colours a little. Light comes from the upper left, so
+// the edge is bright only where it faces that way or lets it out again, never all the way round.
+//
+// Up to three pieces are one body of it: near each other they run together like drops. A `liquid`
+// body bends inwards, as a thick clear slab does, so its edge shows what lies under it turned round.
+layout(location = 0) in vec2 qt_TexCoord0;
+layout(location = 0) out vec4 fragColor;
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    float qt_Opacity;
+    vec4 part;      // where this lies in the picture: left, top, width, height
+    vec4 tint;      // laid over the picture, its alpha how thickly
+    vec2 size;
+    vec2 pixel;     // one of the picture's
+    float radius;
+    float bend;     // how far in the edge reaches, in points
+    float lift;     // white over all of it
+    float soft;     // how small a copy of the picture is read
+    float art;      // how much of a second picture lies over the first
+    float rim;      // how much light the edge catches
+    float most;     // as bright as it may be under white words
+    float edge;     // how much of the second gives way to the first where it bends
+    float liquid;
+    vec4 shapeA;    // the pieces, in points: left, top, width, height; none where the width is 0
+    vec4 shapeB;
+    vec4 shapeC;
+    vec2 corners;   // the corners of the second and third
+    vec2 melt;      // how far the second runs into the first, and the third into the second
+    vec3 sheen;     // the light that runs round the first: how much, where, and how fast
+};
+layout(binding = 1) uniform sampler2D under;
+layout(binding = 2) uniform sampler2D over;
+
+float second;
+
+vec3 one(vec2 uv, float lod)
+{
+    if (second >= 0.99 && edge > 0.0) return textureLod(over, uv, lod).rgb;
+    vec3 c = textureLod(under, uv, lod).rgb;
+    if (second > 0.0) { vec4 o = textureLod(over, uv, lod) * second; c = c * (1.0 - o.a) + o.rgb; }
+    return c;
+}
+
+// Five reads of a small copy, a little apart, leave no blocks.
+vec3 look(vec2 uv, float lod)
+{
+    vec2 d = 1.3 * exp2(lod) * pixel;
+    return 0.28 * one(uv, lod) + 0.18 * (one(uv + d * vec2(0.9, 0.4), lod) + one(uv + d * vec2(-0.4, 0.9), lod)
+        + one(uv + d * vec2(-0.9, -0.4), lod) + one(uv + d * vec2(0.4, -0.9), lod));
+}
+
+struct Piece { float d; vec2 way; float along; float bend; };
+
+Piece piece(vec2 p, vec4 box, float r)
+{
+    vec2 at = p - box.xy - box.zw * 0.5;
+    r = min(r, 0.5 * min(box.z, box.w));
+    vec2 q = abs(at) - box.zw * 0.5 + r;
+    Piece s;
+    s.d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    s.way = q.x > 0.0 && q.y > 0.0 ? normalize(max(q, 1e-4)) : q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    s.way *= vec2(at.x < 0.0 ? -1.0 : 1.0, at.y < 0.0 ? -1.0 : 1.0);
+    s.along = dot(at / max(box.zw, 1.0), vec2(-0.8, -0.6)); // from -0.7 at the lower right to 0.7
+    s.bend = max(1.0, min(bend, 0.36 * min(box.z, box.w)));
+    return s;
+}
+
+Piece joined(Piece a, Piece b, float k)
+{
+    k = max(k, 1e-3);
+    float h = clamp(0.5 + 0.5 * (b.d - a.d) / k, 0.0, 1.0);
+    Piece s;
+    s.d = mix(b.d, a.d, h) - k * h * (1.0 - h);
+    s.way = normalize(mix(b.way, a.way, h) + 1e-5);
+    s.along = mix(b.along, a.along, h);
+    s.bend = mix(b.bend, a.bend, h);
+    return s;
+}
+
+vec2 place(vec2 at) { return part.xy + (at / size + 0.5) * part.zw; }
+
+// How much light the edge has here, in three colours: glass splits it a little. There are two of it,
+// always across from each other. On the way they are brighter and drag a soft tail, and at rest they
+// are two quiet patches in opposite corners. Card and glass have the same.
+vec3 glint(vec2 at, vec2 q, float r, float head, float run)
+{
+    vec2 straight = size * 0.5 - r;
+    float quarter = straight.x + straight.y + r * 1.5708;
+    float l = q.x > 0.0 && q.y > 0.0 ? straight.x + r * atan(q.x, q.y)
+            : q.x > q.y ? quarter - min(abs(at.y), straight.y) : min(abs(at.x), straight.x);
+    if (at.x >= 0.0) l = at.y < 0.0 ? l : 2.0 * quarter - l;
+    else l = at.y < 0.0 ? 4.0 * quarter - l : 2.0 * quarter + l;
+    float off = (fract(2.0 * (l / (4.0 * quarter) - head) + 0.5) - 0.5) * 0.5, fast = abs(run);
+    // Red a little ahead and blue a little behind, as long as it goes.
+    vec3 ahead = (run < 0.0 ? -off : off) + vec3(-0.008, 0.0, 0.008) * fast;
+    vec3 wide = mix(vec3(0.055), mix(vec3(0.085), vec3(0.036), step(0.0, ahead)), fast);
+    return mix(0.46, 0.85, fast) * exp(-0.5 * ahead * ahead / (wide * wide));
+}
+
+void main()
+{
+    vec2 at = (qt_TexCoord0 - 0.5) * size;
+    Piece s = piece(at + size * 0.5, shapeA, radius);
+    if (shapeB.z > 0.0) s = joined(s, piece(at + size * 0.5, shapeB, corners.x), melt.x);
+    if (shapeC.z > 0.0) s = joined(s, piece(at + size * 0.5, shapeC, corners.y), melt.y);
+    float d = s.d;
+    float px = max(fwidth(d), 1e-4);
+    float inside = clamp(0.5 - d / px, 0.0, 1.0);
+    if (inside <= 0.0) { fragColor = vec4(0.0); return; }
+    vec2 way = s.way;
+
+    float t = clamp(1.0 + d / s.bend, 0.0, 1.0);
+    // Liquid leaves the flat middle gently and is steep only at the very edge.
+    float slope = liquid > 0.5 ? t * t * t : 1.0 - sqrt(max(0.0, 1.0 - t * t));
+    second = art * (1.0 - edge * min(1.0, 1.6 * slope));
+    vec3 c;
+    if (slope > 0.002) {
+        // Clearer where it bends, which is where the bending is seen.
+        float lod = soft * (1.0 - 0.6 * slope);
+        vec2 reach = way * slope * s.bend * (liquid > 0.5 ? -1.7 : 1.9);
+        c = look(place(at + reach), lod);
+        vec3 near = one(place(at + reach * 0.86), lod), far = one(place(at + reach * 1.14), lod);
+        c += vec3(near.r - far.r, 0.0, far.b - near.b) * 0.5;
+    } else if (second >= 0.99 && edge > 0.0) {
+        c = textureLod(over, place(at), 0.0).rgb; // out of focus already, so one read will do
+    } else {
+        c = look(place(at), soft);
+    }
+
+    const vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    float y = dot(c, grey);
+    // On its own it brings out the colour; tinted it is there to be read from, and calmer.
+    c = max(mix(vec3(y), c, mix(1.35, 0.8, min(1.0, 2.0 * tint.a))), 0.0) * (1.0 + 0.35 * slope * (1.0 - liquid));
+    // The edge of a liquid piece has no words on it, so it may be clearer and brighter.
+    float free = liquid * slope;
+    c = mix(c, tint.rgb, tint.a * (1.0 - 0.5 * free)) + lift;
+    // Held to what white words can be read on, by the light it gives off. A strong red or blue is
+    // bright to the eye whatever its grey says.
+    float cap = mix(min(most, 0.43), 0.5, free * free); // 4.5 to 1
+    y = max(pow(dot(pow(max(c, 0.0), vec3(2.2)), grey), 1.0 / 2.2), 0.62 * max(c.r, max(c.g, c.b)));
+    c *= min(1.0, cap / max(y, 1e-3));
+
+    // Light on the edge: a fine bright line that is part of a softer one further in.
+    float facing = dot(way, normalize(vec2(-0.55, -0.84)));
+    float along = s.along;
+    float light = pow(max(facing, 0.0), 2.0) * smoothstep(-0.25, 0.75, along)
+                + 0.3 * pow(max(-facing, 0.0), 2.5) * smoothstep(0.05, 0.7, -along);
+    float line = clamp(1.0 + (d + 0.5 * px) / max(1.3, 1.3 * px), 0.0, 1.0);
+    float wash = t * t * t;
+    c += rim * light * (0.42 * line + 0.2 * wash) * (0.45 + 1.6 * y);
+
+    if (sheen.x > 0.0 && t > 0.0) {
+        float r = min(radius, 0.5 * min(size.x, size.y));
+        vec3 l = glint(at, abs(at) - size * 0.5 + r, r, sheen.y, sheen.z);
+        float thin = (d + 1.0 + 1.2 * l.g) / (0.7 + 1.3 * l.g);
+        c += max(1.0 - c, 0.0) * min(vec3(1.0), 0.95 * l * exp(-thin * thin) + 0.22 * l * wash) * sheen.x;
+    }
+
+    float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    c = clamp(c + (grain - 0.5) / 255.0, 0.0, 1.0);
+    fragColor = vec4(c, 1.0) * inside * qt_Opacity;
+}

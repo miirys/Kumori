@@ -32,7 +32,7 @@ Window {
         } else if (e.key === Qt.Key_F11) {
             e.accepted = true;
             toggleFull();
-        }
+        } else if (Nav.scope && Nav.scope.shoulder) Nav.scope.shoulder(e); // nothing has the focus yet
     }
     function toggleFull() { visibility = full ? (wasMaximized ? Window.Maximized : Window.Windowed) : Window.FullScreen; }
     property bool wasMaximized: false
@@ -42,6 +42,7 @@ Window {
     property bool wentFull: false
     readonly property bool playing: App.player.active
     onPlayingChanged: {
+        if (playing) opening.active = false;
         if (playing && App.settings.fullscreen && !full && App.windowed === "") { wentFull = true; toggleFull(); }
         else if (!playing && wentFull) {
             wentFull = false;
@@ -73,13 +74,29 @@ Window {
 
         Keys.onPressed: e => window.steer(e)
 
+        // The page is made under the opening, in small pieces and as early as it can be, and is there
+        // when the cloud parts.
         Loader {
             id: main
+            Component.onCompleted: { Nav.page = main; turn(); }
             anchors.fill: parent
-            readonly property string what: App.model.starting ? "splash" : App.model.signedIn ? "browse" : "signin"
-            property string now: what
-            onWhatChanged: change.restart()
-            sourceComponent: now === "splash" ? splash : now === "browse" ? browse : signIn
+            readonly property string what: App.model.signedIn ? "browse" : App.model.starting ? "" : "signin"
+            property string now
+            asynchronous: opening.active
+            enabled: !opening.active || opening.item.leaving
+            opacity: !opening.active || opening.over || opening.item.drawn ? 1 : 0
+            sourceComponent: now === "browse" ? browse : now === "signin" ? signIn : null
+            onWhatChanged: turn()
+            function turn() {
+                if (opening.active && !opening.over) now = what;
+                else if (App.model.starting) opening.active = opening.over = true; // signed in just now
+                else change.restart();
+            }
+            function first() {
+                if (Nav.scope !== item) return; // a page over it has the keys
+                if (item.page) item.page.first();
+                else if (item.first) item.first();
+            }
             SequentialAnimation {
                 id: change
                 NumberAnimation { target: main; property: "opacity"; to: 0; duration: App.reduced ? 45 : 110 }
@@ -87,9 +104,25 @@ Window {
                 NumberAnimation { target: main; property: "opacity"; to: 1; duration: App.reduced ? 45 : 200 }
             }
         }
-        Component { id: splash; Item { Image { anchors.centerIn: parent; source: "qrc:/assets/kumori-wordmark.svg"; sourceSize.width: 1260; width: 420; fillMode: Image.PreserveAspectFit; Accessible.name: "Kumori" } } }
         Component { id: browse; Browse {} }
         Component { id: signIn; SignIn {} }
+        Loader {
+            id: opening
+            property bool over: false
+            anchors.fill: parent
+            z: 110
+            active: true
+            Binding { target: Nav; property: "opening"; value: opening.active }
+            sourceComponent: Splash {
+                over: opening.over
+                made: main.status === Loader.Ready && !opening.over
+                done: !App.model.starting
+                onClosed: if (opening.over) { main.now = main.what; opening.over = false; }
+                onParting: if (main.item.mark && !plain) { goal = main.item.mark(); main.item.marked = false; }
+                onLeavingChanged: main.first()
+                onGone: { if (main.item.marked === false) main.item.marked = true; opening.active = false; }
+            }
+        }
 
         // "End this game?", over whatever asked.
         Loader {

@@ -49,13 +49,14 @@ private:
     void heard(std::uint16_t code, View payload);
     void wakeInput();
     void noteCommand(std::uint16_t code, View payload);
-    void decoded(std::uint32_t bytes, double ms);
+    void decoded(const VideoDecoder::Stamp& stamp);
+    void reportPacing();
     void tick();
     void askAgain(const std::vector<std::uint16_t>& missing);
 
-    const Mode m_mode;
-    const double m_displayHz;
+    const std::shared_ptr<PictureFeed> m_feed;
     const int m_speakers;
+    const bool m_finerHud;
     bool m_pointerChanged = false;
     const Events m_events;
     const Clock::time_point m_began = Clock::now();
@@ -63,20 +64,22 @@ private:
     std::mutex m_keyLock;
     Clock::time_point m_keyAt{};
     std::atomic<std::uint32_t> m_pictures{0};
+    struct Run {
+        std::uint32_t newest, count;
+    };
+    std::atomic<Run> m_decoded{Run{0, 0}};
     std::atomic<bool> m_played{false};
-
-    // The decoder's thread.
-    Clock::time_point m_pictureAt{};
 
     // The bundle's thread.
     int m_version = 0;
     bool m_awake = false, m_greeted = false;
     std::set<std::uint16_t> m_met;
     int m_outcomes = 0;
-    Clock::time_point m_qosFrom{}, m_qosAt{}, m_pingAt{}, m_talkAt{};
+    Clock::time_point m_qosFrom{}, m_qosAt{}, m_pingAt{}, m_talkAt{}, m_toldAt{};
     std::uint32_t m_qosCount = 0, m_reported = 0;
-    std::uint32_t m_lastJitter = 0;
-    qint64 m_lastBytes = 0;
+    std::uint32_t m_paced = 0; // the last picture the rig has a pacing report of
+    qint64 m_lastBytes = 0, m_lastPackets = 0, m_lastLost = 0;
+    Clock::time_point m_lastQos{};
 
     VideoPort m_video;
     Bundle m_bundle;

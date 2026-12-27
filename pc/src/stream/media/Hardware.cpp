@@ -105,6 +105,14 @@ void lookAtVaapi(const QString& node, std::map<Codec, std::vector<Way>>& out)
         check(Codec::H264, {VAProfileH264High, VAProfileH264Main, VAProfileH264ConstrainedBaseline});
         check(Codec::Hevc, {VAProfileHEVCMain});
         check(Codec::Av1, {VAProfileAV1Profile0});
+        if (const auto hevc = out.find(Codec::Hevc); hevc != out.end() && hevc->second.back().device == node) {
+            VAConfigID config = 0;
+            VAConfigAttrib format{VAConfigAttribRTFormat, VA_RT_FORMAT_YUV420_10};
+            if (vaCreateConfig(display, VAProfileHEVCMain10, VAEntrypointVLD, &format, 1, &config) == VA_STATUS_SUCCESS) {
+                hevc->second.back().deep = true;
+                vaDestroyConfig(display, config);
+            }
+        }
         qCInfo(hardwareLog) << "VA-API" << node << vaQueryVendorString(display) << "h264" << out.contains(Codec::H264) << "hevc" << out.contains(Codec::Hevc) << "av1" << out.contains(Codec::Av1);
         vaTerminate(display);
     }
@@ -125,6 +133,12 @@ void lookAtCuda(std::map<Codec, std::vector<Way>>& out)
                 caps.eChromaFormat = cudaVideoChromaFormat_420;
                 if (cuvid->cuvidGetDecoderCaps && cuvid->cuvidGetDecoderCaps(&caps) == CUDA_SUCCESS && caps.bIsSupported)
                     out[codec].push_back({Decode::Cuda, {}, QSize(int(caps.nMaxWidth), int(caps.nMaxHeight))});
+                else return;
+                caps = {};
+                caps.eCodecType = id;
+                caps.eChromaFormat = cudaVideoChromaFormat_420;
+                caps.nBitDepthMinus8 = 2;
+                out[codec].back().deep = cuvid->cuvidGetDecoderCaps(&caps) == CUDA_SUCCESS && caps.bIsSupported;
             };
             check(Codec::H264, cudaVideoCodec_H264);
             check(Codec::Hevc, cudaVideoCodec_HEVC);
@@ -300,6 +314,12 @@ bool decodesInHardware(Codec c, QSize size)
         if (w.decode == Decode::Software || w.slow) continue;
         if (size.isEmpty() || w.largest.isEmpty() || (size.width() <= w.largest.width() && size.height() <= w.largest.height())) return true;
     }
+    return false;
+}
+
+bool decodesDeep(Codec c, QSize size)
+{
+    for (const auto& w : ways(c)) if (w.largest.isEmpty() || (size.width() <= w.largest.width() && size.height() <= w.largest.height())) return w.deep;
     return false;
 }
 

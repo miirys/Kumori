@@ -50,7 +50,7 @@ Item {
                 onTextChanged: { App.model.search(text); view.jump(0); }
                 onActiveFocusChanged: if (activeFocus) { Nav.column = -1; view.scrollTo(0); }
                 Keys.onEscapePressed: e => { if (text) text = ""; else e.accepted = false; }
-                Keys.onReturnPressed: App.move(Nav.scope, Qt.Key_Down)
+                Keys.onReturnPressed: { if (!App.pad || !letters.first()) App.move(Nav.scope, Qt.Key_Down); }
                 Keys.onEnterPressed: App.move(Nav.scope, Qt.Key_Down)
                 Words { visible: !field.text && !field.preeditText; text: "Search by title"; size: Theme.title; weight: Font.Bold; font.letterSpacing: -0.8; color: "#80ffffff"; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -66,7 +66,7 @@ Item {
                 visible: field.text !== ""
                 onClicked: { field.clear(); field.forceActiveFocus(); }
                 HoverHandler { cursorShape: Qt.ArrowCursor }
-                Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: clear.hovered ? "#33ffffff" : "#1affffff"; Behavior on color { ColorAnimation { duration: 110 } } }
+                Rectangle { anchors.fill: parent; radius: height / 2; color: clear.hovered ? "#33ffffff" : "#1affffff"; Behavior on color { ColorAnimation { duration: 110 } } }
                 Icon { anchors.centerIn: parent; name: "x"; size: 28; color: Theme.primary }
             }
             Rectangle {
@@ -77,6 +77,8 @@ Item {
                 Behavior on color { ColorAnimation { duration: 140 } }
             }
         }
+
+        Letters { id: letters; x: Theme.safeX; width: 900; into: field; plain: true; onActiveFocusChanged: if (activeFocus) view.scrollTo(0) }
 
         Item {
             width: view.width

@@ -34,6 +34,13 @@ public:
     void stop();
     void setRtt(double ms) { m_rtt = ms; }
     Pictures::Counters counters() const;
+    qint64 packetsReceived()
+    {
+        std::scoped_lock hold(m_work);
+        return m_pictures.counters().packets;
+    }
+    Pictures::Timing timing();
+    Pictures::Rhythm rhythm();
     // What has come in, in numbers only: for the log, when no picture does.
     struct Heard {
         std::atomic<int> replies{0}, asks{0}, media{0}, locked{0}, strangers{0}, other{0}, sent{0}, unsent{0}, shared{0};
@@ -53,6 +60,8 @@ private:
     // until a packet has opened, both are tried.
     srtp_ctx_t* m_spare = nullptr;
     Heard m_heard;
+    void chase(Pictures::Clock::time_point now);
+    Pictures::Clock::time_point m_chased{};
     Pictures m_pictures;
     std::atomic<bool> m_quit{false}, m_punching{false};
     std::atomic<double> m_rtt{-1};

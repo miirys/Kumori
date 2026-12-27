@@ -1,11 +1,14 @@
 #include "input/InputThread.h"
 #include "input/WindowInput.h"
+#include "stream/Reports.h"
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "pointer-warp-v1-client-protocol.h"
+#include "presentation-time-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
+#include "tearing-control-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 
 #include <QLoggingCategory>
@@ -110,6 +113,7 @@ public:
     void lock() override;
     void unlock(std::optional<QPointF> at) override;
     void grabKeyboard(bool on) override;
+    void hurry(bool on) override;
     void post(std::function<void()> work) override;
 
 private:
@@ -138,6 +142,8 @@ struct WaylandBackend::Wayland {
     Owned<zwp_pointer_constraints_v1, zwp_pointer_constraints_v1_destroy> constraints;
     Owned<zwp_keyboard_shortcuts_inhibit_manager_v1, zwp_keyboard_shortcuts_inhibit_manager_v1_destroy> inhibitors;
     Owned<wp_pointer_warp_v1, wp_pointer_warp_v1_destroy> warp;
+    Owned<wp_tearing_control_manager_v1, wp_tearing_control_manager_v1_destroy> tearings;
+    Owned<wp_presentation, wp_presentation_destroy> presentation;
     Owned<wl_seat, wl_seat_release> seat;
     std::uint32_t seatName = 0;
     Owned<wl_pointer, wl_pointer_release> pointer;
@@ -146,6 +152,8 @@ struct WaylandBackend::Wayland {
     Owned<wp_cursor_shape_device_v1, wp_cursor_shape_device_v1_destroy> shapeDevice;
     Owned<zwp_locked_pointer_v1, zwp_locked_pointer_v1_destroy> locked;
     Owned<zwp_keyboard_shortcuts_inhibitor_v1, zwp_keyboard_shortcuts_inhibitor_v1_destroy> inhibitor;
+    Owned<wp_tearing_control_v1, wp_tearing_control_v1_destroy> tearing; // the window's; there may be only one
+    Owned<struct wp_presentation_feedback, wp_presentation_feedback_destroy> asked; // about the next picture
     Owned<wl_cursor_theme, wl_cursor_theme_destroy> theme;
     int themeScale = 0;
     Owned<wl_surface, wl_surface_destroy> pointerSurface;
@@ -160,6 +168,56 @@ struct WaylandBackend::Wayland {
     QMargins frame;
     QSize content;
     double ratio = 1;
+
+    // How pictures get to the screen while playing, looked at once a second. For the log only.
+    struct Screen {
+        InputCore::Clock::time_point askedAt{}, sentAt{};
+        int told = 0, straight = 0, waited = 0, gone = 0;
+        double sum = 0, most = 0;
+    } screen;
+    void sent(InputCore::Clock::time_point at)
+    {
+        if (asked) {
+            if (screen.sentAt == InputCore::Clock::time_point{}) screen.sentAt = at;
+            return;
+        }
+        if (!presentation || !surface || at - screen.askedAt < std::chrono::seconds(1)) return;
+        screen.askedAt = at;
+        screen.sentAt = {};
+        asked.reset(wp_presentation_feedback(presentation.get(), surface));
+        static constexpr wp_presentation_feedback_listener listener{
+            .sync_output = [](void*, struct wp_presentation_feedback*, wl_output*) {},
+            .presented = [](void* self, struct wp_presentation_feedback*, std::uint32_t high, std::uint32_t low, std::uint32_t ns, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t flags) {
+                auto& s = static_cast<Wayland*>(self)->screen;
+                const InputCore::Clock::time_point lit{std::chrono::duration_cast<InputCore::Clock::duration>(std::chrono::seconds((std::uint64_t(high) << 32) | low) + std::chrono::nanoseconds(ns))};
+                if (s.sentAt != InputCore::Clock::time_point{}) {
+                    const double ms = std::chrono::duration<double, std::milli>(lit - s.sentAt).count();
+                    s.sum += ms;
+                    s.most = std::max(s.most, ms);
+                    ++s.told;
+                    s.straight += bool(flags & WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY);
+                    s.waited += bool(flags & WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
+                }
+                static_cast<Wayland*>(self)->answered();
+            },
+            .discarded = [](void* self, struct wp_presentation_feedback*) {
+                ++static_cast<Wayland*>(self)->screen.gone;
+                static_cast<Wayland*>(self)->answered();
+            },
+        };
+        wp_presentation_feedback_add_listener(asked.get(), &listener, this);
+        wl_display_flush(display);
+    }
+    void answered()
+    {
+        asked.reset();
+        auto& s = screen;
+        if (s.told + s.gone < 15) return;
+        if (s.told) reports().start([s] {
+            qCInfo(lcWayland).noquote() << QStringLiteral("to the screen: %1 ms, at most %2 | of %3 pictures %4 went straight there, %5 waited for its beat, %6 were passed over").arg(s.sum / s.told, 0, 'f', 1).arg(s.most, 0, 'f', 1).arg(s.told + s.gone).arg(s.straight).arg(s.waited).arg(s.gone);
+        });
+        s = {.askedAt = s.askedAt};
+    }
 
     std::uint32_t enterSerial = 0;
     bool inside = false;      // the pointer is on our surface
@@ -226,6 +284,10 @@ struct WaylandBackend::Wayland {
             bind(inhibitors, zwp_keyboard_shortcuts_inhibit_manager_v1_interface, name, 1);
         else if (interface == wp_pointer_warp_v1_interface.name)
             bind(warp, wp_pointer_warp_v1_interface, name, 1);
+        else if (interface == wp_presentation_interface.name)
+            bind(presentation, wp_presentation_interface, name, 1);
+        else if (interface == wp_tearing_control_manager_v1_interface.name)
+            bind(tearings, wp_tearing_control_manager_v1_interface, name, 1);
         else if (interface == wl_seat_interface.name && !seat && version >= 5) {
             bind(seat, wl_seat_interface, name, std::min(version, 8u));
             seatName = name;
@@ -668,6 +730,8 @@ void WaylandBackend::setWindow(std::uintptr_t handle)
         w.unlockBy.reset();
         w.locked.reset();
         w.inhibitor.reset();
+        w.tearing.reset();
+        w.asked.reset();
         w.inside = w.overContent = false;
         m_core->focusChanged(false);
         w.surface = surface;
@@ -707,9 +771,11 @@ void WaylandBackend::toolkitTookPointer()
 
 void WaylandBackend::frameCommitted()
 {
-    post([this] {
+    post([this, at = InputCore::Clock::now()] {
         if (m_wl->unlockBy)
             m_wl->finishUnlock();
+        if (m_wl->tearing)
+            m_wl->sent(at);
     });
 }
 
@@ -747,6 +813,16 @@ void WaylandBackend::grabKeyboard(bool on)
 {
     m_wl->wantGrab = on;
     m_wl->applyGrab();
+}
+
+// It counts from the window's next picture on. The compositor only heeds it in full screen.
+void WaylandBackend::hurry(bool on)
+{
+    auto& w = *m_wl;
+    if (!w.tearings || !w.surface || (!on && !w.tearing)) return;
+    if (!w.tearing) w.tearing.reset(wp_tearing_control_manager_v1_get_tearing_control(w.tearings.get(), w.surface));
+    wp_tearing_control_v1_set_presentation_hint(w.tearing.get(), on ? WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC : WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC);
+    wl_display_flush(w.display);
 }
 
 void WaylandBackend::post(std::function<void()> work) { m_thread.post(std::move(work)); }

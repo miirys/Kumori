@@ -4,11 +4,13 @@
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <tuple>
 
 struct AVBufferRef;
 struct AVCodecContext;
@@ -20,6 +22,7 @@ struct AccessUnit {
     Bytes data;
     bool key = false;
     std::uint32_t frame = 0; // the rig's own number for it, on the native route
+    std::chrono::steady_clock::time_point came{}; // its first packet, on the native route
 };
 
 // Turns compressed pictures into ones that can be drawn, on a thread of its own. It starts with the
@@ -41,8 +44,11 @@ public:
 
     // The picture is broken and only a fresh one will mend it. Called on the decoder's thread.
     std::function<void()> onKeyframeNeeded;
-    // A picture was finished, and how long it took.
-    std::function<void(const AccessUnit& unit, double milliseconds)> onDecoded;
+    struct Stamp {
+        std::uint32_t frame = 0, bytes = 0;
+        std::chrono::steady_clock::time_point came{}, started{};
+    };
+    std::function<void(const Stamp&)> onDecoded;
 
 private:
     void run();
@@ -50,7 +56,7 @@ private:
     void shut();
     void nextWay();
     bool decode(const AccessUnit& unit);
-    bool deliver(FramePtr frame);
+    bool deliver(FramePtr frame, std::chrono::steady_clock::time_point came);
     bool inPlace() const;
     enum class Device { Fine, Changed, Gone };
     Device deviceState() const;
@@ -66,9 +72,11 @@ private:
     int m_refusals = 0, m_errors = 0, m_silent = 0;
     void* m_device = nullptr; // on Windows, the one pictures are decoded on; only compared
     bool m_needKey = true;
+    std::tuple<int, int, int> m_look{-1, -1, -1}; // how the colours are written, for the log
 
     AVCodecContext* m_context = nullptr;
     AVPacket* m_packet = nullptr;
+    std::deque<Stamp> m_waiting;
 
     mutable std::mutex m_lock;
     std::condition_variable m_more;

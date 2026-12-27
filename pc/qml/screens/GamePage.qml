@@ -15,9 +15,12 @@ Item {
     readonly property bool hasShots: game.screenshots.length > 0
     readonly property int infoSection: hasShots ? 1 : 0
     readonly property real wide: Theme.w - 2 * Theme.safeX
-    readonly property real shotGap: 48
+    // As many whole screenshots as fit between the safe edges, as far apart as the games' tiles. What
+    // is under them stands on the same columns.
+    readonly property real shotGap: 36
     readonly property int shotColumns: Math.max(3, Math.round((wide + shotGap) / 620))
     readonly property real column: (wide - shotGap * (shotColumns - 1)) / shotColumns
+    readonly property real pitch: column + shotGap
     property bool leaving: false
 
     // Opened from Home's banner, the page starts as the banner: its name, the line under it and
@@ -25,14 +28,25 @@ Item {
     property var start: null
     readonly property bool fromBanner: start !== null && motion.sinks && !App.reduced
     readonly property real g: motion.grow
-    readonly property real ks: fromBanner ? 0.76 + 0.24 * g : 1
-    readonly property real tx: fromBanner ? (start.x - 0.76 * first.x) * (1 - g) : 0
-    readonly property real ty: fromBanner ? (start.y - 0.76 * (first.y + name.y)) * (1 - g) : 0
+    // How large the name is there. Fitting it to its width rounds its size, on both sides, so this
+    // goes by what came out; and by where its letters stand, not the box around them.
+    readonly property real least: start && start.size ? start.size / title.fontInfo.pixelSize : 0.76
+    readonly property real ty0: !fromBanner ? 0 : start.base ? start.y + start.base - least * (first.y + name.y + title.baselineOffset) : start.y - least * (first.y + name.y)
+    readonly property real ks: fromBanner ? least + (1 - least) * g : 1
+    readonly property real tx: fromBanner ? (start.x - least * first.x) * (1 - g) : 0
+    readonly property real ty: ty0 * (1 - g)
+    // Home's line of genres is a little larger than this one would be there, and a little higher.
+    readonly property real lineScale: fromBanner ? 1 + (Theme.detail / (least * genres.size) - 1) * (1 - g) : 1
+    readonly property real lineShift: fromBanner ? (((start.line || start.y + least * name.height + Theme.medium) - ty0) / least - first.y - tags.y - genres.y) * (1 - g) : 0
     function late(from, over) { if (!fromBanner) return 1; const t = Math.max(0, Math.min(1, (g - from) / over)); return t * t * (3 - 2 * t); }
 
     signal back()
 
-    Component.onCompleted: {
+    function begin() {
+        leaving = false;
+        scroller.jump(0);
+        shots.current = shots.lead = 0;
+        along.snap(0);
         findBanner();
         motion.open(Nav.held, start ? Qt.rect(0, 0, Theme.w, Theme.h) : stage.tile, hasShots ? [game.screenshots.length, 3] : [3]);
         Nav.push(page);
@@ -52,7 +66,8 @@ Item {
             return;
         }
         leaving = true;
-        if (scroller.to > 0) { scroller.scrollTo(0, 0.4); motion.focusSection(-1); }
+        going.forceActiveFocus(); // the light in Play goes out on the way, not when Home takes over
+        if (scroller.to > 0 || scroller.at > 0) { scroller.scrollTo(0, 0.22); motion.focusSection(-1); }
         if (motion.sinks) findBanner();
         const t = Nav.held && !motion.sinks ? Nav.tile(Nav.held) : null;
         const seen = t && t.y + t.height / 2 > 0 && t.y + t.height / 2 < Theme.h;
@@ -72,6 +87,17 @@ Item {
         return true;
     }
 
+    Item {
+        id: going
+        Keys.onPressed: e => {
+            if (e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter && e.key !== Qt.Key_Space && e.key !== Qt.Key_Select) return;
+            e.accepted = true;
+            if (!e.isAutoRepeat) page.turnBack();
+        }
+    }
+    // Leaving the banner, Play's glass still has Home's background in it. On the page it has none,
+    // and `shown` makes up for what a button lets through of it.
+    Under { id: shade; sourceItem: page.stage; shown: page.fromBanner ? 1 + (1 / 0.7 - 1) * page.g : 1; live: page.visible && !App.player.active && !Nav.scrolling }
     Shield {}
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
@@ -80,9 +106,10 @@ Item {
     // With the mouse there is no focus to follow, so the sections fill in as they scroll up.
     Connections {
         target: scroller
+        enabled: page.visible
         function onAtChanged() {
             page.motion.scroll = scroller.at;
-            if (!App.mouse) return;
+            if (!App.mouse || page.leaving) return;
             page.motion.focusSection(scroller.at < 24 ? -1 : scroller.at < scroller.most * 0.6 ? 0 : page.infoSection);
         }
     }
@@ -109,9 +136,16 @@ Item {
         Page {
             id: scroller
             anchors.fill: parent
-            current: true
+            current: page.visible && !page.leaving
             headroom: 60
             bottomSpace: 100
+            onPaged: offset => {
+                const section = offset < 24 ? -1 : offset < most * 0.6 ? 0 : page.infoSection;
+                page.motion.focusSection(section);
+                if (section < 0) play.forceActiveFocus();
+                else if (section === page.infoSection) info.forceActiveFocus();
+                else shots.go(shots.current);
+            }
             // Held inside the picture until it fills the window.
             clip: page.stage.g < 1 && page.stage.fromTile
 
@@ -132,11 +166,10 @@ Item {
                         height: publisher.height + 14
                         Words {
                             id: publisher
-                            text: page.game.publisher.toUpperCase()
+                            text: page.game.publisher
                             size: Theme.caption
                             weight: Font.DemiBold
                             color: Theme.secondary
-                            font.letterSpacing: 3
                         }
                     }
                     Ride {
@@ -155,7 +188,7 @@ Item {
                             maximumLineCount: 2
                             fontSizeMode: Text.Fit
                             minimumPixelSize: 60
-                            height: Math.min(implicitHeight, 244)
+                            height: Math.min(implicitHeight, 185 / 0.76) // as Home cuts it
                             verticalAlignment: Text.AlignBottom
                             lineHeight: 0.98
                             Accessible.role: Accessible.Heading
@@ -163,15 +196,32 @@ Item {
                     }
                     Item { width: 1; height: 22 }
                     Ride {
+                        id: tags
                         link: page.motion.links[GameMotion.Genres]
                         height: 38
                         Row {
                             height: 38
+                            transform: [
+                                Scale { origin.y: genres.y; xScale: page.lineScale; yScale: xScale },
+                                Translate { y: page.lineShift }
+                            ]
                             Words {
                                 id: genres
                                 visible: text !== ""
-                                text: page.game.genres.slice(0, 3).join(", ")
+                                text: page.game.genres.slice(0, 2).join(", ")
                                 size: Theme.callout - 2
+                                weight: Font.Medium
+                                color: Theme.secondary
+                                rightPadding: third.visible ? 0 : 20
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            // Home has room for two.
+                            Words {
+                                id: third
+                                visible: page.game.genres.length > 2
+                                opacity: page.late(0.3, 0.5)
+                                text: ", " + (page.game.genres[2] ?? "")
+                                size: genres.size
                                 weight: Font.Medium
                                 color: Theme.secondary
                                 rightPadding: 20
@@ -271,6 +321,9 @@ Item {
                                     z: lit ? 5 : 3
                                     landing: true
                                     icon: "play"
+                                    under: page.fromBanner && Nav.ground ? Nav.ground : shade
+                                    over: under === shade ? null : shade
+                                    nudge: buttons.from ? Qt.point((buttons.from.x - first.x) * (1 - page.g), (buttons.from.y - first.y - bottom.y) * (1 - page.g)) : Qt.point(0, 0)
                                     text: page.running ? "Resume" : "Play"
                                     inset: 40
                                     height: buttons.height
@@ -284,8 +337,8 @@ Item {
                                     visible: page.running
                                     opacity: page.late(0.3, 0.5)
                                     x: buttons.place(end, 0)
-                                    scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
-                                    icon: "stop"
+                                    scale: 0.62 + 0.38 * buttons.p + rise
+                                    under: shade
                                     text: "End Game"
                                     danger: true
                                     inset: 36
@@ -298,8 +351,9 @@ Item {
                                     visible: page.game.stores > 1 && !page.running
                                     opacity: page.late(0.3, 0.5)
                                     x: buttons.place(store, 0)
-                                    scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
+                                    scale: 0.62 + 0.38 * buttons.p + rise
                                     icon: "bag"
+                                    under: shade
                                     text: { App.settings.storeRevision; return App.settings.storeName(page.game); }
                                     label: "Launch from " + text
                                     inset: 36
@@ -311,8 +365,9 @@ Item {
                                     id: tune
                                     opacity: page.late(0.3, 0.5)
                                     x: buttons.place(tune, (end.visible ? end.width + buttons.gap : 0) + (store.visible ? store.width + buttons.gap : 0))
-                                    scale: 0.62 + 0.38 * buttons.p + (lit && !App.reduced ? 0.04 : 0)
+                                    scale: 0.62 + 0.38 * buttons.p + rise
                                     icon: "sliders-horizontal"
+                                    under: shade
                                     label: "Stream Settings"
                                     inset: 26
                                     width: 86
@@ -376,11 +431,15 @@ Item {
                             property int current: 0
                             activeFocusOnTab: true
                             readonly property int count: page.game.screenshots.length
-                            readonly property real reach: Math.max(0, count * (page.column + page.shotGap) - page.shotGap - width)
+                            // The row slides by whole places; `lead` is the picture at its left edge.
+                            property int lead: 0
+                            readonly property int last: Math.max(0, count - page.shotColumns)
+                            readonly property real reach: last * page.pitch
                             function landFrom(x, key) {
-                                let best = 0, least = 1e9;
-                                for (let i = 0; i < count; ++i) {
-                                    const d = Math.abs(Theme.safeX + i * (page.column + page.shotGap) - along.to - x / Theme.unit);
+                                const at = Math.round(along.to / page.pitch), end = Math.min(count, at + page.shotColumns);
+                                let best = at, least = 1e9;
+                                for (let i = at; i < end; ++i) {
+                                    const d = Math.abs(Theme.safeX + (i - at) * page.pitch - x / Theme.unit);
                                     if (d < least) { least = d; best = i; }
                                 }
                                 go(best);
@@ -391,54 +450,94 @@ Item {
                                 show(i);
                                 strip.itemAt(i).shot.forceActiveFocus(Qt.OtherFocusReason);
                             }
-                            function show(i) {
-                                const left = i * (page.column + page.shotGap);
-                                along.to = Math.max(0, Math.min(reach, Math.max(left + page.column - width, Math.min(along.to, left))));
+                            function slideTo(i) {
+                                lead = Math.max(0, Math.min(last, i));
+                                along.to = lead * page.pitch;
                             }
+                            function show(i) { slideTo(Math.max(i - page.shotColumns + 1, Math.min(Math.round(along.to / page.pitch), i))); }
+                            function turn(by) { slideTo(Math.round(along.to / page.pitch) + by * (page.shotColumns - 1)); }
+                            // The places have changed size with the window.
+                            function fit() {
+                                lead = Math.min(lead, last);
+                                const slot = strip.itemAt(current);
+                                if (slot && slot.shot.activeFocus) show(current);
+                                along.snap(lead * page.pitch);
+                            }
+                            onReachChanged: Qt.callLater(fit)
                             Keys.onPressed: e => {
                                 if (e.key !== Qt.Key_Left && e.key !== Qt.Key_Right || App.mouse) return;
                                 e.accepted = true;
                                 const to = current + (e.key === Qt.Key_Left ? -1 : 1);
                                 if (to >= 0 && to < count) go(to);
                             }
-                            Spring { id: along; response: App.reduced ? 0.09 : 0.46; near: 0.05 }
-                            WheelHandler {
-                                orientation: Qt.Horizontal
-                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                onWheel: e => along.to = Math.max(0, Math.min(shots.reach, along.to - (e.pixelDelta.x || e.angleDelta.x)))
+                            // The same spring as a shelf's.
+                            Spring { id: along; response: App.reduced ? 0.09 : 0.4; near: 0.05 }
+                            // Let go between two places, it goes on to the nearer one.
+                            Timer { id: gather; interval: 160; onTriggered: { along.wheel(0, page.pitch, shots.reach, page.pitch); shots.lead = Math.round(along.to / page.pitch); } }
+                            function push(e) {
+                                const d = e.angleDelta.x || e.angleDelta.y;
+                                if (e.pixelDelta.x !== 0) along.snap(Math.max(0, Math.min(reach, along.value - e.pixelDelta.x / Theme.unit)));
+                                else if (d) along.wheel(-d / 120, page.pitch, reach);
+                                else return;
+                                gather.restart();
                             }
-                            Row {
-                                x: -along.value
-                                spacing: page.shotGap
+                            // From one side of the window to the other, for the arrows in its margins.
+                            Item {
+                                id: band
+                                x: -Theme.safeX
+                                width: Theme.w
+                                height: parent.height
+                                HoverHandler { id: over }
+                                WheelHandler {
+                                    orientation: Qt.Horizontal
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                    onWheel: e => shots.push(e)
+                                }
+                                WheelHandler {
+                                    acceptedModifiers: Qt.ShiftModifier
+                                    acceptedDevices: PointerDevice.Mouse
+                                    onWheel: e => shots.push(e)
+                                }
                                 Repeater {
                                     id: strip
                                     model: page.game.screenshots
-                                    Reveal {
+                                    Item {
                                         id: slot
                                         required property int index
                                         required property string modelData
                                         readonly property alias shot: shot
-                                        motion: page.motion
-                                        section: 0
-                                        item: index
+                                        readonly property real from: index * page.pitch - along.value
+                                        // How far out over either safe edge it is. One that is out is gone.
+                                        readonly property real out: Math.max(from + width - page.wide, -from) / width
+                                        x: Theme.safeX + from
                                         width: page.column
                                         height: page.column * 9 / 16
                                         z: shot.lit ? 1 : 0
-                                        Press {
-                                            id: shot
+                                        opacity: Math.max(0, Math.min(1, 1 - 1.5 * (out - 0.02)))
+                                        Reveal {
                                             anchors.fill: parent
-                                            label: "Screenshot " + (slot.index + 1) + " of " + shots.count
-                                            activeFocusOnTab: false
-                                            onActiveFocusChanged: if (activeFocus) { shots.current = slot.index; page.near(0); if (!App.mouse) scroller.reveal(shots, 80, 60); }
-                                            onClicked: { viewer.start = slot.index; viewer.active = true; }
-                                            scale: 1 + (App.reduced ? 0 : 0.05 * rise.value - 0.03 * dip.value)
-                                            Spring { id: rise; to: shot.lit ? 1 : 0; response: 0.44; damping: 0.84 }
-                                            Spring { id: dip; to: shot.pressed ? 1 : 0; response: 0.2; damping: 1 }
-                                            RectangularShadow { anchors.fill: parent; radius: Theme.artRadius; blur: 60; offset.y: 18; color: Qt.rgba(0, 0, 0, 0.55 * rise.value); visible: rise.value > 0.01 }
-                                            Art { anchors.fill: parent; radius: Theme.artRadius; source: slot.modelData; empty: "#14ffffff"; drawn: page.column }
+                                            motion: page.motion
+                                            section: 0
+                                            item: slot.index
+                                            Press {
+                                                id: shot
+                                                anchors.fill: parent
+                                                label: "Screenshot " + (slot.index + 1) + " of " + shots.count
+                                                activeFocusOnTab: false
+                                                followsPointer: slot.out < 0.5
+                                                onActiveFocusChanged: if (activeFocus) { shots.current = slot.index; page.near(0); if (!App.mouse) scroller.reveal(shots, 80, 60); }
+                                                onClicked: if (slot.out < 0.5 || !App.mouse) { viewer.start = slot.index; viewer.active = true; }
+                                                scale: 1 + (App.reduced ? 0 : 0.05 * rise.value - 0.03 * dip.value)
+                                                Spring { id: rise; to: shot.lit ? 1 : 0; response: 0.44; damping: 0.84 }
+                                                Spring { id: dip; to: shot.pressed ? 1 : 0; response: 0.2; damping: 1 }
+                                                RectangularShadow { anchors.fill: parent; radius: Theme.artRadius; blur: 60; offset.y: 18; color: Qt.rgba(0, 0, 0, 0.55 * rise.value); visible: rise.value > 0.01 }
+                                                Art { anchors.fill: parent; radius: Theme.artRadius; source: slot.modelData; empty: "#14ffffff"; drawn: page.column }
+                                            }
                                         }
                                     }
                                 }
+                                Turner { icon: "caret-left"; label: "Back"; x: 4; pointed: over.hovered; wanted: along.value > 1; onClicked: shots.turn(-1) }
+                                Turner { icon: "caret-right"; label: "More"; x: band.width - width - 4; pointed: over.hovered; wanted: along.value < shots.reach - 1; onClicked: shots.turn(1) }
                             }
                         }
                     }
@@ -450,14 +549,15 @@ Item {
                         height: columns.height
                         activeFocusOnTab: true
                         onActiveFocusChanged: if (activeFocus) { page.near(page.infoSection); if (!App.mouse) scroller.scrollTo(scroller.most); }
-                        Row {
+                        Item {
                             id: columns
-                            spacing: page.shotGap
-                            readonly property real each: (page.wide - 2 * page.shotGap) / 3
+                            // The text takes two of the columns where there are more than three.
+                            readonly property int wordy: page.game.summary === "" ? 0 : Math.min(2, page.shotColumns - 2)
+                            height: Math.max(wordy ? about.height : 0, facts.height, service.height)
                             Reveal {
                                 visible: page.game.summary !== ""
                                 motion: page.motion; section: page.infoSection; item: 0
-                                width: columns.each; height: about.height
+                                width: Math.min(880, columns.wordy * page.pitch - page.shotGap); height: about.height
                                 Column {
                                     id: about
                                     width: parent.width
@@ -468,7 +568,7 @@ Item {
                             }
                             Reveal {
                                 motion: page.motion; section: page.infoSection; item: 1
-                                width: columns.each; height: facts.height
+                                x: columns.wordy * page.pitch; width: page.column; height: facts.height
                                 Facts {
                                     id: facts
                                     width: parent.width
@@ -478,7 +578,7 @@ Item {
                             }
                             Reveal {
                                 motion: page.motion; section: page.infoSection; item: 2
-                                width: columns.each; height: service.height
+                                x: (columns.wordy + 1) * page.pitch; width: page.column; height: service.height
                                 Facts {
                                     id: service
                                     width: parent.width
@@ -537,7 +637,7 @@ Item {
             opacity: App.mouse && !page.leaving && page.motion.grow > 0.98 ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
             onClicked: page.leave()
-            Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: backButton.hovered ? "#fafafa" : scroller.at > 40 ? "#f21a1a1a" : "#66161616"; Behavior on color { ColorAnimation { duration: 110 } } }
+            Rectangle { anchors.fill: parent; radius: height / 2; color: backButton.hovered ? "#fafafa" : scroller.at > 40 ? "#f21a1a1a" : "#66161616"; Behavior on color { ColorAnimation { duration: 110 } } }
             Icon { anchors.centerIn: parent; name: "arrow-left"; size: 32; color: backButton.hovered ? Theme.ink : Theme.primary }
         }
         }
@@ -548,6 +648,8 @@ Item {
 
     Loader {
         id: sheet
+        parent: Nav.scopeRoot // beside the page, which its glass looks through
+        z: 100
         active: false
         anchors.fill: parent
         sourceComponent: StreamSheet { onClosed: sheet.active = false }
@@ -562,6 +664,26 @@ Item {
             index: viewer.start
             onClosed: { const i = index; viewer.active = false; if (!App.mouse) shots.go(i); }
         }
+    }
+
+    // As a shelf's.
+    component Turner: Press {
+        id: turner
+        property string icon
+        property bool wanted: false
+        property bool pointed: false // at the row
+        width: 56
+        height: 96
+        activeFocusOnTab: false
+        followsPointer: false
+        anchors.verticalCenter: parent.verticalCenter
+        z: 5
+        enabled: wanted
+        opacity: wanted && pointed && App.mouse ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 140 } }
+        Rectangle { anchors.fill: parent; radius: width / 2; color: turner.hovered ? "#33ffffff" : "#14ffffff"; Behavior on color { ColorAnimation { duration: 110 } } }
+        Icon { anchors.centerIn: parent; name: turner.icon; size: 32; color: Theme.primary }
     }
 
     component Facts: Column {

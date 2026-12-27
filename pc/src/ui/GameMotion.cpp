@@ -8,11 +8,25 @@ namespace kumori {
 static double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 static double smooth(double t) { return t = clamp01(t), t * t * (3 - 2 * t); }
 
-// How small a page sinking back into the banner gets before it has gone, and where the banner's
-// picture is back at rest. A spring without overshoot creeps through its last tenth, which would
-// read as a wait at the end.
-static constexpr double Sunk = 0.1, Settled = 0.12;
+// The banner's picture is back in place a little before its words.
+static constexpr double Settled = 0.08;
 static constexpr double Quick = 0.09; // the one fade left with motion reduced
+
+void Landing::begin(double x, double speed, double seconds)
+{
+    from = x, v = speed, length = seconds, t = 0;
+    // Already on its way faster than this would take it: get there sooner rather than run past.
+    if (v < 0) length = std::max(0.05, std::min(length, 4 * from / -v));
+}
+
+void Landing::step(SpringMath& s, double dt)
+{
+    t = std::min(length, t + dt);
+    const double left = 1 - t / length, a = from, b = 3 * from + v * length, u = 1 - left;
+    s.x = left * left * left * (a + b * u);
+    s.v = left * left * (left * b - 3 * (a + b * u)) / length;
+    if (over()) s.snap(0);
+}
 
 GameMotion::GameMotion(QObject* parent) : QObject(parent)
 {
@@ -29,10 +43,13 @@ QVariantList GameMotion::links() const
     return out;
 }
 
-double GameMotion::grow() const { return m_sinks ? clamp01((m_art.x - Sunk) / (1 - Sunk)) : m_art.x; }
+double GameMotion::grow() const
+{
+    return m_sinks ? clamp01(m_art.x) : m_art.x;
+}
 double GameMotion::sinkOpacity() const { return m_sinks ? smooth(grow() / Settled) : 1; }
 double GameMotion::sinkZoom() const { return m_sinks ? smooth((grow() - Settled) / (1 - Settled)) : 0; }
-double GameMotion::sinkCover() const { return m_sinks ? smooth((m_art.x - Sunk) / (0.4 - Sunk)) : 1; }
+double GameMotion::sinkCover() const { return m_sinks ? smooth(grow() / 0.4) : 1; }
 // Over a tile the page's words are gone before the tile's own come up, so a name is never read twice.
 double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) / 0.45) : m_origin.isEmpty() || Frames::reduced ? 1 : smooth((m_art.x - 0.1) / 0.3); }
 
@@ -41,7 +58,7 @@ double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) /
 double GameMotion::cover() const
 {
     if (m_sinks || m_origin.isEmpty()) return 1;
-    return smooth(std::max(m_art.x / 0.045, m_chain[Title].x / 0.3));
+    return smooth(grow() / 0.045);
 }
 
 double GameMotion::reveal(int section, int item) const
@@ -76,6 +93,7 @@ void GameMotion::open(const QString& source, const QRectF& origin, const QList<i
         m_sections.emplace_back(std::size_t(n + 1), s);
     }
     m_catch.snap(0);
+    emit catchChanged();
     m_catch.set(0.4, 0.82);
     m_below.snap(0);
     m_below.set(Frames::reduced ? Quick : 0.6, 1);
@@ -109,8 +127,10 @@ void GameMotion::close()
         return;
     }
     m_mode = Mode::Close;
-    m_art.set(m_sinks ? 0.8 : 0.6, m_sinks ? 1 : 0.96);
-    m_art.target = 0;
+    // A page that had hardly set off is back sooner.
+    const double far = clamp01(m_art.x + 0.15 * std::max(0.0, m_art.v));
+    m_landing.begin(m_art.x, m_art.v, m_sinks ? 0.34 + 0.16 * far : 0.32 + 0.15 * far);
+    settleDown();
     emit stateChanged();
     go();
 }
@@ -118,8 +138,8 @@ void GameMotion::close()
 void GameMotion::fadeOut()
 {
     m_mode = Mode::Fade;
-    m_presence.set(Frames::reduced ? Quick : 0.46, 1);
-    m_presence.target = 0;
+    m_landing.begin(m_presence.x, m_presence.v, Frames::reduced ? 0.1 : 0.38);
+    settleDown();
     emit stateChanged();
     go();
 }
@@ -135,6 +155,14 @@ void GameMotion::reopen()
     m_presence.target = 1;
     emit stateChanged();
     go();
+}
+
+void GameMotion::settleDown()
+{
+    const bool calm = m_mode == Mode::Open && m_presence.x > 0.99 && std::abs(m_art.x - 1) < 0.004 && std::abs(m_art.v) < 0.06;
+    if (calm == m_calm) return;
+    m_calm = calm;
+    emit calmChanged();
 }
 
 void GameMotion::setScroll(double y)
@@ -164,6 +192,13 @@ void GameMotion::focusSection(int k)
 
 bool GameMotion::frame(double dt)
 {
+    // The card can still be settling after the page has given back the pointer.
+    if (m_mode == Mode::Idle) {
+        m_catch.step(dt);
+        m_catch.settle();
+        emit catchChanged();
+        return m_catch.x != 0 || m_catch.v != 0;
+    }
     m_time += dt;
     std::erase_if(m_waiting, [this](const Waiting& w) {
         if (w.at > m_time) return false;
@@ -185,21 +220,10 @@ bool GameMotion::frame(double dt)
         m_chain[0].target = lead;
         for (int i = 1; i < n; ++i) m_chain[std::size_t(i)].target = m_chain[std::size_t(i - 1)].x;
     }
-    // Whichever way the page scrolls, the piece in front leads, so the block spreads and draws
-    // back together instead of folding over itself.
-    if (m_scroll > m_follow[0].x + 0.01) m_scrollDown = true;
-    else if (m_scroll < m_follow[n - 1].x - 0.01) m_scrollDown = false;
-    if (m_scrollDown) {
-        m_follow[0].target = m_scroll;
-        for (int i = 1; i < n; ++i) m_follow[std::size_t(i)].target = m_follow[std::size_t(i - 1)].x;
-    } else {
-        m_follow[n - 1].target = m_scroll;
-        for (int i = n - 2; i >= 0; --i) m_follow[std::size_t(i)].target = m_follow[std::size_t(i + 1)].x;
-    }
     m_morph.set(leaving ? 0.22 : 0.34, leaving ? 0.9 : 0.7);
     m_morph.target = clamp01((m_chain[Buttons].x - 0.6) / 0.4);
     // The tile catches the picture as it comes home.
-    if (m_mode == Mode::Close && !m_landed && !m_sinks && m_art.x < 0.03) {
+    if (m_mode == Mode::Close && !m_landed && !m_sinks && m_art.v < 0 && m_art.x < 0.015) {
         m_landed = true;
         m_catch.v -= 3.2;
     }
@@ -208,20 +232,44 @@ bool GameMotion::frame(double dt)
     const auto step = [&](SpringMath& s) {
         s.step(dt);
         s.settle();
-        moving |= !s.resting(0) && (s.x != s.target || s.v != 0);
+        moving |= s.x != s.target || s.v != 0;
     };
-    step(m_art);
+    if (m_mode == Mode::Close) m_landing.step(m_art, dt);
+    else step(m_art);
     for (auto& c : m_chain) step(c);
-    for (auto& f : m_follow) step(f);
-    for (auto* s : {&m_morph, &m_below, &m_presence, &m_catch}) step(*s);
+
+    // A piece follows the last position of the one ahead. Give them the same time apart
+    // on a slow screen as on a fast one.
+    constexpr double tick = 1.0 / 240;
+    for (double left = dt; left > 0; left -= tick) {
+        if (m_scroll > m_follow[0].x + 0.01) m_scrollDown = true;
+        else if (m_scroll < m_follow[n - 1].x - 0.01) m_scrollDown = false;
+        if (m_scrollDown) {
+            m_follow[0].target = m_scroll;
+            for (int i = 1; i < n; ++i) m_follow[std::size_t(i)].target = m_follow[std::size_t(i - 1)].x;
+        } else {
+            m_follow[n - 1].target = m_scroll;
+            for (int i = n - 2; i >= 0; --i) m_follow[std::size_t(i)].target = m_follow[std::size_t(i + 1)].x;
+        }
+        for (auto& f : m_follow) {
+            f.step(std::min(left, tick));
+            f.settle();
+            moving |= f.x != f.target || f.v != 0;
+        }
+    }
+
+    for (auto* s : {&m_morph, &m_below}) step(*s);
+    if (m_mode == Mode::Fade) m_landing.step(m_presence, dt);
+    else step(m_presence);
+    if (m_catch.x != 0 || m_catch.v != 0) {
+        step(m_catch);
+        emit catchChanged();
+    }
     for (auto& section : m_sections) for (auto& s : section) step(s);
 
-    bool done = false;
-    if (m_mode == Mode::Close) {
-        done = m_sinks ? m_art.x < Sunk : std::all_of(m_chain.begin(), m_chain.end(), [](const SpringMath& c) { return c.x < 0.01; }) && m_art.x < 0.004 && std::abs(m_art.v) < 0.05;
-    } else if (m_mode == Mode::Fade) {
-        done = m_presence.x < 0.01;
-    }
+    // Over once what is left is less than a pixel, not after the last breath of it.
+    const double left = m_mode == Mode::Close ? std::abs(m_art.x) : m_presence.x;
+    const bool done = leaving && (m_landing.over() || left < (m_mode == Mode::Fade ? 0.004 : m_sinks ? 0.0004 : 0.0002));
     if (done) {
         m_mode = Mode::Idle;
         m_artVisible = false;
@@ -231,6 +279,7 @@ bool GameMotion::frame(double dt)
         m_below.snap(0);
         m_presence.snap(1);
     }
+    settleDown();
     const bool covers = m_mode == Mode::Open && m_art.x == 1 && m_presence.x == 1;
     if (covers != m_covers || done) {
         m_covers = covers;
@@ -238,34 +287,38 @@ bool GameMotion::frame(double dt)
     }
     measure();
     emit moved();
-    if (done) emit gone();
-    return moving || (m_mode != Mode::Idle && leaving && !done);
+    if (done) {
+        emit gone();
+        return m_mode != Mode::Idle || m_catch.x != 0 || m_catch.v != 0;
+    }
+    return moving || leaving;
 }
 
 void GameMotion::measure()
 {
+    // Scrolled by hand the words trail the page less, and stay sharp.
+    const double trail = m_direct ? 0.55 : 1, smear = m_direct ? 0 : 0.0003;
     for (std::size_t i = 0; i < PieceCount; ++i) {
         ChainLink& l = *m_links[i];
         if (Frames::reduced) {
             l.q = l.scaleX = l.scaleY = l.opacity = 1;
             l.dy = l.blur = 0;
         } else {
-            // Measured from the leading spring itself, not from `grow`, which runs behind it on a
-            // page from the banner.
+            // How far this piece trails the picture.
             const double lag = m_art.x - m_chain[i].x, stretch = std::clamp(lag * 0.18, -0.025, 0.035);
             l.q = m_chain[i].x;
-            l.dy = lag * 70 + (m_scroll - m_follow[i].x);
+            l.dy = lag * 70 + trail * (m_scroll - m_follow[i].x);
             l.scaleX = 1 - std::abs(stretch) * 0.25;
             l.scaleY = 1 + stretch;
-            l.blur = std::min(3.0, std::abs(lag) * 7 + std::abs(m_follow[i].v) * 0.0003);
+            l.blur = std::min(3.0, std::abs(lag) * 7 + std::abs(m_follow[i].v) * smear);
             l.opacity = i == Lower ? clamp01((l.q - 0.3) / 0.5) : std::min(1.0, l.q * 2.2);
             // These were on the banner already. They set off from there whole, and barely trail, so
             // they land on it without a step.
             if (m_sinks && (i == Title || i == Genres || i == Buttons)) {
                 l.opacity = 1;
-                l.dy = lag * 16 + (m_scroll - m_follow[i].x);
+                l.dy = lag * 16 * smooth(grow() / 0.25) + trail * (m_scroll - m_follow[i].x);
                 l.scaleX = l.scaleY = 1;
-                l.blur = std::min(3.0, std::abs(m_follow[i].v) * 0.0003);
+                l.blur = std::min(3.0, std::abs(m_follow[i].v) * smear);
             }
         }
         emit l.moved();

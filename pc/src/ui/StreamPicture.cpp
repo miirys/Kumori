@@ -3,6 +3,7 @@
 #include "app/Player.h"
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
+#include "ui/SmallPictures.h"
 
 #include <QLoggingCategory>
 #include <QMatrix4x4>
@@ -19,6 +20,7 @@
 #include <QThread>
 
 #include <atomic>
+#include <cmath>
 
 extern "C" {
 #include <libavutil/frame.h>
@@ -83,6 +85,90 @@ private:
     bool m_ran = false;
 };
 
+// ---- What the filters come to ----
+
+// The numbers of picture-filters.glsl. As they stand here they change nothing.
+struct Treatment {
+    QVector4D level{1, 0, 1, 0}; // the picture's, not the filters'
+    QVector4D edges, wide;
+    QVector4D tilt{0, 0.5f, 0.2f, 4};
+    QVector4D tone{1, 0, 0, 0};
+    QVector4D colour{1, 0, 0, 0};
+    QVector4D mixR{1, 0, 0, 0}, mixG{0, 1, 0, 0}, mixB{0, 0, 1, 0};
+    QVector4D shade, shape;
+    int copies = 0; // of SmallPictures
+    bool any = false;
+};
+constexpr std::size_t TreatmentBytes = 11 * sizeof(QVector4D);
+static_assert(offsetof(Treatment, copies) == TreatmentBytes);
+
+using Mix = QMatrix3x3;
+
+Mix mix(std::initializer_list<float> rows) { return Mix(rows.begin()); }
+
+// `much` of one mix and the rest of the colours as they are.
+Mix partly(const Mix& m, double much)
+{
+    Mix out;
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) out(i, j) = float((i == j ? 1 - much : 0) + much * m(i, j));
+    return out;
+}
+
+// The order is the same whatever order they were added in: what is found in the picture first, then
+// light, then colour, then what lies on top of it.
+Treatment treatment(const std::vector<Filters::Filter>& filters)
+{
+    Treatment t;
+    const auto of = [&](const char* id, const char* slider) {
+        for (const auto& f : filters) if (f.id == QLatin1String(id)) return f.values.value(QLatin1String(slider)).toDouble() / 100;
+        return 0.0;
+    };
+    const Mix grey = mix({0.2126f, 0.7152f, 0.0722f, 0.2126f, 0.7152f, 0.0722f, 0.2126f, 0.7152f, 0.0722f});
+
+    const double fine = 1 - (1 - of("sharpen", "amount")) * (1 - 0.7 * of("details", "sharpen"));
+    t.edges = QVector4D(float(fine), float(1 / (0.016 + 0.11 * of("sharpen", "grain"))), float(of("sharpenPlus", "amount")), float(of("sharpenPlus", "texture")));
+    const double clarity = of("details", "clarity"), toning = of("details", "toning"), bloom = of("details", "bloom");
+    t.wide = QVector4D(float(clarity * (clarity > 0 ? 1.3 : 0.75)), float(toning), float(bloom * 0.9), 0);
+    const double area = 0.02 + 0.45 * of("tilt", "area");
+    t.tilt = QVector4D(float(of("tilt", "blur")), float(0.5 - 0.4 * of("tilt", "place")), float(area), 1 / 0.22f);
+
+    const double exposure = of("brightness", "exposure"), contrast = of("brightness", "contrast"), highlights = of("brightness", "highlights"), shadows = of("brightness", "shadows"), gamma = of("brightness", "gamma");
+    t.tone = QVector4D(float(std::exp2(exposure * 2 / 2.2)), float(contrast * 1.6), float(highlights * (highlights > 0 ? 0.9 : 1.3)), float(shadows * (shadows > 0 ? 1.8 : 0.9)));
+    t.colour = QVector4D(float(std::exp2(-0.8 * gamma)), float(of("color", "vibrance")), 0, exposure || contrast || highlights || shadows || gamma || t.wide.x() || t.wide.y() || t.wide.z()); // light that was added is brought back under white there too
+
+    Mix all;
+    if (const double heat = of("color", "temperature"); heat != 0) all = partly(heat > 0 ? mix({1, 0, 0, 0, 0.84f, 0, 0, 0, 0.52f}) : mix({0.62f, 0, 0, 0, 0.86f, 0, 0, 0, 1}), std::abs(heat)) * all;
+    if (const double tint = of("color", "tintAmount"); tint > 0) {
+        const auto part = [turn = of("color", "tint") * 100 / 60](double at) { return float(1 - 0.75 * (1 - std::clamp(std::abs(std::fmod(turn + at, 6) - 3) - 1, 0.0, 1.0))); };
+        const Mix over = mix({part(0), 0, 0, 0, part(4), 0, 0, 0, part(2)});
+        all = partly(over * partly(grey, 0.5), tint) * all;
+    }
+    if (const double mono = of("mono", "amount"); mono > 0) all = partly(grey, mono) * all;
+    if (const double sepia = of("film", "sepia"); sepia > 0) all = partly(mix({1, 0, 0, 0, 0.78f, 0, 0, 0, 0.5f}) * grey, sepia) * all;
+    if (const double night = of("night", "amount"); night > 0) all = partly(mix({1, 0, 0, 0, 0.55f, 0, 0, 0, 0.18f}), night) * all;
+    // What an eye of each kind sees (Machado, Oliveira and Fernandes, 2009) is taken from the
+    // colours, and what it misses is moved to where it can be seen. Greys stay as they are.
+    const auto help = [&](const char* kind, const Mix& sees, const Mix& moved) {
+        const double much = of("colorblind", kind);
+        if (much > 0) all = partly(Mix() + moved * (Mix() + sees * -1.f), much) * all;
+    };
+    const Mix toOthers = mix({0, 0, 0, 0.7f, 1, 0, 0.7f, 0, 1});
+    help("protan", mix({0.152286f, 1.052583f, -0.204868f, 0.114503f, 0.786281f, 0.099216f, -0.003882f, -0.048116f, 1.051998f}), toOthers);
+    help("deutan", mix({0.367322f, 0.860646f, -0.227968f, 0.280085f, 0.672501f, 0.047413f, -0.011820f, 0.042940f, 0.968881f}), toOthers);
+    help("tritan", mix({1.255528f, -0.076749f, -0.178779f, -0.078411f, 0.930809f, 0.147602f, 0.004733f, 0.691367f, 0.303900f}), mix({1, 0, 0.7f, 0, 1, 0.7f, 0, 0, 0}));
+    if (!all.isIdentity()) {
+        t.colour.setZ(1);
+        t.mixR = QVector4D(all(0, 0), all(0, 1), all(0, 2), 0);
+        t.mixG = QVector4D(all(1, 0), all(1, 1), all(1, 2), 0);
+        t.mixB = QVector4D(all(2, 0), all(2, 1), all(2, 2), 0);
+    }
+    t.shade = QVector4D(float(of("vignette", "amount") * 0.95), float(0.75 * (1 - of("vignette", "size"))), float(of("film", "grain") * 0.35), float(of("letterbox", "size") * 0.25));
+
+    t.copies = (t.wide.x() || t.wide.y() ? SmallPictures::Soft : 0) | (t.wide.z() ? SmallPictures::Glow : 0) | (t.tilt.x() ? SmallPictures::Blur : 0);
+    t.any = t.edges.x() || t.edges.z() || t.edges.w() || t.copies || t.colour.w() || t.colour.y() || t.colour.z() || t.shade.x() || t.shade.z() || t.shade.w();
+    return t;
+}
+
 // ---- The material: three planes and the numbers that turn them into colour ----
 
 struct Look {
@@ -90,59 +176,85 @@ struct Look {
     QMatrix4x4 toRgb;
     QVector2D chromaShift;
     bool planar = false;
+    QVector4D detail, finish; // see the shader
+    bool deep = false; // ten bits
     QVector4D within{1, 1, 0, 0}; // the part of the textures the picture fills, and the size of one dot
+    Treatment treatment;
+    std::array<QSGTexture*, 4> small{};
 };
 
-class PictureShader final : public QSGMaterialShader {
-public:
-    PictureShader()
-    {
-        setShaderFileName(VertexStage, u":/shaders/picture.vert.qsb"_s);
 #ifdef Q_OS_WIN
-        // Direct3D decoders keep their pictures in one texture of many layers.
-        setShaderFileName(FragmentStage, u":/shaders/picture-layer.frag.qsb"_s);
+constexpr std::size_t PlainBytes = 192;
 #else
-        setShaderFileName(FragmentStage, u":/shaders/picture.frag.qsb"_s);
+constexpr std::size_t PlainBytes = 176;
 #endif
-    }
-    bool updateUniformData(RenderState& state, QSGMaterial* material, QSGMaterial*) override;
-    void updateSampledImage(RenderState& state, int binding, QSGTexture** texture, QSGMaterial* material, QSGMaterial*) override;
-};
 
-class PictureMaterial final : public QSGMaterial {
-public:
-    PictureMaterial() { setFlag(NoBatching); }
-    QSGMaterialType* type() const override
-    {
-        static QSGMaterialType t;
-        return &t;
-    }
-    QSGMaterialShader* createShader(QSGRendererInterface::RenderMode) const override { return new PictureShader; }
-    int compare(const QSGMaterial* other) const override { return this < other ? -1 : this > other ? 1 : 0; }
-    Look look;
-};
-
-bool PictureShader::updateUniformData(RenderState& state, QSGMaterial* material, QSGMaterial*)
+// Everything in picture.glsl after the matrix. The opacity is left to whoever draws.
+void put(char* data, const Look& look, float opacity, bool filtered)
 {
-    const auto& look = static_cast<PictureMaterial*>(material)->look;
-    char* data = state.uniformData()->data();
-    if (state.isMatrixDirty()) std::memcpy(data, state.combinedMatrix().constData(), 64);
     std::memcpy(data + 64, look.toRgb.constData(), 64);
-    const float rest[4] = {look.chromaShift.x(), look.chromaShift.y(), state.opacity(), look.planar ? 1.f : 0.f};
+    const float rest[4] = {look.chromaShift.x(), look.chromaShift.y(), opacity, look.planar ? 1.f : 0.f};
     std::memcpy(data + 128, rest, sizeof(rest));
 #ifdef Q_OS_WIN
     std::memcpy(data + 144, &look.within, sizeof(look.within));
 #endif
+    std::memcpy(data + PlainBytes - 32, &look.detail, sizeof(look.detail));
+    std::memcpy(data + PlainBytes - 16, &look.finish, sizeof(look.finish));
+    if (filtered) std::memcpy(data + PlainBytes, &look.treatment, TreatmentBytes);
+}
+
+class PictureShader final : public QSGMaterialShader {
+public:
+    explicit PictureShader(bool filtered) : m_filtered(filtered)
+    {
+        const QString name = filtered ? u":/shaders/picture-filters"_s : u":/shaders/picture"_s;
+        setShaderFileName(VertexStage, u":/shaders/picture.vert.qsb"_s);
+#ifdef Q_OS_WIN
+        // Direct3D decoders keep their pictures in one texture of many layers.
+        setShaderFileName(FragmentStage, name + u"-layer.frag.qsb"_s);
+#else
+        setShaderFileName(FragmentStage, name + u".frag.qsb"_s);
+#endif
+    }
+    bool updateUniformData(RenderState& state, QSGMaterial* material, QSGMaterial*) override;
+    void updateSampledImage(RenderState& state, int binding, QSGTexture** texture, QSGMaterial* material, QSGMaterial*) override;
+
+private:
+    bool m_filtered;
+};
+
+// One with filters and one without, which draws the picture as it is and knows nothing of them.
+class PictureMaterial final : public QSGMaterial {
+public:
+    PictureMaterial(Look* look, bool filtered) : look(look), filtered(filtered) { setFlag(NoBatching); }
+    QSGMaterialType* type() const override
+    {
+        static QSGMaterialType plain, treated;
+        return filtered ? &treated : &plain;
+    }
+    QSGMaterialShader* createShader(QSGRendererInterface::RenderMode) const override { return new PictureShader(filtered); }
+    int compare(const QSGMaterial* other) const override { return this < other ? -1 : this > other ? 1 : 0; }
+    Look* const look;
+    const bool filtered;
+};
+
+bool PictureShader::updateUniformData(RenderState& state, QSGMaterial* material, QSGMaterial*)
+{
+    char* data = state.uniformData()->data();
+    if (state.isMatrixDirty()) std::memcpy(data, state.combinedMatrix().constData(), 64);
+    put(data, *static_cast<PictureMaterial*>(material)->look, state.opacity(), m_filtered);
     return true;
 }
 
 void PictureShader::updateSampledImage(RenderState&, int binding, QSGTexture** texture, QSGMaterial* material, QSGMaterial*)
 {
-    if (binding < 1 || binding > 3) return;
-    *texture = static_cast<PictureMaterial*>(material)->look.planes[std::size_t(binding - 1)];
+    const auto& look = *static_cast<PictureMaterial*>(material)->look;
+    if (binding >= 1 && binding <= 3) *texture = look.planes[std::size_t(binding - 1)];
+    else if (binding >= 4 && binding <= 7) *texture = look.small[std::size_t(binding - 4)];
 }
 
 // Colour as the rig says it was made. Streams that do not say are BT.709 in the limited range.
+// `scale` makes what the texture gives a part of the largest value. Only ten bits need one.
 QMatrix4x4 colours(const AVFrame& f, double scale)
 {
     float kr = 0.2126f, kb = 0.0722f;
@@ -150,7 +262,8 @@ QMatrix4x4 colours(const AVFrame& f, double scale)
     else if (f.colorspace == AVCOL_SPC_BT2020_NCL || f.colorspace == AVCOL_SPC_BT2020_CL) kr = 0.2627f, kb = 0.0593f;
     const float kg = 1 - kr - kb;
     const bool full = f.color_range == AVCOL_RANGE_JPEG;
-    const float ys = full ? 1.f : 255.f / 219.f, cs = full ? 1.f : 255.f / 224.f, yo = full ? 0.f : 16.f / 255.f, co = 128.f / 255.f;
+    const float top = scale == 1 ? 255.f : 1023.f, step = scale == 1 ? 1.f : 4.f;
+    const float ys = full ? 1.f : top / (219 * step), cs = full ? 1.f : top / (224 * step), yo = full ? 0.f : 16 * step / top, co = 128 * step / top;
     const float rv = 2 * (1 - kr) * cs, bu = 2 * (1 - kb) * cs;
     const float gu = -2 * (1 - kb) * kb / kg * cs, gv = -2 * (1 - kr) * kr / kg * cs;
     const float s = float(scale);
@@ -160,10 +273,17 @@ QMatrix4x4 colours(const AVFrame& f, double scale)
                       0, 0, 0, 1);
 }
 
-// Colour samples sit on the left edge of their pair of pixels unless the stream says otherwise.
+// Brightness alone, from what the textures give to 0..1 and back.
+QVector4D levelOf(const QMatrix4x4& toRgb, bool full) { return {toRgb(0, 0), full ? 0.f : -16.f / 219, 1 / toRgb(0, 0), 0}; }
+
+// Colour samples sit on the left edge of their four pixels, half way down, unless the stream says
+// otherwise. The rigs' AV1 has them on the first pixel of the four.
 QVector2D chromaShift(const AVFrame& f)
 {
-    return {f.chroma_location == AVCHROMA_LOC_CENTER ? 0.f : 0.5f / float(f.width), 0.f};
+    const auto at = f.chroma_location;
+    const float x = at == AVCHROMA_LOC_CENTER || at == AVCHROMA_LOC_TOP || at == AVCHROMA_LOC_BOTTOM ? 0.f : 0.5f;
+    const float y = at == AVCHROMA_LOC_TOPLEFT || at == AVCHROMA_LOC_TOP ? 0.5f : at == AVCHROMA_LOC_BOTTOMLEFT || at == AVCHROMA_LOC_BOTTOM ? -0.5f : 0.f;
+    return {x / float(f.width), y / float(f.height)};
 }
 
 // ---- Getting a decoded picture into textures ----
@@ -181,7 +301,8 @@ public:
         look.planar = placed->planar;
         look.within = placed->within;
         look.toRgb = colours(*frame, placed->scale);
-        look.chromaShift = chromaShift(*frame) * placed->within.x();
+        look.chromaShift = chromaShift(*frame) * QVector2D(placed->within.x(), placed->within.y());
+        look.deep = placed->scale != 1;
         // The graphics card may still be reading the last picture when the next one is up.
         m_before = std::move(m_now);
         m_now = std::move(frame);
@@ -242,6 +363,7 @@ public:
         look.planes = {m_wrapped[0], m_wrapped[1], m_wrapped[look.planar ? 2 : 1]};
         look.toRgb = colours(*frame, scale);
         look.chromaShift = chromaShift(*frame);
+        look.deep = scale != 1;
         // The graphics card may still be reading the last picture when the next one is up.
         m_before = std::move(m_now);
         m_now = std::move(frame);
@@ -268,7 +390,7 @@ private:
 #ifdef Q_OS_LINUX
         case AV_PIX_FMT_DRM_PRIME:
             look.planar = false;
-            return import(gl, f);
+            return import(gl, f, scale);
         case AV_PIX_FMT_CUDA:
             look.planar = false;
             return copyCuda(gl, f, scale);
@@ -307,7 +429,7 @@ private:
 
 #ifdef Q_OS_LINUX
     // Points the textures at the decoder's own memory. Nothing is copied.
-    bool import(QOpenGLExtraFunctions* gl, const AVFrame& f)
+    bool import(QOpenGLExtraFunctions* gl, const AVFrame& f, double& scale)
     {
         static const auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
         static const auto destroy = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
@@ -331,6 +453,7 @@ private:
         } else {
             return false;
         }
+        if (parts[0].format == DRM_FORMAT_R16) scale = 65535.0 / 65472.0;
         const bool modifiers = hardware::graphics().modifiers;
         for (std::size_t i = 0; i < 2; ++i) {
             const auto& p = *parts[i].plane;
@@ -461,10 +584,14 @@ public:
     {
         m_geometry.setDrawingMode(QSGGeometry::DrawTriangleStrip);
         setGeometry(&m_geometry);
-        setMaterial(&m_material);
+        setMaterial(&m_plain);
         setFlag(UsePreprocess);
     }
-    ~PictureNode() override { m_line->generation = -1; }
+    ~PictureNode() override
+    {
+        m_line->generation = -1;
+        m_line->asked = false; // whatever was on its way to this node will not come
+    }
 
     int generation() const { return m_generation; }
 
@@ -472,16 +599,52 @@ public:
     {
         if (r == m_rect) return;
         m_rect = r;
+        treat();
         QSGGeometry::updateTexturedRectGeometry(&m_geometry, r, {0, 0, 1, 1});
         markDirty(DirtyGeometry);
+    }
+
+    void setTreatment(bool fine, float crisp, bool close, const Treatment& treatment, float corner)
+    {
+        m_fine = fine;
+        m_close = close;
+        m_crisp = crisp;
+        const float moved = m_look.treatment.shape.w();
+        const QVector4D level = m_look.treatment.level;
+        m_look.treatment = treatment;
+        m_look.treatment.level = level;
+        m_look.treatment.shape = QVector4D(float(m_rect.width()), float(m_rect.height()), corner, treatment.shade.z() > 0 ? moved : 0);
+        if (treatment.copies != m_copies) m_stale = true;
+        m_copies = treatment.copies;
+        const bool filtered = treatment.any || corner > 0;
+        if (filtered && !m_small) m_small = std::make_unique<SmallPictures>(m_window);
+        if (filtered) m_look.small = m_small->textures();
+        m_filtered.setFlag(QSGMaterial::Blending, corner > 0);
+        if (auto* wanted = filtered ? &m_filtered : &m_plain; material() != wanted) setMaterial(wanted);
+        treat();
     }
 
     // False when this machine cannot draw it.
     bool load(FramePtr frame)
     {
         const int width = frame->width, height = frame->height;
-        if (!m_planes.load(std::move(frame), m_material.look)) return false;
+        const bool full = frame->color_range == AVCOL_RANGE_JPEG;
+        if (!m_planes.load(std::move(frame), m_look)) return false;
+        m_look.treatment.level = levelOf(m_look.toRgb, full);
+        // Grain moves with every picture. The noise against bands stays where it is.
+        if (m_look.treatment.shade.z() > 0) m_look.treatment.shape.setW(std::fmod(m_look.treatment.shape.w() + 17.3f, 1000.f));
+        m_stale = true;
         m_failures = 0;
+#ifdef Q_OS_WIN
+        m_size = {width, height}; // a new texture can be of another size around the same picture
+        treat();
+#else
+        if (m_size != QSize(width, height) || m_deep != m_look.deep) {
+            m_size = {width, height};
+            m_deep = m_look.deep;
+            treat();
+        }
+#endif
         markDirty(DirtyMaterial);
         m_feed->shown();
         const bool wider = m_line->width.exchange(width) != width, higher = m_line->height.exchange(height) != height;
@@ -492,8 +655,8 @@ public:
     // On the render thread, right before the window is drawn, so the picture is the newest there is.
     void preprocess() override
     {
-        if (m_generation != m_feed->generation()) return; // the item is about to replace this node
         m_line->asked = false;
+        if (m_generation != m_feed->generation()) return; // the item is about to replace this node
         bool more = false;
         FramePtr next = m_feed->take(more);
         if (next && !load(std::move(next)) && ++m_failures >= 3) {
@@ -501,18 +664,101 @@ public:
             m_feed->refuse();
         }
         if (more && !m_line->asked.exchange(true)) m_window->update();
+        if (m_copies && m_stale) copy();
     }
 
 private:
+    void copy()
+    {
+        std::array<char, PlainBytes + TreatmentBytes> numbers{};
+        put(numbers.data(), m_look, 1, true);
+        const bool made = m_small->make(m_copies, {m_look.planes, m_size, numbers.data(), int(numbers.size()), reinterpret_cast<const float*>(&m_look.treatment.level)});
+        m_look.small = m_small->textures();
+        m_stale = !made;
+        if (made) return;
+        // A card that cannot make them does without what needs them.
+        m_look.treatment.wide = {};
+        m_look.treatment.tilt.setX(0);
+    }
+
+    void treat()
+    {
+        if (m_size.isEmpty()) return;
+        auto& look = m_look;
+        const QSizeF drawn = m_rect.size() * m_window->effectiveDevicePixelRatio();
+        const bool same = std::abs(drawn.width() - m_size.width()) < 1 && std::abs(drawn.height() - m_size.height()) < 1;
+#ifdef Q_OS_WIN
+        const QVector2D dot{look.within.z(), look.within.w()};
+#else
+        const QVector2D dot{1.f / float(m_size.width()), 1.f / float(m_size.height())};
+#endif
+        const int bits = m_window->format().redBufferSize();
+        const float step = bits < 10 ? 1.f / 255 : 1.f / 1023;
+        look.finish = {look.deep && bits < 10 ? 1.f / 255 : 0.f, m_close ? 24.f : 0.f, 0, same && !m_crisp && look.treatment.shape.z() == 0 ? 1.f : 0.f};
+        // Filters come out between the window's steps, whatever the picture has.
+        if (look.treatment.any) look.finish.setX(step), look.finish.setZ(look.deep ? 1.f / 1023 : 1.f / 255);
+        look.detail = {dot.x(), dot.y(), m_crisp, m_fine && !same && drawn.width() > m_size.width() ? 1.f : 0.f};
+        markDirty(DirtyMaterial);
+    }
+
     QQuickWindow* m_window;
     std::shared_ptr<PictureFeed> m_feed;
     std::shared_ptr<PictureLine> m_line;
     Planes m_planes;
-    PictureMaterial m_material;
+    Look m_look;
+    PictureMaterial m_plain{&m_look, false}, m_filtered{&m_look, true};
+    std::unique_ptr<SmallPictures> m_small;
+    int m_copies = 0;
+    bool m_stale = true; // the small copies are not of this picture
     const int m_generation;
     int m_failures = 0;
+    bool m_fine = false, m_close = true;
+    float m_crisp = 0;
+    bool m_deep = false;
+    QSize m_size; // the stream's
     QSGGeometry m_geometry;
     QRectF m_rect;
+};
+
+// Draws nothing, with everything a picture with filters is drawn with, so that the graphics driver
+// has it ready before anyone asks for it.
+class Warmer final : public QQuickItem {
+public:
+    explicit Warmer(QQuickItem* parent) : QQuickItem(parent) { setFlag(ItemHasContents); }
+
+protected:
+    QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override
+    {
+        if (old) return old;
+        connect(window(), &QQuickWindow::frameSwapped, this, &QObject::deleteLater, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+        return new Node(window());
+    }
+
+private:
+    struct Node final : QSGNode {
+        explicit Node(QQuickWindow* window) : small(window), empty(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
+        {
+            look.planes.fill(small.nothing());
+            look.small = small.textures();
+            empty.setDrawingMode(QSGGeometry::DrawTriangleStrip);
+            QSGGeometry::updateTexturedRectGeometry(&empty, {}, {});
+            round.setFlag(QSGMaterial::Blending);
+            for (auto [node, material] : {std::pair{&first, &square}, {&second, &round}}) {
+                node->setGeometry(&empty);
+                node->setMaterial(material);
+                node->setFlag(OwnedByParent, false);
+                appendChildNode(node);
+            }
+            setFlag(UsePreprocess);
+        }
+        void preprocess() override { small.prepare(); }
+
+        SmallPictures small;
+        Look look;
+        PictureMaterial square{&look, true}, round{&look, true};
+        QSGGeometry empty;
+        QSGGeometryNode first, second;
+    };
 };
 
 } // namespace
@@ -537,9 +783,12 @@ void StreamPicture::setPlayer(Player* p)
         // a stream needs a node, and only the interface can give it one.
         m_feed->setWake([this, line = m_line, feed = m_feed.get()] {
             const bool direct = line->generation == feed->generation() && line->window;
-            if (line->asked.exchange(true) && direct) return;
+            if (line->asked.exchange(true)) return;
             if (direct) line->window.load()->scheduleRenderJob(new DrawJob(line->window, line), QQuickWindow::NoStage);
-            else QMetaObject::invokeMethod(this, [this] { update(); }, Qt::QueuedConnection);
+            else QMetaObject::invokeMethod(this, [this] {
+                m_line->asked = false;
+                update();
+            }, Qt::QueuedConnection);
         }, [this] {
             QMetaObject::invokeMethod(this, [this] {
                 m_streamSize = {m_line->width, m_line->height};
@@ -549,6 +798,48 @@ void StreamPicture::setPlayer(Player* p)
         });
     }
     emit playerChanged();
+    update();
+}
+
+void StreamPicture::setFine(bool on)
+{
+    if (on == m_fine) return;
+    m_fine = on;
+    emit treatmentChanged();
+    update();
+}
+
+void StreamPicture::setClose(bool on)
+{
+    if (on == m_close) return;
+    m_close = on;
+    emit treatmentChanged();
+    update();
+}
+
+void StreamPicture::setCrisp(double amount)
+{
+    if (amount == m_crisp) return;
+    m_crisp = amount;
+    emit treatmentChanged();
+    update();
+}
+
+void StreamPicture::setFilters(Filters* filters)
+{
+    if (filters == m_filters) return;
+    if (m_filters) disconnect(m_filters, nullptr, this, nullptr);
+    m_filters = filters;
+    if (filters) connect(filters, &Filters::changed, this, &QQuickItem::update);
+    emit treatmentChanged();
+    update();
+}
+
+void StreamPicture::setCorner(double radius)
+{
+    if (radius == m_corner) return;
+    m_corner = radius;
+    emit treatmentChanged();
     update();
 }
 
@@ -563,6 +854,16 @@ void StreamPicture::itemChange(ItemChange change, const ItemChangeData& data)
     if (change == ItemVisibleHasChanged) {
         if (!data.boolValue) m_hidden = true;
         else update();
+        if (data.boolValue && !std::exchange(m_warm, true)) new Warmer(this);
+    }
+    if (change == ItemSceneChange) {
+        disconnect(m_shown);
+        // What came while the window was away may have been asked for in vain.
+        if (data.window) m_shown = connect(data.window, &QWindow::visibleChanged, this, [this](bool visible) {
+            if (!visible) return;
+            m_line->asked = false;
+            update();
+        });
     }
     QQuickItem::itemChange(change, data);
 }
@@ -612,6 +913,7 @@ QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
     }
     if (node) {
         node->setRect(m_picture);
+        node->setTreatment(m_fine, float(m_crisp), m_close, m_filters ? treatment(m_filters->active()) : Treatment{}, float(std::min(m_corner, std::min(m_picture.width(), m_picture.height()) / 2)));
         node->markDirty(QSGNode::DirtyMaterial); // so that it is drawn, and fetches what is waiting
     }
     return node;
@@ -662,7 +964,7 @@ Graphics StreamPicture::describe(QQuickWindow* window)
             eglGetError();
         }
 #endif
-        qCInfo(pictureLog).noquote() << vendor << renderer << "dma-buf" << g.dmabuf << "node" << g.renderNode;
+        qCInfo(pictureLog).noquote() << vendor << renderer << "dma-buf" << g.dmabuf << "node" << g.renderNode << "bits" << window->format().redBufferSize();
     }
 #endif
     hardware::describe(g);

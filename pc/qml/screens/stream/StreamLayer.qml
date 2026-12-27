@@ -34,7 +34,8 @@ Item {
     layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * Theme.ratio)), Math.max(1, Math.ceil(height * Theme.ratio)))
 
     onOnChanged: {
-        if (on) { Nav.push(keys); take(); }
+        // The last game's menu may still be on its way out, and the picture may not have begun to go.
+        if (on) { menu.active = false; covers = opacity >= 1; Nav.push(keys); take(); }
         else { covers = false; Nav.popFrom(keys); }
     }
     onLiveChanged: if (live) take()
@@ -57,22 +58,76 @@ Item {
 
     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: w => w.accepted = true }
 
-    Rectangle { anchors.fill: parent; color: "black" }
     Item {
-        id: screen
+        id: scene
         anchors.fill: parent
-        StreamPicture {
-            id: video
+        Rectangle { anchors.fill: parent; color: "black"; visible: !showcase.still }
+        Showcase {
+            id: showcase
             anchors.fill: parent
-            player: App.player
-            onPictureChanged: App.placePicture(video, video.picture, video.streamSize)
+            on: show.live && (menu.item?.stoodBack ?? false)
+            scene: scene
+            cover: cover
+            // A pretend stream has no picture, only the shape it would have.
+            full: App.demo ? fitted : video.picture.width > 0 ? video.picture : Qt.rect(0, 0, width, height)
+            readonly property rect fitted: {
+                const a = App.player.stats, k = Math.min(width / Math.max(1, a.width), height / Math.max(1, a.height));
+                return a.width > 0 ? Qt.rect((width - a.width * k) / 2, (height - a.height * k) / 2, a.width * k, a.height * k) : Qt.rect(0, 0, width, height);
+            }
+            Binding on edge { when: !!menu.item; value: menu.item?.home ?? 0; restoreMode: Binding.RestoreNone }
         }
-        Loader {
-            anchors.fill: parent
-            active: App.demo && show.face === Player.Live
-            sourceComponent: Image { source: App.player.game.hero; fillMode: Image.PreserveAspectCrop; sourceSize.width: 1920 }
+        // What holds the picture is moved and scaled, never the picture itself, which would fit
+        // itself anew for every frame.
+        Item {
+            id: screen
+            width: parent.width
+            height: parent.height
+            transform: [
+                Scale { xScale: showcase.scaleX; yScale: showcase.scaleY },
+                Translate { x: showcase.now.x - showcase.full.x * showcase.scaleX; y: showcase.now.y - showcase.full.y * showcase.scaleY }
+            ]
+            StreamPicture {
+                id: video
+                anchors.fill: parent
+                player: App.player
+                fine: App.settings.upscaling === "enhanced"
+                close: App.rich
+                filters: App.filters
+                corner: showcase.corner / showcase.scaleX
+                onPictureChanged: App.placePicture(scene, video.picture, video.streamSize) // as it is without the menu
+            }
+            Loader {
+                x: showcase.full.x; y: showcase.full.y
+                width: showcase.full.width; height: showcase.full.height
+                clip: true
+                active: App.demo && show.face === Player.Live
+                sourceComponent: Image { source: App.player.game.hero; fillMode: Image.PreserveAspectCrop; sourceSize.width: 1920 }
+            }
+            // Its corners are covered, which costs less than cutting them.
+            Repeater {
+                model: App.demo && showcase.up ? 4 : 0
+                Item {
+                    id: nook
+                    required property int index
+                    readonly property real r: video.corner
+                    x: showcase.full.x + (index % 2 ? showcase.full.width - r : 0)
+                    y: showcase.full.y + (index > 1 ? showcase.full.height - r : 0)
+                    width: r; height: r
+                    clip: true
+                    Rectangle {
+                        x: nook.index % 2 ? -3.5 * nook.r : -0.5 * nook.r
+                        y: nook.index > 1 ? -3.5 * nook.r : -0.5 * nook.r
+                        width: 5 * nook.r; height: 5 * nook.r
+                        radius: 1.5 * nook.r
+                        color: "transparent"
+                        border { width: 0.5 * nook.r; color: "#060506" }
+                    }
+                }
+            }
         }
     }
+
+    Item { id: cover; anchors.fill: parent }
 
     MouseArea { anchors.fill: parent; z: 10; visible: !show.on; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: w => w.accepted = true }
 
@@ -95,7 +150,7 @@ Item {
             }
         }
 
-        Fade { anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; sourceComponent: StreamWaiting { } }
+        Fade { anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; held: show.live && (item?.drawing ?? false); sourceComponent: StreamWaiting { } }
         Fade { anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
 
         // ---- Over the game ----
@@ -104,7 +159,7 @@ Item {
             anchors.fill: parent
             visible: show.live
             readonly property bool clear: show.live && !App.player.menuOpen
-            StreamStats { shown: over.clear }
+            StreamStats { source: scene; shown: over.clear || show.live && (menu.item?.previews ?? false); indent: menu.item ? Math.max(0, menu.item.covered) : 0 }
             Rise {
                 on: over.clear && App.player.idleLeft >= 0
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -144,14 +199,18 @@ Item {
             readonly property bool on: show.live && App.player.menuOpen
             anchors.fill: parent
             active: false
+            enabled: false // on its way out it takes no presses: the session may be someone else's by now
             opacity: show.on ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 170; easing.type: Easing.OutQuad } }
             layer.enabled: opacity < 1 && opacity > 0
             layer.textureSize: Theme.pixels(width, height)
-            onOnChanged: if (on) { active = true; item.open(); } else Qt.callLater(shut)
+            onOnChanged: {
+                enabled = on; // before anything in it is given the keys
+                if (on) { active = true; item.open(); } else Qt.callLater(shut);
+            }
             // Left alone when the game is over with it: the menu goes with everything else.
-            function shut() { if (item && !on && show.on) item.close(); }
-            sourceComponent: StreamMenu { source: screen; onGone: { menu.active = false; show.take(); } }
+            function shut() { if (item && !on && show.on) { item.close(); show.take(); } }
+            sourceComponent: StreamMenu { source: scene; ground: showcase; display: showcase.place; stood: showcase.share; clear: showcase.still; onGone: { show.take(); menu.active = false; } }
         }
     }
 }

@@ -1,6 +1,7 @@
 #version 440
-// The background: up to three frosted pictures over one another, drifting, under a veil dark
-// enough for words, with the edges of the screen held back. One pass over the window.
+// The background. Either two soft lights of a warm grey that wander over black, or up to three frosted
+// pictures over one another, drifting, under a veil dark enough for words, with the edges of the
+// screen held back. One pass over the window.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -10,10 +11,23 @@ layout(std140, binding = 0) uniform buf {
     vec4 canvas;
     vec4 weights;     // of each picture, over the ones before it
     vec3 drift;       // offset and scale
+    float art;        // how much of it is the pictures, the rest being the lights
+    vec4 spots;       // where the two lights are, over the window
+    vec2 swell;       // and how large
 };
 layout(binding = 1) uniform sampler2D first;
 layout(binding = 2) uniform sampler2D second;
 layout(binding = 3) uniform sampler2D third;
+
+float spot(vec2 off, vec2 wide) { off /= wide; return exp(-0.5 * dot(off, off)); }
+
+vec3 lights(vec2 uv)
+{
+    float a = 0.93 * spot(uv - spots.xy, vec2(0.155, 0.34) * swell.x);
+    float b = 0.5 * spot(uv - spots.zw, vec2(0.15, 0.22) * swell.y);
+    // Over one another they are no brighter than one.
+    return vec3(0.216, 0.192, 0.196) * (1.0 - (1.0 - a) * (1.0 - b)) + 0.004;
+}
 
 void main()
 {
@@ -31,6 +45,7 @@ void main()
     float reach = length(at) * 1920.0 / max(size.x, 1.0);
     c *= 1.0 - 0.5 * clamp((reach - 360.0) / 840.0, 0.0, 1.0);
     // A slope this gentle shows its steps in eight bits; noise finer than one step hides them.
+    c = mix(lights(qt_TexCoord0), c, art);
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     fragColor = vec4(c + (grain - 0.5) / 255.0, 1.0) * qt_Opacity;
 }

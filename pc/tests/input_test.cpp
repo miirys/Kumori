@@ -15,6 +15,7 @@ namespace {
 struct Rig : InputLink {
     Route way = Route::WebRtc;
     int version = 3;
+    bool full = false;
     std::uint64_t now = 0;
     std::vector<std::pair<Lane, QByteArray>> sent;
     std::vector<std::pair<std::uint16_t, QByteArray>> commands;
@@ -25,11 +26,13 @@ struct Rig : InputLink {
     std::uint64_t clockMicros() const override { return now; }
     bool send(Lane lane, std::span<const std::uint8_t> m) override
     {
+        if (full) return false;
         sent.emplace_back(lane, QByteArray(reinterpret_cast<const char*>(m.data()), qsizetype(m.size())));
         return true;
     }
     bool sendCommand(Lane lane, std::uint16_t code, std::span<const std::uint8_t> p) override
     {
+        if (full) return false;
         lanes.push_back(lane);
         commands.emplace_back(code, QByteArray(reinterpret_cast<const char*>(p.data()), qsizetype(p.size())));
         return true;
@@ -589,6 +592,52 @@ private slots:
         g.core.setMenuOpen(false); // Shift never came up
         QCOMPARE(g.rig->heard(), (QStringList{"locks 70", "down a0 mod 0"}));
         QCOMPARE(g.screen.take(), (QStringList{"hide", "lock"}));
+    }
+
+    void releasesWaitForRoom()
+    {
+        Game g;
+        g.mouseLook();
+        g.core.key(KEY_LEFTSHIFT, 0, true, 0);
+        g.core.key(KEY_W, 'W', true, 0);
+        g.core.button(MouseButton::Left, true);
+        g.clear();
+        g.rig->full = true;
+        g.core.key(KEY_W, 'W', false, 0);
+        g.core.button(MouseButton::Left, false);
+        g.core.setMenuOpen(true);
+        const auto wake = g.core.flush(g.now);
+        QVERIFY(wake);
+        g.rig->full = false;
+        g.core.flush(*wake);
+        QCOMPARE(g.rig->heard(), (QStringList{"up 57 mod 1", "release 1", "up a0 mod 0"}));
+    }
+
+    void pressedAgainBeforeTheReleaseWentThrough()
+    {
+        Game g(InputLink::Route::Nvst);
+        g.core.key(KEY_W, 'W', true, 0);
+        g.clear();
+        g.rig->full = true;
+        g.core.key(KEY_W, 'W', false, 0);
+        g.core.key(KEY_W, 'W', true, 0);
+        g.rig->full = false;
+        g.settle();
+        QCOMPARE(g.rig->commands.size(), 2u);
+        QCOMPARE(int(g.rig->commands[0].second[12]), 4);
+        QCOMPARE(int(g.rig->commands[1].second[12]), 3);
+    }
+
+    void releasesStayWithTheirRig()
+    {
+        Game g;
+        g.core.button(MouseButton::Right, true);
+        g.rig->full = true;
+        g.core.setMenuOpen(true);
+        auto next = std::make_shared<Rig>();
+        g.core.setLink(next);
+        g.settle();
+        QVERIFY(next->heard().isEmpty());
     }
 
     void shortcuts()

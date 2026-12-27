@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Kumori VERSION 1.6.0 LANGUAGES CXX)
+project(Kumori VERSION 1.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,11 +66,13 @@ if(UNIX AND NOT APPLE)
     pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
     # cursor-shape names the tablet protocol, so that one has to be built in as well.
     foreach(protocol
+            stable/presentation-time/presentation-time
             stable/tablet/tablet-v2
             stable/viewporter/viewporter
             unstable/idle-inhibit/idle-inhibit-unstable-v1
             staging/cursor-shape/cursor-shape-v1
             staging/pointer-warp/pointer-warp-v1
+            staging/tearing-control/tearing-control-v1
             unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1
             unstable/pointer-constraints/pointer-constraints-unstable-v1
             unstable/relative-pointer/relative-pointer-unstable-v1)
@@ -109,7 +111,13 @@ qt_add_qml_module(kumori URI Kumori VERSION 1.0 RESOURCE_PREFIX /qt/qml NO_PLUGI
 file(GLOB SHADERS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} shaders/*.vert shaders/*.frag)
 file(GLOB ASSETS CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/fonts/*.ttf assets/*.png assets/*.svg)
 qt_add_resources(kumori assets PREFIX / FILES ${ASSETS})
+# Filters read four dots at once where the driver knows how, which takes a later GLSL.
+set(FILTER_SHADERS ${SHADERS})
+list(FILTER FILTER_SHADERS INCLUDE REGEX "picture-filters")
+list(FILTER SHADERS EXCLUDE REGEX "picture-filters")
+set(FILTER_OPTIONS PREFIX / GLSL "100 es,120,150,310 es,400" PERTARGETCOMPILE PRECOMPILE OPTIMIZED)
 qt_add_shaders(kumori shaders PREFIX / BATCHABLE PRECOMPILE OPTIMIZED FILES ${SHADERS})
+qt_add_shaders(kumori filter_shaders ${FILTER_OPTIONS} FILES ${FILTER_SHADERS})
 # Before libdatachannel, which exports the same names from the copy it carries.
 set(KUMORI_LIBRARIES ${USRSCTP_LIBRARY} kumori_input Qt6::Quick Qt6::Qml Qt6::Svg Qt6::Network Qt6::Concurrent
     Qt6::WebSockets QCoro::Core QCoro::Network ${KEYCHAIN}
@@ -120,10 +128,11 @@ if(UNIX AND NOT APPLE)
         # That library keeps its state in globals, so the two copies must not find each other.
         -Wl,--exclude-libs,libusrsctp.a)
 endif()
+# Textures the decoder made and the small pictures filters need go through Qt's own graphics layer.
+find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+list(APPEND KUMORI_LIBRARIES Qt6::GuiPrivate)
 if(WIN32)
-    # The window draws with textures the decoder made, which goes through Qt's own graphics layer.
-    find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
-    list(APPEND KUMORI_LIBRARIES Qt6::GuiPrivate d3d11 dxgi dwmapi winmm crypt32 ws2_32)
+    list(APPEND KUMORI_LIBRARIES d3d11 dxgi dwmapi winmm crypt32 ws2_32)
     enable_language(RC)
     configure_file(packaging/windows/kumori.rc.in kumori.rc @ONLY)
     target_sources(kumori PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/kumori.rc)
@@ -182,6 +191,11 @@ if(BUILD_TESTING)
     target_include_directories(discord_test PRIVATE src)
     target_link_libraries(discord_test PRIVATE Qt6::Test Qt6::Qml Qt6::Network Qt6::Concurrent QCoro::Core QCoro::Network)
     add_test(NAME discord COMMAND discord_test)
+    add_executable(filters_test tests/filters_test.cpp src/core/Filters.cpp src/core/Filters.h src/core/Settings.cpp src/core/Settings.h
+        src/gfn/Models.cpp src/gfn/Models.h src/gfn/Launch.cpp)
+    target_include_directories(filters_test PRIVATE src)
+    target_link_libraries(filters_test PRIVATE Qt6::Test Qt6::Gui Qt6::Qml Qt6::Network QCoro::Core QCoro::Network)
+    add_test(NAME filters COMMAND filters_test)
     add_executable(pointer_lab EXCLUDE_FROM_ALL tests/pointer_lab.cpp)
     target_link_libraries(pointer_lab PRIVATE kumori_input Qt6::Quick)
     # What the window makes of a decoded picture. It draws with the app's own files.
@@ -191,6 +205,7 @@ if(BUILD_TESTING)
     target_include_directories(picture_test SYSTEM PRIVATE ${USRSCTP_INCLUDE})
     target_compile_definitions(picture_test PRIVATE KUMORI_COMMIT="" KUMORI_VERSION="${PROJECT_VERSION}")
     qt_add_shaders(picture_test picture_shaders PREFIX / BATCHABLE PRECOMPILE OPTIMIZED FILES ${SHADERS})
+    qt_add_shaders(picture_test picture_filter_shaders ${FILTER_OPTIONS} FILES ${FILTER_SHADERS})
     target_link_libraries(picture_test PRIVATE ${KUMORI_LIBRARIES} Qt6::Test)
     qt_finalize_executable(picture_test)
     # Playing a game from Play to its picture, against pretend services and rigs. Needs rig and webrig.

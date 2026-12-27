@@ -7,6 +7,7 @@
 // The clip is H.264 with an access unit delimiter before each picture:
 //   ffmpeg -f lavfi -i testsrc2=s=1280x720:r=60 -t 5 -c:v libx264 -tune zerolatency
 //          -g 30 -bsf:v h264_metadata=aud=insert clip.h264
+// One that ends in .h265 is played as HEVC with ten bits.
 
 #include "pretend.h"
 #include "stream/Engine.h"
@@ -146,6 +147,21 @@ struct Rig {
         usrsctp_sendv(association, m.data(), m.size(), nullptr, 0, &i, sizeof i, SCTP_SENDV_SNDINFO, 0);
     }
 
+    // RIG=gap skips numbers 101 through 104 without breaking the clip.
+    const bool gap = qgetenv("RIG") == "gap";
+    std::uint32_t paced = 0;
+    std::atomic<int> pacings{0}, badPacings{0};
+    void checkPacing(Reader& p, std::size_t size)
+    {
+        const auto kind = p.le<std::uint32_t>(), zero = p.le<std::uint32_t>(), count = p.le<std::uint32_t>(), first = p.le<std::uint32_t>(), slack = p.le<std::uint32_t>(), wait = p.le<std::uint32_t>();
+        const auto last = first + count - 1;
+        const bool good = size == 28 && kind == 5 && !zero && count >= 1 && count <= 16 && first > paced && (!gap || last <= 100 || first >= 105) && slack >= 16000 && slack <= 48000 && wait <= 1'000'000;
+        if (gap && paced && paced <= 100 && last >= 105) fprintf(stderr, "rig: pacing after gap from %u\n", first);
+        ++(good ? pacings : badPacings);
+        if (!good) fprintf(stderr, "rig: a wrong pacing report: %u pictures from %u after %u, slack %u, wait %u\n", count, first, paced, slack, wait);
+        paced = last;
+    }
+
     void hear(int stream, std::uint32_t ppid, View m)
     {
         if (ppid == 50) {
@@ -172,6 +188,8 @@ struct Rig {
         while (r.left() >= 4) {
             const auto code = r.le<std::uint16_t>(), size = r.le<std::uint16_t>();
             Reader p(r.bytes(size));
+            if (code == 0x200 && qgetenv("RIG") == "taken") say(0x109, Writer().be(std::uint32_t(0x8003001e)));
+            if (code == 0x203) checkPacing(p, size);
             if (code == 0x204) ++acks;
             else if (code == 0x207) ++qos;
             else if (code == 0x206) ++inputs;
@@ -370,7 +388,7 @@ struct Rig {
                     const bool repair = i >= here;
                     const std::uint32_t flags = 1u | (done + i == count - 1 && !repair ? 2u : 0) | (b == 0 && i == 0 ? 4u : 0) | std::uint32_t(b) << 28 | std::uint32_t(blocks - 1) << 30;
                     w.u8(0x90).u8(96).be(sequence++).be(stamp).be(std::uint32_t(0xabcd)).be(std::uint16_t(0x4753)).be(std::uint16_t(4));
-                    w.le(std::uint32_t(repair ? 0 : place++ << 8)).le(index).le(flags).le(std::uint32_t(percent) << 4 | std::uint32_t(i) << 12 | std::uint32_t(here) << 22);
+                    w.le(std::uint32_t(repair ? 0 : place++ << 8)).le(gap && index > 100 ? index + 4 : index).le(flags).le(std::uint32_t(percent) << 4 | std::uint32_t(i) << 12 | std::uint32_t(here) << 22);
                     if (repair) w.bytes(fec::parity(sources, i - here, repairs, Room));
                     else w.bytes(sources[std::size_t(i)]);
                     send(w.take(), true);
@@ -432,13 +450,15 @@ static int serve(const QStringList& args)
                 rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
                 rig.user = value("general.iceUserNameFragmentV2").toStdString();
                 rig.shared = value("general.enableUnifiedSocket") == u"1";
-                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
-                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")));
+                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps, %s bits\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
+                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")), qPrintable(value("video[0].bitDepth")));
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });
                 rig.bundleThread = std::thread([&rig] { rig.runBundle(); });
             } else if (method == u"PLAY") {
                 fprintf(stderr, "rig: channels %x before PLAY\n", rig.channels);
                 rig.playing = true;
+                // RIG=mute closes this connection under way and plays on.
+                if (qgetenv("RIG") == "mute") QTimer::singleShot(2500, s, [s] { s->abort(); fprintf(stderr, "rig: closed its line\n"); });
             } else if (method == u"GET_PARAMETER") {
                 code = 551;
             }
@@ -450,6 +470,7 @@ static int serve(const QStringList& args)
                 fprintf(stderr, "rig: resent %d, acks %d, keyframes asked %d, qos %d, inputs %d, pads %d, rtcp %d, punches %d (%d under a wrong name)\n", int(rig.resent), int(rig.acks),
                         int(rig.keys), int(rig.qos), int(rig.inputs), int(rig.pads), int(rig.reports), int(rig.punched), int(rig.wrongName));
                 fprintf(stderr, "rig: keeps %d %d\n", rig.capture, rig.mimic);
+                fprintf(stderr, "rig: pacing reports %d, wrong %d\n", int(rig.pacings), int(rig.badPacings));
                 QTimer::singleShot(200, [&rig] {
                     rig.quit = true;
                     rig.videoThread.join();
@@ -491,8 +512,9 @@ int main(int argc, char** argv)
     c.session.transport = Transport::Nvst;
     c.session.nativeEndpoints = {u"rtsps://127.0.0.1:%1"_s.arg(port)};
     c.mode = {1280, 720, 60};
-    c.codec = u"h264"_s;
-    c.muted = true;
+    c.deep = args[1].endsWith(u".h265"_s);
+    c.codec = c.deep ? u"auto"_s : u"h264"_s;
+    c.volume = 0;
     c.way = qEnvironmentVariableIntValue("WAY");
     c.session.bundlePort = qEnvironmentVariableIsSet("RIG") ? line.value(1).toInt() : 0;
     c.feed = std::make_shared<PictureFeed>();

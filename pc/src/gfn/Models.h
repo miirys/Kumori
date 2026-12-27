@@ -39,6 +39,7 @@ struct Game {
     Q_PROPERTY(QStringList genres MEMBER genres)
     Q_PROPERTY(QString summary MEMBER summary)
     Q_PROPERTY(QString hero MEMBER hero)
+    Q_PROPERTY(QString logo MEMBER logo)
     Q_PROPERTY(QString poster READ poster)
     Q_PROPERTY(QString card READ card)
     Q_PROPERTY(QString thumb READ thumb)
@@ -54,6 +55,7 @@ public:
     QString hero;   // wide art for backgrounds
     QString boxArt; // portrait
     QString banner; // landscape art for tiles
+    QString logo;   // its name as it is drawn on the box, with nothing behind it
     QList<Variant> variants;
     QString summary;
     QStringList screenshots;
@@ -111,6 +113,7 @@ struct Membership {
     QString tier;
     QList<AllowedMode> modes;
     std::optional<double> hoursLeft;
+    std::optional<double> hoursTotal; // this month's, with what was bought and carried over
     bool unlimited = false;
     bool operator==(const Membership&) const = default;
 };

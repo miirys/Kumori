@@ -26,39 +26,19 @@ PanePage {
 
     Rectangle {
         width: parent.width
-        height: glance.height + 68
-        radius: 30
-        color: "#12ffffff"
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#1effffff" }
-            GradientStop { position: 0.5; color: "#12ffffff" }
-        }
+        height: glance.height + 56
+        radius: Theme.panelRadius
+        color: "#13ffffff"
         Column {
             id: glance
-            x: 34
-            y: 34
-            width: parent.width - 68
+            x: 28
+            y: 28
+            width: parent.width - 56
             spacing: 26
             Row {
                 spacing: 56
                 Figure { value: page.sum.used; label: "played in the last 30 days" }
                 Figure { visible: App.model.unlimited || App.model.timeLeft !== ""; value: App.model.unlimited ? "Unlimited" : App.model.timeLeft; label: App.model.unlimited ? "time left" : "left this month" }
-            }
-            Rectangle {
-                visible: !App.model.unlimited && App.model.timeLeft !== ""
-                width: parent.width
-                height: 16
-                radius: 8
-                color: "#1affffff"
-                Rectangle {
-                    visible: page.sum.share > 0
-                    width: Math.max(16, parent.width * page.sum.share * grown.value)
-                    height: 16
-                    radius: 8
-                    color: "#ebebeb"
-                    Spring { id: grown; to: 0; response: App.reduced ? 0.09 : 0.9; damping: 0.85 }
-                    Timer { interval: 150; running: true; onTriggered: grown.to = 1 }
-                }
             }
             Row {
                 visible: page.favourites.length > 0
@@ -80,14 +60,15 @@ PanePage {
             }
         }
     }
-    Row {
-        spacing: 18
-        Action { text: "Sessions"; height: 64; selected: !page.byGame; landing: true; onClicked: { page.byGame = false; page.open = ""; } }
-        Action { text: "By Game"; height: 64; selected: page.byGame; onClicked: { page.byGame = true; page.open = ""; } }
+    Segments {
+        each: 200
+        landing: true
+        options: [{ value: false, text: "Sessions" }, { value: true, text: "By Game" }]
+        value: page.byGame
+        onPicked: v => { page.byGame = v; page.open = ""; }
     }
     Group {
         title: page.byGame ? "All Time" : page.all.length ? page.count(page.all.length) : "Sessions"
-        order: 3
         Words { visible: page.all.length === 0; x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: !App.model.historyChecked ? "Loading your play history\u2026" : page.byGame ? "No games played yet" : "No sessions yet"; color: Theme.secondary }
         Repeater {
             model: page.all.slice(page.now * page.per, (page.now + 1) * page.per)
@@ -98,13 +79,11 @@ PanePage {
                 readonly property bool open: !page.byGame && page.open === modelData.id
                 readonly property var game: open ? App.model.gameTitled(modelData.title) : null
                 width: parent.width
-                spacing: 4
                 Entry {
                     id: line
                     width: parent.width
                     label: unit.modelData.title + ", " + unit.modelData.time
                     height: 104 + (page.byGame ? 0 : 92 * fold.value)
-                    order: 4 + unit.index
                     onClicked: {
                         if (page.byGame) Nav.openGame(App.model.gameTitled(unit.modelData.title), "");
                         else page.open = unit.open ? "" : unit.modelData.id;
@@ -137,7 +116,7 @@ PanePage {
                             }
                         }
                         Words { id: time; anchors.right: parent.right; anchors.rightMargin: page.byGame ? 28 : 74; y: 52 - height / 2; text: unit.modelData.time; color: line.inkSoft }
-                        Icon { visible: !page.byGame; anchors.right: parent.right; anchors.rightMargin: 28; y: 52 - height / 2; name: "caret-down"; size: 24; color: line.inkFaint; rotation: 180 * fold.value }
+                        Icon { visible: !page.byGame; anchors.right: parent.right; anchors.rightMargin: 28; y: 52 - height / 2; name: "caret-down"; size: 24; color: line.inkSoft; transform: Scale { origin.y: 12; yScale: 1 - 2 * fold.value } }
                         Row {
                             x: 146
                             y: 100
@@ -156,7 +135,7 @@ PanePage {
                         }
                     }
                 }
-                Entry { visible: unit.open && !!unit.game && unit.game.valid; title: "Open " + unit.modelData.title; icon: "arrow-square-out"; chevron: true; onClicked: Nav.openGame(unit.game, "") }
+                Entry { visible: unit.open && !!unit.game && unit.game.valid; title: "Open " + unit.modelData.title; chevron: true; onClicked: Nav.openGame(unit.game, "") }
             }
         }
     }

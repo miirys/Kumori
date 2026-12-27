@@ -10,8 +10,7 @@ PanePage {
 
     Group {
         title: "Connected"
-        order: 1
-        Entry { visible: App.pads.count === 0; title: "None"; order: 1 }
+        Entry { visible: App.pads.count === 0; title: "No controller connected"; told: true }
         Repeater {
             model: App.pads.list.length
             Entry {
@@ -20,41 +19,40 @@ PanePage {
                 title: modelData.name
                 icon: "game-controller"
                 value: modelData.battery >= 0 ? modelData.battery + "%" : ""
-                detail: "Full controller" + (modelData.rumble ? ", Rumble" : "")
-                order: index + 1
-                onClicked: App.pads.shake(modelData.slot)
+                told: !modelData.rumble || modelData.slot < 0 || App.settings.vibration === 0
+                detail: told ? "" : "Press to make it shake"
+                onClicked: if (!told) App.pads.shake(modelData.slot)
             }
         }
     }
     Group {
         title: "Input Test"
-        order: 3
         visible: App.pads.count > 0
         InputPicture {}
     }
     Group {
-        title: "In a Game"
-        order: 4
-        Entry { title: "Kumori Menu"; value: "Hold Menu"; order: 4 }
-        Entry { title: "Mouse Mode"; value: "Click both sticks"; order: 5 }
-    }
-    Group {
-        title: "Mouse Mode"
-        order: 6
+        title: "Feel"
         Entry {
-            title: "Mouse Sensitivity"
-            value: Math.round(App.settings.mouseSpeed * 100) + "%"
-            order: 7
-            onClicked: {
-                const i = page.speeds.findIndex(v => Math.abs(v - App.settings.mouseSpeed) < 0.01);
-                App.settings.mouseSpeed = page.speeds[((i < 0 ? 3 : i) + 1) % page.speeds.length];
-            }
+            title: "Stick Dead Zone"; detail: "Raise it if the camera drifts by itself"; value: Name.percent(App.settings.deadZone); picks: true
+            onClicked: page.host.choose(title, [0, 5, 10, 15, 20, 25].map(n => ({ value: n, text: Name.percent(n), note: n === 10 ? "Default" : "" })), () => App.settings.deadZone, v => App.settings.deadZone = v)
+        }
+        Entry {
+            title: "Vibration"; value: Name.vibration[App.settings.vibration] ?? "Full"; picks: true
+            onClicked: page.host.choose(title, [100, 50, 0].map(n => ({ value: n, text: Name.vibration[n] })), () => App.settings.vibration, v => App.settings.vibration = v)
+        }
+        Entry {
+            title: "Mouse Mode Speed"; value: Math.round(App.settings.mouseSpeed * 100) + "%"; picks: true
+            onClicked: page.host.choose(title, page.speeds.map(v => ({ value: v, text: Math.round(v * 100) + "%", note: v === 1 ? "Default" : "" })), () => page.speeds.find(v => Math.abs(v - App.settings.mouseSpeed) < 0.01) ?? 1, v => App.settings.mouseSpeed = v)
         }
     }
     Group {
+        title: "In a Game"
+        Entry { title: "Kumori Menu"; value: "Hold Menu"; told: true }
+        Entry { title: "Mouse Mode"; value: "Click both sticks"; told: true }
+    }
+    Group {
         title: "Pair"
-        order: 8
-        Entry { title: "Xbox"; value: "Hold the pair button"; order: 9 }
-        Entry { title: "PlayStation"; value: "Hold Create and PS"; order: 10 }
+        Entry { title: "Xbox"; value: "Hold the pair button"; told: true }
+        Entry { title: "PlayStation"; value: "Hold Create and PS"; told: true }
     }
 }

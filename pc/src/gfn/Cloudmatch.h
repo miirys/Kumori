@@ -18,6 +18,7 @@ struct CloudSession {
     QString id;
     int status = 0; // 1 setting up or queued, 2 ready, 3 streaming
     int queuePosition = 0;
+    int setupMs = 0; // how long the service thinks the rig still needs, or 0
     QString controlBase; // where to poll and end it
     QString serverHost;
     QString signalingUrl, signalingQuery;
@@ -30,6 +31,8 @@ struct CloudSession {
     Mode mode;                 // zero when the service gave none
     bool modeFromServer = false; // false when it only echoes what was asked for
     bool adsRequired = false;
+    bool finerHud = false; // the service lets the rig spend more on the game's own signs and text
+    bool tenBit = false;   // the service agreed to ten bits
     QStringList nativeEndpoints;
     Transport transport = Transport::WebRtc;
 

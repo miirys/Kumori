@@ -11,13 +11,16 @@
 #include <QQmlEngine>
 #include <QRadialGradient>
 #include <QRandomGenerator>
+#include <QSemaphore>
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QUrl>
 
 #include <qrencode.h>
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace kumori {
 
@@ -141,54 +144,195 @@ QImage frost(const QImage& picture)
             const QRgb* line = reinterpret_cast<const QRgb*>(small.constScanLine(y));
             for (int x = 0; x < w; ++x) plane[std::size_t(y * w + x)] = float((line[x] >> (16 - 8 * c)) & 0xff);
         }
-        // Three passes of a box are a Gaussian for the eye: radius 14 here.
+        // Three passes of a box are a Gaussian for the eye. Any narrower, and what was in the
+        // picture is left standing there as blots.
         for (int pass = 0; pass < 3; ++pass) {
-            for (int y = 0; y < h; ++y) blurLine(&plane[std::size_t(y * w)], &other[std::size_t(y * w)], w, 1, 14);
-            for (int x = 0; x < w; ++x) blurLine(&other[std::size_t(x)], &plane[std::size_t(x)], h, w, 14);
+            for (int y = 0; y < h; ++y) blurLine(&plane[std::size_t(y * w)], &other[std::size_t(y * w)], w, 1, 30);
+            for (int x = 0; x < w; ++x) blurLine(&other[std::size_t(x)], &plane[std::size_t(x)], h, w, 30);
         }
     }
+    // Red beside green turns to mud when it is this soft, so all of it leans towards one colour:
+    // the strongest the picture has, not the average, which would be the mud again.
+    // One row for each part of the colour wheel, and one for what has hardly any colour.
+    std::array<std::array<double, 4>, 13> parts{};
+    for (int y = 0; y < h; ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const QColor c(line[x]);
+            const double chroma = c.hsvSaturationF() * c.valueF(), weight = chroma < 0.12 ? 0.02 : chroma * chroma;
+            auto& part = parts[chroma < 0.12 ? 12 : std::size_t(c.hsvHueF() * 12) % 12];
+            part[0] += weight * c.red(); part[1] += weight * c.green(); part[2] += weight * c.blue(); part[3] += weight;
+        }
+    }
+    const auto& own = *std::max_element(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a[3] < b[3]; });
+    const double all = std::max(1.0, 0.2126 * own[0] + 0.7152 * own[1] + 0.0722 * own[2]);
+    const std::array<float, 3> hue{float(own[0] / all), float(own[1] / all), float(own[2] / all)};
+    // How bright that makes it. One strong colour counts as bright whatever its grey says.
+    double sum = 0;
+    std::array<int, 256> count{};
+    for (std::size_t i = 0; i < other.size(); ++i) {
+        const float grey = 0.2126f * planes[0][i] + 0.7152f * planes[1][i] + 0.0722f * planes[2][i];
+        float most = 0;
+        for (std::size_t c = 0; c < 3; ++c) {
+            auto& v = planes[c][i];
+            v += (grey * hue[c] - v) * 0.8f;
+            v = std::max(0.f, grey + (v - grey) * 0.72f);
+            most = std::max(most, v);
+        }
+        const float y = std::max(grey, 0.55f * most);
+        sum += y;
+        ++count[std::size_t(std::clamp(int(y), 0, 255))];
+    }
+    float high = 255; // all but a tenth of it is darker
+    for (int left = int(other.size()) / 10; high > 0 && (left -= count[std::size_t(high)]) > 0;) --high;
+    // Every game's is as dark as the next: a bright one is held down to where the others are.
+    const float mean = float(sum / double(other.size())), level = std::min({1.f, 66.f / std::max(mean, 1.f), 96.f / std::max(high, 1.f)});
     QImage out(w, h, QImage::Format_RGB32);
     for (int y = 0; y < h; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(out.scanLine(y));
         for (int x = 0; x < w; ++x) {
             const std::size_t i = std::size_t(y * w + x);
-            const float r = planes[0][i], g = planes[1][i], b = planes[2][i], grey = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-            const auto rich = [grey](float v) { return std::clamp(int(std::lround(grey + (v - grey) * 1.05f)), 0, 255); };
-            line[x] = qRgb(rich(r), rich(g), rich(b));
+            const auto held = [level](float v) { return std::clamp(int(std::lround(v * level)), 0, 255); };
+            line[x] = qRgb(held(planes[0][i]), held(planes[1][i]), held(planes[2][i]));
         }
     }
     return out;
 }
 
-class FrostResponse final : public QQuickImageResponse {
+// ---- A game's logo ----
+
+// Cut to what is drawn, so that all of them can be lined up. Dark lettering is meant for a white
+// box and is turned white for dark art; the dark edge or plate behind bright lettering stays, and so
+// does every colour. A dim logo is held up a little.
+QImage logo(const QImage& picture)
+{
+    if (!picture.hasAlphaChannel()) return {};
+    QImage i = picture.convertToFormat(QImage::Format_ARGB32);
+    const int w = i.width(), h = i.height();
+    const auto most = [](QRgb c) { return std::max({qRed(c), qGreen(c), qBlue(c)}); };
+    const auto least = [](QRgb c) { return std::min({qRed(c), qGreen(c), qBlue(c)}); };
+    const auto line = [&](int y) { return reinterpret_cast<QRgb*>(i.scanLine(y)); };
+    int left = w, top = h, right = -1, bottom = -1;
+    double drawn = 0, solid = 0;
+    std::vector<char> dark(std::size_t(w * h)), bright(std::size_t(w * h));
+    for (int y = 0; y < h; ++y) {
+        const QRgb* c = line(y);
+        for (int x = 0; x < w; ++x) {
+            const int a = qAlpha(c[x]);
+            if (a < 24) continue;
+            left = std::min(left, x); right = std::max(right, x);
+            top = std::min(top, y); bottom = std::max(bottom, y);
+            drawn += a;
+            if (a < 110) continue;
+            ++solid;
+            const auto n = std::size_t(y * w + x);
+            dark[n] = most(c[x]) < 96 && most(c[x]) - least(c[x]) < 52;
+            bright[n] = most(c[x]) >= 165;
+        }
+    }
+    // A picture with a full background is not a logo.
+    if (right < left || drawn > 0.97 * 255 * w * h) return {};
+
+    // Every dark shape by itself: lettering has nothing bright along its edge, an outline does.
+    constexpr int Reach = 3;
+    const auto beside = [&](int x, int y) {
+        for (int v = std::max(0, y - Reach); v <= std::min(h - 1, y + Reach); ++v)
+            for (int u = std::max(0, x - Reach); u <= std::min(w - 1, x + Reach); ++u) if (bright[std::size_t(v * w + u)]) return true;
+        return false;
+    };
+    std::vector<char> turn(std::size_t(w * h));
+    std::vector<int> shape;
+    double turned = 0;
+    for (int first = 0; first < w * h; ++first) {
+        if (dark[std::size_t(first)] != 1) continue;
+        shape.assign(1, first);
+        dark[std::size_t(first)] = 2;
+        int rim = 0, lit = 0;
+        for (std::size_t k = 0; k < shape.size(); ++k) {
+            const int x = shape[k] % w, y = shape[k] / w;
+            bool edge = false;
+            for (const auto& [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                const int u = x + dx, v = y + dy;
+                if (u < 0 || v < 0 || u >= w || v >= h) continue;
+                char& next = dark[std::size_t(v * w + u)];
+                if (!next) edge = true;
+                if (next == 1) next = 2, shape.push_back(v * w + u);
+            }
+            if (edge) ++rim, lit += beside(x, y);
+        }
+        if (shape.size() < 30 || lit > 0.3 * rim) continue;
+        for (const int n : shape) turn[std::size_t(n)] = 1;
+        turned += double(shape.size());
+    }
+    if (turned > 0.08 * solid) {
+        for (int y = top; y <= bottom; ++y) {
+            QRgb* c = line(y);
+            for (int x = left; x <= right; ++x) {
+                // Its soft edge goes with it.
+                int near = 0;
+                for (int v = std::max(0, y - 1); v <= std::min(h - 1, y + 1); ++v)
+                    for (int u = std::max(0, x - 1); u <= std::min(w - 1, x + 1); ++u) near += turn[std::size_t(v * w + u)];
+                if (!near) continue;
+                const double t = std::min(1.0, near / 3.0) * std::clamp((150.0 - most(c[x])) / 50, 0.0, 1.0);
+                const auto white = [t](int v) { return int(std::lround(v + (std::min(255, 275 - v) - v) * t)); };
+                c[x] = qRgba(white(qRed(c[x])), white(qGreen(c[x])), white(qBlue(c[x])), qAlpha(c[x]));
+            }
+        }
+    }
+    // Dark lettering on a plate of its own reads by the plate, so there it is the plate that counts.
+    double light = 0, weight = 0;
+    const bool plate = turned <= 0.08 * solid && double(std::count(dark.begin(), dark.end(), 2)) > 0.2 * solid;
+    for (int y = top; y <= bottom; ++y) {
+        const QRgb* c = line(y);
+        for (int x = left; x <= right; ++x) {
+            if (plate && dark[std::size_t(y * w + x)]) continue;
+            light += double(qAlpha(c[x])) * most(c[x]);
+            weight += qAlpha(c[x]);
+        }
+    }
+    const double lift = std::clamp((plate ? 225 : 165) * weight / std::max(light, 1.0), 1.0, plate ? 1.8 : 1.45);
+    if (lift > 1.02) {
+        for (int y = top; y <= bottom; ++y) {
+            QRgb* c = line(y);
+            for (int x = left; x <= right; ++x) {
+                if (plate && dark[std::size_t(y * w + x)]) continue;
+                const double k = std::min(lift, 255.0 / std::max(most(c[x]), 1));
+                c[x] = qRgba(int(std::lround(qRed(c[x]) * k)), int(std::lround(qGreen(c[x]) * k)), int(std::lround(qBlue(c[x]) * k)), qAlpha(c[x]));
+            }
+        }
+    }
+    return i.copy(left, top, right - left + 1, bottom - top + 1);
+}
+
+class MadeResponse final : public QQuickImageResponse {
 public:
-    explicit FrostResponse(const QString& id)
+    MadeResponse(const QString& id, QImage (*make)(const QImage&))
     {
         if (id.startsWith(u"image://art/")) {
-            work([id] { return frost(drawArt(id.mid(12), QSize(640, 0))); });
+            work([id, make] { return make(drawArt(id.mid(12), QSize(640, 0))); });
             return;
         }
         // The network belongs to the main thread.
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [this, url = QUrl(id)] {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [this, make, url = QUrl(id)] {
             static QNetworkAccessManager* manager = cached(QCoreApplication::instance(), u"backdrops"_s, 40ll * 1024 * 1024);
             auto* reply = manager->get(ask(url));
             QObject::connect(this, &QObject::destroyed, reply, [reply] { reply->abort(); });
-            QObject::connect(reply, &QNetworkReply::finished, this, [this, reply] {
+            QObject::connect(reply, &QNetworkReply::finished, this, [this, make, reply] {
                 reply->deleteLater();
                 if (reply->error() != QNetworkReply::NoError) {
                     m_error = u"unreachable"_s;
                     emit finished();
                     return;
                 }
-                work([data = reply->readAll()] {
+                work([make, data = reply->readAll()] {
                     const QImage i = QImage::fromData(data);
-                    return i.isNull() ? i : frost(i);
+                    return i.isNull() ? i : make(i);
                 });
             }, Qt::DirectConnection);
         }, Qt::QueuedConnection);
     }
 
-    ~FrostResponse() override { m_pool.waitForDone(); }
+    ~MadeResponse() override { m_idle->acquire(); }
 
     QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
     QString errorString() const override { return m_error; }
@@ -196,19 +340,29 @@ public:
 private:
     template <class F> void work(F make)
     {
-        m_pool.start([this, make = std::move(make)] {
+        // Two at a time, so that a large library does not take every core at once.
+        static QThreadPool pool;
+        pool.setMaxThreadCount(2);
+        m_idle->acquire();
+        pool.start([this, idle = m_idle, make = std::move(make)] {
             m_image = make();
             if (m_image.isNull()) m_error = u"not a picture"_s;
             emit finished();
+            idle->release(); // the last thing to touch it, since the other side may delete us now
         });
     }
-    QThreadPool m_pool;
+    std::shared_ptr<QSemaphore> m_idle = std::make_shared<QSemaphore>(1);
     QImage m_image;
     QString m_error;
 };
 
-class Frost final : public QQuickAsyncImageProvider {
-    QQuickImageResponse* requestImageResponse(const QString& id, const QSize&) override { return new FrostResponse(QUrl::fromPercentEncoding(id.toUtf8())); }
+class Made final : public QQuickAsyncImageProvider {
+public:
+    explicit Made(QImage (*make)(const QImage&)) : m_make(make) {}
+    QQuickImageResponse* requestImageResponse(const QString& id, const QSize&) override { return new MadeResponse(QUrl::fromPercentEncoding(id.toUtf8()), m_make); }
+
+private:
+    QImage (*m_make)(const QImage&);
 };
 
 class Art final : public QQuickImageProvider {
@@ -243,7 +397,8 @@ void installImages(QQmlEngine* engine)
 {
     static Factory factory;
     engine->setNetworkAccessManagerFactory(&factory);
-    engine->addImageProvider(u"frost"_s, new Frost);
+    engine->addImageProvider(u"frost"_s, new Made(frost));
+    engine->addImageProvider(u"logo"_s, new Made(logo));
     engine->addImageProvider(u"art"_s, new Art);
     engine->addImageProvider(u"qr"_s, new Qr);
 }

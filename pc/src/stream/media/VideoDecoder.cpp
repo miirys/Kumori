@@ -4,6 +4,7 @@
 
 #include <QLoggingCategory>
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -12,6 +13,7 @@ extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
 }
 
 #ifdef Q_OS_WIN
@@ -163,6 +165,7 @@ bool VideoDecoder::open()
 void VideoDecoder::shut()
 {
     avcodec_free_context(&m_context);
+    m_waiting.clear();
     m_device = nullptr;
 }
 
@@ -201,7 +204,7 @@ void VideoDecoder::nextWay()
     m_needKey = true;
 }
 
-bool VideoDecoder::deliver(FramePtr frame)
+bool VideoDecoder::deliver(FramePtr frame, std::chrono::steady_clock::time_point came)
 {
     if (m_feed->refusals() != m_refusals) {
         m_refusals = m_feed->refusals();
@@ -221,7 +224,7 @@ bool VideoDecoder::deliver(FramePtr frame)
         // This waits for the decoder to finish the picture, here and not while drawing.
         if (hardware::graphics().dmabuf && av_hwframe_map(shared.get(), frame.get(), AV_HWFRAME_MAP_READ | AV_HWFRAME_MAP_DIRECT) == 0) {
             av_frame_copy_props(shared.get(), frame.get());
-            m_feed->offer(std::move(shared));
+            m_feed->offer(std::move(shared), came);
             return true;
         }
         m_copy = true;
@@ -233,7 +236,7 @@ bool VideoDecoder::deliver(FramePtr frame)
         av_frame_copy_props(copy.get(), frame.get());
         frame = std::move(copy);
     }
-    m_feed->offer(std::move(frame));
+    m_feed->offer(std::move(frame), came);
     return true;
 }
 
@@ -244,16 +247,34 @@ bool VideoDecoder::decode(const AccessUnit& unit)
     if (av_new_packet(m_packet, int(unit.data.size())) < 0) return false;
     std::memcpy(m_packet->data, unit.data.data(), unit.data.size());
     if (unit.key) m_packet->flags |= AV_PKT_FLAG_KEY;
+    // FFmpeg can give back an earlier picture. Its timestamp travels with it, even then.
+    if (unit.came != std::chrono::steady_clock::time_point{}) {
+        m_packet->pts = unit.frame;
+        m_waiting.push_back({unit.frame, std::uint32_t(unit.data.size()), unit.came, started});
+        if (m_waiting.size() > 64) m_waiting.pop_front(); // some pictures never come out
+    }
     int sent = avcodec_send_packet(m_context, m_packet);
     if (sent < 0 && sent != AVERROR(EAGAIN)) return false;
     bool any = false;
     while (true) {
         FramePtr frame(av_frame_alloc());
         const int got = avcodec_receive_frame(m_context, frame.get());
+        if (got == AVERROR(EAGAIN) && sent == AVERROR(EAGAIN)) {
+            sent = avcodec_send_packet(m_context, m_packet);
+            if (sent < 0) return false;
+            continue;
+        }
         if (got == AVERROR(EAGAIN) || got == AVERROR_EOF) break;
         if (got < 0) return false;
         const QSize size(frame->width, frame->height);
-        if (!deliver(std::move(frame))) return false;
+        if (const auto look = std::tuple(int(frame->color_range), int(frame->colorspace), int(frame->chroma_location)); std::exchange(m_look, look) != look)
+            qCInfo(decodeLog) << "pictures of" << size << av_get_pix_fmt_name(frame->hw_frames_ctx ? reinterpret_cast<AVHWFramesContext*>(frame->hw_frames_ctx->data)->sw_format : AVPixelFormat(frame->format)) << "with range" << frame->color_range << "colours" << frame->colorspace << "chroma at" << frame->chroma_location;
+        Stamp stamp;
+        if (const auto it = std::ranges::find(m_waiting, frame->pts, &Stamp::frame); it != m_waiting.end()) {
+            stamp = *it;
+            m_waiting.erase(it);
+        }
+        if (!deliver(std::move(frame), stamp.came)) return false;
         any = true;
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         {
@@ -262,7 +283,7 @@ bool VideoDecoder::decode(const AccessUnit& unit)
             m_counters.milliseconds = m_counters.milliseconds < 0 ? ms : m_counters.milliseconds * 0.9 + ms * 0.1;
             m_counters.size = size;
         }
-        if (onDecoded) onDecoded(unit, ms);
+        if (onDecoded) onDecoded(stamp);
     }
     // Some streams and drivers hold a picture or two back, which is no fault. One that takes a whole
     // run of them and shows nothing is.
@@ -319,7 +340,10 @@ void VideoDecoder::run()
         // One broken picture is the network's doing. A fresh one that will not decode is this way
         // of decoding.
         if ((unit.key && ++m_errors >= 2) || std::exchange(m_unwanted, false) || mute) nextWay();
-        else if (m_context) avcodec_flush_buffers(m_context);
+        else if (m_context) {
+            avcodec_flush_buffers(m_context);
+            m_waiting.clear();
+        }
         if (onKeyframeNeeded) onKeyframeNeeded();
     }
 }

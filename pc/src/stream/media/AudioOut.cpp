@@ -19,14 +19,17 @@ AudioLayout inSpeakerOrder(AudioLayout l)
 
 static bool audioReady()
 {
-    static const bool ready = [] {
+    static std::mutex lock;
+    static bool ready = false;
+    std::scoped_lock hold(lock);
+    if (!ready) {
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "game");
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_ICON_NAME, "app.kumori.Kumori");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         SDL_SetAppMetadata("Kumori", nullptr, "app.kumori.Kumori");
-        return SDL_InitSubSystem(SDL_INIT_AUDIO);
-    }();
+        ready = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    }
     return ready;
 }
 
@@ -37,31 +40,59 @@ int AudioOut::deviceChannels()
     return spec.channels >= 8 ? 8 : spec.channels >= 6 ? 6 : 2;
 }
 
-AudioOut::AudioOut(const AudioLayout& layout, bool muted) : m_layout(layout), m_samples(std::size_t(LongestPacket) * layout.channels)
+AudioOut::AudioOut(const AudioLayout& layout, float volume) : m_layout(layout), m_volume(volume), m_samples(std::size_t(LongestPacket) * layout.channels)
 {
     int error = 0;
     m_decoder = opus_multistream_decoder_create(Rate, layout.channels, layout.streams, layout.coupled, layout.mapping.data(), &error);
-    if (!m_decoder || !audioReady()) return;
-    const SDL_AudioSpec spec{SDL_AUDIO_F32, layout.channels, Rate};
+    if (!m_decoder || open()) return;
+    qWarning("no sound: %s", SDL_GetError());
+    // A device may appear after play starts. Opening it must not hold up incoming packets.
+    m_retry = std::thread([this] {
+        std::unique_lock hold(m_lock);
+        while (!m_wake.wait_for(hold, std::chrono::seconds(2), [this] { return m_quit; })) {
+            hold.unlock();
+            if (open()) return;
+            hold.lock();
+        }
+    });
+}
+
+bool AudioOut::open()
+{
+    if (!audioReady()) return false;
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, m_layout.channels, Rate};
     // The stream follows the desktop's default output by itself when that changes.
-    m_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (!m_stream) {
-        qWarning("no sound: %s", SDL_GetError());
-        return;
+    auto* stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!stream) return false;
+    if (!SDL_ResumeAudioStreamDevice(stream)) {
+        SDL_DestroyAudioStream(stream);
+        return false;
     }
-    if (muted) SDL_SetAudioStreamGain(m_stream, 0);
-    SDL_ResumeAudioStreamDevice(m_stream);
+    std::scoped_lock hold(m_lock);
+    SDL_SetAudioStreamGain(stream, m_volume);
+    m_stream = stream;
+    return true;
 }
 
 AudioOut::~AudioOut()
 {
+    if (m_retry.joinable()) {
+        {
+            std::scoped_lock hold(m_lock);
+            m_quit = true;
+            m_wake.notify_one();
+        }
+        m_retry.join();
+    }
     if (m_stream) SDL_DestroyAudioStream(m_stream);
     if (m_decoder) opus_multistream_decoder_destroy(m_decoder);
 }
 
-void AudioOut::setMuted(bool muted)
+void AudioOut::setVolume(float volume)
 {
-    if (m_stream) SDL_SetAudioStreamGain(m_stream, muted ? 0.f : 1.f);
+    std::scoped_lock hold(m_lock);
+    m_volume = volume;
+    if (m_stream) SDL_SetAudioStreamGain(m_stream, volume);
 }
 
 void AudioOut::decode(View payload, bool rescue)

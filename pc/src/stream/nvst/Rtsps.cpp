@@ -34,8 +34,20 @@ Rtsps::Rtsps(QObject* parent) : QObject(parent)
         m_opening.reset();
         p.finish();
     });
-    connect(&m_socket, &QWebSocket::errorOccurred, this, [this] { fail("the connection was refused or lost"); });
-    connect(&m_socket, &QWebSocket::disconnected, this, [this] { fail("the rig closed the control connection"); });
+    connect(&m_socket, &QWebSocket::errorOccurred, this, [this] {
+        if (m_beat.isActive()) {
+            m_lost = true;
+            qCInfo(rtspsLog) << "the control connection broke, error" << int(m_socket.error());
+        }
+        fail("the connection was refused or lost");
+    });
+    connect(&m_socket, &QWebSocket::disconnected, this, [this] {
+        if (m_beat.isActive()) {
+            m_lost = true;
+            qCInfo(rtspsLog) << "the rig closed the control connection, code" << int(m_socket.closeCode());
+        }
+        fail("the rig closed the control connection");
+    });
     connect(&m_socket, &QWebSocket::textMessageReceived, this, [this](const QString& t) { read(t.toUtf8()); });
     connect(&m_socket, &QWebSocket::binaryMessageReceived, this, &Rtsps::read);
 }
