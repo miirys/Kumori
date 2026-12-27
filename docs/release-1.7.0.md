@@ -21,6 +21,15 @@ Windows asks about the unsigned file once: More info, then Run anyway.
 - A controller reaches everything, with letters on screen to type with, and the shoulder buttons change tabs
 - The video keeps up better: less delay, fewer uneven frames, cleaner colour edges and 10-bit colour where your screen has it
 
+## Apple TV
+
+- The same new look, sized for a TV across the room: wide tiles with each game's own logo, a background that follows the game, a new opening and calmer settings
+- The menu while you play has six pages: Game, Stream, Sound, Stats, Controls and Overlay. The shoulder buttons turn them and Back steps back
+- Overlay filters and profiles work as on a PC. Export shows a code for your phone to scan, and the text goes between the two
+- Save Game Settings, as on a PC. The stats show your bitrate and rig, in the corner you choose
+- Controllers can vibrate at full or half strength, or not at all
+
 ## Not tested yet
 
 - Native video on Windows
+- The new Apple TV screens and filters on a real Apple TV. They ran in the simulator
