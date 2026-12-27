@@ -48,6 +48,12 @@ Item {
     property real edge: 0
     property point fold: Qt.point(120, 1e4) // where it lies from the top and the foot of the window
     readonly property bool out: Math.abs(edge) >= 1
+    // Worked out once for all of its cards: how the window's edges melt their pictures, and their letters.
+    readonly property vector3d melt: Qt.vector3d(fold.x, fold.y, App.reduced || !App.rich ? 0 : 1)
+    readonly property real letters: {
+        const q = Math.max(0, Math.min(1, Math.min((fold.x + posterHeight * 0.6) / 120, (fold.y - posterHeight * 0.9) / 84)));
+        return q * q * (3 - 2 * q);
+    }
     property bool known: false // it has come in before, and does so with less ado
     property bool light: false
     property int side: 1 // where it came in, -1 for the top
@@ -260,7 +266,6 @@ Item {
                         row: shelf
                         place: slot
                         veil: slot.veiled
-                        fold: shelf.fold
                         there: slot.veiled > 0 ? shelf.there(slot.about) : 1
                         activeFocusOnTab: false
                         onOpened: {
@@ -302,7 +307,7 @@ Item {
     function push(e) {
         const end = Math.max(0, rest - room);
         const d = e.angleDelta.x || e.angleDelta.y;
-        if (e.pixelDelta.x !== 0) { slide.snap(Math.max(0, Math.min(end, slide.value - e.pixelDelta.x / Theme.unit))); gather.restart(); }
+        if (e.pixelDelta.x !== 0) { slide.follow(-e.pixelDelta.x / Theme.unit, end); gather.restart(); }
         else if (d) { slide.wheel(-d / 120, pitch, end); gather.restart(); }
     }
 

@@ -90,8 +90,8 @@ public:
     // A wheel turned by `notches`, each worth `step`, on something that goes from 0 to `most` and
     // stops on a multiple of `grain`.
     Q_INVOKABLE void wheel(double notches, double step, double most, double grain = 0);
-    // Under a finger, and let go of again: it runs on at the speed it had.
-    Q_INVOKABLE void follow(double v);
+    // Under a finger that has gone `by` further, and let go of again: it runs on at the speed it had.
+    Q_INVOKABLE void follow(double by, double most);
     Q_INVOKABLE void release(double most, double grain = 0);
     bool frame(double dt) override;
     void classBegin() override {}
@@ -112,6 +112,7 @@ private:
     double m_turned = 0;  // notches of late, each forgotten within a moment
     double m_against = 0; // notches the other way, while it still moves this way
     double m_hand = 0;    // how fast the finger goes
+    bool m_held = false;  // and whether there is one
     QElapsedTimer m_wheeled, m_followed;
     double m_response = 0.4, m_damping = 1, m_near = 0.0005;
     bool m_moving = false, m_started = false, m_bounded = false;

@@ -2,7 +2,6 @@
 
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
-#include "ui/Spring.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -17,6 +16,7 @@
 #include <QQmlIncubationController>
 #include <QScreen>
 #include <QSysInfo>
+#include <QtQuick/private/qquickwindow_p.h>
 
 #include <algorithm>
 #include <cmath>
@@ -151,11 +151,11 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_settings, &Settings::changed, this, steer);
     steer();
     connect(&m_settings, &Settings::changed, this, [this] {
-        if (Frames::reduced == reduced()) return;
-        Frames::reduced = reduced();
+        if (Frames::reduced == m_settings.reduceMotion()) return;
+        Frames::reduced = m_settings.reduceMotion();
         emit reducedChanged();
     });
-    Frames::reduced = reduced();
+    Frames::reduced = m_settings.reduceMotion();
     connect(&m_pads, &Pads::navigate, this, [this](int key, bool down, bool repeat) {
         if (!m_window) return;
         setMode(Mode::Pad);
@@ -472,6 +472,11 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
     switch (event->type()) {
     case QEvent::Expose:
         checkView();
+        break;
+    case QEvent::UpdateRequest:
+        // Whenever an item is made or changes places, Qt walks through all there are for windows inside
+        // this one, to put them in order. There are none, and it took a third of the time of a scroll.
+        QQuickWindowPrivate::get(m_window)->needsChildWindowStackingOrderUpdate = false;
         break;
     case QEvent::MouseMove: {
         // A pointer that lies still gets moves too, when something slides under it.

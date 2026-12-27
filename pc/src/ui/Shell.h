@@ -9,6 +9,7 @@
 #include "input/StreamInput.h"
 #include "pads/Pads.h"
 #include "ui/Awake.h"
+#include "ui/Spring.h"
 
 #include <QElapsedTimer>
 #include <QPointer>
@@ -82,7 +83,7 @@ public:
     bool moving() const { return m_moving; }
     bool couch() const;
     bool awake() const { return m_awake; }
-    bool reduced() const { return m_settings.reduceMotion(); }
+    bool reduced() const { return Frames::reduced; } // read many times in each frame
     bool rich() const { return m_rich; }
     QString version() const;
     QString commit() const;

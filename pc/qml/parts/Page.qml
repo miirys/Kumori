@@ -91,7 +91,7 @@ Item {
             if (Math.abs(delta.x) > Math.abs(delta.y) || e.modifiers & Qt.ShiftModifier) { e.accepted = false; return; }
             if (!delta.y) return;
             // A touchpad says how far in pixels, and stays under the finger.
-            if (pixels) scroll.follow(Math.max(0, Math.min(page.most, scroll.value - delta.y / Theme.unit)));
+            if (pixels) scroll.follow(-delta.y / Theme.unit, page.most);
             else drag.held = false, scroll.wheel(-delta.y / 120, 190, page.most, 1 / Theme.density);
         }
     }
