@@ -42,7 +42,8 @@ final class TabBarLightView: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         watch = NotificationCenter.default.addObserver(forName: UIFocusSystem.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.place(animated: true) }
+            // Once focus has finished moving, not in the middle of it.
+            DispatchQueue.main.async { self?.place(animated: true) }
         }
     }
 
@@ -70,7 +71,7 @@ final class TabBarLightView: UIView {
 
     private func place(animated: Bool) {
         guard let window, let bar = Self.find(UITabBar.self, in: window), let frame = tab(in: bar) else {
-            state.lit = false
+            if state.lit { state.lit = false }
             return
         }
         let view: UIView = face.view
@@ -87,16 +88,13 @@ final class TabBarLightView: UIView {
                 view.frame = frame
             }
         }
-        bar.bringSubviewToFront(view)
-        // Focus on the bar shows as the white platter on this very tab.
-        let focused = UIFocusSystem.focusSystem(for: window)?.focusedItem
-        var env: UIFocusEnvironment? = focused
-        var onBar = false
-        while let e = env {
-            if e === bar { onBar = true; break }
-            env = e.parentFocusEnvironment
-        }
-        state.lit = !onBar
+        if bar.subviews.last !== view { bar.bringSubviewToFront(view) }
+        // Focus on the bar shows as the white platter on this very tab. Asked of the views, not
+        // by going up `parentFocusEnvironment`, which nothing says has an end while a page is
+        // being dismissed.
+        let focused = UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView
+        let onBar = focused?.isDescendant(of: bar) ?? false
+        if state.lit == onBar { state.lit = !onBar }
     }
 
     private static func find<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
