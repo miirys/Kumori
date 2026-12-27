@@ -226,15 +226,6 @@ QByteArray announcement(const Announced& a)
     set("video[0].encoderLtrFeatureSetting", 0);
     set("video[0].encoderMultiRefFeatureSetting", 0);
     set("vqos[0].fec.repairMinPercent", 5);
-    // KUMORI_REPAIR="10 4" asks for more repair data, to see in a real session whether pictures then wait
-    // less often: percent, and packets at least. Both names and what they count are NVIDIA's own.
-    if (const auto more = qgetenv("KUMORI_REPAIR").split(' '); more.size() == 2 && more[0].toInt() >= 5 && more[0].toInt() <= 50 && more[1].toInt() >= 1 && more[1].toInt() <= 12) {
-        lines.removeLast();
-        for (const char* k : {"fec", "bllFec"}) {
-            set(QByteArray("vqos[0].") + k + ".repairMinPercent", more[0].toInt());
-            set(QByteArray("vqos[0].") + k + ".minRequiredFecPackets", more[1].toInt());
-        }
-    }
     set("video[0].minQp", hevc && !a.deep ? 15 : 14);
     set("vqos[0].drc.minAdaptiveQpThreshold", hevc ? 36 : 39);
     set("vqos[0].drc.qpMaxResThresholdAdj", hevc ? 4 : 6);

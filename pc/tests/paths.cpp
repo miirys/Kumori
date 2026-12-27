@@ -1,4 +1,4 @@
-// How far it is towards an address from each of a dozen ports, as the native route finds out before a
+// How far it is towards an address from each of two dozen ports, as the native route finds out before a
 // stream: paths ADDRESS [PORT] [MILLISECONDS]. Nothing it sends gets as far as the address.
 
 #include "stream/nvst/PortRace.h"

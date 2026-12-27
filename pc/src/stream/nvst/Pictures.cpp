@@ -13,6 +13,7 @@ using namespace std::chrono_literals;
 // lost, what is already on its way. Once the last repair packet has gone by, only the order can still
 // be to blame, and a network that swaps none needs no more than the shorter wait.
 static constexpr auto Grace = 4ms, GracePast = 1ms;
+static constexpr auto Break = 6ms;
 static constexpr int MostAsked = 3;
 // A few missing packets are asked for twice in short order. Whatever lost them may well take what
 // is sent again, and waiting to find that out costs another round trip.
@@ -101,6 +102,7 @@ void Pictures::packet(View rtp, Clock::time_point now)
         } else if (now - m_leastAt >= 15s) {
             m_least = std::exchange(m_leastNext, transit);
             m_swap /= 2;
+            m_pause /= 2;
             m_leastAt = now;
         }
         m_least = std::min(m_least, transit);
@@ -130,8 +132,12 @@ void Pictures::packet(View rtp, Clock::time_point now)
             ++m_counters.resent;
             m_again.add(ms(now - late.firstAt));
         }
-        // One that is here before an answer can be was on its way all along.
-        if (const double after = ms(now - late.since); after < m_rtt / 2) m_swap = std::max(m_swap, after);
+        // One that is here before an answer can be was on its way all along. When nothing had overtaken
+        // it, that was a pause.
+        if (const double after = ms(now - late.since); after < m_rtt / 2) {
+            double& usual = sequence <= m_guessed ? m_pause : m_swap;
+            usual = std::max(usual, after);
+        }
         filled = true;
         m_holes.erase(hole);
     }
@@ -167,6 +173,7 @@ void Pictures::packet(View rtp, Clock::time_point now)
         ++f.swapped;
     }
     f.end = std::max(f.end, grouped ? sequence - shard + sources + repairs - 1 : sequence);
+    if (!fresh && !filled && now - m_ticked <= Break) m_pause = std::max(m_pause, ms(now - f.ended));
     f.ended = now;
     if (!fresh) f.after += rtp.size();
     Block& b = f.blocks[current];
@@ -361,16 +368,20 @@ void Pictures::missTheEnd(Clock::time_point now)
 {
     if (m_frames.empty() || !m_highest) return;
     const Frame& f = m_frames.rbegin()->second;
-    const auto quiet = std::max<Clock::duration>(5ms, std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(m_counters.sway)));
-    if (f.end <= *m_highest || f.whole() || now - f.ended < quiet || f.end - *m_highest + std::int64_t(m_holes.size()) > std::int64_t(MostHoles)) return;
+    // A picture's packets come close together. How close is seen all the time.
+    const auto quiet = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(std::clamp(m_pause * 1.5, 2.0, std::max(5.0, m_counters.sway))));
+    if (f.end <= *m_highest || f.whole() || now - std::max(f.ended, m_back) < quiet || f.end - *m_highest + std::int64_t(m_holes.size()) > std::int64_t(MostHoles)) return;
     for (auto s = *m_highest + 1; s <= f.end; ++s) m_holes.emplace(s, Hole{f.ended, {}, {}, 0});
-    m_highest = f.end;
+    m_highest = m_guessed = f.end;
 }
 
 void Pictures::tick(Clock::time_point now, double rttMs)
 {
     m_now = now;
     if (rttMs > 0) m_rtt = rttMs;
+    // While something is missing this is called every millisecond. After a longer break it was the
+    // reading that stood still, and what seems to be missing may lie there unread.
+    if (now - std::exchange(m_ticked, now) > Break) m_back = now;
     missTheEnd(now);
     if (m_holes.empty()) {
         // Nothing is missing, yet the oldest picture never got whole: it began before we listened.
@@ -380,17 +391,18 @@ void Pictures::tick(Clock::time_point now, double rttMs)
     const auto rtt = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(rttMs > 0 ? rttMs : 30));
     const auto again = rtt + 5ms;
     // Long enough for a second try to come. A fresh picture would take longer still.
-    const auto longest = std::clamp<Clock::duration>(Grace + 2 * again, 80ms, 200ms);
+    const auto longest = std::clamp<Clock::duration>(Grace + Twice + 2 * again, 80ms, 200ms);
     std::vector<std::uint16_t> wanted;
     bool lost = false;
     const auto past = std::clamp<Clock::duration>(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(m_swap * 1.5)), GracePast, Grace);
     const bool few = m_holes.size() <= FewHoles;
     for (auto& [sequence, hole] : m_holes) {
-        if (now - hole.since > longest || (hole.asked == MostAsked && now - hole.askedAt > again)) {
+        const auto since = std::max(hole.since, m_back);
+        if (now - since > longest || (hole.asked == MostAsked && now - hole.askedAt > again)) {
             lost = true;
             break;
         }
-        if (hole.asked == MostAsked || (hole.asked ? now - hole.askedAt < (hole.asked == 1 && few ? Clock::duration(Twice) : again) : now - hole.since < (sequence <= m_passed ? past : Grace))) continue;
+        if (hole.asked == MostAsked || (hole.asked ? now - hole.askedAt < (hole.asked == 1 && few ? Clock::duration(Twice) : again) : now - since < (sequence <= m_passed ? past : Grace))) continue;
         if (wanted.size() == 64) break;
         wanted.push_back(std::uint16_t(sequence));
         if (hole.asked++) ++m_counters.askedAgain;

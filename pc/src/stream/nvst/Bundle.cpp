@@ -15,7 +15,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
+
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 
 namespace kumori {
 
@@ -273,16 +278,37 @@ void Bundle::fail(const char* why)
     if (onFailed) onFailed(why);
 }
 
+void Bundle::noteAway(double ms)
+{
+    double crowded = m_crowded;
+    long pages = m_pages;
+#ifdef __linux__
+    if (auto* f = std::fopen("/proc/thread-self/schedstat", "re")) {
+        unsigned long long ran = 0, waited = 0;
+        if (std::fscanf(f, "%llu %llu", &ran, &waited) == 2) crowded = double(waited) / 1e6;
+        std::fclose(f);
+    }
+    rusage used{};
+    if (getrusage(RUSAGE_THREAD, &used) == 0) pages = used.ru_majflt;
+#endif
+    m_away.times += ms > 4;
+    if (ms > m_away.ms) m_away.ms = ms, m_away.crowded = crowded - m_crowded, m_away.pages = pages - m_pages;
+    m_crowded = crowded;
+    m_pages = pages;
+}
+
 void Bundle::run()
 {
     nameStreamThread("kumori-bundle");
     const std::string user = m_deal.bundleUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 4096> buffer;
     const auto began = Clock::now();
-    auto punchAt = began, tickAt = began, measureAt = began;
+    auto punchAt = began, tickAt = began, measureAt = began, looked = began;
     while (!m_quit && !m_failed) {
-        m_socket->wait(onWait ? onWait() : 5);
+        const int most = onWait ? onWait() : 5;
+        m_socket->wait(most);
         const auto now = Clock::now();
+        if (const double away = std::chrono::duration<double, std::milli>(now - std::exchange(looked, now)).count() - most; away > 4) noteAway(away);
         if (now >= punchAt) {
             // The first of these is what tells the rig's front door whom the handshake is for.
             for (int i = 0; i < 3; ++i) {
@@ -301,6 +327,7 @@ void Bundle::run()
             Peer from;
             const auto datagram = m_socket->read(buffer, &from);
             if (datagram.empty()) break;
+            if (!i) m_away.lay = std::max(m_away.lay, m_socket->layMs());
             if (from.ip != m_deal.peers[0].ip) continue;
             if (datagram[0] >= 20 && datagram[0] <= 63) readRecords(datagram);
             else if (datagram[0] >> 6 == 2) sound(datagram);
@@ -310,6 +337,7 @@ void Bundle::run()
         if (m_up && !m_asked) openChannels();
         if (now >= measureAt) {
             measure();
+            noteAway(0);
             measureAt = now + 1s;
         }
         std::vector<Message> mail;

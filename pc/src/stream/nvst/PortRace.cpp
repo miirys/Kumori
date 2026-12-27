@@ -20,14 +20,16 @@ namespace kumori {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-static constexpr int Runners = 12;
+// About one port in six is fast. Far routers answer only a dozen or so at once, so they go in waves.
+static constexpr int Wave = 12, Runners = 2 * Wave;
+static constexpr auto NextWave = 35ms;
 // The routers close to the player are the same for every port, and too far out a packet could arrive.
 static constexpr int NearestHop = 4, FarthestHop = 12;
-// For the answers of one round. The handshake leaves about a quarter of a second for them all.
+// For the answers of one round. The handshake leaves about a fifth of a second for them all.
 static constexpr auto Round = 75ms;
-// Far routers answer only a dozen or so at once, so after the first round only the best are asked.
+// What takes this many milliseconds longer than the fastest is not waited for.
+static constexpr double Hopeless = 15;
 static constexpr std::size_t Finalists = 4;
-static constexpr int Rounds = 4;
 // Less than this is chance. One answer will do: a port's answers stay within 1 ms or so of each other,
 // and the odd one out is late, never early.
 static constexpr double WorthIt = 2;
@@ -38,6 +40,8 @@ static double middle(std::vector<double> v)
     std::ranges::nth_element(v, v.begin() + std::ptrdiff_t(v.size() / 2));
     return v[v.size() / 2];
 }
+
+[[maybe_unused]] static double since(Clock::time_point from, Clock::time_point now) { return std::chrono::duration<double, std::milli>(now - from).count(); }
 
 PortRace::~PortRace()
 {
@@ -126,16 +130,20 @@ void PortRace::run()
         bool waiting = false;
     };
     // Every lane sends one packet, a little after the one before it, and has until the end of the
-    // round to hear of it.
-    const auto race = [this](std::vector<Lane> lanes) {
+    // round to hear of it, or until it can no longer be among the fast ones. Whoever sent one that went
+    // unanswered does not run again: a late answer would look like a quick one to the next.
+    const auto race = [this](std::vector<Lane> lanes, bool all) {
         std::vector<pollfd> fds;
         for (const auto& l : lanes) {
             l.socket->limitHops(l.hops);
             fds.push_back({int(l.socket->handle()), 0, 0});
         }
         const auto began = Clock::now();
-        for (std::size_t sent = 0, heard = 0; !m_quit && heard < lanes.size() && Clock::now() - began < Round;) {
-            for (; sent < lanes.size() && Clock::now() - began >= sent * 700us; ++sent) {
+        const auto due = [&](std::size_t i) { return began + i * 700us + i / Wave * NextWave; };
+        double least = -1;
+        for (std::size_t sent = 0, heard = 0; !m_quit && heard < lanes.size() && Clock::now() < due(lanes.size() - 1) + Round;) {
+            if (!all && sent == lanes.size() && least >= 0 && std::ranges::none_of(lanes, [&, now = Clock::now()](const Lane& l) { return l.waiting && since(l.sent, now) < least + Hopeless; })) break;
+            for (; sent < lanes.size() && Clock::now() >= due(sent); ++sent) {
                 auto& l = lanes[sent];
                 l.waiting = true;
                 l.sent = Clock::now();
@@ -145,38 +153,56 @@ void PortRace::run()
             const auto now = Clock::now();
             for (std::size_t i = 0; i < lanes.size(); ++i) {
                 if (!fds[i].revents || !turnedBack(fds[i].fd) || !std::exchange(lanes[i].waiting, false)) continue;
-                lanes[i].ms->push_back(std::chrono::duration<double, std::milli>(now - lanes[i].sent).count());
+                const double ms = since(lanes[i].sent, now);
+                lanes[i].ms->push_back(ms);
+                least = least < 0 ? ms : std::min(least, ms);
                 ++heard;
             }
         }
     };
 
-    // The farthest router that answers sees the most of the way.
+    // The farthest router that answers sees the most of the way. To the rig of the last race it is known.
+    static std::atomic<std::uint64_t> known{0};
+    const std::uint64_t same = std::uint64_t(m_rig.ip) << 8, last = known;
+    std::vector<int> hops;
     std::vector<Udp> scouts(FarthestHop - NearestHop + 1);
-    std::vector<std::vector<double>> found(scouts.size());
-    std::vector<Lane> lanes;
-    for (std::size_t i = 0; i < scouts.size(); ++i) if (scouts[i].open(1 << 18)) lanes.push_back({&scouts[i], NearestHop + int(i), &found[i]});
-    race(std::move(lanes));
+    if ((last & ~std::uint64_t(0xff)) == same && last & 0xff) {
+        hops.push_back(int(last & 0xff));
+    } else {
+        std::vector<std::vector<double>> found(scouts.size());
+        std::vector<Lane> lanes;
+        for (std::size_t i = scouts.size(); i-- > 0;) if (scouts[i].open(1 << 18)) lanes.push_back({&scouts[i], NearestHop + int(i), &found[i]});
+        race(std::move(lanes), true);
+        for (std::size_t i = found.size(); i-- > 0;) if (!found[i].empty()) hops.push_back(NearestHop + int(i));
+    }
 
     const auto answered = [this] { return std::size_t(std::ranges::count_if(m_runners, [](const Runner& r) { return !r.ms.empty(); })); };
-    for (int i = int(found.size()) - 1; i >= 0 && !m_quit && answered() < m_runners.size() / 2; --i) {
-        if (found[std::size_t(i)].empty()) continue;
-        m_hops = NearestHop + i;
-        lanes.clear();
+    for (const int far : hops) {
+        if (m_quit || answered() >= m_runners.size() / 2) break;
+        m_hops = far;
+        std::vector<Lane> lanes;
         for (auto& r : m_runners) {
             r.ms.clear();
-            lanes.push_back({r.socket.get(), m_hops, &r.ms});
+            lanes.push_back({r.socket.get(), far, &r.ms});
         }
-        race(std::move(lanes));
+        race(std::move(lanes), false);
     }
-    for (int round = 1; round < Rounds && !m_quit; ++round) {
-        std::vector<Runner*> best;
-        for (auto& r : m_runners) if (!r.ms.empty()) best.push_back(&r);
-        std::ranges::sort(best, {}, [](const Runner* r) { return middle(r->ms); });
-        lanes.clear();
-        for (auto* r : best | std::views::take(Finalists)) lanes.push_back({r->socket.get(), m_hops, &r->ms});
-        race(std::move(lanes));
+    if (m_quit) return;
+    known = answered() >= m_runners.size() / 2 ? same | std::uint64_t(m_hops) : 0;
+
+    // Two that agree on the lowest, with no second wave far below the first, need no more proof.
+    std::vector<Runner*> best;
+    double early = 1e9, late = 1e9;
+    for (std::size_t i = 0; i < m_runners.size(); ++i) {
+        if (m_runners[i].ms.empty()) continue;
+        best.push_back(&m_runners[i]);
+        (i < Wave ? early : late) = std::min(i < Wave ? early : late, m_runners[i].ms[0]);
     }
+    std::ranges::sort(best, {}, [](const Runner* r) { return r->ms[0]; });
+    if (best.size() < 2 || (best[1]->ms[0] - best[0]->ms[0] < WorthIt / 2 && early - late < WorthIt)) return;
+    std::vector<Lane> lanes;
+    for (auto* r : best | std::views::take(Finalists)) lanes.push_back({r->socket.get(), m_hops, &r->ms});
+    race(std::move(lanes), false);
 }
 
 #else

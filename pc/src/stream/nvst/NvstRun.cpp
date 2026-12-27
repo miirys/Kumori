@@ -265,7 +265,7 @@ void NvstRun::tick()
     if (now - m_toldAt >= 15s) {
         m_toldAt = now;
         reports().start([r = m_video.rhythm(), c = m_video.counters(), mine = m_bundle.replies() ? m_bundle.rttMs() : -1, channels = m_bundle.channelRttMs(), line = m_line.load(), told = m_told.rtt.load(), times = m_told.times.exchange(0),
-                         marks = std::array{m_told.bandwidth.load(), m_told.loss.load(), m_told.delay.load()}, use = m_told.use.load(), room = m_bundle.room()] {
+                         marks = std::array{m_told.bandwidth.load(), m_told.loss.load(), m_told.delay.load()}, use = m_told.use.load(), room = m_bundle.room(), away = m_bundle.away()] {
             qCInfo(nvstLog).noquote() << QStringLiteral("the rig's own beat: late %1, longest %2 ms | on the way %3, %4 ms longer than the shortest | sway %5 ms, repaired %6, lost %7").arg(r.rig.late).arg(r.rig.longestMs, 0, 'f', 1).arg(r.way.middle, 0, 'f', 1).arg(r.way.high, 0, 'f', 1).arg(c.sway, 0, 'f', 1).arg(c.repaired).arg(c.lost);
             // Whether what was repaired had been lost at all, and where in a picture it was missing.
             qCInfo(nvstLog).noquote() << QStringLiteral("packets %1, thrown away here %2, not understood %3 | repaired in %4 blocks, first third %5, middle %6, last %7, most in a row %8 | came anyway %9, %10 ms after").arg(c.packets).arg(room.dropped).arg(c.unread).arg(c.mended).arg(c.where[0]).arg(c.where[1]).arg(c.where[2]).arg(c.longestRun).arg(c.cameAnyway).arg(r.after.middle, 0, 'f', 2)
@@ -274,6 +274,8 @@ void NvstRun::tick()
             qCInfo(nvstLog).noquote() << QStringLiteral("longest wait before the decoder %1 ms, %2 by the rig | its first packet %3 late, %4 to be whole, %5 behind others | of %6 packets and %7 for repair").arg(w.ms, 0, 'f', 1).arg(w.rig, 0, 'f', 1).arg(w.first, 0, 'f', 1).arg(w.whole, 0, 'f', 1).arg(w.behind, 0, 'f', 1).arg(w.packets).arg(w.repairs)
                                       << QStringLiteral("| %1 sent again, %2 in a row, asked after %3, there after %4 | %5 worked out, %6 out of order | pictures that needed one sent again %7, which took %8, %9 ms").arg(w.again).arg(w.run).arg(w.askedAfter, 0, 'f', 1).arg(w.answeredAfter, 0, 'f', 1).arg(w.made).arg(w.swapped).arg(c.waited).arg(r.again.middle, 0, 'f', 1).arg(r.again.high, 0, 'f', 1);
             qCInfo(nvstLog).noquote() << QStringLiteral("round trip %1 ms by the rig (told %2 times), %3 by the control channels, %4 by its answers to us, %5 by the control line | the rig's marks: bandwidth %6, loss %7, delay %8, %9 % in use").arg(told).arg(times).arg(channels, 0, 'f', 0).arg(mine, 0, 'f', 1).arg(line, 0, 'f', 1).arg(marks[0]).arg(marks[1]).arg(marks[2]).arg(use);
+            // A packet that lay here for long was not the network's fault.
+            qCInfo(nvstLog).noquote() << QStringLiteral("reading: a packet lay here for %1 ms at most | away from the socket for %2 ms at most, without a processor for %3 of them, %4 pages from the disk | %5 times over 4 ms").arg(away.lay, 0, 'f', 1).arg(away.ms, 0, 'f', 1).arg(away.crowded, 0, 'f', 1).arg(away.pages).arg(away.times);
         });
     }
     if (!m_bundle.isOpen(Bundle::LooseControl)) return;

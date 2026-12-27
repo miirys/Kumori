@@ -32,6 +32,8 @@ class LossTest : public QObject {
         double swap = 0;                     // chance that a packet is held up for 1 to 3 ms and overtaken
         double awayFrom = 0, awayMs = 0;     // when the network is gone, and for how long
         double spikes = 0;                   // chance for each picture that everything waits 30 ms
+        double againLost = 0;                // chance that a packet that was asked for is lost once more
+        double stallEvery = 0, stallMs = 0;  // how often nobody reads what came, and for how long
     };
     struct Result {
         int sent = 0, came = 0, wrong = 0, hitches = 0, keys = 0;
@@ -88,7 +90,7 @@ class LossTest : public QObject {
             } else if (t.burst > 0 && chance(dice) < t.burst) {
                 inBurst = int(t.burstPackets * (0.5 + chance(dice)));
             }
-            drop |= chance(dice) < t.alone;
+            drop |= chance(dice) < (again && t.againLost > 0 ? t.againLost : t.alone);
             if (drop) return;
             double arrives = std::max(when + Way + queueEnd, last);
             if (t.swap > 0 && chance(dice) < t.swap) arrives += 1 + 2 * chance(dice);
@@ -136,8 +138,12 @@ class LossTest : public QObject {
             p.tick(at(now), 39);
         };
         const double end = seconds * 1000;
+        const auto awake = [&](double when) {
+            const double into = t.stallEvery > 0 ? std::fmod(when, t.stallEvery) : t.stallMs;
+            return into < t.stallMs ? when - into + t.stallMs : when;
+        };
         while (now < end) {
-            now = std::min({pictureAt, tickAt, way.empty() ? end : way.begin()->first, back.empty() ? end : back.begin()->first});
+            now = std::min({pictureAt, awake(tickAt), way.empty() ? end : awake(way.begin()->first), back.empty() ? end : back.begin()->first});
             while (!back.empty() && back.begin()->first <= now) {
                 const auto work = std::move(back.begin()->second);
                 back.erase(back.begin());
@@ -175,14 +181,14 @@ class LossTest : public QObject {
                 ++index;
                 pictures.erase(index - std::min(index, 3000u));
             }
-            while (!way.empty() && way.begin()->first <= now) {
+            while (!way.empty() && awake(way.begin()->first) <= now) {
                 const Packet packet = std::move(way.begin()->second);
                 way.erase(way.begin());
                 here.insert(std::uint16_t(packet.data[2] << 8 | packet.data[3]));
                 p.packet(packet.data, at(now));
                 chase();
             }
-            if (now >= tickAt) {
+            if (now >= awake(tickAt)) {
                 chase();
 #ifdef OLD_WAITS
                 tickAt = now + (p.waiting() ? 2 : 10); // the other socket's thread did this
@@ -214,6 +220,9 @@ private slots:
             {.name = "runs of 30", .burst = 0.0002, .burstPackets = 30},
             {.name = "2 % swapped", .swap = 0.02},
             {.name = "wireless: spikes", .jitter = 4, .alone = 0.002, .spikes = 0.01},
+            {.name = "ends in runs", .burst = 0.0004, .burstPackets = 8, .tail = 0.002},
+            {.name = "sent again and lost", .alone = 0.006, .againLost = 0.6},
+            {.name = "nobody reads for 17 ms", .stallEvery = 97.3, .stallMs = 17},
             {.name = "full rate, runs of 30", .kB = 100, .burst = 0.0001, .burstPackets = 30},
         };
         std::printf("%-24s %8s %6s %8s %8s %8s %8s %6s %7s %8s %6s %8s\n", "trace", "pictures", "came", "typical", "99 of 100", "hitches", "stalled", "worst", "keys", "resent", "needless", "repaired");
@@ -265,6 +274,23 @@ private slots:
             QCOMPARE(r.wrong, 0);
             QVERIFY2(r.back > 0 && r.back < 350, qPrintable(QStringLiteral("%1 ms after %2").arg(r.back).arg(away)));
         }
+    }
+
+    // What lies unread was not lost, and is not asked for.
+    void nobodyReads()
+    {
+        const auto r = play({.name = "", .stallEvery = 97.3, .stallMs = 17}, 20);
+        QCOMPARE(r.wrong, 0);
+        QCOMPARE(r.keys, 0);
+        QVERIFY2(r.resent < 10, qPrintable(QString::number(r.resent)));
+    }
+
+    // The third request is waited for. Only when its packet is lost as well is the picture given up.
+    void lostAgain()
+    {
+        const auto r = play({.name = "", .alone = 0.006, .againLost = 0.6}, 60);
+        QCOMPARE(r.wrong, 0);
+        QVERIFY2(r.keys < 60, qPrintable(QString::number(r.keys)));
     }
 
     void heavyLoss()
