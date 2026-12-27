@@ -270,6 +270,9 @@ void NvstRun::tick()
             // Whether what was repaired had been lost at all, and where in a picture it was missing.
             qCInfo(nvstLog).noquote() << QStringLiteral("packets %1, thrown away here %2, not understood %3 | repaired in %4 blocks, first third %5, middle %6, last %7, most in a row %8 | came anyway %9, %10 ms after").arg(c.packets).arg(room.dropped).arg(c.unread).arg(c.mended).arg(c.where[0]).arg(c.where[1]).arg(c.where[2]).arg(c.longestRun).arg(c.cameAnyway).arg(r.after.middle, 0, 'f', 2)
                                       << QStringLiteral("| out of order %1, asked for again %2, came %3 | a picture takes %4, %5 ms to come in").arg(c.disordered).arg(c.asked).arg(c.resent).arg(r.took.middle, 0, 'f', 1).arg(r.took.high, 0, 'f', 1);
+            const auto& w = r.worst;
+            qCInfo(nvstLog).noquote() << QStringLiteral("longest wait before the decoder %1 ms, %2 by the rig | its first packet %3 late, %4 to be whole, %5 behind others | of %6 packets and %7 for repair").arg(w.ms, 0, 'f', 1).arg(w.rig, 0, 'f', 1).arg(w.first, 0, 'f', 1).arg(w.whole, 0, 'f', 1).arg(w.behind, 0, 'f', 1).arg(w.packets).arg(w.repairs)
+                                      << QStringLiteral("| %1 sent again, %2 in a row, asked after %3, there after %4 | %5 worked out, %6 out of order | pictures that needed one sent again %7, which took %8, %9 ms").arg(w.again).arg(w.run).arg(w.askedAfter, 0, 'f', 1).arg(w.answeredAfter, 0, 'f', 1).arg(w.made).arg(w.swapped).arg(c.waited).arg(r.again.middle, 0, 'f', 1).arg(r.again.high, 0, 'f', 1);
             qCInfo(nvstLog).noquote() << QStringLiteral("round trip %1 ms by the rig (told %2 times), %3 by the control channels, %4 by its answers to us, %5 by the control line | the rig's marks: bandwidth %6, loss %7, delay %8, %9 % in use").arg(told).arg(times).arg(channels, 0, 'f', 0).arg(mine, 0, 'f', 1).arg(line, 0, 'f', 1).arg(marks[0]).arg(marks[1]).arg(marks[2]).arg(use);
         });
     }
