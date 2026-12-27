@@ -162,6 +162,7 @@ struct FixtureRoot: View {
         )
         .preferredColorScheme(.dark)
         .task {
+            MainThreadWatch.start()
             // Before `ready`, so the test can't post before anything listens.
             if config.linkWait { LinkScriptGate.listen() }
             try? await Task.sleep(for: config.settle)

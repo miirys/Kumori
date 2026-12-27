@@ -112,6 +112,9 @@ Never put `.accessibilityIdentifier` on a stack or other container: SwiftUI give
 element inside it the same identifier, so UI tests can no longer find the buttons by name.
 Put identifiers on the buttons and texts themselves.
 
+If the main thread stops answering for ten seconds, a fixture prints its stack
+(`MainThreadWatch`). Look for "main thread stopped" in the app's output in the result bundle.
+
 To add a fixture: add a case to `FixtureRoot.screen` and the name to `FixtureName.all`, make
 the screen set initial focus with `.initialFocus`, and add a line to
 `ScreenCaptureTests.captures`.
