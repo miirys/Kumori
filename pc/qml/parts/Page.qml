@@ -113,7 +113,7 @@ Item {
         width: page.barWidth
         z: 50
         readonly property real grip: Math.max(80, height * page.height / Math.max(1, page.contentHeight))
-        property bool wanted: page.moving && App.mouse || over.hovered || drag.active
+        property bool wanted: page.current && (page.moving && App.mouse || over.hovered || drag.active)
         HoverHandler { id: over }
         Rectangle {
             anchors.right: parent.right
@@ -125,7 +125,7 @@ Item {
             y: (bar.height - bar.grip) * (page.most > 0 ? (drag.held ? scroll.to : scroll.value) / page.most : 0)
             color: drag.active ? "#b0ffffff" : "#66ffffff"
             opacity: bar.wanted ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: bar.wanted ? 90 : 500 } }
+            Behavior on opacity { NumberAnimation { duration: bar.wanted || !page.current ? 90 : 500 } }
             Behavior on width { NumberAnimation { duration: 120 } }
         }
         DragHandler {
