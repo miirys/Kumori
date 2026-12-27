@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Kumori VERSION 1.6.0 LANGUAGES CXX)
+project(Kumori VERSION 1.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,11 +66,13 @@ if(UNIX AND NOT APPLE)
     pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
     # cursor-shape names the tablet protocol, so that one has to be built in as well.
     foreach(protocol
+            stable/presentation-time/presentation-time
             stable/tablet/tablet-v2
             stable/viewporter/viewporter
             unstable/idle-inhibit/idle-inhibit-unstable-v1
             staging/cursor-shape/cursor-shape-v1
             staging/pointer-warp/pointer-warp-v1
+            staging/tearing-control/tearing-control-v1
             unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1
             unstable/pointer-constraints/pointer-constraints-unstable-v1
             unstable/relative-pointer/relative-pointer-unstable-v1)

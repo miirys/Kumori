@@ -1,6 +1,7 @@
 #include "ui/Shell.h"
 
 #include "stream/media/Hardware.h"
+#include "stream/media/PictureFeed.h"
 #include "ui/Spring.h"
 
 #include <QClipboard>
@@ -10,12 +11,17 @@
 #include <QHash>
 #include <QKeyEvent>
 #include <QLocale>
+#include <QLoggingCategory>
 #include <QMouseEvent>
 #include <QQmlEngine>
 #include <QScreen>
 #include <QSysInfo>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
+
+Q_LOGGING_CATEGORY(framesLog, "kumori.frames")
 
 namespace kumori {
 
@@ -53,13 +59,13 @@ const QHash<QString, Glyph>& glyphs()
         {u"file-text"_s, {0xe23a, false}},
         {u"film-strip"_s, {0xe792, false}},
         {u"frame-corners"_s, {0xe626, true}},
-        {u"game-controller"_s, {0xe26e, false}},
+        {u"game-controller"_s, {0xe26e, true}},
         {u"gauge"_s, {0xe628, false}},
         {u"globe"_s, {0xe288, false}},
         {u"hourglass"_s, {0xe2b2, false}},
-        {u"info"_s, {0xe2ce, false}},
-        {u"keyboard"_s, {0xe2d8, false}},
-        {u"lightning"_s, {0xe2de, false}},
+        {u"info"_s, {0xe2ce, true}},
+        {u"keyboard"_s, {0xe2d8, true}},
+        {u"lightning"_s, {0xe2de, true}},
         {u"list"_s, {0xe2f0, true}},
         {u"magnifying-glass"_s, {0xe30c, true}},
         {u"microphone"_s, {0xe326, false}},
@@ -67,6 +73,7 @@ const QHash<QString, Glyph>& glyphs()
         {u"minus"_s, {0xe32a, true}},
         {u"monitor"_s, {0xe32e, false}},
         {u"mouse"_s, {0xe33a, false}},
+        {u"palette"_s, {0xe6c8, true}},
         {u"play"_s, {0xe3d0, false}},
         {u"plugs"_s, {0xeb56, false}},
         {u"plus"_s, {0xe3d4, true}},
@@ -76,17 +83,29 @@ const QHash<QString, Glyph>& glyphs()
         {u"sliders"_s, {0xe432, false}},
         {u"sliders-horizontal"_s, {0xe434, true}},
         {u"sparkle"_s, {0xe6a2, false}},
-        {u"speaker-high"_s, {0xe44a, false}},
-        {u"speaker-slash"_s, {0xe45a, false}},
+        {u"speaker-high"_s, {0xe44a, true}},
+        {u"speaker-slash"_s, {0xe45a, true}},
         {u"stack"_s, {0xe466, false}},
         {u"stop"_s, {0xe46c, false}},
         {u"sun"_s, {0xe472, false}},
         {u"television"_s, {0xe754, false}},
         {u"text-aa"_s, {0xe6ee, true}},
         {u"upload-simple"_s, {0xe4c0, true}},
-        {u"user-circle"_s, {0xe4c4, false}},
+        {u"user-circle"_s, {0xe4c4, true}},
         {u"warning"_s, {0xe4e0, false}},
         {u"wifi-x"_s, {0xe4f4, false}},
+        {u"monitor-play"_s, {0xe58c, true}},
+        {u"stack-simple"_s, {0xe468, true}},
+        {u"timer"_s, {0xe492, true}},
+        {u"play-circle"_s, {0xe3d2, true}},
+        {u"cursor-text"_s, {0xe7d8, true}},
+        {u"chart-bar"_s, {0xe150, true}},
+        {u"monitor-play-fill"_s, {0xe58c, false}},
+        {u"speaker-high-fill"_s, {0xe44a, false}},
+        {u"chart-bar-fill"_s, {0xe150, false}},
+        {u"game-controller-fill"_s, {0xe26e, false}},
+        {u"play-circle-fill"_s, {0xe3d2, false}},
+        {u"stack-simple-fill"_s, {0xe468, false}},
         {u"x"_s, {0xe4f6, true}},
     };
     return all;
@@ -120,9 +139,13 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
         m_moving = false;
         emit movingChanged();
     });
+    m_catchUp.setSingleShot(true);
+    connect(&m_catchUp, &QTimer::timeout, this, &Shell::catchUp);
     const auto steer = [this] {
         m_input.setKeyboardGrab(m_settings.keyboardGrab());
         m_pads.setPointerSpeed(m_settings.mouseSpeed());
+        m_pads.setFeel(m_settings.deadZone() / 100.0, m_settings.vibration() / 100.0);
+        m_player.setLoudness();
     };
     connect(&m_settings, &Settings::changed, this, steer);
     steer();
@@ -211,14 +234,120 @@ void Shell::attach(QQuickWindow* window)
     };
     connect(window, &QWindow::screenChanged, this, screen);
     screen();
-    connect(window, &QWindow::activeChanged, this, [this] {
-        if (m_window && m_window->isActive()) {
-            nudge();
-            m_model.cameBack();
-        } else {
-            sleepIfIdle();
-        }
+    connect(window, &QWindow::visibilityChanged, this, &Shell::checkView);
+    checkView();
+    connect(window, &QQuickWindow::afterAnimating, this, [this] {
+        if (m_return.on) m_return.moves = Frames::shared().state() == QAbstractAnimation::Running;
     });
+    // These come from the render thread.
+    connect(window, &QQuickWindow::beforeFrameBegin, this, [this] { reached(Between); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::beforeRendering, this, [this] { reached(Sync); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::afterRendering, this, [this] { reached(Draw); }, Qt::DirectConnection);
+    connect(window, &QQuickWindow::frameSwapped, this, &Shell::swapped, Qt::DirectConnection);
+    connect(window, &QWindow::activeChanged, this, [this] {
+        checkView();
+        m_player.setAway(m_window && !m_window->isActive());
+        if (!m_window || !m_window->isActive()) return m_catchUp.stop();
+        // Nothing is on show yet that asking right away could disturb.
+        if (!m_model.loaded()) return m_model.cameBack();
+        m_putOff = 0;
+        m_catchUp.start(1500);
+    });
+}
+
+// What may have changed meanwhile is asked for once the player's first look round is over, because
+// new rows for Home take longer than a frame. A stream asks for itself when it ends.
+void Shell::catchUp()
+{
+    if (m_player.active()) return;
+    if (!atRest() && ++m_putOff <= 5) return m_catchUp.start(500);
+    m_model.cameBack();
+}
+
+// One line in the log for each return: whether the frames after it came in time.
+void Shell::watchReturn(qint64 away)
+{
+    if (m_return.on || away < 200) return;
+    const bool live = m_player.phase() == Player::Phase::Live;
+    // A game may run slower than was asked for, so its pictures are held to their own step.
+    const double refresh = 1000 / std::max(24.0, m_window->screen() ? m_window->screen()->refreshRate() : 60);
+    const double step = live ? std::max(refresh, m_player.feed()->stepMs()) : refresh;
+    {
+        std::scoped_lock hold(m_return.lock);
+        m_return.last = m_return.at = {};
+        m_return.parts = m_return.slowest = {};
+        m_return.shown = m_player.feed()->presented();
+        m_return.dropped = m_player.feed()->dropped();
+        m_return.moved = false;
+        m_return.frames = m_return.missed = 0;
+        m_return.worst = 0;
+        m_return.away = away;
+    }
+    m_return.live = live;
+    m_return.moves = false;
+    m_return.late = qint64(step * 1.5e6);
+    m_return.on = true;
+    QTimer::singleShot(1500, this, [this] {
+        m_return.on = false;
+        std::scoped_lock hold(m_return.lock);
+        if (!m_return.frames) return;
+        // Between frames it waits for the desktop to ask for one, or in a stream for a picture.
+        static constexpr std::array names{"between frames", "sync", "drawing", "swap"};
+        const auto slowest = std::ranges::max_element(m_return.slowest) - m_return.slowest.begin();
+        const QString why = m_return.missed ? u", mostly %1"_s.arg(QLatin1StringView(names[std::size_t(slowest)])) : QString();
+        const QString skipped = m_return.live ? u", %1 pictures skipped"_s.arg(m_player.feed()->dropped() - m_return.dropped) : QString();
+        qCInfo(framesLog).noquote() << u"back in %1 after %2 s: worst gap %3 ms, %4 of %5 late%6%7"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(m_return.away) / 1000, 0, 'f', 1).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped);
+    });
+}
+
+// On the render thread, at the end of each part of a frame.
+void Shell::reached(Part part)
+{
+    if (!m_return.on) return;
+    std::scoped_lock hold(m_return.lock);
+    const auto now = std::chrono::steady_clock::now(), before = std::exchange(m_return.at, now);
+    if (before != decltype(before){}) m_return.parts[part] += std::chrono::duration_cast<std::chrono::nanoseconds>(now - before).count();
+}
+
+// On the render thread, after each frame.
+void Shell::swapped()
+{
+    if (!m_return.on) return;
+    reached(Swap);
+    std::scoped_lock hold(m_return.lock);
+    // In a stream only a frame with a new picture counts. What is drawn over the game has frames of its own.
+    if (const qint64 shown = m_player.feed()->presented(); m_return.live && std::exchange(m_return.shown, shown) == shown) return;
+    const auto parts = std::exchange(m_return.parts, {});
+    const auto now = std::chrono::steady_clock::now(), last = std::exchange(m_return.last, now);
+    const bool moves = m_return.moves, moved = std::exchange(m_return.moved, moves);
+    // Between two frames of a still page any time may pass.
+    if (last == decltype(last){} || !(m_return.live || (moves && moved))) return;
+    const qint64 gap = std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+    ++m_return.frames;
+    if (gap >= m_return.late) {
+        ++m_return.missed;
+        for (std::size_t i = 0; i < parts.size(); ++i) m_return.slowest[i] += parts[i];
+    }
+    m_return.worst = std::max(m_return.worst, gap);
+}
+
+void Shell::checkView()
+{
+    const bool here = m_window && m_window->isActive() && m_window->isExposed()
+                      && m_window->isVisible() && m_window->visibility() != QWindow::Minimized;
+    // Away from when it is out of sight or not in front, and back as soon as it can be seen again.
+    const bool exposed = m_window && m_window->isExposed();
+    if (m_shown && !m_left.isValid() && (!exposed || (Frames::shared().inView() && !here))) m_left.start();
+    else if (m_left.isValid() && (here || (exposed && m_hidden))) {
+        watchReturn(m_left.elapsed());
+        m_left.invalidate();
+    }
+    m_shown = m_shown || exposed;
+    m_hidden = !exposed;
+    if (here == Frames::shared().inView()) return;
+    Frames::shared().setInView(here);
+    // Leave the background still until the player does something.
+    if (!here) sleepIfIdle();
 }
 
 // Who has the mouse and keyboard: the game while its picture is up, Kumori otherwise.
@@ -316,11 +445,18 @@ bool Shell::couch() const
 
 void Shell::nudge()
 {
-    m_idle.start();
-    if (!m_awake && m_window && m_window->isActive()) {
+    if (!Frames::shared().inView()) return;
+    if (m_idle.remainingTime() < m_idle.interval() - 1000) m_idle.start();
+    // The background stays still while the desktop is busy bringing the window back.
+    if (!m_awake && !m_return.on) {
         m_awake = true;
         emit awakeChanged();
     }
+}
+
+bool Shell::atRest() const
+{
+    return !m_moving && Frames::shared().state() == QAbstractAnimation::Stopped;
 }
 
 void Shell::sleepIfIdle()
@@ -334,6 +470,9 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched != m_window) return QObject::eventFilter(watched, event);
     switch (event->type()) {
+    case QEvent::Expose:
+        checkView();
+        break;
     case QEvent::MouseMove: {
         // A pointer that lies still gets moves too, when something slides under it.
         const QPointF at = static_cast<QMouseEvent*>(event)->globalPosition();
@@ -361,7 +500,8 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
         if (m_shortcuts.catching() >= 0) event->accept();
         break;
     case QEvent::KeyPress:
-        if (!m_fromPad && m_shortcuts.catching() >= 0 && m_shortcuts.caught(*static_cast<QKeyEvent*>(event))) return true;
+        if (m_shortcuts.catching() >= 0 && (!m_fromPad || static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+            && m_shortcuts.caught(*static_cast<QKeyEvent*>(event))) return true;
         // Tab goes the way Down does, inside whatever is on top, instead of through everything.
         if (const auto* k = static_cast<QKeyEvent*>(event); !m_fromPad && (k->key() == Qt::Key_Tab || k->key() == Qt::Key_Backtab) && !(k->modifiers() & ~Qt::ShiftModifier)) {
             setMode(Mode::Keys);
@@ -372,7 +512,8 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
         }
         if (!m_fromPad) {
             const int key = static_cast<QKeyEvent*>(event)->key();
-            const bool steers = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Tab || key == Qt::Key_Backtab;
+            const bool steers = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down
+                || key == Qt::Key_Tab || key == Qt::Key_Backtab || key == Qt::Key_PageUp || key == Qt::Key_PageDown;
             if (steers) setMode(Mode::Keys);
             nudge();
         }
@@ -487,6 +628,13 @@ bool Shell::move(QQuickItem* scope, int key)
     }
     land(best, from, key);
     return true;
+}
+
+void Shell::still()
+{
+    if (!m_moving) return;
+    m_moving = false;
+    emit movingChanged();
 }
 
 void Shell::openLink(const QUrl& url) { QDesktopServices::openUrl(url); }

@@ -43,7 +43,7 @@ Item {
     Keys.onReleased: e => {
         if (e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter && e.key !== Qt.Key_Space && e.key !== Qt.Key_Select) return;
         e.accepted = true;
-        keyed = false;
+        if (!e.isAutoRepeat) keyed = false; // a held key sends these too
     }
     onActiveFocusChanged: if (!activeFocus) keyed = false
 }

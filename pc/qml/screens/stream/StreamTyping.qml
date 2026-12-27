@@ -6,6 +6,7 @@ import Kumori
 FocusScope {
     id: panel
     signal closed()
+    property var behind // what its glass looks through
     property string sent
     Component.onCompleted: { Nav.push(panel); swell.open = true; field.forceActiveFocus(Qt.OtherFocusReason); }
     Component.onDestruction: Nav.pop(panel)
@@ -14,7 +15,7 @@ FocusScope {
     Keys.onBackPressed: leave()
     function send(enter) {
         const n = field.text.length;
-        if (!n) return;
+        if (!n || !swell.open) return;
         App.typeText(field.text);
         if (enter) App.tapKey(0x0d);
         field.clear();
@@ -31,9 +32,7 @@ FocusScope {
         height: column.height + 112
         opacity: swell.shown
         scale: swell.grow
-        RectangularShadow { anchors.fill: parent; radius: 48; blur: 100; offset.y: 24; color: "#73000000" }
-        Glass { anchors.fill: parent; radius: 48; tint: 0.92 }
-        MouseArea { anchors.fill: parent }
+        Sheet { anchors.fill: parent; behind: panel.behind }
         Column {
             id: column
             x: 56
@@ -53,7 +52,7 @@ FocusScope {
                 width: parent.width
                 height: 88
                 radius: Theme.panelRadius
-                color: field.activeFocus ? "#33ffffff" : "#1affffff"
+                color: field.activeFocus ? "#52000000" : "#33000000"
                 TextInput {
                     id: field
                     anchors { left: parent.left; right: parent.right; margins: 28; verticalCenter: parent.verticalCenter }
@@ -70,21 +69,21 @@ FocusScope {
                     Accessible.name: "Text to type"
                     Keys.onReturnPressed: panel.send(true)
                     Keys.onEnterPressed: panel.send(true)
-                    Words { visible: !field.text && !field.preeditText; text: "Text to type"; size: 31; color: Theme.tertiary; anchors.verticalCenter: parent.verticalCenter }
+                    Words { visible: !field.text && !field.preeditText; text: "Text to type"; size: 31; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
                 }
             }
             Item { width: 1; height: 28 }
             Row {
                 spacing: 18
-                Action { text: "Send"; icon: "upload-simple"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(false) }
-                Action { text: "Send and Enter"; icon: "arrow-elbow-down-left"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(true) }
+                Action { under: panel.behind.clear; over: panel.behind.frost; text: "Send"; icon: "upload-simple"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(false) }
+                Action { under: panel.behind.clear; over: panel.behind.frost; text: "Send and Enter"; icon: "arrow-elbow-down-left"; enabled: field.text !== "" || activeFocus; onClicked: panel.send(true) }
             }
-            Words { topPadding: 32; bottomPadding: 14; text: "Keys"; size: Theme.caption; weight: Font.DemiBold; color: Theme.tertiary }
+            Words { topPadding: 32; bottomPadding: 14; text: "Keys"; size: Theme.caption; weight: Font.DemiBold; color: Theme.secondary }
             Row {
                 spacing: 14
                 Repeater {
                     model: [["Enter", 0x0d], ["Backspace", 0x08], ["Tab", 0x09], ["Esc", 0x1b]]
-                    Action { required property var modelData; height: 68; text: modelData[0]; onClicked: { App.tapKey(modelData[1]); panel.sent = "Pressed " + modelData[0]; } }
+                    Action { under: panel.behind.clear; over: panel.behind.frost; required property var modelData; height: 68; text: modelData[0]; onClicked: { if (!swell.open) return; App.tapKey(modelData[1]); panel.sent = "Pressed " + modelData[0]; } }
                 }
             }
         }

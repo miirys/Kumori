@@ -57,7 +57,7 @@ FocusScope {
         activeFocusOnTab: false
         followsPointer: false
         visible: App.mouse && can && viewer.shown > 0.5
-        Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: arrow.hovered ? "#fafafa" : "#99161616"; Behavior on color { ColorAnimation { duration: 110 } } }
+        Rectangle { anchors.fill: parent; radius: Math.min(width, height) / 2; color: arrow.hovered ? "#fafafa" : "#99161616"; Behavior on color { ColorAnimation { duration: 110 } } }
         Icon { anchors.centerIn: parent; name: arrow.icon; size: 34; color: arrow.hovered ? Theme.ink : Theme.primary }
     }
     Arrow { x: 32; icon: "caret-left"; label: "Previous"; can: viewer.index > 0; onClicked: viewer.step(-1) }

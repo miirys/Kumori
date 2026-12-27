@@ -43,6 +43,8 @@ public:
     double rttMs() const { return m_rtt; }
     // Tells the rig it is over without waiting for the answer: for when Kumori is closing.
     void sayAndLeave(const QByteArray& method, const QByteArray& address, const Headers& headers);
+    // The rig closed the connection, or it broke, after the stream had begun.
+    bool lost() const { return m_lost; }
     void stop();
     QHostAddress localAddress() const { return m_socket.localAddress(); }
     QHostAddress peerAddress() const { return m_socket.peerAddress(); }
@@ -60,6 +62,7 @@ private:
     QElapsedTimer m_sent;
     int m_count = 0;
     double m_rtt = -1;
+    bool m_lost = false;
 };
 
 } // namespace kumori

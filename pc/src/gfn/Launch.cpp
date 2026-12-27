@@ -1,5 +1,6 @@
 #include "gfn/Launch.h"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimeZone>
 #include <QUuid>
@@ -30,14 +31,25 @@ QString modeName(const Mode& m)
 
 QString Identity::clientVersion() { return u"2.0.88.129"_s; }
 
+QString rigName(const QString& gpu)
+{
+    // The card's own number comes first, whatever else the service says about the server it is in.
+    static const QRegularExpression card(u"(?<!\\d)([2-9]0[5-9]0)(?!\\d)"_s);
+    if (const auto m = card.match(gpu); m.hasMatch()) return u"RTX "_s + m.captured(1);
+    // Server cards without one, by what NVIDIA sells them as.
+    static const std::pair<QStringView, QStringView> servers[] = {{u"L40", u"RTX 4080"}, {u"A10", u"RTX 3080"}, {u"T10", u"RTX 2080"}};
+    for (const auto& [server, name] : servers) if (gpu.contains(server, Qt::CaseInsensitive)) return name.toString();
+    return QString(gpu).replace(u'_', u' ').simplified();
+}
+
 Identity Identity::of(Route r)
 {
     if (r == Route::Native) {
         return {u"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 NVIDIACEFClient/HEAD/debb5919f6 GFN-PC/2.0.88.129"_s,
-                u"NATIVE"_s, u"NVIDIA-CLASSIC"_s, u"UNKNOWN"_s, u"WINDOWS"_s, u"DESKTOP"_s, u"UNKNOWN"_s, u"windows"_s, true};
+                u"NATIVE"_s, u"NVIDIA-CLASSIC"_s, u"UNKNOWN"_s, u"WINDOWS"_s, u"DESKTOP"_s, u"UNKNOWN"_s, u"windows"_s};
     }
     return {u"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"_s,
-            u"BROWSER"_s, u"WEBRTC"_s, u"UNKNOWN"_s, u"WINDOWS"_s, u"DESKTOP"_s, u"UNKNOWN"_s, u"browser"_s, false};
+            u"BROWSER"_s, u"WEBRTC"_s, u"UNKNOWN"_s, u"WINDOWS"_s, u"DESKTOP"_s, u"UNKNOWN"_s, u"browser"_s};
 }
 
 Refusal classify(int statusCode, int http, const QString& detail)
@@ -142,7 +154,7 @@ QJsonObject sessionBody(const LaunchRequest& r, const QString& deviceId, bool cl
         {u"bitDepth"_s, r.tenBit || r.hdr ? 1 : 0},
         {u"cloudGsync"_s, false}, {u"enabledL4S"_s, false}, {u"trueHdr"_s, r.hdr}, {u"supportedHidDevices"_s, 0}, {u"profile"_s, 0},
         {u"fallbackToLogicalResolution"_s, false}, {u"chromaFormat"_s, 0}, {u"prefilterMode"_s, 0}, {u"prefilterSharpness"_s, 0},
-        {u"prefilterNoiseReduction"_s, 0}, {u"hudStreamingMode"_s, 0},
+        {u"prefilterNoiseReduction"_s, 0}, {u"hudStreamingMode"_s, native && r.finerHud ? 1 : 0},
     };
     if (!native) {
         features[u"mouseMovementFlags"_s] = 0;
@@ -182,7 +194,7 @@ QJsonObject sessionBody(const LaunchRequest& r, const QString& deviceId, bool cl
         {u"clientTimezoneOffset"_s, QDateTime::currentDateTime().offsetFromUtc() * 1000},
         {u"appLaunchMode"_s, r.gamepad ? 2 : 1},
         {u"partnerCustomData"_s, u""_s}, {u"accountLinked"_s, claim ? true : r.accountLinked},
-        {u"enablePersistingInGameSettings"_s, Identity::of(r.route).persistsSettings}, {u"userAge"_s, 26},
+        {u"enablePersistingInGameSettings"_s, r.saveSettings}, {u"userAge"_s, 26},
         {u"requestedStreamingFeatures"_s, features},
     };
     if (r.gamepad) body[u"preferredController"_s] = 2;

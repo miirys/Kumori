@@ -9,13 +9,16 @@ ShaderEffect {
     property real scrim: 0
     property real dissolve: 0
     property real dim: 0
+    property real calm: 0 // 1 behind everything, where a bright picture is held down
     readonly property real glow: 0
     property real shade: 0
     property color empty: "transparent"
     property point focal: Qt.point(0.5, 0.5)
     // How wide the picture is drawn, for decoding it no larger than that.
     property real drawn: width
+    property int lines: 0 // or how many lines to decode it at, for a picture that has to fill the height
     property bool sharp: true
+    property int crossing: 180 // how long the next one takes to cover it
     readonly property bool ready: overAmount >= 1 || underAmount >= 1
     readonly property bool failed: (flip ? a : b).status === Image.Error
 
@@ -57,7 +60,7 @@ ShaderEffect {
         target: art
         property: "overAmount"
         to: 1
-        duration: App.reduced ? 90 : 180
+        duration: App.reduced ? 90 : art.crossing
         easing.type: Easing.InOutQuad
         onFinished: art.underAmount = 0
     }
@@ -66,8 +69,8 @@ ShaderEffect {
         visible: false
         asynchronous: true
         retainWhileLoading: true
-        mipmap: !art.sharp
-        sourceSize.width: Math.ceil(art.drawn * Theme.density / 160) * 160
+        mipmap: !art.sharp || art.calm > 0
+        sourceSize: art.lines > 0 ? Qt.size(0, art.lines) : Qt.size(Math.ceil(art.drawn * Theme.density / 160) * 160, 0)
         onStatusChanged: if (status === Image.Ready) art.arrive(a, false)
     }
     Image {
@@ -75,8 +78,8 @@ ShaderEffect {
         visible: false
         asynchronous: true
         retainWhileLoading: true
-        mipmap: !art.sharp
-        sourceSize.width: a.sourceSize.width
+        mipmap: !art.sharp || art.calm > 0
+        sourceSize: a.sourceSize
         onStatusChanged: if (status === Image.Ready) art.arrive(b, false)
     }
 }

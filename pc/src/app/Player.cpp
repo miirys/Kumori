@@ -1,5 +1,7 @@
 #include "app/Player.h"
 
+#include "stream/media/Hardware.h"
+
 #include "input/StreamInput.h"
 #include "stream/media/AudioOut.h"
 #include "stream/media/PictureFeed.h"
@@ -7,6 +9,7 @@
 #include <QCoroFuture>
 #include <QCoroTimer>
 #include <QLoggingCategory>
+#include <QScreen>
 
 #include <chrono>
 
@@ -19,7 +22,7 @@ using namespace std::chrono_literals;
 
 
 // Counted up whenever the native route changes, so that one it has failed with is tried again.
-static const QString NativeRoute = QStringLiteral("4");
+static const QString NativeRoute = QStringLiteral("6");
 
 // What the service calls a game that is being updated. It also says so for a moment when it is not.
 static constexpr int Updating = 41;
@@ -57,13 +60,14 @@ Player::~Player()
     delete m_engine;
 }
 
-void Player::setPhase(Phase p, const QString& message, int queue)
+void Player::setPhase(Phase p, const QString& message, int queue, int setupMs)
 {
-    if (p == m_phase && message == m_message && queue == m_queue) return;
+    if (p == m_phase && message == m_message && queue == m_queue && setupMs == m_setupMs) return;
+    m_setupMs = setupMs;
     m_phase = p;
     m_message = message;
     m_queue = queue;
-    if (p != Phase::Ended) m_failed = false;
+    if (p != Phase::Ended) m_failed = m_takenOver = false;
     emit phaseChanged();
 }
 
@@ -80,7 +84,17 @@ void Player::note(const QString& stage, const QString& detail)
 void Player::setDisplay(QSize pixels, double hz)
 {
     if (!pixels.isEmpty()) m_displaySize = pixels;
-    if (hz > 1) m_displayHz = hz;
+    disconnect(m_refresh);
+    if (auto* screen = m_input ? m_input->screen() : nullptr)
+        m_refresh = connect(screen, &QScreen::refreshRateChanged, this, &Player::setRefresh);
+    setRefresh(hz);
+}
+
+void Player::setRefresh(double hz)
+{
+    if (hz <= 1 || hz == m_displayHz) return;
+    m_displayHz = hz;
+    if (m_asked.valid()) m_feed->setPace(m_asked.fps, hz);
 }
 
 // ---- What to ask for ----
@@ -276,7 +290,7 @@ void Player::start(const Game& g)
     if (m_session.valid()) m_known.insert(m_session.id);
     m_session = {};
     m_worked.reset();
-    m_playingSince = {};
+    m_playingSince = m_sessionSince = m_sessionEnds = {};
     m_endMark = 0;
     setPhase(Phase::Starting, m_app->isEnding() ? u"Finishing your last session"_s : u"Requesting a rig"_s);
     begin(g, [this, g](std::shared_ptr<Cloudmatch> cm, int run) { return obtainFresh(cm, run, g); });
@@ -299,6 +313,8 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     ask.accountLinked = v ? v->owned : true;
     if (!m_safe) ask.dlss = m_settings->dlss();
     ask.reflex = m_reflex = m_settings->reflex();
+    ask.saveSettings = m_settings->saveGameSettings();
+    ask.finerHud = m_settings->hudSharpness();
     ask.audioChannels = speakers();
     ask.controllers = padBitmap(m_pads->connected());
     ask.gamepad = m_pads->leading() && m_pads->connected();
@@ -312,6 +328,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
         auto modes = ladder::native(t);
         if (m_nativeCeiling) modes.removeIf([&](const Mode& m) { return m.height > m_nativeCeiling; });
         ask.route = Route::Native;
+        ask.tenBit = wantsDeep(t);
         try {
             s = co_await tryLadder(cm, run, ask, modes);
         } catch (const SessionError& e) {
@@ -321,6 +338,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     }
     if (!s.valid()) {
         ask.route = Route::Web;
+        ask.tenBit = false;
         ask.audioChannels = 2;
         s = co_await tryLadder(cm, run, ask, ladder::web(t));
     }
@@ -333,8 +351,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
 // The rig's graphics card, as a person would write it.
 QString Player::rig() const
 {
-    QString s = m_session.gpu;
-    return s.replace(u'_', u' ').simplified();
+    return rigName(m_session.gpu);
 }
 
 QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest ask, QList<Mode> modes)
@@ -393,7 +410,7 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
 
 QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s)
 {
-    int misses = 0;
+    int misses = 0, saidMs = 0;
     while (!s.ready()) {
         if (s.status < 1 || s.status > 3) throw SessionError(u"The session ended before it was ready."_s);
         if (s.adsRequired) {
@@ -403,8 +420,9 @@ QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, in
             throw SessionError(u"Your membership shows ads in the queue, which this app can\u2019t play. A paid membership skips them."_s);
         }
         const int q = s.queuePosition;
+        if (s.setupMs != saidMs) note(u"setting up"_s, u"%1 ms to go, by the service"_s.arg(saidMs = s.setupMs));
         if (q > 0) setPhase(Phase::Queued, {}, q);
-        else setPhase(Phase::Starting, u"Preparing your rig"_s);
+        else setPhase(Phase::Starting, u"Preparing your rig"_s, 0, s.setupMs);
         co_await QCoro::sleepFor(q > 10 ? 4000ms : 1500ms);
         if (run != m_run) throw Cancelled();
         try {
@@ -422,6 +440,13 @@ QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, in
     co_return s;
 }
 
+// Ten bits keep dark skies smooth, where eight fall into bands. Only the native route has them.
+bool Player::wantsDeep(Mode m) const
+{
+    const QString codec = m_codecInstead.isEmpty() ? m_settings->codec() : m_codecInstead;
+    return !m_safe && (codec == u"auto" || codec == u"hevc") && !m_settings->deepFailed() && hardware::decodesDeep(Codec::Hevc, {m.width, m.height});
+}
+
 LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> keep, std::optional<Mode> mode)
 {
     Mode t = mode ? *mode : target();
@@ -435,6 +460,8 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     r.mode = t;
     r.route = m_route;
     r.reflex = m_reflex;
+    r.finerHud = m_settings->hudSharpness();
+    r.tenBit = m_route == Route::Native && wantsDeep(t);
     r.audioChannels = m_route == Route::Native ? speakers() : 2;
     r.controllers = padBitmap(m_pads->connected());
     r.gamepad = m_pads->leading() && m_pads->connected();
@@ -513,9 +540,10 @@ void Player::connectTo(const CloudSession& s)
     c.codec = m_safe ? u"h264"_s : m_codecInstead.isEmpty() ? m_settings->codec() : m_codecInstead;
     m_mbps = m_settings->bitrate();
     c.kbps = bitrateKbps(m, m_mbps);
+    c.deep = m_deep = s.tenBit && s.transport == Transport::Nvst && wantsDeep(m);
     c.audioChannels = speakers();
     c.displayHz = m_displayHz;
-    c.muted = m_muted;
+    c.volume = loudness();
     c.feed = m_feed;
     c.way = m_way;
     note(u"connect"_s, u"%1, %2"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s));
@@ -532,14 +560,21 @@ void Player::connectTo(const CloudSession& s)
     connect(e, &StreamEngine::timeWarning, this, &Player::sessionEnds);
     connect(e, &StreamEngine::stopped, this, [this, e](const QString& words, const QString& detail, Ending how) {
         if (e != m_engine) return;
+        if (how == Ending::Taken) {
+            taken(detail);
+            return;
+        }
         // A paused session is still there to go back to. One that is over before its first picture
         // never started.
         end(words, detail, how != Ending::Over || !m_liveSince.isValid(), how != Ending::Paused);
     });
     m_pads->setPointerSpeed(m_settings->mouseSpeed());
-    m_pads->play(e->input());
+    m_pads->play(e->input(), true);
     m_lastPresented = 0;
     m_lastPresentedAt = 0;
+    m_lastPackets = 0;
+    m_packetsAt = m_clock.elapsed() / 1000.0;
+    m_unlisted = 0;
     m_ticker.start();
     // A session picked up from the list is already running: its rig answers fast or not at all.
     m_watchdog.start(m_resumed && !m_everLive ? 40000 : SignalingPolicy().preOfferMs + 10000);
@@ -555,7 +590,9 @@ void Player::goLive()
     m_everLive = true;
     m_liveSince = m_pictureSince = QDateTime::currentDateTimeUtc();
     if (!m_playingSince.isValid()) m_playingSince = m_liveSince;
+    if (!m_resumed && !m_sessionSince.isValid()) m_sessionSince = m_liveSince;
     m_worked = std::pair(m_route, m_asked);
+    m_workedDeep = m_deep;
     // The next game starts the way that worked.
     if (m_route == Route::Native && m_settings->value("nativeWay").toInt() != m_way) m_settings->keep("nativeWay", m_way);
     m_waysTried = 0;
@@ -564,6 +601,7 @@ void Player::goLive()
     m_shortfallWords.clear();
     m_idle = IdleClock(m_settings->idleMinutes(), m_clock.elapsed() / 1000.0);
     note(u"playing"_s);
+    m_pads->setPaused(m_menuOpen);
     setPhase(Phase::Live);
     // What there is to say about this launch comes before the hint.
     if (!m_pending.isEmpty()) emit notice(std::exchange(m_pending, {}));
@@ -594,6 +632,7 @@ void Player::checkPointer()
 
 void Player::sessionEnds(int seconds)
 {
+    m_sessionEnds = QDateTime::currentDateTimeUtc().addSecs(seconds);
     const int mark = SessionEnd::mark(seconds);
     if (!mark || (m_endMark && mark >= m_endMark)) return;
     m_endMark = mark;
@@ -644,10 +683,15 @@ void Player::tick()
         }
         return;
     }
+    // Nobody plays a game that is not there to be seen, so nothing below counts meanwhile.
+    if (quiet(s, now)) return;
     judge(now);
     if (m_ticks % 15 == 0) {
         const auto [came, drawn] = m_feed->evenness();
         qCInfo(playerLog).noquote() << u"evenness: came late %1, longest %2 ms | drawn late %3, longest %4 ms | display %5 Hz"_s.arg(came.late).arg(came.longestMs, 0, 'f', 1).arg(drawn.late).arg(drawn.longestMs, 0, 'f', 1).arg(m_displayHz, 0, 'f', 2);
+        // The middle one and what one in twenty exceeds.
+        const auto [waits, ages] = m_feed->waits();
+        qCInfo(playerLog).noquote() << u"here: decoding %1 ms | decoded to drawn %2, %3 ms | first packet to drawn %4, %5 ms"_s.arg(s.decodeMs, 0, 'f', 1).arg(waits.middle, 0, 'f', 1).arg(waits.high, 0, 'f', 1).arg(ages.middle, 0, 'f', 1).arg(ages.high, 0, 'f', 1);
     }
     checkPointer();
 
@@ -692,6 +736,71 @@ void Player::tick()
         emit notice(u"GeForce NOW is sending %1 for this game, not %2"_s.arg(linesName(s.height), linesName(m_asked.height)));
 }
 
+bool Player::quiet(const StreamStats& s, double now)
+{
+    if (s.packetsReceived != m_lastPackets) {
+        m_lastPackets = s.packetsReceived;
+        m_packetsAt = now;
+        m_unlisted = 0;
+        return false;
+    }
+    if (now - m_packetsAt < 2) return false;
+    m_health.reset();
+    if (!m_asking) askWhoPlays();
+    return true;
+}
+
+// The rig need not say that another device has taken the game: the pictures simply stop. The
+// server knows. When it can be reached from here and has the game running, this device's
+// connection is fine and the pictures are going somewhere else.
+QCoro::Task<void> Player::askWhoPlays()
+{
+    m_asking = true;
+    const QPointer self(this);
+    const int run = m_run;
+    const QString id = m_session.id;
+    const auto packets = m_lastPackets;
+    const auto status = co_await m_app->askAbout(id);
+    if (!self) co_return;
+    if (run == m_run && m_engine && m_phase == Phase::Live && m_engine->packetsReceived() == packets) {
+        const double silent = m_clock.elapsed() / 1000.0 - m_packetsAt;
+        const bool letGo = m_engine->letGo();
+        if (silent >= 2) {
+            note(u"quiet"_s, u"%1 s, the session is %2, the rig has %3"_s.arg(silent, 0, 'f', 1).arg(status ? QString::number(*status) : u"unknown"_s, letGo ? u"hung up"_s : u"not hung up"_s));
+            const bool paused = status && *status >= 4 && *status <= 6;
+            if (status && *status >= 1 && *status <= 3) {
+                m_unlisted = 0;
+                // The way for the pictures alone can fail for some seconds too, and comes back.
+                if (letGo || silent >= 12) taken(u"the session runs on without us"_s);
+            } else if (status && ++m_unlisted >= 2) {
+                if (paused) end(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"listed as paused"_s, true, false);
+                else end(u"The rig ended the stream."_s, u"no longer listed"_s, false);
+            }
+        }
+    }
+    co_await QCoro::sleepFor(1500ms);
+    if (self) m_asking = false;
+}
+
+// The game is the other device's now. It is left alone until the player asks for it back, or the
+// two would take it from each other in turn.
+void Player::taken(const QString& detail)
+{
+    if (m_phase == Phase::None || m_phase == Phase::Ended) return;
+    note(u"taken over"_s, detail);
+    if (m_pictureSince.isValid()) m_app->addPlayed(m_game, int(m_pictureSince.secsTo(QDateTime::currentDateTimeUtc())));
+    m_pictureSince = {};
+    ++m_run;
+    if (m_engine) m_engine->handOver();
+    stopEngine();
+    setMenuOpen(false);
+    m_failed = m_takenOver = true;
+    m_phase = Phase::Ended;
+    m_message = u"The session was taken over by another device."_s;
+    emit phaseChanged();
+    m_app->refreshSessions();
+}
+
 void Player::judge(double now)
 {
     // Signing in and loading run at any rate, and the first seconds are uneven on every stream.
@@ -730,12 +839,44 @@ bool Player::timeLow() const
 
 QString Player::playedFor() const { return m_liveSince.isValid() ? playtime::label(double(m_playingSince.secsTo(QDateTime::currentDateTimeUtc()))) : QString(); }
 
+// The longest one session may last: what NVIDIA's membership page gives for each plan.
+static double longestSession(const QString& tier) { return 3600.0 * (tier == u"Ultimate" ? 8 : tier == u"Performance" || tier == u"Founders" ? 6 : tier == u"Free" ? 1 : 0); }
+
+std::optional<double> Player::sessionSeconds() const
+{
+    if (!m_liveSince.isValid()) return std::nullopt;
+    const auto now = QDateTime::currentDateTimeUtc();
+    if (m_sessionEnds.isValid()) return std::max(0.0, double(now.secsTo(m_sessionEnds)));
+    const double most = longestSession(m_app->tier());
+    if (!most || !m_sessionSince.isValid()) return std::nullopt;
+    return std::max(0.0, most - double(m_sessionSince.secsTo(now)));
+}
+
+QString Player::sessionLeft() const
+{
+    const auto s = sessionSeconds();
+    return s ? playtime::label(*s) : QString();
+}
+
+double Player::sessionUsed() const
+{
+    const auto s = sessionSeconds();
+    const double most = longestSession(m_app->tier());
+    return s && most ? std::clamp(1 - *s / most, 0.0, 1.0) : 0;
+}
+
+bool Player::sessionLow() const
+{
+    const auto s = sessionSeconds();
+    return s && *s < 1800;
+}
+
 void Player::setMenuOpen(bool open)
 {
     if (open && m_phase != Phase::Live) return;
     if (open == m_menuOpen) return;
     m_menuOpen = open;
-    m_pads->setPaused(open);
+    m_pads->setPaused(open || m_phase != Phase::Live);
     touched();
     emit menuChanged();
 }
@@ -744,8 +885,22 @@ void Player::setMuted(bool on)
 {
     if (on == m_muted) return;
     m_muted = on;
-    if (m_engine) m_engine->setMuted(on);
+    setLoudness();
     emit mutedChanged();
+}
+
+void Player::setAway(bool on)
+{
+    if (std::exchange(m_away, on) == on) return;
+    m_feed->setAway(on);
+    setLoudness();
+}
+
+float Player::loudness() const { return m_muted || (m_away && m_settings->muteAway()) ? 0.f : float(m_settings->volume()) / 100.f; }
+
+void Player::setLoudness()
+{
+    if (m_engine) m_engine->setVolume(loudness());
 }
 
 void Player::refreshPicture()
@@ -755,6 +910,16 @@ void Player::refreshPicture()
 
 void Player::changeStream(int lines, int fps, int mbps)
 {
+    // The picture stays, so what was chosen for it does too: it may not be what the display made of it.
+    if (QSize(lines, fps) == asked()) {
+        m_settings->setBitrate(mbps);
+        if (mbps == m_mbps) return;
+        setMenuOpen(false);
+        if (!m_session.ready() || (m_phase != Phase::Live && m_phase != Phase::Connecting)) return;
+        m_pending.clear();
+        reconnect(u"Changing the bitrate"_s, m_asked);
+        return;
+    }
     const bool same = lines == m_settings->lines() && fps == m_settings->fps();
     m_settings->setBitrate(mbps);
     m_settings->setLines(lines);
@@ -826,6 +991,13 @@ bool Player::fallBack(const QString& detail)
 {
     if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
     if (!m_resumed && !m_fresh) return false;
+    // Try the new mode with eight bits before giving up on its size or rate.
+    if (m_deep && m_answered && m_session.ready() && (!m_worked || !m_workedDeep)) {
+        note(u"native failed"_s, detail);
+        m_settings->setDeepFailed();
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
     // Going back to a rig that has streamed this way before. After a drop the network is the likely
     // cause, and 1080p would be a worse picture for nothing. After a change of mode, the one that
     // did play is the one to go back to.
@@ -1076,7 +1248,7 @@ void Player::finish()
     m_codecInstead.clear();
     m_pending.clear();
     m_warned.clear();
-    m_liveSince = m_pictureSince = m_playingSince = {};
+    m_liveSince = m_pictureSince = m_playingSince = m_sessionSince = m_sessionEnds = {};
     m_worked.reset();
     m_endMark = 0;
     // Muting is for the game on screen. The next one starts with its sound on.
@@ -1103,16 +1275,19 @@ void Player::checkSettled()
     if (m_shutting && m_ending == 0 && (!m_closing.isValid() || m_closing.isFinished())) emit quitReady();
 }
 
-void Player::showFixture(Phase phase, const QString& message, int queue, const Game& g, const StreamStats& s, bool failed)
+void Player::showFixture(Phase phase, const QString& message, int queue, const Game& g, const StreamStats& s, bool failed, bool takenOver)
 {
     m_game = g;
     m_stats = s;
+    m_session.gpu = phase == Phase::Live ? u"4080h / L40S"_s : QString();
     m_asked = {s.width, s.height, s.targetFps};
     m_phase = phase;
     m_message = message;
     m_queue = queue;
+    m_setupMs = phase == Phase::Starting ? 20000 : -1;
     m_failed = failed;
-    if (phase == Phase::Live) m_liveSince = m_playingSince = QDateTime::currentDateTimeUtc().addSecs(-3900);
+    m_takenOver = takenOver;
+    if (phase == Phase::Live) m_liveSince = m_playingSince = m_sessionSince = QDateTime::currentDateTimeUtc().addSecs(-3900);
     emit gameChanged();
     emit phaseChanged();
     emit statsChanged();

@@ -49,6 +49,7 @@ void InputCore::setLink(std::shared_ptr<InputLink> link)
     if (link == m_link)
         return;
     releaseHeld();
+    m_pending.clear();
     m_link = std::move(link);
     m_rig.reset();
     if (m_link)
@@ -90,7 +91,7 @@ void InputCore::setKeyboardGrab(bool on)
 
 void InputCore::typeText(const std::string& utf8)
 {
-    if (m_rig && m_rig->ready())
+    if (m_rig && m_rig->ready() && m_pending.empty())
         m_rig->text(utf8);
 }
 
@@ -98,8 +99,8 @@ void InputCore::tap(std::uint16_t vk)
 {
     if (!m_rig || !m_rig->ready())
         return;
-    m_rig->key(vk, 0, true);
-    m_rig->key(vk, 0, false);
+    send({.key = vk, .down = true});
+    send({.key = vk});
 }
 
 void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes)
@@ -199,7 +200,7 @@ void InputCore::button(MouseButton button, bool down)
         if (m_lingerUntil && down)
             m_lookFrom = m_at;
     }
-    m_rig->button(button, down);
+    send({.button = button, .down = down});
     m_events.activity();
 }
 
@@ -232,7 +233,7 @@ void InputCore::key(std::uint32_t linuxCode, char latin, bool down, std::uint32_
         stopLingering();
         if (own && std::ranges::none_of(m_keys, [own](auto held) { return modifierOf(held) == own; }))
             m_modifiers &= ~own;
-        m_rig->key(vk, m_modifiers & ~own, false);
+        send({.key = vk, .modifiers = std::uint16_t(m_modifiers & ~own)});
         return;
     }
     if (!m_active || m_keys.contains(vk))
@@ -258,7 +259,33 @@ void InputCore::press(std::uint16_t vk)
     const std::uint16_t own = modifierOf(vk);
     m_keys.insert(vk);
     m_modifiers |= own;
-    m_rig->key(vk, m_modifiers & ~own, true);
+    send({.key = vk, .modifiers = std::uint16_t(m_modifiers & ~own), .down = true});
+}
+
+void InputCore::send(Change change)
+{
+    // A press that never reached the rig needs no release. Don't play back old clicks.
+    if (!change.down) {
+        const auto press = std::ranges::find_if(m_pending, [&](const Change& c) {
+            return c.down && c.key == change.key && c.button == change.button;
+        });
+        if (press != m_pending.end()) {
+            m_pending.erase(press);
+            return;
+        }
+    }
+    m_pending.push_back(change);
+    retry();
+}
+
+void InputCore::retry()
+{
+    while (!m_pending.empty() && m_rig->ready()) {
+        const auto& c = m_pending.front();
+        if (!(c.button ? m_rig->button(*c.button, c.down) : m_rig->key(c.key, c.modifiers, c.down)))
+            break;
+        m_pending.pop_front();
+    }
 }
 
 void InputCore::locksChanged(std::uint8_t state)
@@ -271,6 +298,9 @@ void InputCore::locksChanged(std::uint8_t state)
 std::optional<InputCore::Clock::time_point> InputCore::flush(Clock::time_point now)
 {
     std::optional<Clock::time_point> again;
+    retry();
+    if (!m_pending.empty())
+        again = now + kRetry;
     if (m_rig && !m_active && !m_menuOpen && m_focused) {
         update(); // the rig may have said hello since
         if (!m_active)
@@ -319,6 +349,7 @@ void InputCore::update()
         m_active = active;
         m_pointerDirty = true;
         m_backend.grabKeyboard(active && m_grab);
+        m_backend.hurry(active);
         m_events.activeChanged(active);
         if (active) {
             m_sentLocks.reset();
@@ -407,13 +438,13 @@ void InputCore::showPointer()
 
 void InputCore::releaseHeld()
 {
-    if (m_rig && m_rig->ready()) {
+    if (m_rig) {
         for (const auto vk : m_keys) {
             m_modifiers &= ~modifierOf(vk);
-            m_rig->key(vk, m_modifiers, false);
+            send({.key = vk, .modifiers = m_modifiers});
         }
         for (const auto button : m_buttons)
-            m_rig->button(button, false);
+            send({.button = button});
     }
     m_keys.clear();
     m_buttons.clear();

@@ -133,6 +133,7 @@ void AppModel::useFixtures(const QString& state)
         Membership m;
         m.tier = u"Ultimate"_s;
         m.hoursLeft = 86;
+        m.hoursTotal = 115;
         m_membership = m;
         m_membershipAt = QDateTime::currentDateTimeUtc();
         m_regions = {{u"EU Central"_s, u"https://eu-central.example"_s}, {u"EU West"_s, u"https://eu-west.example"_s}, {u"US East"_s, u"https://us-east.example"_s}, {u"US West"_s, u"https://us-west.example"_s}};

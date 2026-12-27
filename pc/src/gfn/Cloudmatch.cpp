@@ -362,6 +362,7 @@ CloudSession Cloudmatch::parse(const J& j, const QString& base)
     out.controlBase = base;
     for (const J& where : {s, s["seatSetupInfo"], s["sessionProgress"], s["progressInfo"]}) {
         if (out.queuePosition <= 0) out.queuePosition = int(where["queuePosition"].integer().value_or(0));
+        for (const char* k : {"seatSetupEta", "eta"}) if (out.setupMs <= 0) out.setupMs = int(where[k].integer().value_or(0));
     }
     out.serverHost = signal["ip"].firstString();
     if (out.serverHost.isEmpty()) out.serverHost = hostName(path(signal));
@@ -401,6 +402,8 @@ CloudSession Cloudmatch::parse(const J& j, const QString& base)
         if (!server.urls.isEmpty()) out.ice << server;
     }
     out.gpu = s["gpuType"].string();
+    out.finerHud = s["finalizedStreamingFeatures"]["hudStreamingMode"].integer().value_or(0) == 1;
+    out.tenBit = s["finalizedStreamingFeatures"]["bitDepth"].integer().value_or(0) == 1;
     out.modeFromServer = s["monitorSettings"].at(0).isObject();
     const J monitor = out.modeFromServer ? s["monitorSettings"].at(0) : s["sessionRequestData"]["clientRequestMonitorSettings"].at(0);
     out.mode = {int(monitor["widthInPixels"].integer().value_or(0)), int(monitor["heightInPixels"].integer().value_or(0)), int(monitor["framesPerSecond"].integer().value_or(0))};

@@ -1,13 +1,14 @@
 import QtQuick
 import Kumori
 
-// Rows under one heading.
+// Rows under one heading, on one surface.
 Column {
     id: group
     property string title
-    property int order: 0
+    property color ground: "#13ffffff" // none on glass, which is a surface already
+    default property alias rows: list.data
     width: parent ? parent.width : 0
-    spacing: 4
+    spacing: 12
     Words {
         visible: group.title !== ""
         x: 28
@@ -15,10 +16,13 @@ Column {
         size: Theme.caption
         weight: Font.DemiBold
         color: Theme.tertiary
-        bottomPadding: 8
-        opacity: come.value
         Accessible.role: Accessible.Heading
-        Spring { id: come; to: 0; response: App.reduced ? 0.09 : 0.62; damping: 1 }
-        Timer { interval: App.reduced ? 1 : 100 + 45 * Math.min(group.order, 10); running: true; onTriggered: come.to = 1 }
+    }
+    Rectangle {
+        width: parent.width
+        height: list.height
+        radius: Theme.panelRadius
+        color: group.ground
+        Column { id: list; width: parent.width }
     }
 }

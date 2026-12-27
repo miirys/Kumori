@@ -26,7 +26,9 @@ On Apple TV:
 
 On Linux and Windows:
 
-- Mouse and keyboard, or a gamepad layout with larger tiles
+- Mouse and keyboard, or a controller for all of it, with larger tiles on a television
+- Game filters over the stream, such as sharpening and colour, with profiles you can share as text
+- Keeps the graphics settings you change in a game, or starts from NVIDIA's each time
 - A mouse pointer drawn on your own computer, so it moves without stream delay
 
 ## Install
@@ -45,14 +47,14 @@ Get the files from the [latest release](https://github.com/miirys/Kumori/release
 
 ```nix
 {
-  inputs.kumori.url = "github:miirys/Kumori/v1.6.0?dir=pc";
+  inputs.kumori.url = "github:miirys/Kumori/v1.7.0";
   # in your system's modules:
   #   inputs.kumori.nixosModules.default
   #   { programs.kumori.enable = true; }
 }
 ```
 
-With Home Manager, use `homeModules.default` instead. To try it once: `nix run "github:miirys/Kumori/v1.6.0?dir=pc"`.
+With Home Manager, use `homeModules.default` instead. To try it once: `nix run github:miirys/Kumori/v1.7.0`.
 
 **Other Linux distributions:** `flatpak install --user Kumori-*-linux-x86_64.flatpak`. A coding agent can do all of it for you: give it [this prompt](pc/packaging/linux-setup-prompt.md).
 

@@ -4,7 +4,7 @@ import Kumori
 // The game's own art behind the waiting and ended screens, held still and dimmed.
 Item {
     Rectangle { anchors.fill: parent; color: Theme.canvas }
-    Art { anchors.fill: parent; opacity: 0.55; source: App.player.game.valid ? App.player.game.hero || App.player.game.card : ""; drawn: Theme.w }
+    Art { anchors.fill: parent; opacity: 0.55; calm: 1; source: App.player.game.valid ? App.player.game.hero || App.player.game.card : ""; drawn: Theme.w }
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {

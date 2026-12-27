@@ -35,6 +35,7 @@ void Pads::run()
     }
     while (!m_quit) {
         bool changed = false;
+        int wait;
         {
             std::scoped_lock hold(m_lock);
             SDL_Event e;
@@ -58,15 +59,18 @@ void Pads::run()
                 read(d);
                 step(d, now);
             }
+            // A thousand reads a second while a game has them, a display's worth for the interface,
+            // and only a look for new ones when there are none.
+            wait = m_devices.empty() ? 250 : m_playing ? 1 : 6;
         }
         if (changed) QMetaObject::invokeMethod(this, &Pads::publish, Qt::QueuedConnection);
-        // A thousand reads a second while a game has them, a display's worth for the interface,
-        // and only a look for new ones when there are none.
-        const int wait = m_devices.empty() ? 250 : m_playing ? 1 : 6;
         std::this_thread::sleep_for(std::chrono::milliseconds(wait));
     }
     std::scoped_lock hold(m_lock);
-    for (auto& [id, d] : m_devices) SDL_CloseGamepad(d.pad);
+    for (auto& [id, d] : m_devices) {
+        SDL_RumbleGamepad(d.pad, 0, 0, 0);
+        SDL_CloseGamepad(d.pad);
+    }
     m_devices.clear();
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }
@@ -114,10 +118,15 @@ void Pads::close(std::uint32_t id)
     if (it == m_devices.end()) return;
     const int slot = it->second.slot;
     const QString name = it->second.name;
+    SDL_RumbleGamepad(it->second.pad, 0, 0, 0);
     SDL_CloseGamepad(it->second.pad);
     m_devices.erase(it);
     m_slots = mask();
     if (slot < 0) return;
+    if (slot == m_watched) {
+        m_watched = -1;
+        if (m_watch) emit stateChanged(slot, 0, 0, 0, 0, 0, 0, 0);
+    }
     if (m_playing) {
         m_sender.state(slot, mask(), {});
         emit notice(u"%1 disconnected"_s.arg(name));
@@ -154,19 +163,21 @@ void Pads::read(Device& d)
     s.ly = up(axis(SDL_GAMEPAD_AXIS_LEFTY));
     s.rx = axis(SDL_GAMEPAD_AXIS_RIGHTX);
     s.ry = up(axis(SDL_GAMEPAD_AXIS_RIGHTY));
-    applyDeadZone(s.lx, s.ly);
-    applyDeadZone(s.rx, s.ry);
+    applyDeadZone(s.lx, s.ly, m_deadZone);
+    applyDeadZone(s.rx, s.ry, m_deadZone);
     d.raw = s;
 }
 
 void Pads::step(Device& d, std::int64_t now)
 {
     PadState s = d.raw;
-    if (d.gate.moved(s)) {
+    const bool moved = d.gate.moved(s);
+    if (moved) {
         if (!m_leadingSeen.exchange(true)) QMetaObject::invokeMethod(this, [this] { setLeading(true); }, Qt::QueuedConnection);
         if (m_playing) emit activity();
     }
-    if (m_watch) emit stateChanged(d.slot, s.buttons, s.lx / 32767.0, s.ly / 32767.0, s.rx / 32767.0, s.ry / 32767.0, s.lt / 255.0, s.rt / 255.0);
+    if (d.slot >= 0 && (moved || m_watched < 0)) m_watched = d.slot;
+    if (m_watch && m_watched >= 0 && d.slot == m_watched) emit stateChanged(d.slot, s.buttons, s.lx / 32767.0, s.ly / 32767.0, s.rx / 32767.0, s.ry / 32767.0, s.lt / 255.0, s.rt / 255.0);
     if (!m_playing) {
         steer(d, now);
         return;
@@ -216,7 +227,10 @@ void Pads::steer(Device& d, std::int64_t now)
     std::uint16_t b = d.raw.buttons;
     constexpr int far = 18000, near = 11000;
     const auto stick = [&](int v, std::uint16_t bit) { if (v > (d.navDown & bit ? near : far)) b |= bit; };
-    if (std::abs(d.raw.lx) > std::abs(d.raw.ly)) {
+    // A stick held diagonally must not start a fresh press with every little wobble.
+    const int x = std::abs(d.raw.lx), y = std::abs(d.raw.ly);
+    const int margin = d.navDown & (pad::Left | pad::Right) ? -3000 : d.navDown & (pad::Up | pad::Down) ? 3000 : 0;
+    if (x > y + margin) {
         stick(d.raw.lx, pad::Right);
         stick(-d.raw.lx, pad::Left);
     } else {
@@ -240,7 +254,8 @@ void Pads::steer(Device& d, std::int64_t now)
         for (const auto& [bit, key] : keys) if (b & bit & arrows) emit navigate(key, true, true);
     }
     d.navDown = b;
-    if (d.raw.ry) emit scrolled(-d.raw.ry / 32767.0);
+    d.scrolling = std::abs(d.raw.ry) > (d.scrolling ? 4000 : 6000);
+    if (d.scrolling) emit scrolled(-d.raw.ry / 32767.0);
 }
 
 void Pads::setPointer(bool on, bool say)
@@ -252,12 +267,12 @@ void Pads::setPointer(bool on, bool say)
     if (say) emit notice(on ? u"Mouse mode is on: move with the left stick, click with A, and click both sticks to go back"_s : u"Mouse mode is off"_s);
 }
 
-void Pads::play(std::shared_ptr<InputLink> link)
+void Pads::play(std::shared_ptr<InputLink> link, bool paused)
 {
     std::scoped_lock hold(m_lock);
     m_sender.setLink(std::move(link));
     m_playing = true;
-    m_paused = false;
+    m_paused = paused;
     const auto now = nowMs();
     for (auto& [id, d] : m_devices) {
         // The A that pressed Play is not the game's.
@@ -265,7 +280,7 @@ void Pads::play(std::shared_ptr<InputLink> link)
         d.menu = {};
         d.sent = {};
         d.sentAt = 0;
-        d.navDown = 0;
+        if (!paused) d.navDown = 0;
         if (d.raw.buttons & pad::Start) {
             d.menu.press(now, true);
             d.sent.buttons = 0x0800;
@@ -309,15 +324,17 @@ void Pads::setPaused(bool paused)
 void Pads::rumble(int slot, double low, double high, int ms)
 {
     std::scoped_lock hold(m_lock);
-    if (!m_playing || m_paused) return;
-    const auto level = [](double v) { return Uint16(std::clamp(v, 0.0, 1.0) * 65535); };
+    if (slot < 0 || !m_playing || m_paused) return;
+    const auto level = [this](double v) { return Uint16(std::clamp(v, 0.0, 1.0) * m_strength * 65535); };
     for (auto& [id, d] : m_devices) if (d.slot == slot) SDL_RumbleGamepad(d.pad, level(low), level(high), Uint32(ms));
 }
 
 void Pads::shake(int slot)
 {
     std::scoped_lock hold(m_lock);
-    for (auto& [id, d] : m_devices) if (d.slot == slot) SDL_RumbleGamepad(d.pad, 40000, 30000, 350);
+    if (slot < 0 || m_playing) return;
+    const double strength = m_strength;
+    for (auto& [id, d] : m_devices) if (d.slot == slot && d.rumbles) SDL_RumbleGamepad(d.pad, Uint16(40000 * strength), Uint16(30000 * strength), 350);
 }
 
 void Pads::watch(bool on) { m_watch = on; }

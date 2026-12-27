@@ -1,0 +1,26 @@
+## Files
+
+- `Kumori-1.7.0-windows-setup.exe`: Windows 10 and 11
+- `Kumori-1.7.0-windows-x64.zip`: the same without an installer. Unpack it and run `kumori.exe`
+- `Kumori-1.7.0-linux-x86_64.flatpak`: Linux. `flatpak install --user Kumori-1.7.0-linux-x86_64.flatpak`
+- `linux-setup-prompt.md`: paste it into a coding agent to have Kumori installed on Linux
+- `Kumori-1.7.0-tvos-unsigned.ipa`: Apple TV, tvOS 17 or newer. It has to be sideloaded
+- `KumoriLink-0.3.3.apk`: the Android box that relays controllers to the Apple TV
+
+NixOS: `nix run github:miirys/Kumori/v1.7.0`. The README has the module.
+
+Windows asks about the unsigned file once: More info, then Run anyway.
+
+## Linux and Windows
+
+- A new look: liquid glass, wide tiles with each game's own logo, a background that follows the game you're looking at, and a new opening
+- Overlay, a new tab in the menu while you play: the game steps back into a frame and you set filters such as sharpening, colour and contrast beside it. Keep profiles, copy one as text and paste it into someone else's Kumori
+- Save Game Settings keeps the graphics changes you make in a game for next time. Turn it off to start from NVIDIA's settings each time, which helps on a shared account
+- The stats are one list you can read, with your rig by its usual name
+- Settings are sorted again, with your playtime and account at the foot
+- A controller reaches everything, and the shoulder buttons change tabs
+- The video keeps up better: less delay, fewer uneven frames, cleaner colour edges and 10-bit colour where your screen has it
+
+## Not tested yet
+
+- Native video on Windows

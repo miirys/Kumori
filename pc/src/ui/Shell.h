@@ -4,6 +4,7 @@
 #include "app/Discord.h"
 #include "app/Player.h"
 #include "app/Shortcuts.h"
+#include "core/Filters.h"
 #include "core/Settings.h"
 #include "input/StreamInput.h"
 #include "pads/Pads.h"
@@ -14,6 +15,11 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTimer>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
 
 class QQmlEngine;
 class QJSEngine;
@@ -28,6 +34,7 @@ class Shell : public QObject {
     QML_SINGLETON
     Q_PROPERTY(kumori::AppModel* model READ model CONSTANT)
     Q_PROPERTY(kumori::Settings* settings READ settings CONSTANT)
+    Q_PROPERTY(kumori::Filters* filters READ filters CONSTANT)
     Q_PROPERTY(kumori::Player* player READ player CONSTANT)
     Q_PROPERTY(kumori::Pads* pads READ pads CONSTANT)
     Q_PROPERTY(kumori::Shortcuts* shortcuts READ shortcuts CONSTANT)
@@ -63,6 +70,7 @@ public:
 
     AppModel* model() { return &m_model; }
     Settings* settings() { return &m_settings; }
+    Filters* filters() { return &m_filters; }
     Player* player() { return &m_player; }
     Pads* pads() { return &m_pads; }
     Shortcuts* shortcuts() { return &m_shortcuts; }
@@ -96,6 +104,7 @@ public:
     void attach(QQuickWindow* window);
 
     // Moves focus from where it is to the nearest thing in that direction inside `scope`.
+    Q_INVOKABLE void still(); // the pointer counts as moving again only once it does
     Q_INVOKABLE bool move(QQuickItem* scope, int key);
     // The first thing in `scope` that takes focus.
     Q_INVOKABLE bool enter(QQuickItem* scope);
@@ -113,6 +122,7 @@ public:
     // by itself once it has been.
     Q_INVOKABLE bool leaving();
     Q_INVOKABLE void stay() { nudge(); }
+    Q_INVOKABLE bool atRest() const;
 
 signals:
     void modeChanged();
@@ -141,8 +151,15 @@ private:
     void tellDiscord();
     void nudge();
     void sleepIfIdle();
+    void checkView();
+    void catchUp();
+    void watchReturn(qint64 away);
+    void swapped();
+    enum Part { Between, Sync, Draw, Swap };
+    void reached(Part part);
 
     Settings m_settings;
+    Filters m_filters{&m_settings};
     AppModel m_model;
     Pads m_pads;
     Player m_player;
@@ -161,6 +178,23 @@ private:
     QElapsedTimer m_moved;
     QTimer m_slowed, m_still;
     QString m_startPage, m_windowed;
+    // Coming back from another window or desktop.
+    QElapsedTimer m_left;
+    bool m_shown = false, m_hidden = false;
+    int m_putOff = 0;
+    QTimer m_catchUp;
+    // How the frames after it come, for the log. The render thread counts them.
+    struct Return {
+        std::atomic<bool> on{false}, live{false}, moves{false};
+        std::atomic<qint64> late{0}; // nanoseconds from which a frame counts as late
+        std::mutex lock;             // the rest
+        std::chrono::steady_clock::time_point last{}, at{};
+        std::array<qint64, 4> parts{}, slowest{}; // of this frame, and of the late ones together
+        bool moved = false;
+        int frames = 0, missed = 0;
+        qint64 worst = 0, away = 0;
+        qint64 shown = 0, dropped = 0; // the stream's totals
+    } m_return;
 };
 
 } // namespace kumori

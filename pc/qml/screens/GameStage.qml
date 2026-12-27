@@ -49,11 +49,17 @@ Item {
         readonly property size size: Qt.size(width, height)
         readonly property real radius: stage.fromTile ? Theme.artRadius * 1.04 * (1 - stage.g1) : 0
         readonly property variant tile: small
-        readonly property variant hero: large
+        readonly property variant hero: stage.taken ? large : small
         readonly property real tileAspect: small.implicitHeight > 0 ? small.implicitWidth / small.implicitHeight : 0
-        readonly property real heroAspect: large.implicitHeight > 0 ? large.implicitWidth / large.implicitHeight : 0
-        property real heroAmount: 0
-        Behavior on heroAmount { enabled: large.late; NumberAnimation { duration: App.reduced ? 90 : 180; easing.type: Easing.InOutQuad } }
+        readonly property real heroAspect: stage.taken && large.implicitHeight > 0 ? large.implicitWidth / large.implicitHeight : 0
+        readonly property real held: stage.fromTile ? Theme.lean + (0.5 - Theme.lean) * stage.g1 : 0.5
+        // A screenshot in its place is not what the tile shows, so it comes and goes on the way.
+        readonly property real heroAmount: stage.sharp * (stage.stood && stage.fromTile ? eased(stage.g1 / 0.5) : 1)
+        function eased(x) { const t = Math.min(1, x); return t * t * (3 - 2 * t); }
+        // Until then the tile's picture goes softly out of focus as it grows, instead of coarse.
+        readonly property real blurred: App.rich ? stage.g1 * stage.g1 * (3 - 2 * stage.g1) * stage.vague : 0
+        // A tile's art is as bright as it likes, and the page's is held down.
+        readonly property real calm: stage.fromTile ? stage.g1 : 1
         readonly property real grow: stage.g1
         readonly property real dim: 0.62 * Math.max(0, Math.min(1, stage.motion.below)) * stage.g1
         readonly property real scrolled: App.reduced ? 0 : Math.max(0, stage.motion.scroll)
@@ -65,15 +71,109 @@ Item {
         readonly property real keep: stage.motion.sinks ? stage.motion.sinkCover : 1
     }
     // The tile's own picture is there from the first frame; the full one covers it when it is in.
-    Image { id: small; visible: false; asynchronous: false; source: stage.game ? stage.game.card : ""; sourceSize.width: Math.ceil(587 * 1.04 * Theme.density / 60) * 60 }
+    Image {
+        id: small
+        visible: false
+        mipmap: true // as the tile has it: they share one texture
+        asynchronous: true
+        source: stage.game ? stage.game.card : ""
+        sourceSize.width: Theme.wideSource(Theme.artHeight(Theme.w))
+    }
+
+    // ---- The full picture ----
+
+    // Between pages this one gets the picture of the game being looked at, so that it is there
+    // before the click. There is only ever one, and looking elsewhere drops it.
+    property var next: null
+    readonly property var whose: !motion.artVisible && next ? next : game
+    readonly property string wanted: whose ? whose.hero : ""
+    // One that fails is asked for once more, and then a screenshot stands in for it.
+    property int attempt: 0
+    property string failing // what the attempts are for
+    readonly property string spare: whose && whose.screenshots.length > 0 ? whose.screenshots[0].replace("w=1280", "w=3840") : ""
+    readonly property bool stood: attempt === 2 && failing === wanted
+    // The mark at the end is not sent. Without it the failed one is handed out again for as long as
+    // something else holds on to it.
+    readonly property string address: attempt === 0 || failing !== wanted ? wanted : attempt === 1 ? wanted + "#again" : spare
+    function fail() {
+        if (large.status !== Image.Error) return;
+        if (failing !== wanted) { failing = wanted; attempt = 0; }
+        if (attempt === 0) again.restart();
+        else if (attempt === 1 && spare !== "") attempt = 2;
+        else { missed = wanted; giveUp.start(); }
+    }
+    Timer { id: again; interval: 1000; onTriggered: stage.attempt = 1 }
+    function fresh() { again.stop(); attempt = 0; failing = ""; }
+    // One that comes in while the page moves waits until it is still: a picture this large takes
+    // the graphics card longer than a frame.
+    property bool taken: false
+    property string missed
+    property real sharp: 0
+    property real vague: 1
+    onWantedChanged: { fresh(); focusing.stop(); giveUp.stop(); taken = false; sharp = 0; vague = 1; warm.on = false; Qt.callLater(take); }
+    Component.onCompleted: take()
+    function take() {
+        if (taken || large.status !== Image.Ready) return;
+        // In the first moment nothing has moved far enough for a late frame to show.
+        if (motion.artVisible && !motion.calm && Math.min(motion.grow, motion.presence) > 0.01) return;
+        taken = true;
+        if (motion.artVisible && motion.calm) focusing.start();
+        else sharp = 1;
+    }
+    NumberAnimation { id: focusing; target: stage; property: "sharp"; to: 1; duration: App.reduced ? 90 : 420; easing.type: Easing.InOutSine }
+    // With none to come, the small one is as good as it gets.
+    NumberAnimation { id: giveUp; target: stage; property: "vague"; to: 0; duration: App.reduced ? 90 : 420; easing.type: Easing.InOutSine }
+    onGameChanged: if (!game) next = null // a stream needs the memory more
+    Connections {
+        target: stage.motion
+        function onCalmChanged() { stage.take(); }
+        function onStateChanged() {
+            if (!stage.motion.artVisible) { stage.take(); return; }
+            stage.next = null;
+            // Nothing came the last time this page was open. The network may be back.
+            if (stage.missed !== "" && stage.missed === stage.wanted && Math.min(stage.motion.grow, stage.motion.presence) <= 0.01) {
+                giveUp.stop();
+                stage.vague = 1;
+                stage.missed = "";
+                stage.fresh();
+            }
+        }
+    }
     Image {
         id: large
         visible: false
+        mipmap: true
         asynchronous: true
-        source: stage.game ? stage.game.hero : ""
-        property bool late: false
-        sourceSize.width: Math.ceil(Theme.w * Theme.density / 160) * 160
-        onStatusChanged: { if (status === Image.Loading) late = true; if (status === Image.Ready) picture.heroAmount = 1; }
-        Component.onCompleted: if (status === Image.Ready) picture.heroAmount = 1
+        source: stage.address
+        // By its height, since a few of these are far wider than a window and are cut at the sides.
+        sourceSize: Qt.size(0, Math.ceil(Theme.h * Theme.density / 90) * 90)
+        onStatusChanged: { if (status === Image.Ready) stage.take(); else if (status === Image.Error) Qt.callLater(stage.fail); }
+    }
+    // Drawn once, a point large and under everything, it is on the graphics card before it is needed.
+    Image {
+        id: warm
+        property bool on: false
+        parent: stage.parent
+        z: -1
+        width: 1; height: 1
+        visible: on && !stage.motion.artVisible
+        mipmap: true
+        asynchronous: true
+        source: on ? large.source : ""
+        sourceSize: large.sourceSize
+    }
+    Timer {
+        id: ahead
+        interval: 140
+        repeat: true
+        readonly property var game: Nav.backdrop
+        readonly property string art: game && game.valid ? game.hero : ""
+        onArtChanged: if (running) restart()
+        running: art !== "" && art !== stage.missed && !(warm.on && art === stage.wanted) && !stage.motion.artVisible && !App.player.active
+        onTriggered: {
+            if (Nav.scrolling) return;
+            if (stage.wanted !== art) stage.next = game;
+            else if (large.status === Image.Ready && App.atRest()) warm.on = true;
+        }
     }
 }

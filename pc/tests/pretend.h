@@ -55,7 +55,9 @@ inline void trustIdentity(const QString& folder)
 inline std::vector<QByteArray> picturesOf(const QByteArray& clip)
 {
     std::vector<QByteArray> pictures;
-    const QByteArray divider("\0\0\0\1\x09", 5);
+    // Each picture begins with a delimiter, which HEVC has as well.
+    QByteArray divider("\0\0\0\1\x09", 5);
+    if (!clip.contains(divider)) divider = QByteArray("\0\0\0\1\x46\1", 6);
     for (qsizetype at = clip.indexOf(divider); at >= 0;) {
         const auto next = clip.indexOf(divider, at + 5);
         pictures.push_back(clip.mid(at, next < 0 ? -1 : next - at));

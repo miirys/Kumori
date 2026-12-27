@@ -41,6 +41,8 @@ struct Announced {
     QByteArray strips;
     int chroma = 0; // 0 is 4:2:0 and 1 is 4:4:4
     bool shared = false;
+    bool finerHud = false;
+    bool deep = false;
 };
 QByteArray announcement(const Announced& a);
 

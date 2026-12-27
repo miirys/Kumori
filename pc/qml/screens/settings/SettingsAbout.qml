@@ -16,31 +16,26 @@ PanePage {
     }
     Group {
         title: "Kumori"
-        order: 1
-        Entry { visible: App.commit !== ""; title: "Commit"; value: App.commit; order: 1 }
-        Entry { title: "Reduce Motion"; value: App.settings.reduceMotion ? "On" : "Off"; order: 2; onClicked: App.settings.reduceMotion = !App.settings.reduceMotion }
+        Entry { visible: App.commit !== ""; title: "Commit"; told: true; value: App.commit }
     }
     Group {
         title: "This Computer"
-        order: 3
-        Entry { title: "System"; value: App.system; order: 3 }
-        Entry { title: "Resolution"; value: App.resolution; order: 4 }
-        Entry { title: "Refresh Rate"; value: App.refresh; order: 5 }
+        Entry { title: "System"; told: true; value: App.system }
+        Entry { title: "Resolution"; told: true; value: App.resolution }
+        Entry { title: "Refresh Rate"; told: true; value: App.refresh }
     }
     Group {
         title: "Service"
-        order: 6
-        Entry { title: "Streams From"; value: "GeForce NOW"; order: 6 }
-        Entry { title: "Server Location"; value: Name.region(App.settings.region); order: 7 }
+        Entry { title: "Streams From"; told: true; value: "GeForce NOW" }
+        Entry { title: "Debug"; chevron: true; onClicked: page.host.open("SettingsDebug.qml", {}) }
     }
     Group {
         title: "Legal"
-        order: 8
         Entry {
             id: legal
+            told: true
             label: words.text
             height: words.height + 44
-            order: 8
             Words {
                 id: words
                 parent: legal

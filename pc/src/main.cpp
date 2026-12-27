@@ -35,22 +35,30 @@
 using namespace Qt::StringLiterals;
 
 // A made-up stream in one of its states.
-static void showStream(kumori::Shell* shell, const QString& state)
+static void showStream(kumori::Shell* shell, const QStringList& page)
 {
+    const QString state = page.value(1);
     using Phase = kumori::Player::Phase;
     auto* p = shell->player();
     const kumori::Game g = shell->model()->hero();
     kumori::StreamStats s;
-    s.width = 2560, s.height = 1440, s.targetFps = 120;
+    s.width = page.contains(u"wide"_s) ? 3440 : 2560, s.height = 1440, s.targetFps = 120;
     if (state == u"queue") p->showFixture(Phase::Queued, {}, 14, g, {}, false);
     else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
     else if (state == u"failed") p->showFixture(Phase::Ended, u"The rig stopped answering. Check your network and try again."_s, 0, g, s, true);
-    else if (state == u"waiting") p->showFixture(Phase::Starting, u"Preparing your rig"_s, 0, g, {}, false);
+    else if (state == u"taken") p->showFixture(Phase::Ended, u"The session was taken over by another device."_s, 0, g, s, true, true);
+    else if (state == u"start") {
+        // A whole start, with the times of a real one.
+        p->showFixture(Phase::Starting, u"Preparing your rig"_s, 0, g, {}, false);
+        s.fps = s.shownFps = 119.6;
+        QTimer::singleShot(8000, p, [p, g] { p->showFixture(Phase::Connecting, u"Connecting to the rig"_s, 0, g, {}, false); });
+        QTimer::singleShot(10400, p, [p, g, s] { p->showFixture(Phase::Live, {}, 0, g, s, false); });
+    } else if (state == u"waiting") p->showFixture(Phase::Starting, u"Preparing your rig"_s, 0, g, {}, false);
     else {
         s.fps = s.shownFps = 119.6, s.decodedFps = 120, s.refreshHz = 120, s.rttMs = 14, s.jitterMs = 0.8, s.decodeMs = 2.4, s.mbps = 48.2, s.lossPct = 0.02;
         s.framesDropped = 3, s.packetsLost = 12, s.codec = u"AV1"_s, s.decoder = u"Hardware"_s, s.transport = u"Native"_s, s.audio = u"Stereo"_s;
         p->showFixture(Phase::Live, {}, 0, g, s, false);
-        if (state == u"menu") p->setMenuOpen(true);
+        if (state == u"menu" || state == u"overlay") p->setMenuOpen(true);
         if (state == u"idle") p->showFixtureWarning(42, {});
         if (state == u"behind") p->showFixtureWarning(-1, u"Only 74 of 120 fps is arriving, so the game, the rig or your connection may be slow"_s);
         if (state == u"notice") QTimer::singleShot(600, p, [p] { emit p->notice(u"1 h of playtime left this month"_s); });
@@ -137,6 +145,9 @@ int main(int argc, char** argv)
     // On X11 Qt lets 5 ms pass before each redraw it is asked for, which every new picture would
     // wait out. The screen's own pace holds drawing back enough.
     if (!qEnvironmentVariableIsSet("QT_QPA_UPDATE_IDLE_TIME")) qputenv("QT_QPA_UPDATE_IDLE_TIME", "0");
+    // Words are smoothed in grey. In colour they get blue and orange edges on any panel whose stripes
+    // are not red, green, blue in a row, as on an OLED, and over glass on every panel.
+    if (!qEnvironmentVariableIsSet("QSG_DISTANCEFIELD_ANTIALIASING")) qputenv("QSG_DISTANCEFIELD_ANTIALIASING", "gray");
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #endif
     QGuiApplication::setApplicationName(u"kumori"_s);
@@ -151,6 +162,12 @@ int main(int argc, char** argv)
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
     format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
     format.setSwapInterval(1);
+    // Ten bits where the screen takes them. Dark skies and shades fall into bands with eight.
+    if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) {
+        format.setRedBufferSize(10);
+        format.setGreenBufferSize(10);
+        format.setBlueBufferSize(10);
+    }
     QSurfaceFormat::setDefaultFormat(format);
 
     QGuiApplication app(argc, argv);
@@ -183,7 +200,10 @@ int main(int argc, char** argv)
     shell->setWindowed(options.value(windowed));
     if (options.isSet(fixtures)) {
         shell->setDemo();
-        shell->model()->useFixtures(options.value(fixtures));
+        const auto parts = options.value(page).split(u'/');
+        const bool opening = parts.first() == u"splash";
+        shell->model()->useFixtures(opening ? u"splash"_s : options.value(fixtures));
+        if (opening && parts.value(1) == u"quick") QTimer::singleShot(1000, shell, [shell, state = options.value(fixtures)] { shell->model()->useFixtures(state); });
     }
     QGuiApplication::setQuitOnLastWindowClosed(false);
 
@@ -208,7 +228,7 @@ int main(int argc, char** argv)
     });
     engine.loadFromModule("Kumori", "Main");
     if (!options.isSet(fixtures)) shell->model()->start();
-    else if (const auto parts = options.value(page).split(u'/'); parts.first() == u"stream") showStream(shell, parts.value(1));
+    else if (const auto parts = options.value(page).split(u'/'); parts.first() == u"stream") showStream(shell, parts);
     const int code = QGuiApplication::exec();
     qInfo("quit"); // a log without this line is from a run that crashed or was ended from outside
     return code;

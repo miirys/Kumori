@@ -16,6 +16,9 @@ static constexpr int MostAsked = 3;
 static constexpr std::size_t MostHoles = 128; // more than this is an outage, and a fresh picture mends it sooner
 static constexpr int EnoughAgreed = 4;
 
+// Our clock at the rate of the one on the packets.
+static double ticks(Pictures::Clock::time_point t) { return std::chrono::duration<double>(t.time_since_epoch()).count() * 90000; }
+
 // ---- One packet ----
 
 bool Pictures::isOne(View rtp)
@@ -65,10 +68,26 @@ void Pictures::packet(View rtp, Clock::time_point now)
         }
         m_highest = sequence;
         m_counters.highest = sequence;
+        const bool fresh = m_transit && timestamp != m_counters.timestamp; // the first of a picture
         m_counters.timestamp = timestamp;
-        const double transit = std::chrono::duration<double>(now.time_since_epoch()).count() * 90000 - timestamp;
+        m_stamp = m_transit ? m_stamp + std::int32_t(timestamp - std::uint32_t(m_stamp)) : timestamp;
+        const double transit = ticks(now) - double(m_stamp);
         if (m_transit) if (const double d = std::fabs(transit - *m_transit); d < 90000) m_counters.jitter += (d - m_counters.jitter) / 16;
+        if (!m_transit) {
+            m_least = m_leastNext = transit;
+            m_leastAt = now;
+        } else if (now - m_leastAt >= 15s) {
+            m_least = std::exchange(m_leastNext, transit);
+            m_leastAt = now;
+        }
+        m_least = std::min(m_least, transit);
+        m_leastNext = std::min(m_leastNext, transit);
         m_transit = transit;
+        if (fresh) {
+            m_beat.picture(Clock::time_point(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(double(m_stamp) / 90000))));
+            m_late.add((transit - m_least) / 90);
+        }
+        if (m_ways.size() < 4096) m_ways.push_back(transit);
     } else {
         ++m_counters.disordered;
         const auto hole = m_holes.find(sequence);
@@ -92,10 +111,14 @@ void Pictures::packet(View rtp, Clock::time_point now)
     Frame& f = it->second;
     if (fresh) {
         f.start = f.end = sequence;
+        f.began = now;
+        f.stamp = m_stamp + std::int32_t(timestamp - std::uint32_t(m_stamp));
         m_counters.deepest = std::max(m_counters.deepest, std::uint32_t(m_frames.size()));
     }
     f.start = std::min(f.start, sequence - (grouped && !current ? shard : 0));
     f.end = std::max(f.end, grouped ? sequence - shard + sources + repairs - 1 : sequence);
+    f.ended = now;
+    if (!fresh) f.after += rtp.size();
     Block& b = f.blocks[current];
 
     if (isRepair) {
@@ -214,6 +237,19 @@ void Pictures::hand(std::uint32_t index, Frame& f)
     AccessUnit unit;
     unit.data = openPicture(m_codec, std::move(raw), unit.key);
     unit.frame = index;
+    unit.came = f.began;
+    // A small picture is over before there is anything to measure.
+    if (const double took = std::chrono::duration<double, std::milli>(f.ended - f.began).count(); f.after > 16000 && took > 0.05) {
+        const double kbps = std::min(double(f.after) * 8 / took, 1e6);
+        m_kbps = m_kbps > 0 ? m_kbps * 0.95 + kbps * 0.05 : kbps;
+    }
+    // How much further apart, or closer together, two pictures were here than on the rig.
+    const double way = ticks(f.ended) - double(f.stamp);
+    if (const double off = m_wholeAt ? (way - *m_wholeAt) / 90 : 1000; std::fabs(off) < 75) {
+        m_swaySquared += (off * off - m_swaySquared) / std::min(++m_swayed, 3600);
+        m_counters.sway = 3 * std::sqrt(m_swaySquared);
+    }
+    m_wholeAt = way;
     ++m_counters.pictures;
     if (unit.data.empty()) m_needKey = true;
     if (unit.key) m_needKey = false;
@@ -285,6 +321,27 @@ void Pictures::giveUp()
         if (onKeyframeNeeded) onKeyframeNeeded();
     }
     drain();
+}
+
+Pictures::Timing Pictures::timing(Clock::time_point now)
+{
+    Timing t;
+    const double here = ticks(now);
+    t.ownNow = std::uint32_t(std::int64_t(here));
+    t.frame = m_next ? *m_next - 1 : 0;
+    t.kbps = m_kbps;
+    if (!m_transit) return t;
+    double middle = *m_transit;
+    if (!m_ways.empty()) {
+        const auto at = m_ways.begin() + std::ptrdiff_t(m_ways.size() / 2);
+        std::ranges::nth_element(m_ways, at);
+        middle = *at;
+        m_ways.clear();
+    }
+    t.rigNow = std::uint32_t(std::int64_t(here - m_least)) & 0x7fffffff;
+    t.rigTypical = std::uint32_t(std::int64_t(here - middle)) & 0x7fffffff;
+    t.behindUs = (*m_transit - m_least) * 1e6 / 90000;
+    return t;
 }
 
 // ---- Inside a picture ----

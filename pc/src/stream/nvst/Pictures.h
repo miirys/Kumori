@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stream/media/Evenness.h"
 #include "stream/media/VideoDecoder.h"
 
 #include <array>
@@ -29,9 +30,31 @@ public:
         std::int64_t highest = 0;    // its sequence number, counted on past 16 bits
         std::uint32_t ssrc = 0;
         double jitter = 0; // in ticks of 90 kHz
+        double sway = 0;   // how unevenly whole pictures come: three standard deviations, in ms
     };
 
-    explicit Pictures(Codec codec) : m_codec(codec) {}
+    // How packets travel, for the reports the rig steers by. Its clock runs at 90 kHz and is read
+    // from the packets; how far it is from ours is the shortest way one has taken lately.
+    struct Timing {
+        std::uint32_t frame = 0;      // the newest picture's number
+        std::uint32_t rigNow = 0;     // the rig's clock as we make it out
+        std::uint32_t rigTypical = 0; // the same from the middle of the ways since last time
+        std::uint32_t ownNow = 0;     // our clock at the same rate
+        double behindUs = 0;          // how much longer than the shortest the last one took
+        double kbps = 0;              // how fast a picture's packets come in
+    };
+    // What there is to report since this was last asked.
+    Timing timing(Clock::time_point now);
+
+    // For the log: how evenly the rig made its pictures, by its own clock, and how much longer than
+    // the shortest way the first packet of each took to get here.
+    struct Rhythm {
+        Evenness::Report rig;
+        Spread::Report way;
+    };
+    Rhythm rhythm() { return {m_beat.take(), m_late.take()}; }
+
+    explicit Pictures(Codec codec) : m_codec(codec) { m_beat.setFps(1000); } // measured against its own usual step
 
     // Whether a packet carries what the rig adds to every packet of a picture.
     static bool isOne(View rtp);
@@ -64,6 +87,9 @@ private:
         std::optional<std::int64_t> first, last;
         std::array<Block, 4> blocks;
         std::int64_t start = 0, end = 0; // sequence numbers it spans, as far as is known
+        Clock::time_point began{}, ended{}; // its first and its newest packet
+        std::size_t after = 0; // bytes that came after the first packet
+        std::int64_t stamp = 0;
         bool whole() const { return first && last && std::int64_t(parts.size()) == *last - *first + 1; }
     };
     struct Hole {
@@ -94,7 +120,19 @@ private:
         std::vector<Bytes> sources;
     } m_sample;
     int m_agreed = 0; // negative once one did not
-    std::optional<double> m_transit;
+    std::optional<double> m_transit; // the newest packet's way, in ticks, by two clocks that disagree
+    std::int64_t m_stamp = 0;        // the newest time on a packet, counted on past 32 bits
+    // The shortest way of the last half minute or so. Two clocks drift apart, so one from the
+    // beginning of a long game would make every packet look late.
+    double m_least = 0, m_leastNext = 0;
+    Clock::time_point m_leastAt{};
+    std::vector<double> m_ways; // since they were last asked for
+    std::optional<double> m_wholeAt; // the way of the last whole picture, in ticks
+    double m_swaySquared = 0;
+    int m_swayed = 0;
+    Evenness m_beat;
+    Spread m_late;
+    double m_kbps = 0;
     Counters m_counters;
 };
 

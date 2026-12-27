@@ -17,6 +17,9 @@ layout(std140, binding = 0) uniform buf {
     float lean;        // in, as the page scrolls
     float scrim;       // the banner's own shade, in from the left
     float keep;        // how much of the lower half still covers what is under it
+    float blurred;     // how far out of focus the tile's picture is
+    float calm;        // how much a bright picture is held down
+    float held;        // which part of a wide picture is kept: the tile's own at first, then the middle
 };
 layout(binding = 1) uniform sampler2D tile;
 layout(binding = 2) uniform sampler2D hero;
@@ -25,10 +28,42 @@ vec2 fill(vec2 uv, float aspect)
 {
     float frame = size.x / max(size.y, 1.0);
     vec2 part = aspect > frame ? vec2(frame / aspect, 1.0) : vec2(1.0, aspect / frame);
-    return clamp((uv - 0.5) * part + 0.5, 0.0, 1.0);
+    return clamp(uv * part + (1.0 - part) * vec2(held, 0.5), 0.0, 1.0);
 }
 
 float ramp(float a, float b, float x) { return clamp((x - a) / (b - a), 0.0, 1.0); }
+
+// Holds a bright picture down to the dark the app is in, and leaves a dark one alone. How bright it
+// is comes from its own small copies: around here, so that detail keeps its contrast, and overall.
+vec3 calmed(vec3 c, vec3 around, vec3 all)
+{
+    const vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    // A flat field of one strong colour is as loud as a white one, whatever its grey says.
+    float a = max(dot(around, grey), 0.55 * max(around.r, max(around.g, around.b)));
+    float b = max(dot(all, grey), 0.55 * max(all.r, max(all.g, all.b)));
+    float y = mix(a, b, 0.45);
+    float over = max(0.0, y - 0.24);
+    c *= 0.24 / (0.24 + 0.7 * over) * (1.0 - 0.2 * over);
+    float g = dot(c, grey);
+    return mix(vec3(g), c, 1.0 - 0.22 * clamp(over * 2.5, 0.0, 1.0));
+}
+
+vec3 look(sampler2D t, vec2 at, vec3 c) { return mix(c, calmed(c, textureLod(t, at, 6.0).rgb, textureLod(t, vec2(0.5), 12.0).rgb), calm); }
+
+// The tile's picture is far too small for a window. Read in two rings from its smaller copies it
+// is evenly soft, with none of its pixels left to see.
+vec3 unfocused(vec2 at)
+{
+    if (blurred < 0.004) return texture(tile, at).rgb;
+    float lod = 2.2 * blurred;
+    vec2 r = 0.02 * blurred * vec2(1.0 / tileAspect, 1.0);
+    vec3 c = 0.16 * textureLod(tile, at, lod).rgb;
+    c += 0.13 * (textureLod(tile, at + r * vec2(0.46, 0.19), lod).rgb + textureLod(tile, at + r * vec2(-0.19, 0.46), lod).rgb
+        + textureLod(tile, at + r * vec2(-0.46, -0.19), lod).rgb + textureLod(tile, at + r * vec2(0.19, -0.46), lod).rgb);
+    c += 0.08 * (textureLod(tile, at + r * vec2(0.38, 0.92), lod).rgb + textureLod(tile, at + r * vec2(-0.92, 0.38), lod).rgb
+        + textureLod(tile, at + r * vec2(-0.38, -0.92), lod).rgb + textureLod(tile, at + r * vec2(0.92, -0.38), lod).rgb);
+    return c;
+}
 
 void main()
 {
@@ -39,8 +74,8 @@ void main()
     at = (at - anchor) / (1.0 + zoom) + anchor;
 
     vec4 c = vec4(0.0);
-    if (tileAspect > 0.0) c = texture(tile, fill(at, tileAspect));
-    if (heroAspect > 0.0) c = mix(c, vec4(texture(hero, fill(at, heroAspect)).rgb, 1.0), heroAmount);
+    if (tileAspect > 0.0 && heroAmount < 1.0) { vec2 t = fill(at, tileAspect); c = vec4(look(tile, t, unfocused(t)), 1.0); }
+    if (heroAspect > 0.0 && heroAmount > 0.0) { vec2 t = fill(at, heroAspect); c = mix(c, vec4(look(hero, t, texture(hero, t).rgb), 1.0), heroAmount); }
 
     float up = 1.0 - uv.y;
     float low = up < 0.2 ? mix(1.0, 0.88, up / 0.2)

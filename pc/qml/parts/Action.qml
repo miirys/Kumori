@@ -1,19 +1,29 @@
 import QtQuick
 import Kumori
 
-// A button: quiet glass at rest, a white platter under focus.
+// A button: glass over a picture, and then focus is more light in it. On anything else a lighter
+// patch, with a white platter under focus.
 Press {
     id: action
     property string text
     property string icon
-    property bool danger: false
+    property bool danger: false  // its words turn red under focus, and not before
+    property var under: null     // the picture it floats over, and another over that
+    property var over: null
+    property point nudge: Qt.point(0, 0)
     property bool selected: false
+    property bool bright: false  // the one thing to do next
     property bool busy: false
     property real textSize: Theme.body
-    property real inset: 32
+    property real inset: 36
     property bool centred: true
     property real minimum: 0
-    readonly property color ink: Theme.mix(danger ? Theme.danger : Theme.primary, danger ? Theme.dangerInk : Theme.ink, platter.amount)
+    property real most: 0.4
+    readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, platter.amount)
+    Spring { id: shine; to: action.lit ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.56; damping: 1; near: 0.002 }
+    // The words are carried along a hair by the highlight coming in, and swing back.
+    Gleam { id: gleam; piece: action; radius: action.height / 2; lit: action.lit && !!action.under; onCame: way => sway.push(52 * way) }
+    Spring { id: sway; to: 0; response: 0.5; damping: 0.62; near: 0.02 }
 
     label: text
     implicitWidth: Math.max(minimum, row.implicitWidth + inset * 2)
@@ -23,30 +33,27 @@ Press {
     opacity: enabled ? 1 : 0.38
     z: lit ? 1 : 0
 
-    scale: 1 + (App.reduced ? 0 : 0.04 * lift.value - 0.04 * push.value)
-    Spring { id: lift; to: action.lit ? 1 : 0; response: 0.44; damping: 0.84 }
-    Spring { id: push; to: action.pressed && action.lit ? 1 : 0; response: 0.2; damping: 1 }
+    // For one that has a scale of its own to add it to.
+    readonly property real rise: App.reduced ? 0 : 0.045 * lift.value - 0.045 * push.value
+    scale: 1 + rise
+    Spring { id: lift; to: action.lit ? 1 : 0; response: to ? 0.42 : 0.56; damping: to ? 0.7 : 0.94; near: 0.002 }
+    Spring { id: push; to: action.pressed && action.lit ? 1 : 0; response: to ? 0.18 : 0.4; damping: to ? 1 : 0.7; near: 0.002 }
 
-    Rectangle {
+    Rectangle { visible: !action.under; anchors.fill: parent; radius: action.height / 2; color: action.bright ? "#ebebeb" : action.selected ? "#42ffffff" : "#1affffff" }
+    Loader {
         anchors.fill: parent
-        radius: Theme.buttonRadius
-        color: action.selected ? "#4dffffff" : "#1fffffff"
-        Rectangle {
-            anchors.fill: parent
-            radius: parent.radius
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#14ffffff" }
-                GradientStop { position: 0.5; color: "#00ffffff" }
-            }
-        }
+        active: !!action.under
+        sourceComponent: Glass { under: action.under; over: action.over; nudge: action.nudge; radius: action.height / 2; tint: action.over && action.over.edge ? 0.5 : 0; open: 0.3; most: action.danger ? action.most - 0.24 * shine.value : action.most; // red words need it darker
+            soft: 1.2 - 0.5 * shine.value; sheen: Qt.vector3d(gleam.amount, gleam.head, gleam.run)
+            lift: action.selected ? 0.2 : 0.09; glow: shine.value * (action.danger ? 0.2 : 1); rim: 1 + (action.danger ? 0.5 * shine.value : 0) }
     }
-    Platter { id: platter; on: action.lit }
+    Platter { id: platter; on: action.lit && !action.under; radius: action.height / 2 }
 
     Row {
         id: row
         spacing: 16
         anchors.verticalCenter: parent.verticalCenter
-        x: action.centred ? (parent.width - width) / 2 : action.inset
+        x: (action.centred ? (parent.width - width) / 2 : action.inset) + sway.value
         Icon {
             name: action.icon
             visible: action.icon !== ""

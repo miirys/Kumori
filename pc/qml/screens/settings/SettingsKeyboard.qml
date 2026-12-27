@@ -13,7 +13,6 @@ PanePage {
     }
     Group {
         title: "Shortcuts While Playing"
-        order: 1
         Repeater {
             model: App.shortcuts.list.length
             Entry {
@@ -22,7 +21,7 @@ PanePage {
                 readonly property bool waiting: App.shortcuts.catching === modelData.id
                 title: modelData.name
                 value: !waiting ? modelData.keys : page.clash ? "Used by " + page.clash : "Press the new keys"
-                order: index + 1
+                onActiveFocusChanged: if (!activeFocus && waiting) App.shortcuts.stop()
                 onClicked: App.shortcuts.change(modelData.id)
             }
         }
@@ -30,7 +29,6 @@ PanePage {
     }
     Group {
         title: "Keyboard"
-        order: 7
-        Entry { title: "Send System Keys to the Game"; detail: Qt.platform.os === "windows" ? "Alt+Tab, Windows Key" : "Alt+Tab, Super"; value: App.settings.keyboardGrab ? "On" : "Off"; order: 8; onClicked: App.settings.keyboardGrab = !App.settings.keyboardGrab }
+        Entry { title: "Send System Keys"; detail: Qt.platform.os === "windows" ? "Alt+Tab, Windows Key" : "Alt+Tab, Super"; toggles: true; on: App.settings.keyboardGrab; onClicked: App.settings.keyboardGrab = !App.settings.keyboardGrab }
     }
 }

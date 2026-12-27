@@ -3,6 +3,7 @@
 
 #include "app/Player.h"
 #include "stream/media/PictureFeed.h"
+#include "ui/GameMotion.h"
 #include "ui/StreamPicture.h"
 
 #include <QGuiApplication>
@@ -87,6 +88,20 @@ class PictureTest : public QObject {
     }
 
 private slots:
+    void scrollAtDifferentRefreshRates()
+    {
+        GameMotion slow, fast;
+        for (auto* page : {&slow, &fast}) {
+            page->open({}, {}, {});
+            page->setScroll(500);
+        }
+        for (int i = 0; i < 4; ++i) slow.frame(1.0 / 60);
+        for (int i = 0; i < 16; ++i) fast.frame(1.0 / 240);
+        const auto lower = [](const GameMotion& page) { return page.links().at(GameMotion::Lower).value<ChainLink*>()->dy; };
+        QVERIFY(lower(fast) < 500);
+        QCOMPARE(lower(slow), lower(fast));
+    }
+
     void initTestCase()
     {
         window.resize(Width * 4, Height * 4);
@@ -114,6 +129,53 @@ private slots:
         showsQuarters(picture(AVPixelFormat(format)));
     }
 
+    // Neither finer scaling nor crisper dots may change what is flat.
+    void treated()
+    {
+        for (const double crisp : {0.0, 1.0}) for (const bool fine : {false, true}) {
+            item.setCrisp(crisp);
+            item.setFine(fine);
+            showsQuarters(picture(AV_PIX_FMT_NV12));
+        }
+        item.setCrisp(0);
+        item.setFine(false);
+    }
+
+    // Colour belongs to the pixels it was taken from: red ends where the grey below it begins.
+    void coloursInPlace_data()
+    {
+        QTest::addColumn<int>("format");
+        QTest::newRow("eight bits") << int(AV_PIX_FMT_NV12);
+        QTest::newRow("ten bits") << int(AV_PIX_FMT_P010);
+    }
+    void coloursInPlace()
+    {
+        QFETCH(int, format);
+        FramePtr f = picture(AVPixelFormat(format));
+        f->color_range = AVCOL_RANGE_JPEG;
+        f->chroma_location = AVCHROMA_LOC_TOPLEFT;
+        const bool deep = format == AV_PIX_FMT_P010;
+        const auto put = [&](int plane, int x, int y, int value) {
+            auto* line = f->data[plane] + y * f->linesize[plane];
+            if (deep) reinterpret_cast<std::uint16_t*>(line)[x] = std::uint16_t(value << 8);
+            else line[x] = std::uint8_t(value);
+        };
+        for (int y = 0; y < Height; ++y) for (int x = 0; x < Width; ++x) put(0, x, y, y < 34 ? 54 : 128);
+        for (int y = 0; y < Height / 2; ++y) for (int x = 0; x < Width / 2; ++x) {
+            put(1, x * 2, y, y * 2 < 34 ? 99 : 128);
+            put(1, x * 2 + 1, y, y * 2 < 34 ? 255 : 128);
+        }
+        player.feed()->reset();
+        QTest::qWait(50);
+        player.feed()->offer(std::move(f));
+        QTRY_VERIFY(player.feed()->presented() > 0);
+        const QImage seen = window.grabWindow();
+        const auto at = [&](int y) { return seen.pixelColor(64 * seen.width() / Width, (2 * y + 1) * seen.height() / Height / 2); };
+        const QColor red = at(32), grey = at(34);
+        QVERIFY2(red.red() > 245 && red.green() < 10 && red.blue() < 10, qPrintable(red.name()));
+        QVERIFY2(std::abs(grey.red() - grey.green()) < 4 && std::abs(grey.blue() - grey.green()) < 4, qPrintable(grey.name()));
+    }
+
     // The interface does nothing for a quarter of a second, and the stream must not notice.
     void whileTheInterfaceIsBusy()
     {
@@ -137,7 +199,7 @@ private slots:
         PictureFeed feed;
         bool more = false;
         auto now = PictureFeed::Clock::time_point(1h);
-        const auto offer = [&](int n) { for (int i = 0; i < n; ++i) feed.offer(picture(AV_PIX_FMT_NV12), now += 8ms); };
+        const auto offer = [&](int n) { for (int i = 0; i < n; ++i) feed.offer(picture(AV_PIX_FMT_NV12), {}, now += 8ms); };
         offer(3);
         QVERIFY(feed.take(more, now += 8ms));
         QCOMPARE(feed.dropped(), 2);

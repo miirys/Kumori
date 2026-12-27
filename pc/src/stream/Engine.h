@@ -50,9 +50,10 @@ struct EngineConfig {
     Mode mode;
     QString codec = QStringLiteral("auto"); // auto, h264, hevc, av1
     int kbps = 20000;
+    bool deep = false; // ten bits, which the service has agreed to
     int audioChannels = 2;
     double displayHz = 60;
-    bool muted = false;
+    float volume = 1; // 0 is silence
     // How a native stream is started. When one way brings no picture, the next is tried: with
     // everything on one socket, as the Apple TV app has done it, and with what public accounts
     // recommend for two sockets.
@@ -64,8 +65,8 @@ struct EngineConfig {
 // One connection to a rig. The work happens on the engine's own threads; the signals arrive on
 // the thread the engine was made on.
 // How a stream came to its end: something broke, the rig put it on hold with the game still open,
-// or the game or the service is done with it.
-enum class Ending { Broken, Paused, Over };
+// the game or the service is done with it, or another device has the game now.
+enum class Ending { Broken, Paused, Over, Taken };
 
 class StreamEngine : public QObject {
     Q_OBJECT
@@ -76,10 +77,16 @@ public:
     virtual void start() = 0;
     // Says goodbye to the rig and stops everything. The future is done when the rig has been told.
     virtual QFuture<void> close() = 0;
-    virtual void setMuted(bool muted) = 0;
+    virtual void setVolume(float volume) = 0;
     virtual void requestKeyframe() = 0;
     virtual std::shared_ptr<InputLink> input() = 0;
     virtual StreamStats stats() = 0;
+    // For checking a quiet stream between samples of the statistics.
+    virtual qint64 packetsReceived() const = 0;
+    // The rig has hung up on this device, whatever else still works.
+    virtual bool letGo() const { return false; }
+    // Another device has the session. From here on the rig is told nothing that could disturb it.
+    void handOver() { m_handedOver = true; }
 
     // The rig answered: a WebRTC offer came, or the native handshake sent PLAY.
     bool answered() const { return m_answered; }
@@ -96,7 +103,7 @@ signals:
     void stopped(const QString& words, const QString& detail, kumori::Ending how);
 
 protected:
-    bool m_answered = false;
+    bool m_answered = false, m_handedOver = false;
 };
 
 } // namespace kumori

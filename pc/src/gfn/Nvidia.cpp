@@ -278,6 +278,10 @@ QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId)
     std::ranges::sort(m.modes, [](const AllowedMode& a, const AllowedMode& b) { return std::tie(a.height, a.fps, a.width) > std::tie(b.height, b.fps, b.width); });
     m.tier = tierName(j["membershipTier"].string());
     if (const auto minutes = j["remainingTimeInMinutes"].number()) m.hoursLeft = *minutes / 60;
+    // The whole month's, or what it is made of. Without either only the hours left are shown.
+    double whole = j["totalTimeInMinutes"].number().value_or(0);
+    if (whole <= 0) for (const char* part : {"allottedTimeInMinutes", "purchasedTimeInMinutes", "rolledOverTimeInMinutes"}) whole += j[part].number().value_or(0);
+    if (whole > 0) m.hoursTotal = whole / 60;
     m.unlimited = j["subType"].string() == u"UNLIMITED";
     co_return m;
 }

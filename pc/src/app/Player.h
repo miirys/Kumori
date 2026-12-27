@@ -26,8 +26,10 @@ class Player : public QObject {
     Q_PROPERTY(bool active READ active NOTIFY phaseChanged)
     Q_PROPERTY(QString message READ message NOTIFY phaseChanged)
     Q_PROPERTY(int queue READ queue NOTIFY phaseChanged)
+    Q_PROPERTY(int setupMs READ setupMs NOTIFY phaseChanged)
     Q_PROPERTY(bool failed READ failed NOTIFY phaseChanged)
     Q_PROPERTY(bool holdsSession READ holdsSession NOTIFY phaseChanged)
+    Q_PROPERTY(bool takenOver READ takenOver NOTIFY phaseChanged)
     Q_PROPERTY(bool offersSafeMode READ offersSafeMode NOTIFY phaseChanged)
     Q_PROPERTY(bool resuming READ resuming NOTIFY phaseChanged)
     Q_PROPERTY(kumori::Game game READ game NOTIFY gameChanged)
@@ -44,6 +46,11 @@ class Player : public QObject {
     Q_PROPERTY(bool reflex READ reflex NOTIFY statsChanged) // as the game on now was started
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY statsChanged)
     Q_PROPERTY(QString playedFor READ playedFor NOTIFY statsChanged)
+    // This session's time: what is left of it as words, and how much is used, from 0 to 1. Nothing
+    // while neither the rig nor the plan has said.
+    Q_PROPERTY(QString sessionLeft READ sessionLeft NOTIFY statsChanged)
+    Q_PROPERTY(double sessionUsed READ sessionUsed NOTIFY statsChanged)
+    Q_PROPERTY(bool sessionLow READ sessionLow NOTIFY statsChanged)
     Q_PROPERTY(bool menuOpen READ menuOpen WRITE setMenuOpen NOTIFY menuChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(QStringList trace READ trace NOTIFY phaseChanged)
@@ -59,8 +66,12 @@ public:
     bool active() const { return m_phase != Phase::None; }
     QString message() const { return m_message; }
     int queue() const { return m_queue; }
+    // How long the service says a rig takes to set up: 0 when it does not say, and -1 while no rig is.
+    int setupMs() const { return m_setupMs; }
     bool failed() const { return m_failed; }
     bool holdsSession() const { return m_session.valid() || m_resumed; }
+    // Another device has the game that was on here.
+    bool takenOver() const { return m_takenOver; }
     bool resuming() const { return m_resumed.has_value(); }
     bool offersSafeMode() const;
     Game game() const { return m_game; }
@@ -76,12 +87,18 @@ public:
     QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
+    QString sessionLeft() const;
+    double sessionUsed() const;
+    bool sessionLow() const;
     // Since the game's first picture. Not valid before it.
     QDateTime playingSince() const { return m_playingSince; }
     bool menuOpen() const { return m_menuOpen; }
     void setMenuOpen(bool open);
     bool muted() const { return m_muted; }
     void setMuted(bool on);
+    // Another window is in front.
+    void setAway(bool on);
+    void setLoudness();
     QStringList trace() const { return m_trace; }
 
     std::shared_ptr<PictureFeed> feed() const { return m_feed; }
@@ -113,7 +130,7 @@ public:
     void shutDown();
     bool settled() const { return m_ending == 0 && !m_engine; }
 
-    void showFixture(Phase phase, const QString& message, int queue, const Game& g, const StreamStats& s, bool failed);
+    void showFixture(Phase phase, const QString& message, int queue, const Game& g, const StreamStats& s, bool failed, bool takenOver = false);
     void showFixtureWarning(double idleLeft, const QString& shortfall);
 
 signals:
@@ -131,7 +148,7 @@ signals:
 private:
     using Obtain = std::function<QCoro::Task<CloudSession>(std::shared_ptr<Cloudmatch>, int run)>;
 
-    void setPhase(Phase p, const QString& message = {}, int queue = 0);
+    void setPhase(Phase p, const QString& message = {}, int queue = 0, int setupMs = -1);
     void note(const QString& stage, const QString& detail = {});
     void touched();
 
@@ -154,6 +171,10 @@ private:
     void goLive();
     void tick();
     void judge(double now);
+    // Whether the pictures have stopped coming, which starts asking why.
+    bool quiet(const StreamStats& s, double now);
+    QCoro::Task<void> askWhoPlays();
+    void taken(const QString& detail);
     // `another` is false where asking for the game in another way could not help.
     void end(const QString& words, const QString& detail, bool failed, bool another = true);
     bool fallBack(const QString& detail);
@@ -186,8 +207,8 @@ private:
 
     Phase m_phase = Phase::None;
     QString m_message;
-    int m_queue = 0;
-    bool m_failed = false, m_menuOpen = false, m_muted = false;
+    int m_queue = 0, m_setupMs = -1;
+    bool m_failed = false, m_takenOver = false, m_menuOpen = false, m_muted = false, m_away = false;
     Game m_game;
     CloudSession m_session;
     std::optional<ActiveSession> m_resumed;
@@ -196,6 +217,8 @@ private:
 
     QSize m_displaySize{1920, 1080};
     double m_displayHz = 60;
+    QMetaObject::Connection m_refresh;
+    void setRefresh(double hz);
 
     Route m_route = Route::Web;
     Mode m_asked;
@@ -204,6 +227,8 @@ private:
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
     bool m_pickedUp = false; // the game was running before Play was pressed here
+    bool wantsDeep(Mode m) const;
+    bool m_deep = false; // this stream was asked for with ten bits
     int m_way = 0, m_waysTried = 0; // how the native stream is started, see EngineConfig
     bool m_pointerDone = false; // the log has it
     int m_nativeCeiling = 0;
@@ -217,10 +242,18 @@ private:
     // What a picture last came up with in this launch. A reconnect that fails says nothing against
     // a way in that has worked.
     std::optional<std::pair<Route, Mode>> m_worked;
+    bool m_workedDeep = false;
+    float loudness() const;
+    std::optional<double> sessionSeconds() const;
+    QDateTime m_sessionSince, m_sessionEnds; // where known: when it began, and when the rig said it ends
     int m_endMark = 0; // of the last "Your session ends in"
     std::function<QString()> m_menuKeys;
     qint64 m_lastPresented = 0;
     double m_lastPresentedAt = 0;
+    qint64 m_lastPackets = 0;
+    double m_packetsAt = 0; // when the last ones came
+    bool m_asking = false;
+    int m_unlisted = 0; // times in a row that the server did not know the session
     int m_ticks = 0;
     int m_sizeChecks = 0;
     FrameHealth m_health;

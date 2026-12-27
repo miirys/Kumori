@@ -66,7 +66,7 @@ Item {
                 visible: field.text !== ""
                 onClicked: { field.clear(); field.forceActiveFocus(); }
                 HoverHandler { cursorShape: Qt.ArrowCursor }
-                Rectangle { anchors.fill: parent; radius: Theme.buttonRadius; color: clear.hovered ? "#33ffffff" : "#1affffff"; Behavior on color { ColorAnimation { duration: 110 } } }
+                Rectangle { anchors.fill: parent; radius: height / 2; color: clear.hovered ? "#33ffffff" : "#1affffff"; Behavior on color { ColorAnimation { duration: 110 } } }
                 Icon { anchors.centerIn: parent; name: "x"; size: 28; color: Theme.primary }
             }
             Rectangle {

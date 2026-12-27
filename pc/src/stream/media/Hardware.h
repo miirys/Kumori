@@ -59,10 +59,13 @@ struct Way {
     QString device;    // the card, where there is a choice
     QSize largest;     // zero when the driver does not say
     bool slow = false; // done by the card's shaders rather than by a video chip
+    bool deep = false; // ten bits as well
 };
 // Best first, always ending in software.
 std::vector<Way> ways(Codec c);
 bool decodesInHardware(Codec c, QSize size = {});
+// Whether the way that would be used can do ten bits.
+bool decodesDeep(Codec c, QSize size);
 // The codec to ask for when the player left it to Kumori.
 std::vector<Codec> preferred(QSize size, int fps);
 

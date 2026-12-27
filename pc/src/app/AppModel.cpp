@@ -528,6 +528,8 @@ void AppModel::arrange()
     m_recentList.set(recent.games.mid(0, 12));
     // On Home the game in the banner is not shown twice.
     recent.games.removeIf([&](const Game& g) { return g.id == hero.id; });
+    if (hero.valid() || !m_sessions.isEmpty()) m_banners.set(QList<Game>{hero} + recent.games.mid(0, 5));
+    else m_banners.set({});
     recent.games = recent.games.mid(0, 12);
     if (!recent.games.isEmpty()) rows << recent;
     for (auto s : m_shelves) {
@@ -580,6 +582,17 @@ QCoro::Task<void> AppModel::comeBack()
 }
 
 // ---- Running sessions ----
+
+QCoro::Task<std::optional<int>> AppModel::askAbout(QString sessionId)
+{
+    try {
+        const auto list = co_await nvidia::activeSessions(m_base, co_await serviceToken(), m_deviceId);
+        for (const auto& s : list) if (s.sessionId == sessionId) co_return s.status;
+        co_return 0;
+    } catch (const std::exception&) {
+        co_return std::nullopt;
+    }
+}
 
 QCoro::Task<void> AppModel::refreshSessions()
 {
@@ -636,8 +649,22 @@ QCoro::Task<void> AppModel::windingDown(QString id)
     showSessions();
 }
 
+// A session without a catalogue entry can still be ended. Only the confirmation gets this
+// key, so the banner never offers to play it.
+Game AppModel::bannerToEnd() const
+{
+    Game key;
+    if (!m_sessions.isEmpty()) key.id = u"session|"_s + m_sessions.first().sessionId;
+    return key;
+}
+
 std::optional<ActiveSession> AppModel::sessionFor(const Game& g) const
 {
+    if (g.id.startsWith(u"session|")) {
+        const auto id = g.id.sliced(8);
+        for (const auto& s : m_sessions) if (s.sessionId == id) return s;
+        return std::nullopt;
+    }
     for (const auto& s : m_sessions) if (g.matches(s.appId)) return s;
     return std::nullopt;
 }
@@ -755,6 +782,27 @@ QString AppModel::timeLeft() const
     return s ? playtime::label(*s) : QString();
 }
 
+double AppModel::hoursShare() const
+{
+    const auto s = secondsLeft();
+    if (!s || !std::isfinite(*s) || !m_membership->hoursTotal) return -1;
+    return std::clamp(*s / 3600 / std::max(*m_membership->hoursTotal, 0.01), 0.0, 1.0);
+}
+
+QString AppModel::hoursLeft() const
+{
+    const auto s = secondsLeft();
+    if (!s) return {};
+    if (!std::isfinite(*s)) return u"Unlimited play time"_s;
+    // Of 100 hours the minutes say nothing, of the last few they do.
+    return (*s < 10 * 3600 ? playtime::label(*s) : u"%1 h"_s.arg(qint64(*s / 3600))) + u" left"_s;
+}
+
+QString AppModel::hoursWhole() const
+{
+    return hoursShare() < 0 ? QString() : u"of %1 h"_s.arg(qint64(std::llround(*m_membership->hoursTotal)));
+}
+
 void AppModel::addPlayed(const Game& g, int seconds)
 {
     if (!g.valid() || seconds <= 0) return;
@@ -802,8 +850,7 @@ QVariantMap AppModel::playSummary() const
     const QDateTime since = QDateTime::currentDateTimeUtc().addDays(-30);
     double used = 0;
     for (const auto& s : m_history.sessions) if (s.startDate >= since) used += s.seconds;
-    const auto left = secondsLeft();
-    return {{u"used"_s, playtime::label(used)}, {u"share"_s, left && used + *left > 0 ? used / (used + *left) : 0.0}};
+    return {{u"used"_s, playtime::label(used)}};
 }
 
 QString AppModel::bestStream() const

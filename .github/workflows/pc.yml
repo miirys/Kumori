@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'pc/**'
+      - 'flake.*'
       - '.github/workflows/pc.yml'
   pull_request:
     paths:
       - 'pc/**'
+      - 'flake.*'
       - '.github/workflows/pc.yml'
   workflow_dispatch:
 
@@ -32,6 +34,11 @@ jobs:
 
       # Builds and runs the tests.
       - run: nix build ./pc --print-build-logs
+      # What people type, and the modules for NixOS and Home Manager.
+      - run: |
+          QT_QPA_PLATFORM=offscreen nix run . -- --version
+          nix eval --impure --expr 'let k = builtins.getFlake (toString ./.); n = k.inputs.nixpkgs; in (n.lib.nixosSystem { system = "x86_64-linux"; modules = [ k.nixosModules.default { programs.kumori.enable = true; boot.isContainer = true; system.stateVersion = "25.11"; } ]; }).config.system.build.toplevel.drvPath'
+          nix eval --impure --expr 'builtins.isFunction ((builtins.getFlake (toString ./.)).homeModules.default)' | grep true
 
   flatpak:
     name: Flatpak

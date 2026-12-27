@@ -15,8 +15,6 @@ QtObject {
     function pixels(width, height) { return Qt.size(Math.max(1, Math.ceil(width * density)), Math.max(1, Math.ceil(height * density))); }
     // Looked at from a couch, so things are as large as on a television.
     property bool couch: false
-    // What of the first shelf shows under Home's banner.
-    function peek(row) { return couch ? 280 : Math.min(row, 280 + Math.max(0, h - 1080) * 1.2); }
 
     readonly property real safeX: 80
     readonly property real safeY: 60
@@ -26,6 +24,15 @@ QtObject {
     readonly property real gutter: 40
     readonly property real section: 56
     readonly property real clearance: 32
+    // How many tiles there are across a page this wide.
+    function columns(width) { return Math.max(3, Math.round((width - 2 * safeX + 36) / 520)); }
+    function artWidth(width) { const n = columns(width); return Math.floor((width - 2 * safeX - 36 * (n - 1)) / n); }
+    function artHeight(width) { return Math.round(artWidth(width) * 9 / 16); }
+    // Wide art has the shape of a screen, as a tile has. The page that grows out of the tile asks for
+    // the same, so it is there at once.
+    function wideSource(height) { return Math.ceil(height * 1.78 * 1.08 * density / 60) * 60; }
+    // Which part of it a tile keeps. Most have who they are about right of the middle.
+    readonly property real lean: 0.62
     readonly property real artRadius: 16
     readonly property real panelRadius: 24
     readonly property real buttonRadius: 18

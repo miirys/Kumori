@@ -1,6 +1,7 @@
 #include "stream/nvst/NvstRun.h"
 
 #include "stream/RemoteInput.h"
+#include "stream/Reports.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -18,18 +19,18 @@ Q_DECLARE_LOGGING_CATEGORY(nvstLog)
 enum Said : std::uint16_t { Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
 enum Say : std::uint16_t {
     Ping = 0x200, PacingReport = 0x203, PictureAck = 0x204, Qos = 0x207, RtpStats = 0x208, RepeatStats = 0x20a, InputSwitch = 0x20b,
-    WantKeyframe = 0x302, PointerInVideo = 0x308, PointerShapes = 0x30d, ChannelStats = 0x313, WantPackets = 0x317, Hello = 0x320, HelloToo = 0x321,
+    WantKeyframe = 0x302, PointerInVideo = 0x308, PointerShapes = 0x30d, ChannelStats = 0x313, WantPackets = 0x317, Hello = 0x320, HelloToo = 0x321, CustomMessage = 0x10a,
 };
 
 static Bytes three(std::uint32_t a, std::uint32_t b, std::uint32_t c) { return Writer(12).le(a).le(b).le(c).take(); }
 
 NvstRun::NvstRun(const EngineConfig& c, Codec codec, Events events)
-    : m_early(c.way == EngineConfig::AppleTv), m_mode(c.mode), m_displayHz(c.displayHz), m_speakers(c.audioChannels), m_events(std::move(events)),
+    : m_early(c.way == EngineConfig::AppleTv), m_feed(c.feed), m_speakers(c.audioChannels), m_finerHud(c.session.finerHud), m_events(std::move(events)),
       m_video(codec),
-      m_bundle(c.audioChannels, c.muted), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
+      m_bundle(c.audioChannels, c.volume), m_decoder(std::make_unique<VideoDecoder>(codec, QSize(c.mode.width, c.mode.height), c.feed))
 {
     m_decoder->onKeyframeNeeded = [this] { askForKeyframe(); };
-    m_decoder->onDecoded = [this](const AccessUnit& u, double ms) { decoded(std::uint32_t(u.data.size()), ms); };
+    m_decoder->onDecoded = [this](const VideoDecoder::Stamp& stamp) { decoded(stamp); };
     auto& p = m_video.pictures();
     p.onPicture = [this](AccessUnit u) { m_decoder->submit(std::move(u)); };
     p.onMissing = [this](const std::vector<std::uint16_t>& missing) { askAgain(missing); };
@@ -149,6 +150,8 @@ void NvstRun::wakeInput()
     say(HelloToo, three(0, 0, 0));
     say(InputSwitch, three(0, m_pictures + 1, 1));
     say(ri::RemoteInput, ri::enveloped(13, Writer(2).le(std::uint16_t(1)), micros())); // rumble only comes when it is asked for
+    // The announcement only allows for it. Zero is the strength it is meant to have.
+    if (m_finerHud) m_bundle.command(Bundle::Custom, CustomMessage, Writer().text("{\"messageType\":\"SCXDeltaQpMap\",\"dataType\":\"application/json\",\"sizeInBytes\":8,\"messageRecipient\":\"NvStreamer\",\"data\":\"value:0;\"}"));
     m_events.inputVersion(m_version);
 }
 
@@ -183,25 +186,39 @@ void NvstRun::askAgain(const std::vector<std::uint16_t>& missing)
     if (count) m_bundle.command(Bundle::LooseControl, WantPackets, Writer(3 + entries.size()).le(std::uint16_t(2)).u8(std::uint8_t(count)).bytes(entries));
 }
 
-void NvstRun::decoded(std::uint32_t bytes, double ms)
+void NvstRun::decoded(const VideoDecoder::Stamp& stamp)
 {
-    const auto now = Clock::now();
-    const std::uint32_t number = ++m_pictures;
-    const auto between = m_pictureAt == Clock::time_point{} ? 0u : std::uint32_t(std::min<std::int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now - m_pictureAt).count(), 10'000'000));
-    m_pictureAt = now;
+    ++m_pictures;
+    if (stamp.came == Clock::time_point{}) return;
+    const auto last = m_decoded.load();
+    m_decoded = Run{stamp.frame, stamp.frame == last.newest + 1 ? last.count + 1 : 1};
     if (!m_bundle.isOpen(Bundle::LooseControl)) return;
     const auto f32 = [](double v) { return std::bit_cast<std::uint32_t>(float(v)); };
+    const auto since = [](Clock::time_point from, Clock::time_point to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    // Milliseconds after its first packet: when it went to the decoder and came out of it, and when
+    // it is drawn, which is still to come and taken from the pictures before it.
+    const double out = since(stamp.came, Clock::now()), in = since(stamp.came, stamp.started), drawn = out + m_feed->waitMs();
     Writer w(102);
-    w.le(std::uint16_t(1)).le(std::uint16_t(9)).le(number).zeros(4).le(std::bit_cast<std::uint64_t>(double(micros()) / 1000));
-    for (int i = 0; i < 7; ++i) w.le(f32(ms));
-    w.le(f32(-1)).zeros(16).zeros(4).le(bytes).zeros(8).le(std::uint32_t(16384)).zeros(8).le(between).zeros(2);
+    w.le(std::uint16_t(1)).le(std::uint16_t(9)).le(stamp.frame).zeros(4).le(std::bit_cast<std::uint64_t>(since(m_began, stamp.came)));
+    for (const double v : {in, in, in, out, out, drawn}) w.le(f32(v));
+    w.le(f32(-1)).zeros(24).le(stamp.bytes).zeros(18).le(f32(-1)).zeros(4);
     m_bundle.command(Bundle::LooseControl, PictureAck, w);
-    if (number % 7 == 1) {
-        Writer p(28);
-        p.le(std::uint32_t(5)).zeros(4).le(std::uint32_t(number == 1 ? 1 : 7)).le(number).le(std::uint32_t(1e6 / std::max(m_displayHz, 1.0)));
-        p.le(between).le(std::uint32_t(1'000'000 / std::max(m_mode.fps, 1)));
-        m_bundle.command(Bundle::LooseControl, PacingReport, p);
-    }
+}
+
+// The rig paces the game by these: which pictures came since the last report, how much slack they
+// need, and how long one waits here once it is decoded. A long wait makes it slow the game down.
+void NvstRun::reportPacing()
+{
+    const auto [newest, run] = m_decoded.load();
+    const auto count = std::int32_t(newest - m_paced);
+    if (!newest || count <= 0) return;
+    const auto covered = std::min(run, std::uint32_t(m_paced ? std::min(count, 16) : 1));
+    const double swayUs = m_video.counters().sway * 1000;
+    Writer p(28);
+    p.le(std::uint32_t(5)).zeros(4).le(covered).le(newest - covered + 1).le(std::uint32_t(8000 + std::clamp(swayUs, 8000.0, 40000.0)));
+    p.le(std::uint32_t(std::clamp(m_feed->waitMs(), 0.0, 1000.0) * 1000)).zeros(4);
+    m_bundle.command(Bundle::LooseControl, PacingReport, p);
+    m_paced = newest;
 }
 
 void NvstRun::tick()
@@ -227,20 +244,34 @@ void NvstRun::tick()
         for (const auto& [code, s] : sent) w.le(std::uint32_t(code)).le(s.messages).le(s.failed).le(s.bytes);
         m_bundle.command(Bundle::Control, ChannelStats, w);
     }
+    if (m_toldAt == Clock::time_point{}) m_toldAt = now;
+    if (now - m_toldAt >= 15s) {
+        m_toldAt = now;
+        reports().start([r = m_video.rhythm(), c = m_video.counters()] {
+            qCInfo(nvstLog).noquote() << QStringLiteral("the rig's own beat: late %1, longest %2 ms | on the way %3, %4 ms longer than the shortest | sway %5 ms, repaired %6, lost %7").arg(r.rig.late).arg(r.rig.longestMs, 0, 'f', 1).arg(r.way.middle, 0, 'f', 1).arg(r.way.high, 0, 'f', 1).arg(c.sway, 0, 'f', 1).arg(c.repaired).arg(c.lost);
+        });
+    }
     if (!m_bundle.isOpen(Bundle::LooseControl)) return;
     if (m_qosFrom == Clock::time_point{}) m_qosFrom = m_qosAt = now;
     if (now < m_qosAt) return;
     m_qosAt = std::max(m_qosAt + 55'556us, now - 50ms); // 18 a second
+    reportPacing();
     const auto c = m_video.counters();
+    const auto t = m_video.timing();
     const auto low = [](qint64 v) { return std::uint32_t(v); };
-    const auto jitter = low(qint64(c.jitter * 1e6 / 90000)), moved = low(std::abs(qint64(jitter) - qint64(m_lastJitter)));
+    const auto packets = c.packets - m_lastPackets, lost = std::max<qint64>(c.lost - m_lastLost, 0);
+    const double ms = m_lastQos == Clock::time_point{} ? 0 : std::chrono::duration<double, std::milli>(now - m_lastQos).count();
+    const double used = ms > 0 && t.kbps > 0 ? double(c.bytes - m_lastBytes) * 8 / ms / t.kbps * 100 : 0;
     Writer q(52);
-    q.le(std::uint32_t(7)).zeros(4).le(m_qosCount++).le(low(c.pictures)).le(low(c.bytes)).le(jitter).le(moved);
-    q.le(std::uint16_t(now - m_qosFrom >= 1900ms ? 2 : 0)).le(std::uint16_t(1000)).le(std::uint16_t(1000)).le(std::uint16_t(12708));
-    q.le(c.timestamp).zeros(4).le(low((c.bytes - m_lastBytes) * 8)).le(low(m_lastBytes));
+    q.le(std::uint32_t(7)).zeros(4).le(m_qosCount++).le(t.frame).le(t.rigNow).le(std::uint32_t(std::clamp(t.behindUs, 0.0, 1e7)));
+    q.le(std::uint16_t(std::min(c.jitter * 1e6 / 90000, 65535.0))).le(std::uint16_t(lost ? std::min<qint64>(lost * 10000 / (packets + lost), 10000) : 0));
+    q.u8(std::uint8_t(std::clamp(used, 0.0, 100.0))).zeros(1).le(std::uint16_t(1000)).le(std::uint16_t(1000)).le(std::uint16_t(12708));
+    q.le(t.ownNow).le(low(c.lost)).le(std::uint32_t(t.kbps)).le(t.rigTypical);
     m_bundle.command(Bundle::LooseControl, Qos, q);
-    m_lastJitter = jitter;
     m_lastBytes = c.bytes;
+    m_lastPackets = c.packets;
+    m_lastLost = c.lost;
+    m_lastQos = now;
 
     if (const auto n = std::uint32_t(c.pictures); n - m_reported >= 120) {
         m_reported = n;

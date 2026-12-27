@@ -32,6 +32,17 @@ signals:
     void moved();
 };
 
+// The way back, from wherever and however fast something is moving now. A spring creeps up on its
+// end, and cutting that short stops it dead. This sets off like one, but gets there at a set time
+// with no speed left.
+struct Landing {
+    double from = 0, v = 0, length = 0, t = 0;
+
+    void begin(double x, double speed, double seconds);
+    void step(SpringMath& s, double dt);
+    bool over() const { return t >= length; }
+};
+
 // Everything that moves when a game's page grows out of the tile that opened it. One spring leads,
 // the picture's; every piece follows the one before it on springs of its own. Going back runs the
 // same thing in reverse, and it can turn round at any point.
@@ -44,7 +55,7 @@ class GameMotion : public QObject, public Frames::Client {
     Q_PROPERTY(double glass READ glass NOTIFY moved)
     Q_PROPERTY(double below READ below NOTIFY moved)
     Q_PROPERTY(double cover READ cover NOTIFY moved)
-    Q_PROPERTY(double tileCatch READ tileCatch NOTIFY moved)
+    Q_PROPERTY(double tileCatch READ tileCatch NOTIFY catchChanged)
     Q_PROPERTY(double sinkZoom READ sinkZoom NOTIFY moved)
     Q_PROPERTY(double sinkCover READ sinkCover NOTIFY moved)
     Q_PROPERTY(double sinkOpacity READ sinkOpacity NOTIFY moved)
@@ -53,10 +64,12 @@ class GameMotion : public QObject, public Frames::Client {
     Q_PROPERTY(bool artVisible READ artVisible NOTIFY stateChanged)
     Q_PROPERTY(bool sinks READ sinks NOTIFY stateChanged)
     Q_PROPERTY(bool covers READ covers NOTIFY stateChanged) // at rest, hiding everything under it
+    Q_PROPERTY(bool calm READ calm NOTIFY calmChanged)      // open, and so near rest that nobody sees a late frame
     Q_PROPERTY(bool leaving READ leaving NOTIFY stateChanged)
     Q_PROPERTY(QString source READ source NOTIFY stateChanged)
     Q_PROPERTY(QRectF origin READ origin NOTIFY stateChanged)
     Q_PROPERTY(double scroll READ scroll WRITE setScroll NOTIFY moved)
+    Q_PROPERTY(bool direct MEMBER m_direct)
     Q_PROPERTY(QVariantList links READ links CONSTANT)
 
 public:
@@ -80,6 +93,7 @@ public:
     bool artVisible() const { return m_artVisible; }
     bool sinks() const { return m_sinks; }
     bool covers() const { return m_covers; }
+    bool calm() const { return m_calm; }
     bool leaving() const { return m_mode == Mode::Close || m_mode == Mode::Fade; }
     QString source() const { return m_source; }
     QRectF origin() const { return m_origin; }
@@ -101,7 +115,9 @@ public:
 
 signals:
     void moved();
+    void catchChanged();
     void stateChanged();
+    void calmChanged();
     void gone();
 
 private:
@@ -113,8 +129,10 @@ private:
     };
     void go();
     void measure();
+    void settleDown();
 
     SpringMath m_art, m_morph, m_below, m_presence, m_catch;
+    Landing m_landing;
     std::array<SpringMath, PieceCount> m_chain, m_follow; // following the picture, and the scroll
     std::array<ChainLink*, PieceCount> m_links;
     std::vector<std::vector<SpringMath>> m_sections;
@@ -123,7 +141,7 @@ private:
     QString m_source;
     QRectF m_origin;
     double m_scroll = 0, m_time = 0;
-    bool m_sinks = false, m_artVisible = false, m_covers = false, m_landed = false, m_scrollDown = true;
+    bool m_sinks = false, m_artVisible = false, m_covers = false, m_landed = false, m_calm = false, m_scrollDown = true, m_direct = false;
 };
 
 // How far one item of a lower section has come up: tucked at 0, in place at 1.

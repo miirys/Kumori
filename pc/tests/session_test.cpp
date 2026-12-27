@@ -97,6 +97,27 @@ class SessionTest : public QObject {
     }
 
 private slots:
+    void namesRigs()
+    {
+        QCOMPARE(rigName(u"4080h / L40S"_s), u"RTX 4080"_s);
+        QCOMPARE(rigName(u"RTX_5080"_s), u"RTX 5080"_s);
+        QCOMPARE(rigName(u"L40S"_s), u"RTX 4080"_s);
+        QCOMPARE(rigName(u"Some_New  Card"_s), u"Some New Card"_s);
+        QCOMPARE(rigName({}), QString());
+    }
+    void savesGameSettings()
+    {
+        for (const bool on : {true, false}) {
+            LaunchRequest r;
+            r.mode = {1920, 1080, 60};
+            r.saveSettings = on;
+            for (const Route route : {Route::Native, Route::Web}) {
+                r.route = route;
+                QCOMPARE(sessionBody(r, u"d"_s, false).value(u"enablePersistingInGameSettings"_s).toBool(), on);
+            }
+        }
+    }
+
     void initTestCase() { trustIdentity(m_dir.path()); }
     void init()
     {

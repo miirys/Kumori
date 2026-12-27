@@ -1,5 +1,6 @@
 #include "stream/nvst/Handshake.h"
 
+
 #include <QRegularExpression>
 #include <QStringList>
 
@@ -135,28 +136,28 @@ Bytes saltOf(std::uint32_t keyId) { return Writer(12).zeros(8).be(keyId).take();
 // use and then sends nothing, so these are as that app has them.
 static constexpr const char* Fixed =
     "general.enetControlChannel.channelCount:2 general.outputFolder:. general.useReliableUdp:10 general.customMessageOnCC:1 "
-    "general.rtcDataChannelEnableEcnUplink:1 general.rtspScheme:3 general.serverTransport: general.videoStreamerCount:1 "
+    "general.rtcDataChannelEnableEcnUplink:0 general.rtspScheme:3 general.serverTransport: general.videoStreamerCount:1 "
     "general.controlChannelStatsTransmitIntervalMs:60000 general.ipVersion:4 general.clientConnectionType:1 "
     "general.pingIntervalBeforeConnectionMs:20 general.pingIntervalAfterConnectionMs:100 general.readTosField:1 "
     "general.clientSupportsIntraRefresh:0 general.transitSelectionSettings.selectionEnforcementMethod:1 "
     "video[0].maxCodecLevel:61 video[0].maxH264Level:61 video[0].streamRecoveryType:2 video[0].scalingFeature1:0 "
-    "video[0].encoderMultiRefFeatureSetting:2 video[0].encoderPreset:6 video[0].minQp:14 video[0].vbvMultiplier:109 "
-    "video[0].packetSize:1280 video[0].mtuPacketSizeControl:1 video[0].timeoutLengthMs:8000 video[0].encoderLtrFeatureSetting:2 "
+    "video[0].encoderPreset:6 video[0].vbvMultiplier:109 "
+    "video[0].packetSize:1280 video[0].mtuPacketSizeControl:1 video[0].timeoutLengthMs:8000 "
     "video[0].updateSplitEncodeStateDynamically:1 video[0].enableAv1RcPrecisionFactor:1 "
     "video[0].adaptiveQuantization.spatialAQSetting:7 video[0].adaptiveQuantization.qpThresholdAdjPercent:2 "
     "video[0].adaptiveQuantization.saqAdaptMinQpThresholdPercent:40 video[0].adaptiveQuantization.saqAdaptMaxQpThresholdPercent:100 "
     "video[0].adaptiveQuantization.saqAdaptDecayStrengthX100:250 video[0].adaptiveQuantization.perfAdjEnablement:1 "
-    "video[0].framePacing.feedbackMode:1 video[0].framePacing.mode:1 video[0].framePacing.pid.minTargetFrameTimeUs:7936 "
-    "video[0].dx9EnableNv12:1 video[0].enableRtpNack:1 video[0].l4sHandling.enableEcnFeedback:1 video[0].cloudGsync:0 "
+    "video[0].framePacing.feedbackMode:1 video[0].framePacing.mode:1 "
+    "video[0].dx9EnableNv12:1 video[0].enableRtpNack:1 video[0].l4sHandling.enableEcnFeedback:0 video[0].cloudGsync:0 "
     "vqos[0].bw.minThrottlingCoolingTime:60 vqos[0].bw.txRxLag.minFeedbackTxDeltaMs:200 vqos[0].bw.minimumBitrateKbps:1000 "
     "vqos[0].resControl.qp.qpg.featureSetting:7 vqos[0].resControl.perfHistory.ignoreOutOfFocusWindowState:1 "
     "vqos[0].resControl.bitrateIirFilterFactor:128 vqos[0].drc.enable:0 vqos[0].drc.iirFilterFactor:100 "
-    "vqos[0].drc.minAdaptiveQpThreshold:39 vqos[0].drc.qpMaxResThresholdAdj:6 vqos[0].drc.minRequiredBitrateCheckEnabled:1 "
-    "vqos[0].drc.bitrateIirFilterFactor:128 vqos[0].grc.supported:1 vqos[0].grc.enable:7 vqos[0].grc.minAdaptiveQpThreshold:39 "
-    "vqos[0].grc.qpMaxResThresholdAdj:4 vqos[0].cpm.flags:1 vqos[0].cpm.ignoreOutOfFocusWindowState:1 vqos[0].perfHistory.featureMask:3 "
-    "vqos[0].dfc.adjustResAndFps:0 vqos[0].dfc.qpMinUpperLimit:39 vqos[0].dfc.qpMaxResThresholdAdj:6 "
-    "vqos[0].fec.repairMinPercent:0 vqos[0].bllFec.autoAdjustMinFecPercent:1 vqos[0].rl.enableWeightedBwe:0 vqos[0].rl.enableFeedback:0 "
-    "vqos[0].enableEcn:1 vqos[0].adjustStreamingFpsDuringOutOfFocus:1 vqos[0].qec.framesWithInvalidRefThreshold:0 "
+    "vqos[0].drc.minRequiredBitrateCheckEnabled:1 "
+    "vqos[0].drc.bitrateIirFilterFactor:128 vqos[0].grc.supported:1 vqos[0].grc.enable:7 "
+    "vqos[0].cpm.flags:1 vqos[0].cpm.ignoreOutOfFocusWindowState:1 vqos[0].perfHistory.featureMask:3 "
+    "vqos[0].dfc.adjustResAndFps:0 "
+    "vqos[0].bllFec.autoAdjustMinFecPercent:1 vqos[0].rl.enableWeightedBwe:0 vqos[0].rl.enableFeedback:0 "
+    "vqos[0].enableEcn:0 vqos[0].adjustStreamingFpsDuringOutOfFocus:1 vqos[0].qec.framesWithInvalidRefThreshold:0 "
     "vqos[0].qec.consecutiveFrameLostThreshold:0 vqos[0].qec.packetLossConcealmentSetting:2 vqos[0].maxQosBolbStatsVersion:9 "
     "vqos[0].highOwdJumpDropThresholdMs:75 vqos[0].consFramesWithHighOwdThresholdMs:200 vqos[0].statsProcessorThread.flags:1023 "
     "vqos[0].sendEndOfSessionQosTelemetry:1 vqos[0].relaxMaxBitrate.supported:1 vqos[0].relaxMaxBitrate.overrideAvgBitrateThresholdPercent:4 "
@@ -166,7 +167,7 @@ static constexpr const char* Fixed =
     "vqos[0].qpDelta.qpDeltaMinPercent:60 vqos[0].qpDelta.qpDeltaIirFactor:60 vqos[0].qpDelta.qpDeltaThrottlePercent:100 "
     "vqos[0].encoderUtilizationBooster.featureSetting:3 vqos[0].encoderUtilizationBooster.iirFilterFactor:30 "
     "vqos[0].encoderUtilizationBooster.underUtilizationUpperLimitThresholdPercent:95 vqos[0].encoderUtilizationBooster.maxAllowedUtilizationPercent:100 "
-    "vqos[0].encoderUtilizationBooster.bitrateMultiplierUpperLimitPercent:15 vqos[0].dynamicStreamingMode:0 aqos.enableEcn:1 "
+    "vqos[0].encoderUtilizationBooster.bitrateMultiplierUpperLimitPercent:15 vqos[0].dynamicStreamingMode:0 aqos.enableEcn:0 "
     "runtime.serverTraceCapture:2 runtime.maxVerboseEtlSizeMb:45 runtime.audioSrtp:0 runtime.micSrtp:0 "
     // The rig draws its pointer into the picture only until it hears it need not.
     "runtime.mouseCursorCapture:3 runtime.mimicRemoteCursor:0 "
@@ -190,7 +191,7 @@ QByteArray announcement(const Announced& a)
     }
     for (int i = 0; i < 6; ++i) {
         const QByteArray video = "video[" + QByteArray::number(i) + "].";
-        set(video + "prefilterParams.prefilterMode", 2);
+        set(video + "prefilterParams.prefilterMode", 0);
         set(video + "prefilterParams.prefilterModel", 4);
         for (const char* k : {"middleGrey", "contrast", "saturation"}) set(video + "trueHdrParams." + k, 0);
         set("vqos[" + QByteArray::number(i) + "].bitStreamFormat", a.codec == Codec::H264 ? 0 : a.codec == Codec::Hevc ? 1 : 2);
@@ -206,11 +207,35 @@ QByteArray announcement(const Announced& a)
         set("vqos[0].dfc.decodeFpsAdjPercent", 85);
         set("vqos[0].dfc.targetDownCooldownMs", 250);
     }
-    // Spread a picture's packets over less than half the time until the next one.
-    set("packetPacing.maxDelayUs", a.mode.fps >= 100 ? 4000 : 1000);
+    // A picture is of no use before its last packet, so the rig has a millisecond to send them all.
+    set("packetPacing.maxDelayUs", 1000);
+    // The same picture sent twice takes the place of a new one.
+    set("vqos[0].avoidDuplicateGameFrames", 1);
+    set("vqos[0].avoidDuplicateNonReflexGameFrames", 1);
+    if (a.mode.fps > 60) set("video[0].fbcDynamicFpsGrabTimeoutMs", 6);
+    // The rig marks what the game draws on top and encodes it finer. How much is said once it runs.
+    if (a.finerHud) {
+        set("video[0].captureSettings.captureStrategy", 13);
+        set("vqos[0].qpDelta.enabled", 1);
+    }
+    // What the encoder may do. The limits on how coarse it gets are each codec's own.
+    const bool hevc = a.codec == Codec::Hevc;
+    if (a.mode.fps > 60) set("video[0].encoderFeatureSetting", 47);
+    // The shortest time the rig may pace a game's pictures to: a twentieth faster than was asked for.
+    set("video[0].framePacing.pid.minTargetFrameTimeUs", int(1e6 / (std::max(a.mode.fps, 120) * 1.05)));
+    set("video[0].encoderLtrFeatureSetting", 0);
+    set("video[0].encoderMultiRefFeatureSetting", 0);
+    set("vqos[0].fec.repairMinPercent", 5);
+    set("video[0].minQp", hevc && !a.deep ? 15 : 14);
+    set("vqos[0].drc.minAdaptiveQpThreshold", hevc ? 36 : 39);
+    set("vqos[0].drc.qpMaxResThresholdAdj", hevc ? 4 : 6);
+    set("vqos[0].grc.minAdaptiveQpThreshold", hevc ? 36 : 39);
+    set("vqos[0].grc.qpMaxResThresholdAdj", hevc ? 2 : 4);
+    set("vqos[0].dfc.qpMinUpperLimit", hevc ? 34 : 39);
+    set("vqos[0].dfc.qpMaxResThresholdAdj", hevc ? 4 : 6);
     // Without the number the rig itself gave, 4K stays under 100 fps.
     set("video[0].videoSplitEncodeStripsPerFrame", a.strips.isEmpty() ? QByteArray("64") : a.strips);
-    set("video[0].bitDepth", 8);
+    set("video[0].bitDepth", a.deep ? 10 : 8);
     set("video[0].chromaFormat", a.chroma);
     set("video[0].dynamicRangeMode", 0);
     set("video[0].encoderCscMode", 3);

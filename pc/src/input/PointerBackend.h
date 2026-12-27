@@ -30,6 +30,10 @@ public:
     // Sends the desktop's own shortcuts, such as Alt+Tab, to the game as well.
     virtual void grabKeyboard(bool on) = 0;
 
+    // The game has the input. What it draws is worth more early than whole, where the desktop has
+    // a way to show a picture without waiting for the screen's next refresh.
+    virtual void hurry(bool) {}
+
     // Runs something on the input thread. Any thread.
     virtual void post(std::function<void()> work) = 0;
 };

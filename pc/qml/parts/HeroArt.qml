@@ -10,7 +10,9 @@ Art {
     source: game && game.valid ? (game.hero || game.card) : ""
     scrim: 1
     dissolve: 1
-    drawn: Theme.w
+    calm: 1
+    lines: Math.ceil(Theme.h * Theme.density / 90) * 90
+    crossing: 520
     opacity: mine ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 900; easing.type: Easing.InOutQuad } }

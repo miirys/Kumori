@@ -71,7 +71,16 @@ class PadsTest : public QObject {
     SDL_Joystick* m_stick = nullptr;
 
     void press(SDL_GamepadButton b, bool down) { QVERIFY(SDL_SetJoystickVirtualButton(m_stick, b, down)); }
-    void plug()
+    void tilt(SDL_GamepadAxis axis, Sint16 value) { QVERIFY(SDL_SetJoystickVirtualAxis(m_stick, axis, value)); }
+    std::atomic<Uint16> m_low{0}, m_high{0};
+    static bool SDLCALL rumble(void* data, Uint16 low, Uint16 high)
+    {
+        auto* test = static_cast<PadsTest*>(data);
+        test->m_low = low;
+        test->m_high = high;
+        return true;
+    }
+    SDL_JoystickID attach()
     {
         SDL_VirtualJoystickDesc d;
         SDL_INIT_INTERFACE(&d);
@@ -79,7 +88,13 @@ class PadsTest : public QObject {
         d.naxes = SDL_GAMEPAD_AXIS_COUNT;
         d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
         d.name = "Test Pad";
-        m_id = SDL_AttachVirtualJoystick(&d);
+        d.userdata = this;
+        d.Rumble = rumble;
+        return SDL_AttachVirtualJoystick(&d);
+    }
+    void plug()
+    {
+        m_id = attach();
         QVERIFY2(m_id, SDL_GetError());
         m_stick = SDL_OpenJoystick(m_id);
         QVERIFY(m_stick);
@@ -116,6 +131,100 @@ private slots:
         press(SDL_GAMEPAD_BUTTON_SOUTH, false);
         QTRY_COMPARE(keys.size(), 2);
         QVERIFY(m_pads->leading());
+    }
+
+    void restingStick()
+    {
+        m_pads->setFeel(0, 1);
+        QSignalSpy scroll(m_pads.get(), &Pads::scrolled);
+        tilt(SDL_GAMEPAD_AXIS_RIGHTY, 1500);
+        QTest::qWait(60);
+        QVERIFY(scroll.isEmpty());
+        tilt(SDL_GAMEPAD_AXIS_RIGHTY, 8000);
+        QTRY_VERIFY(!scroll.isEmpty());
+        tilt(SDL_GAMEPAD_AXIS_RIGHTY, 5000);
+        QTRY_VERIFY(scroll.last().first().toDouble() < 0.2);
+        tilt(SDL_GAMEPAD_AXIS_RIGHTY, 0);
+        m_pads->setFeel(0.1, 1);
+    }
+
+    void diagonal()
+    {
+        QSignalSpy keys(m_pads.get(), &Pads::navigate);
+        tilt(SDL_GAMEPAD_AXIS_LEFTX, 22000);
+        QTRY_VERIFY(!keys.isEmpty());
+        QCOMPARE(keys.first().first().toInt(), int(Qt::Key_Right));
+        tilt(SDL_GAMEPAD_AXIS_LEFTY, -22100);
+        QTest::qWait(60);
+        QCOMPARE(keys.size(), 1);
+        tilt(SDL_GAMEPAD_AXIS_LEFTY, -28000);
+        QTRY_VERIFY(keys.size() >= 3);
+        tilt(SDL_GAMEPAD_AXIS_LEFTY, 0);
+        tilt(SDL_GAMEPAD_AXIS_LEFTX, 0);
+        QTest::qWait(60);
+    }
+
+    void oneControllerAtATime()
+    {
+        const auto other = attach();
+        QVERIFY(other);
+        QTRY_COMPARE(m_pads->count(), 2);
+        QSignalSpy states(m_pads.get(), &Pads::stateChanged);
+        m_pads->watch(true);
+        tilt(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
+        QTRY_VERIFY(states.size() >= 6);
+        m_pads->watch(false);
+        for (const auto& state : states) QCOMPARE(state.first().toInt(), 0);
+        QCOMPARE(states.last().at(6).toDouble(), 1.0);
+        m_pads->watch(true);
+        SDL_CloseJoystick(std::exchange(m_stick, nullptr));
+        SDL_DetachVirtualJoystick(m_id);
+        QTRY_COMPARE(m_pads->count(), 1);
+        QTRY_COMPARE(states.last().first().toInt(), 1);
+        QCOMPARE(states.last().at(6).toDouble(), 0.0);
+        m_pads->watch(false);
+        SDL_DetachVirtualJoystick(other);
+        QTRY_COMPARE(m_pads->count(), 0);
+        plug();
+    }
+
+    void vibration()
+    {
+        m_pads->setFeel(0.1, 0.5);
+        m_pads->shake(0);
+        QCOMPARE(m_low.load(), 20000);
+        QCOMPARE(m_high.load(), 15000);
+        m_pads->setFeel(0.1, 0);
+        m_pads->shake(0);
+        QCOMPARE(m_low.load(), 0);
+        QCOMPARE(m_high.load(), 0);
+        m_pads->setFeel(0.1, 1);
+        m_pads->play(m_rig);
+        m_pads->rumble(0, 1, 1, 1000);
+        QCOMPARE(m_low.load(), 65535);
+        m_pads->setPaused(true);
+        m_pads->rumble(0, 1, 1, 1000);
+        QCOMPARE(m_low.load(), 0);
+        m_pads->setPaused(false);
+        m_pads->rumble(0, 1, 1, 1000);
+        m_pads->stop();
+        QCOMPARE(m_low.load(), 0);
+    }
+
+    void connecting()
+    {
+        m_rig->clear();
+        QSignalSpy keys(m_pads.get(), &Pads::navigate);
+        m_pads->play(m_rig, true);
+        press(SDL_GAMEPAD_BUTTON_EAST, true);
+        QTRY_VERIFY(!keys.isEmpty());
+        QCOMPARE(keys.first().first().toInt(), int(Qt::Key_Escape));
+        QTRY_COMPARE(m_rig->buttons(), 0);
+        m_pads->setPaused(false);
+        QTest::qWait(60);
+        QVERIFY(!m_rig->ever(pad::B));
+        press(SDL_GAMEPAD_BUTTON_EAST, false);
+        m_pads->stop();
     }
 
     void playsTheGame()

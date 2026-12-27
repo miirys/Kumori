@@ -3,7 +3,7 @@ import Kumori
 
 // Everything the game would see from the controller: sticks, triggers, and each button lit while
 // it is held.
-Rectangle {
+Item {
     id: picture
     property int buttons: 0
     property real lx: 0
@@ -16,8 +16,6 @@ Rectangle {
         ["\u2191", 1], ["\u2193", 2], ["\u2190", 4], ["\u2192", 8], ["Menu", 0x10], ["Options", 0x20], ["Home", 0x400]]
     width: parent ? parent.width : 0
     height: column.height + 64
-    radius: 18
-    color: "#12ffffff"
     Accessible.role: Accessible.Graphic
     Accessible.name: "Input test"
 

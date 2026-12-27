@@ -7,8 +7,8 @@ Column {
     property var games
     property string place
     property Page page
-    readonly property int columns: Math.max(5, Math.round((width - 2 * Theme.safeX + 36) / 256))
-    readonly property real rowHeight: Theme.medium + Math.round(Math.floor((width - 2 * Theme.safeX - 36 * (columns - 1)) / columns) * 1.5) + Theme.clearance
+    readonly property int columns: Theme.columns(width)
+    readonly property real rowHeight: Theme.medium + Theme.artHeight(width) + Theme.clearance
 
     Repeater {
         model: Math.ceil(rows.games.count / rows.columns)
@@ -17,7 +17,9 @@ Column {
             required property int index
             width: rows.width
             height: rows.rowHeight
-            at: rows.page ? rows.page.at - rows.y : 0
+            at: rows.page ? rows.page.shelfAt - rows.y : 0
+            placed: index === 0 || y > 0
+            moving: rows.page && rows.page.moving
             sourceComponent: Shelf {
                 width: slot.width
                 games: rows.games

@@ -510,9 +510,9 @@ void Bundle::makeAudio()
     // When the rig changes its mind meanwhile, the new thread waits for the old one.
     m_opening = std::thread([this, layout = *m_layout, before = std::move(m_opening)]() mutable {
         if (before.joinable()) before.join();
-        auto audio = std::make_unique<AudioOut>(layout, m_muted);
+        auto audio = std::make_unique<AudioOut>(layout, m_volume);
         std::scoped_lock hold(m_audioLock);
-        audio->setMuted(m_muted);
+        audio->setVolume(m_volume);
         m_audio.swap(audio);
         m_heard = layout.channels;
     });
@@ -525,11 +525,11 @@ void Bundle::setLayout(const AudioLayout& layout)
     makeAudio();
 }
 
-void Bundle::setMuted(bool muted)
+void Bundle::setVolume(float volume)
 {
-    m_muted = muted;
+    m_volume = volume;
     std::scoped_lock hold(m_audioLock);
-    if (m_audio) m_audio->setMuted(muted);
+    if (m_audio) m_audio->setVolume(volume);
 }
 
 void Bundle::sound(std::span<std::uint8_t> packet)

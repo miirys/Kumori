@@ -54,6 +54,7 @@ private:
     void store(std::int64_t sequence, std::uint32_t timestamp, bool marker, View payload, Clock::time_point now, bool resent);
     void drain(Clock::time_point now);
     void finishPicture();
+    void dispatch(std::unique_lock<std::mutex>& hold);
     void giveUp(Clock::time_point now);
     void sendReport(Clock::time_point now);
     void sendArrivals(Clock::time_point now);
@@ -75,6 +76,7 @@ private:
     bool m_broken = true; // the current picture misses a part, or nothing whole has come yet
 
     std::vector<AccessUnit> m_ready; // handed on outside the lock
+    bool m_sending = false;
 
     // Arrival times for the rig's own bandwidth estimate.
     std::map<std::int64_t, Clock::time_point> m_arrivals; // the last half second, reported or not

@@ -1,12 +1,15 @@
 import QtQuick
 import Kumori
 
-// The art of the game last looked at, frosted, darkened and drifting, behind everything. A new
-// one fades in over the old, which stays whole until it is covered.
+// What lies behind everything: two soft lights that wander slowly, or, with a dynamic background, the
+// art of the game last looked at, frosted and darkened. A new one of those fades in over the old,
+// which stays whole until it is covered.
 Item {
     id: ambient
-    property var game: Nav.backdrop
+    readonly property bool dynamic: App.settings.dynamicBackground
+    property var game: dynamic ? Nav.backdrop : null
     property bool covered: false
+    readonly property bool moving: visible && (drift.running || kind.moving || first.rising || second.rising || third.rising)
 
     onGameChanged: if (game && game.valid) { if (wanted === "") show(); else dwell.restart(); }
     Component.onCompleted: if (game && game.valid) show()
@@ -65,7 +68,7 @@ Item {
         id: slot
         visible: false
         asynchronous: true
-        cache: false
+        readonly property alias rising: up.running
         property real amount: 0
         property string art
         function rise() { art = ambient.wanted; up.start(); }
@@ -77,16 +80,21 @@ Item {
     Slot { id: second }
     Slot { id: third }
 
-    // One slow breath across half a minute, there and back. It holds still when nobody is here, and
-    // on a graphics chip that has enough to do.
+    Spring { id: kind; to: ambient.dynamic && ambient.stack.length > 0 ? 1 : 0; response: App.reduced ? 0.09 : 0.9; damping: 1; near: 0.002 }
+
+    // It never comes round to quite the same place. A few steps a second are enough: it is so soft
+    // that no single one can be seen. It stops while nobody is there, and sets off and stops gently.
     property real clock: 0
+    property real pace: 0
+    readonly property bool going: App.rich && App.awake && !App.reduced
     Timer {
+        id: drift
         interval: 50
         repeat: true
-        running: App.rich && ambient.visible && !ambient.covered && App.awake && !App.reduced && ambient.stack.length > 0
-        onTriggered: ambient.clock = (ambient.clock + 0.05) % 56
+        running: (ambient.going || App.rich && !App.reduced && ambient.pace > 0.02) && ambient.visible && !ambient.covered
+        onTriggered: { ambient.pace += ((ambient.going ? 1 : 0) - ambient.pace) * 0.06; ambient.clock += 0.05 * ambient.pace; }
     }
-    readonly property real breath: { const t = clock < 28 ? clock / 28 : 2 - clock / 28; return 0.5 - 0.5 * Math.cos(Math.PI * t); }
+    function wave(seconds, shift) { return Math.sin(2 * Math.PI * (clock / seconds + (shift || 0))); }
 
     ShaderEffect {
         anchors.fill: parent
@@ -98,6 +106,9 @@ Item {
         readonly property variant second: ambient.order[1]
         readonly property variant third: ambient.order[2]
         readonly property vector4d weights: Qt.vector4d(ambient.order[0].amount, ambient.order[1].amount, ambient.order[2].amount, 0)
-        readonly property vector3d drift: Qt.vector3d(36 - 72 * ambient.breath, -14 + 28 * ambient.breath, 1 + 0.07 * ambient.breath)
+        readonly property vector3d drift: Qt.vector3d(40 * ambient.wave(31), 18 * ambient.wave(23), 1.035 + 0.035 * ambient.wave(41))
+        readonly property real art: kind.value
+        readonly property vector4d spots: Qt.vector4d(0.47 + 0.17 * ambient.wave(29), 0.30 + 0.13 * ambient.wave(21), 0.79 - 0.24 * ambient.wave(37), 0.54 - 0.2 * ambient.wave(26))
+        readonly property vector2d swell: Qt.vector2d(1 + 0.14 * ambient.wave(17), 1 + 0.2 * ambient.wave(19))
     }
 }
