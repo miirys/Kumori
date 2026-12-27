@@ -573,7 +573,7 @@ void Player::connectTo(const CloudSession& s)
     m_lastPresented = 0;
     m_lastPresentedAt = 0;
     m_lastPackets = 0;
-    m_packetsAt = m_clock.elapsed() / 1000.0;
+    m_packetsAt = m_heldAt = m_clock.elapsed() / 1000.0;
     m_unlisted = 0;
     m_ticker.start();
     // A session picked up from the list is already running: its rig answers fast or not at all.
@@ -741,6 +741,7 @@ bool Player::quiet(const StreamStats& s, double now)
     if (s.packetsReceived != m_lastPackets) {
         m_lastPackets = s.packetsReceived;
         m_packetsAt = now;
+        if (!m_engine->letGo()) m_heldAt = now;
         m_unlisted = 0;
         return false;
     }
@@ -764,7 +765,8 @@ QCoro::Task<void> Player::askWhoPlays()
     if (!self) co_return;
     if (run == m_run && m_engine && m_phase == Phase::Live && m_engine->packetsReceived() == packets) {
         const double silent = m_clock.elapsed() / 1000.0 - m_packetsAt;
-        const bool letGo = m_engine->letGo();
+        // One that hung up long before the pictures stopped says nothing about why they did.
+        const bool letGo = m_engine->letGo() && m_packetsAt - m_heldAt < 3;
         if (silent >= 2) {
             note(u"quiet"_s, u"%1 s, the session is %2, the rig has %3"_s.arg(silent, 0, 'f', 1).arg(status ? QString::number(*status) : u"unknown"_s, letGo ? u"hung up"_s : u"not hung up"_s));
             const bool paused = status && *status >= 4 && *status <= 6;

@@ -366,7 +366,7 @@ private slots:
     {
         const QColor grey(110, 110, 110), pale(150, 120, 110), dark(40, 40, 40), light(215, 215, 215), red(200, 40, 40);
         const auto l = [&](QColor c, const char* kind, const Values& v) { return lightOf(flat(c, kind, v)); };
-        const auto near = [](QColor c, double tolerance) { return std::max({c.red(), c.green(), c.blue()}) - std::min({c.red(), c.green(), c.blue()}) <= tolerance; };
+        const auto greyish = [](QColor c, double tolerance) { return std::max({c.red(), c.green(), c.blue()}) - std::min({c.red(), c.green(), c.blue()}) <= tolerance; };
 
         QVERIFY(l(grey, "brightness", {{"exposure", 100}}) > 140 && l(grey, "brightness", {{"exposure", -100}}) < 80);
         QVERIFY(l(grey, "brightness", {{"gamma", 100}}) > 140 && l(grey, "brightness", {{"gamma", -100}}) < 80);
@@ -379,7 +379,7 @@ private slots:
         none();
 
         const QColor vivid = flat(pale, "color", {{"vibrance", 100}}), faded = flat(pale, "color", {{"vibrance", -100}});
-        QVERIFY(vivid.red() - vivid.blue() > 60 && near(faded, 2));
+        QVERIFY(vivid.red() - vivid.blue() > 60 && greyish(faded, 2));
         QVERIFY(std::abs(lightOf(vivid) - lightOf(pale)) < 6);
         const QColor warm = flat(light, "color", {{"temperature", 100}}), cold = flat(light, "color", {{"temperature", -100}});
         QVERIFY(warm.red() > warm.blue() + 30 && cold.blue() > cold.red() + 30);
@@ -391,10 +391,10 @@ private slots:
         const QColor night = flat(light, "night", {{"amount", 100}});
         QVERIFY(night.red() > 200 && night.blue() < 110 && night.green() > night.blue());
         none();
-        QVERIFY(near(flat(red, "mono", {{"amount", 100}}), 2));
+        QVERIFY(greyish(flat(red, "mono", {{"amount", 100}}), 2));
         none();
         for (const char* eye : {"protan", "deutan", "tritan"}) {
-            QVERIFY(near(flat(grey, "colorblind", {{eye, 100}}), 3));
+            QVERIFY(greyish(flat(grey, "colorblind", {{eye, 100}}), 3));
             QVERIFY(std::abs(l(grey, "colorblind", {{eye, 100}}) - 110) < 3);
         }
         const QColor helped = flat(red, "colorblind", {{"protan", 100}});

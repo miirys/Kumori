@@ -12,20 +12,24 @@ FocusScope {
     property bool safe: false
     property bool held: false
     property int steps: 0
-    Component.onCompleted: {
+    function read() {
         failed = App.player.failed;
         elsewhere = App.player.takenOver;
         message = App.player.message;
         safe = failed && !elsewhere && App.player.offersSafeMode;
         // The game is still on, but it is the other device's to end.
         held = failed && !elsewhere && App.player.holdsSession;
+    }
+    Component.onCompleted: {
+        read();
         Nav.push(page);
         swell.open = true;
         (failed && !elsewhere ? again : close).forceActiveFocus(Qt.OtherFocusReason);
     }
     Component.onDestruction: Nav.pop(page)
-    // The panel goes first, so its words never lie over the page's own.
-    Connections { target: App.player; function onPhaseChanged() { if (App.player.phase === Player.None) swell.open = false; } }
+    // The panel goes first, so its words never lie over the page's own. A new try can fail before it
+    // has gone, for another reason.
+    Connections { target: App.player; function onPhaseChanged() { if (App.player.phase === Player.None) swell.open = false; else if (App.player.phase === Player.Ended) page.read(); } }
     Keys.onEscapePressed: App.player.dismiss()
     Keys.onBackPressed: App.player.dismiss()
 

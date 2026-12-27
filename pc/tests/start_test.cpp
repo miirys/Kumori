@@ -362,6 +362,22 @@ private slots:
         QVERIFY(m_alive);
         QCOMPARE(m_asked, QStringList{u"POST native"_s});
     }
+    // Its line for words has long been down, so that says nothing about a gap in the pictures.
+    void gapWithoutALine()
+    {
+        m_rigMode = u"mute"_s;
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QTest::qWait(7000);
+        read(*m_rigs.back());
+        QVERIFY(m_said.contains("closed its line"));
+        QVERIFY(live());
+        ::kill(pid_t(m_rigs.back()->processId()), SIGSTOP);
+        QTest::qWait(5000);
+        ::kill(pid_t(m_rigs.back()->processId()), SIGCONT);
+        QTest::qWait(2000);
+        QVERIFY(live());
+    }
     // The rig falls silent, but the service has the game running: it went to another device.
     void takenWithoutAWord()
     {

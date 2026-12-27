@@ -252,6 +252,7 @@ private:
     double m_lastPresentedAt = 0;
     qint64 m_lastPackets = 0;
     double m_packetsAt = 0; // when the last ones came
+    double m_heldAt = 0;    // and the last ones with the rig not hung up
     bool m_asking = false;
     int m_unlisted = 0; // times in a row that the server did not know the session
     int m_ticks = 0;

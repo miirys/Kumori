@@ -457,6 +457,8 @@ static int serve(const QStringList& args)
             } else if (method == u"PLAY") {
                 fprintf(stderr, "rig: channels %x before PLAY\n", rig.channels);
                 rig.playing = true;
+                // RIG=mute closes this connection under way and plays on.
+                if (qgetenv("RIG") == "mute") QTimer::singleShot(2500, s, [s] { s->abort(); fprintf(stderr, "rig: closed its line\n"); });
             } else if (method == u"GET_PARAMETER") {
                 code = 551;
             }
