@@ -121,9 +121,8 @@ struct AppScreenFixture: View {
         settings.codec = .auto
         settings.bitrateChoice = 0
         settings.region = ""
-        settings.showStats = name.hasPrefix("app-stream-live")
-        settings.statsDetailed = name.hasPrefix("app-stream-live") && name != "app-stream-live-compact"
-        settings.statsCorner = .topRight
+        settings.showStats = name == "app-stream-live" || name == "app-stream-live-compact"
+        settings.statsDetailed = name == "app-stream-live"
         settings.dlssModel = .recommended
         settings.dlssQuality = .quality
         settings.dlssRays = false
@@ -196,7 +195,10 @@ struct AppScreenFixture: View {
             stats.framesDropped = 4
             stats.targetFps = 60
             stats.refreshHz = 60
+            settings.statsCorner = .topRight
             if name == "app-stream-live-trouble" {
+                settings.showStats = true
+                settings.statsDetailed = true
                 stats.lossPct = 2.6
                 stats.rttMs = 64
             }

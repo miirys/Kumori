@@ -79,13 +79,6 @@ static float sharper(Source s, float2 p, float mid)
     return clamp(mid + clamp(add, low - mid - over, high - mid + over), 0.0, 1.0);
 }
 
-static float speckle(float2 p)
-{
-    float3 q = fract(float3(p.xyx) * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-
 /// One dot of the picture with every filter on it. `dotAt` is its place, `at` the same from 0 to 1.
 static float3 treated(Source s, float2 dotAt, float2 at, float light, float2 hue,
                       texture2d<float> soft, texture2d<float> glow, texture2d<float> near, texture2d<float> far)
@@ -112,51 +105,54 @@ static float3 treated(Source s, float2 dotAt, float2 at, float light, float2 hue
         float base = clamp(line.x * light + line.y, 0.0, 1.0), fine = light - base;
         fine *= fine * fine / (fine * fine + 0.00003); // no more than a block's edge
         float want = light + n.wide.y * 1.7 * base * (1.0 - base) * (0.5 - base) + fine * n.wide.x;
-        float times = clamp(max(want, 0.0) / max(light, 0.004), 0.0, 3.0);
-        times = mix(1.0, times, smoothstep(0.0, 0.03, light));
+        float times = mix(1.0, clamp(want / max(light, 0.004), 0.0, 3.0), clamp(light * 33.0, 0.0, 1.0));
         rgb *= times;
-        rgb /= max(most(rgb), 1.0);
-        stretch *= max(times, 1.0);
+        stretch = max(times, 1.0);
     }
     if (n.wide.z > 0.0) rgb += glow.sample(smooth, at).rgb * n.wide.z * max(1.0 - rgb, 0.0);
-
     if (n.colour.w > 0.5) {
         // The strongest of the three goes through the curve and takes the others along, so no colour
         // turns into another and none is cut off.
-        float top = most(rgb), x = max(top, 0.0001);
+        float top = max(most(rgb), 0.0001), x = min(top, 1.0);
         x = n.tone.x > 1.0 ? x * n.tone.x / (1.0 + x * (n.tone.x - 1.0)) : x * n.tone.x;
-        x += n.tone.y * x * (1.0 - x) * (x - 0.45);
-        x += n.tone.z * x * x * (1.0 - x);
-        x += n.tone.w * x * (1.0 - x) * (1.0 - x);
-        x = pow(max(x, 0.0), n.colour.x) / max(top, 0.0001);
+        float left = 1.0 - x;
+        x += n.tone.y * x * left * (x - 0.45);
+        left = 1.0 - x;
+        x += x * left * (n.tone.z * x + n.tone.w * left);
+        if (n.colour.x != 1.0) x = pow(max(x, 0.0), n.colour.x);
+        x /= top;
         rgb *= x;
         stretch *= max(x, 1.0);
     }
     if (n.colour.y != 0.0) {
         // Pale colours gain more than strong ones, and none more than the screen can show.
-        float grey = dot(rgb, float3(0.2126, 0.7152, 0.0722)), high = most(rgb), low = least(rgb);
-        float k = n.colour.y > 0.0 ? 1.0 + n.colour.y * (1.0 - 0.7 * (high - low) / max(high, 0.004)) : 1.0 + n.colour.y;
-        k = min(k, max(1.0, min((1.0 - grey) / max(high - grey, 0.0001), grey / max(grey - low, 0.0001))));
-        rgb = mix(float3(grey), rgb, k);
+        float grey = dot(rgb, float3(0.2126, 0.7152, 0.0722)), high = most(rgb);
+        float k = 1.0 + n.colour.y;
+        if (n.colour.y > 0.0) k = min(k - n.colour.y * 0.7 * (high - least(rgb)) / max(high, 0.004), max(1.0, (1.0 - grey) / max(high - grey, 0.0001)));
+        rgb = max(mix(float3(grey), rgb, k), 0.0);
     }
     if (n.colour.z > 0.5) {
         // Squares are close enough to light itself, which is what colours are mixed in.
         rgb *= rgb;
         rgb = sqrt(clamp(float3(dot(n.mixR.rgb, rgb), dot(n.mixG.rgb, rgb), dot(n.mixB.rgb, rgb)), 0.0, 1.0));
     }
+
+    // Steps that were pulled apart are filled with noise as large as they are. Black gets none.
+    float noise = fract(52.9829189 * fract(dot(dotAt + n.shape.z, float2(0.06711056, 0.00583715)))) - 0.5, left = 1.0;
     if (n.shade.x > 0.0) {
         float2 q = at * 2.0 - 1.0;
-        rgb *= 1.0 - n.shade.x * smoothstep(n.shade.y, 1.0, dot(q, q) * 0.5);
+        float away = clamp((dot(q, q) * 0.5 - n.shade.y) / (1.0 - n.shade.y), 0.0, 1.0);
+        left -= n.shade.x * away * away * (3.0 - 2.0 * away);
     }
-    if (n.shade.z > 0.0) {
-        float grey = most(rgb);
-        rgb *= 1.0 + (speckle(floor(dotAt * 0.6) + n.shape.z) - 0.5) * n.shade.z * (1.0 - 0.6 * grey);
+    float strong = most(rgb);
+    if (n.shade.z > 0.0) left *= 1.0 + noise * n.shade.z * (1.0 - 0.6 * strong);
+    noise *= (n.steps.z + n.steps.w * min(stretch - 1.0, 3.0)) * min(strong * 170.0, 1.0);
+    if (n.shade.w > 0.0) {
+        float inside = clamp((min(at.y, 1.0 - at.y) - n.shade.w) * n.shape.y + 0.5, 0.0, 1.0);
+        left *= inside;
+        noise *= inside;
     }
-    // Steps that were pulled apart are filled with noise as large as they are. Black gets none.
-    float noise = fract(52.9829189 * fract(dot(dotAt, float2(0.06711056, 0.00583715)))) - 0.5;
-    rgb += noise * (n.steps.z + n.steps.w * min(stretch - 1.0, 3.0)) * min(most(rgb) * 170.0, 1.0);
-    if (n.shade.w > 0.0) rgb *= clamp((min(at.y, 1.0 - at.y) - n.shade.w) * n.shape.y + 0.5, 0.0, 1.0);
-    return clamp(rgb, 0.0, 1.0);
+    return clamp(rgb * left + noise, 0.0, 1.0);
 }
 
 /// One dot of colour and the four of brightness it belongs to. The four are treated with that

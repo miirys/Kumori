@@ -108,11 +108,12 @@ The WebRTC stream and input.
 
 ### tvos/Kumori/UI
 
+- `StreamMenu.swift`, `StreamOverlayTab.swift`, `StreamStats.swift`, `StreamWaiting.swift`: the menu, the filters' page, the stats, and the waiting and ended screens over a stream. `StreamParts.swift` has their rows, sliders, bar and ring.
 - `RootView.swift`: tabs and the main screens.
 - `Browse.swift`: Home, Library and Search.
 - `GamePage.swift`, `GamePageMotion.swift`: a game's page and its spring driven open and close (see 08).
 - `SettingsView.swift`, `KumoriLinkSection.swift`, `PlaytimePage.swift`, `DebugPage.swift`, `DebugTools.swift`, `ControllerStatusView.swift`.
-- `StreamView.swift`, `StreamWaiting.swift`, `StreamMenu.swift`, `StreamOverlayTab.swift`, `StreamStats.swift`, `StreamKeyboard.swift`, `EndSessionConfirmation.swift`: the in stream screens. `StreamParts.swift` has their rows, sliders, bar and ring.
+- `StreamView.swift`, `StreamKeyboard.swift`, `EndSessionConfirmation.swift`: the in stream screens.
 - `Design/`: the design system pieces. `TVTokens` (sizes and spacing), `TVMotion` (named animations), `TVArtwork`, `TVLockups`, `TVExpandingCard` (Home cards), `TVAmbient` (blurred game art background), `TVGlowBackdrop` (Settings light), `TVPanels`, `TVPowerGlyph`, `TVStatus`, `BrowseMemory`, `GeneratedArt`.
 
 ### tvos/Kumori/Fixtures

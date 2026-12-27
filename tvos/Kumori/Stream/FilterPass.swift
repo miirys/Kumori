@@ -145,7 +145,7 @@ final class FilterPass: @unchecked Sendable {
             if let slow { say(slow ? .slow : nil) }
             return .leftOut
         }
-        seed = (seed + 17.3).truncatingRemainder(dividingBy: 1000)
+        if wanted.shade.z > 0 { seed = (seed + 17.3).truncatingRemainder(dividingBy: 1000) }
         let grain = seed
         lock.unlock()
 
