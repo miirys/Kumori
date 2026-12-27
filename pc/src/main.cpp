@@ -223,7 +223,7 @@ int main(int argc, char** argv)
         QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
             const auto g = kumori::StreamPicture::describe(window);
             kumori::hardware::look();
-            QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.name, g.software); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.software); }, Qt::QueuedConnection);
         }, Qt::DirectConnection);
     });
     engine.loadFromModule("Kumori", "Main");

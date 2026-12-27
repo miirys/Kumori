@@ -4,6 +4,7 @@
 #include "stream/media/PictureFeed.h"
 #include "ui/Spring.h"
 
+#include <QDateTime>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -188,18 +189,23 @@ Shell* Shell::create(QQmlEngine*, QJSEngine*)
     return instance();
 }
 
-void Shell::setGraphics(const QString& name, bool software)
+void Shell::setGraphics(bool software)
 {
-    const auto plain = [this] {
-        if (!m_rich) return;
-        m_rich = false;
-        emit richChanged();
+    // Frames are also late when something else has the graphics card, so that is never held against it
+    // for long: Kumori tries again when the player comes back to it, and if that fails too, tomorrow.
+    if (software || QDateTime::currentDateTimeUtc() < m_settings.value("plainUntil").toDateTime()) return setRich(false);
+    Frames::shared().struggling = [this] {
+        setRich(false);
+        m_mayRecover = !std::exchange(m_struggled, true);
+        if (!m_mayRecover) m_settings.keep("plainUntil", QDateTime::currentDateTimeUtc().addDays(1));
     };
-    if (software || m_settings.value("plainFor").toString() == name) return plain();
-    Frames::shared().struggling = [this, name, plain] {
-        m_settings.keep("plainFor", name);
-        plain();
-    };
+}
+
+void Shell::setRich(bool rich)
+{
+    if (m_rich == rich) return;
+    m_rich = rich;
+    emit richChanged();
 }
 
 QString Shell::version() const { return QCoreApplication::applicationVersion(); }
@@ -346,6 +352,10 @@ void Shell::checkView()
     m_hidden = !exposed;
     if (here == Frames::shared().inView()) return;
     Frames::shared().setInView(here);
+    if (here && std::exchange(m_mayRecover, false)) {
+        setRich(true);
+        setGraphics(false);
+    }
     // Leave the background still until the player does something.
     if (!here) sleepIfIdle();
 }
