@@ -607,6 +607,7 @@ void Player::goLive()
     m_watchdog.stop();
     m_fresh = false;
     m_everLive = true;
+    if (m_pictureSince.isValid()) m_app->addPlayed(m_game, int(m_pictureSince.secsTo(QDateTime::currentDateTimeUtc()))); // up to a reconnect
     m_liveSince = m_pictureSince = QDateTime::currentDateTimeUtc();
     if (!m_playingSince.isValid()) m_playingSince = m_liveSince;
     if (!m_resumed && !m_sessionSince.isValid()) m_sessionSince = m_liveSince;

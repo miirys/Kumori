@@ -1,8 +1,8 @@
 import QtQuick
 import Kumori
 
-// What has been played on GeForce NOW, on every device: the month at a glance, then day by day, or
-// the games by hours.
+// What has been played with Kumori here: the month at a glance, then day by day, or the games by
+// hours.
 PanePage {
     id: page
     title: "Playtime"
@@ -49,7 +49,8 @@ PanePage {
             spacing: 26
             Row {
                 spacing: 56
-                Figure { value: page.sum.used; label: "played in the last 30 days" }
+                Figure { visible: value !== ""; value: page.sum.month ?? ""; label: "used this month on all devices" }
+                Figure { value: page.sum.used; label: "in Kumori in the last 30 days" }
                 Figure { visible: App.model.unlimited || App.model.timeLeft !== ""; value: App.model.unlimited ? "Unlimited" : App.model.timeLeft; label: App.model.unlimited ? "time left" : "left this month" }
             }
             Row {
@@ -73,6 +74,7 @@ PanePage {
         }
     }
     Segments {
+        visible: page.all.length > 0
         each: 200
         landing: true
         options: [{ value: false, text: "By Day" }, { value: true, text: "By Game" }]
@@ -81,7 +83,7 @@ PanePage {
     }
     Group {
         visible: page.all.length === 0
-        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: App.model.historyChecked ? "No games played yet" : "Loading your play history\u2026"; color: Theme.secondary }
+        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: App.model.historyChecked ? "Games you play in Kumori show up here" : "Loading your play history\u2026"; color: Theme.secondary }
     }
     Repeater {
         model: page.byGame ? [] : page.dayPages[page.now] ?? []

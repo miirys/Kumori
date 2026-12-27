@@ -124,8 +124,9 @@ QCoro::Task<void> AppModel::startUp()
         // The saved history can hold a year of sessions. It is read beside the first load.
         const int epoch = m_epoch;
         QtConcurrent::run(&PlayHistory::remembered).then(this, [this, epoch](PlayHistory h) {
-            if (epoch != m_epoch || !m_history.sessions.isEmpty()) return;
-            m_history = std::move(h);
+            if (epoch != m_epoch) return;
+            if (m_history.sessions.isEmpty()) m_history = std::move(h);
+            m_historyChecked = true;
             emit historyChanged();
         });
         co_await reload(m_epoch);
@@ -473,24 +474,6 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
         emit accountChanged();
     } catch (const ApiError&) {
     }
-    loadHistory(token, m_tokens.access, epoch);
-}
-
-QCoro::Task<void> AppModel::loadHistory(QString token, QString access, int epoch)
-{
-    QList<PlayedSession> list;
-    try {
-        list = co_await playtime::fetch(token, access);
-    } catch (const ApiError&) {
-    }
-    if (epoch != m_epoch) co_return;
-    if (!list.isEmpty()) {
-        auto h = co_await QtConcurrent::run(&PlayHistory::remember, list);
-        if (epoch != m_epoch) co_return;
-        m_history = std::move(h);
-    }
-    m_historyChecked = true;
-    emit historyChanged();
 }
 
 void AppModel::setLibrary(const QList<Game>& games)
@@ -825,6 +808,9 @@ void AppModel::addPlayed(const Game& g, int seconds)
     auto m = m_settings->value("streamed").toMap();
     m[g.id] = m.value(g.id).toInt() + seconds;
     m_settings->keep("streamed", m);
+    const auto from = QDateTime::currentDateTimeUtc().addSecs(-seconds);
+    m_history = PlayHistory::remember({{g.title, from.toString(Qt::ISODateWithMs), seconds, from}});
+    emit historyChanged();
     arrange();
 }
 
@@ -866,7 +852,10 @@ QVariantMap AppModel::playSummary() const
     const QDateTime since = QDateTime::currentDateTimeUtc().addDays(-30);
     double used = 0;
     for (const auto& s : m_history.sessions) if (s.startDate >= since) used += s.seconds;
-    return {{u"used"_s, playtime::label(used)}};
+    QVariantMap out{{u"used"_s, playtime::label(used)}};
+    // The membership's hours count every device.
+    if (const auto left = secondsLeft(); left && std::isfinite(*left) && m_membership->hoursTotal) out[u"month"_s] = playtime::label(std::max(0.0, *m_membership->hoursTotal * 3600 - *left));
+    return out;
 }
 
 QString AppModel::bestStream() const
