@@ -31,10 +31,11 @@ Item {
     // Every row inside `item` and where it is. What a fold hides of them does not count.
     function gather(item, x, y, end, out) {
         for (const c of item.children) {
-            if (!c.visible || !c.enabled || c.marks === true) continue; // one that scrolls has its own
+            // Nothing else of what is no row is read here, or all this ran again each time a mark moved.
+            if (c.glides === false || !c.visible || !c.enabled || c.marks === true) continue; // one that scrolls has its own
             const top = y + c.y, bottom = Math.min(end, top + c.height);
             if (c.glides === undefined) gather(c, x + c.x, top, c.clip ? bottom : end, out);
-            else if (c.glides && c.width > 0 && bottom > top) out.push({ row: c, x: x + c.x, y: top, right: x + c.x + c.width, bottom: bottom });
+            else if (c.width > 0 && bottom > top) out.push({ row: c, x: x + c.x, y: top, right: x + c.x + c.width, bottom: bottom });
         }
         return out;
     }
