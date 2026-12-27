@@ -89,6 +89,8 @@ public:
     bool moving() const { return m_moving; }
     Q_INVOKABLE void snap(double v);
     Q_INVOKABLE void push(double velocity);
+    // Where it goes has moved under it: on from this much further away, as fast as before.
+    Q_INVOKABLE void shift(double by);
     // A wheel turned by `notches`, each worth `step`, on something that goes from 0 to `most` and
     // stops on a multiple of `grain`.
     Q_INVOKABLE void wheel(double notches, double step, double most, double grain = 0);

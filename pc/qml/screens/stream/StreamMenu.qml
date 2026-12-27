@@ -242,7 +242,6 @@ FocusScope {
                     sourceComponent: menu.pages[index].body
                 }
             }
-            Marker { }
         }
 
         // ---- The ways out, or a picture that was chosen and waits ----
@@ -284,27 +283,11 @@ FocusScope {
                 Line { icon: "sign-out-bold"; title: "Leave Game Running"; onClicked: App.player.leave() }
                 Line { icon: "x"; title: "End Game"; danger: true; onClicked: menu.askEnd() }
             }
-            Marker { }
         }
+        // The one highlight of all its rows, on either glass.
+        Glide { opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
     }
     onAtChanged: Qt.callLater(() => icons.last = at)
-
-    // The one highlight of the rows around it.
-    component Marker: Glide {
-        id: marker
-        readonly property Item focused: Window.activeFocusItem
-        readonly property Item row: {
-            const f = focused;
-            if (!f || f.glides !== true) return null;
-            for (let i = f.parent; i && i.marks !== true; i = i.parent) if (i === marker.parent) return f; // one that scrolls has its own
-            return null;
-        }
-        target: row
-        on: row !== null && row.lit
-        inset: 0
-        radius: menu.corner - 12 // runs along the corner it lies in
-        strength: 0.13
-    }
 
     // ---- Game ----
     component Leaf: Column { width: parent ? parent.width : 0 }

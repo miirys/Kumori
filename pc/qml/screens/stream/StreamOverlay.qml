@@ -311,6 +311,7 @@ Item {
         readonly property int side: deep > (now ? overlay.was : overlay.depth) ? 1 : -1
         transform: Translate { x: App.reduced ? 0 : step.side * 28 * (1 - how.value) }
 
+        clip: most > 0.5 // or its rows could be pointed at where they can't be seen
         layer.enabled: most > 0.5 || opacity < 1 && opacity > 0
         layer.textureSize: Theme.pixels(width, height)
         layer.effect: ShaderEffect {
@@ -337,19 +338,7 @@ Item {
             width: step.width
             height: list.height
             Column { id: list; width: parent.width }
-            Glide {
-                readonly property Item row: {
-                    const f = step.focused;
-                    if (!f || f.glides !== true) return null;
-                    for (let i = f.parent; i; i = i.parent) if (i === list) return f;
-                    return null;
-                }
-                target: row
-                on: row !== null && row.lit && step.now
-                inset: 0
-                radius: overlay.corner
-                strength: 0.13
-            }
+            Glide { on: step.now; carried: step.quick; inset: 0; radius: overlay.corner; strength: 0.13 }
         }
     }
 }
