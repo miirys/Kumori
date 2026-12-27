@@ -94,6 +94,7 @@ The WebRTC stream and input.
 - `StreamEngine.swift`: the WebRTC stream, using a pinned LiveKit WebRTC xcframework.
 - `Signaling.swift`, `SDP.swift`: the signaling socket and SDP munging.
 - `PictureView.swift`: puts frames on screen with `AVSampleBufferDisplayLayer`, for both engines, and paces native frames.
+- `PictureFilters.swift`, `FilterPass.swift`, `PictureFilters.metal`: the filters over the picture (see 05).
 - `AV1Decoder.swift`: hardware AV1 through VideoToolbox.
 - `Gamepads.swift`, `PadLogic.swift`, `InputEncoder.swift`, `PadRumble.swift`, `ControllerCenter.swift`: controllers (see 06).
 - `KumoriLink.swift`, `LinkNavigator.swift`, `LinkBack.swift`: Kumori Link on the tvOS side (see 06).
@@ -111,7 +112,7 @@ The WebRTC stream and input.
 - `Browse.swift`: Home, Library and Search.
 - `GamePage.swift`, `GamePageMotion.swift`: a game's page and its spring driven open and close (see 08).
 - `SettingsView.swift`, `KumoriLinkSection.swift`, `PlaytimePage.swift`, `DebugPage.swift`, `DebugTools.swift`, `ControllerStatusView.swift`.
-- `StreamView.swift`, `StreamKeyboard.swift`, `EndSessionConfirmation.swift`: the in stream screens.
+- `StreamView.swift`, `StreamWaiting.swift`, `StreamMenu.swift`, `StreamOverlayTab.swift`, `StreamStats.swift`, `StreamKeyboard.swift`, `EndSessionConfirmation.swift`: the in stream screens. `StreamParts.swift` has their rows, sliders, bar and ring.
 - `Design/`: the design system pieces. `TVTokens` (sizes and spacing), `TVMotion` (named animations), `TVArtwork`, `TVLockups`, `TVExpandingCard` (Home cards), `TVAmbient` (blurred game art background), `TVGlowBackdrop` (Settings light), `TVPanels`, `TVPowerGlyph`, `TVStatus`, `BrowseMemory`, `GeneratedArt`.
 
 ### tvos/Kumori/Fixtures

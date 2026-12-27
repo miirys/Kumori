@@ -90,7 +90,8 @@ Details on the Home banner opens a game page from a picture that is part of the 
 - Settings pages arriving slowly, out of a soft blur, settling slowly rather than stopping. Rows arrive after the page. The first version was too fast and generic.
 - Switching into and out of Settings must blend: the Settings background fades in over the other tabs' ambient art and back out, never a hard cut.
 - Glass arriving with a soft liquid swell and a small settle, as the system's pop ups do. Glass leaving quick and even, so it never lingers.
-- The in stream menu: a longer, softer glass blur in and out.
+- The in stream menu: its panes swell in one just after the other, and it leaves in a soft blur. The mark of the open tab glides from tab to tab, and the glass grows and shrinks to the page it holds.
+- The picture springs back beside the menu on the Overlay page. Only the view's transform moves, so frames go on arriving as before, and it starts from wherever it is when it is turned back half way.
 - One picture replacing another (the banner, a screenshot) uses `.transition(.tvCover(_:))`: the new one fades in over the old one, which stays whole until it is covered. Fading both at once dips to black halfway. Load the new picture before swapping.
 - From Play to the first picture there is one waiting screen whose words change. It must not be rebuilt for each step, or the art dims and Cancel loses focus every time.
 - A view that slides in with `.move(edge:)` must be no bigger than what it shows. A notice framed to the whole screen slides in from a whole screen away.

@@ -15,6 +15,17 @@ enum StreamInk {
     }
 }
 
+/// Values and small headings: light enough on glass over a bright game, dark on the platter.
+struct StreamSoft: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.tvOnPlatter ? TVColor.inkSecondary : Color(white: 0.82)
+    }
+}
+
+extension ShapeStyle where Self == StreamSoft {
+    static var streamSoft: StreamSoft { StreamSoft() }
+}
+
 /// The platter behind whatever has focus.
 struct StreamPlatter: View {
     let on: Bool
@@ -89,13 +100,13 @@ struct StreamRowLabel: View {
             Text(title)
             Spacer(minLength: 16)
             if let value {
-                Text(value).foregroundStyle(.rowSecondary)
+                Text(value).foregroundStyle(.streamSoft)
                     .contentTransition(.numericText())
             }
             if let mark {
                 Image(systemName: mark)
                     .font(TVType.caption.weight(.bold))
-                    .foregroundStyle(.rowSecondary)
+                    .foregroundStyle(.streamSoft)
                     .accessibilityHidden(true)
             }
         }
@@ -109,7 +120,7 @@ struct StreamHeading: View {
     var body: some View {
         Text(text)
             .font(TVType.caption.weight(.semibold))
-            .foregroundStyle(TVColor.secondary)
+            .foregroundStyle(.streamSoft)
             .padding(.horizontal, 24)
             .padding(.top, 18)
             .padding(.bottom, 4)
@@ -139,7 +150,7 @@ struct StreamSlider: View {
             HStack {
                 Text(title)
                 Spacer(minLength: 16)
-                Text(value).monospacedDigit().foregroundStyle(.rowSecondary)
+                Text(value).monospacedDigit().foregroundStyle(.streamSoft)
             }
             .font(TVType.callout.weight(focused ? .semibold : .medium))
             .lineLimit(1)
@@ -205,10 +216,11 @@ struct StreamSlider: View {
                 if hue {
                     Capsule().fill(LinearGradient(colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 0.75, brightness: 0.95) },
                                                   startPoint: .leading, endPoint: .trailing))
+                        .frame(height: 10)
                 } else {
-                    Capsule().fill(ink.opacity(0.2))
+                    Capsule().fill(ink.opacity(0.24)).frame(height: 10)
                     Capsule().fill(ink)
-                        .frame(width: abs(x - from))
+                        .frame(width: abs(x - from), height: 10)
                         .offset(x: min(x, from))
                 }
                 Circle()
@@ -216,10 +228,10 @@ struct StreamSlider: View {
                     .frame(width: 26, height: 26)
                     .offset(x: min(max(x - 13, 0), w - 26))
             }
+            .frame(height: g.size.height)
             .animation(reduced ? nil : .spring(response: 0.26, dampingFraction: 0.9), value: share)
         }
-        .frame(height: 10)
-        .padding(.vertical, 8)
+        .frame(height: 26)
     }
 }
 

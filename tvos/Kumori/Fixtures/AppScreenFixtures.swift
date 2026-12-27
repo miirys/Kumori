@@ -14,6 +14,7 @@ struct AppScreenFixture: View {
     @StateObject private var app: AppModel
     @StateObject private var player: Player
     @StateObject private var controllers = ControllerCenter()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static var all: [String] { AppScreenNames.all }
 
@@ -75,8 +76,8 @@ struct AppScreenFixture: View {
                     // Stands back as `StreamController` has the picture do, for the Overlay page.
                     TVArtwork(source: g.tvHero, title: "", titleOnPlaceholder: false, fill: true)
                         .clipShape(RoundedRectangle(cornerRadius: player.framed ? 43 : 0, style: .continuous))
-                        .scaleEffect(player.framed ? 980.0 / 1920 : 1)
-                        .offset(x: player.framed ? 390 : 0)
+                        .scaleEffect(player.framed ? (typeSize.isAccessibilitySize ? 780.0 : 980.0) / 1920 : 1)
+                        .offset(x: player.framed ? (typeSize.isAccessibilitySize ? 490 : 390) : 0)
                         .ignoresSafeArea()
                 }
                 StreamOverlay()

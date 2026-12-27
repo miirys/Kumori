@@ -95,9 +95,16 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 
 ### In stream
 
-- The in stream menu is glass, opens with a longer, softer blur, and always opens with something focused.
-- Stats come in a compact line and a detailed mode. The detailed mode shows exact packets lost and resent, jitter, codec, decoder, display refresh and audio.
-- The low frame rate notice: not in a game's first 10 minutes, about 5 seconds, at most once a minute, one natural sentence, then it animates out.
+- The menu (`StreamMenu.swift`) has the PC's form: a column on the left with six tabs (Game, Stream, Sound, Stats, Controls, Overlay), the page of the open one, and a foot for what ends or changes the stream. It opens on Resume. The game beside it is not dimmed or blurred.
+- Moving along the tabs turns the page. Up from anywhere in a page comes to its own tab, so only that tab can take focus until the bar has it. The shoulder buttons turn pages from anywhere. Back closes the menu, and on a page inside Overlay it goes back one step.
+- The panes are glass and the rows on them are not: glass on glass turns flat grey. The row with focus is a white platter that comes a little closer.
+- A slider is one row. Left and Right move it by a fortieth of its way, Up and Down leave it. It must also be registered with `LinkNavigator`, which moves focus itself.
+- A change of resolution, frame rate or bitrate waits for one button at the foot, so the stream reconnects once.
+- End Game is plain until it has focus, then its words are red.
+- The Overlay page has the picture spring back into a frame beside the menu, never under it (`StreamController.frame`).
+- Stats (`StreamStats.swift`) come as one line (rate, latency, loss) or as a list with the name left and the value right: the connection, the picture, the rig. A value is amber or red only when it can be felt (`StreamTrouble`), and then one sentence says what that means. Rigs go by the card people know, "RTX 4080", never "4080h / L40S" (`RigName`).
+- The waiting screen has a plain bar (`WaitProgress`), which never stands still and never turns back, and a ring that turns evenly beside the message.
+- The low frame rate notice: not in a game's first 10 minutes, at most once a minute, one natural sentence, then it animates out.
 - Ending a game always asks first (`.endSessionConfirmation`), with Cancel focused first and Back cancelling.
 
 ## DESIGN-SYSTEM.md rules that are superseded

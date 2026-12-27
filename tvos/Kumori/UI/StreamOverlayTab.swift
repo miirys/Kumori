@@ -55,6 +55,13 @@ struct StreamOverlayTab: View {
             .accessibilityIdentifier(id)
     }
 
+    private func done(_ id: String, _ title: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Text(title) }
+            .buttonStyle(StreamRowStyle(alignment: .center, chosen: true))
+            .focused(focus, equals: id)
+            .accessibilityIdentifier(id)
+    }
+
     // MARK: The filters
 
     @ViewBuilder private var main: some View {
@@ -80,7 +87,7 @@ struct StreamOverlayTab: View {
                     .foregroundStyle(TVColor.primary)
                 Text("Add one and see at once what it does to the game.")
                     .font(TVType.caption)
-                    .foregroundStyle(TVColor.secondary)
+                    .foregroundStyle(.streamSoft)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 24)
@@ -203,7 +210,7 @@ struct StreamOverlayTab: View {
     @ViewBuilder private var rename: some View {
         StreamHeading(text: "Rename")
         field("Name", "rename-field") { named() }
-        row("rename-done", "Done", chosen: true) { named() }
+        done("rename-done", "Done") { named() }
     }
 
     private func named() {
@@ -223,7 +230,7 @@ struct StreamOverlayTab: View {
             .padding(.vertical, 12)
         Text("Scan this with your phone to copy \(book.profile.name) as text. Import takes it on another Kumori.")
             .font(TVType.caption)
-            .foregroundStyle(TVColor.secondary)
+            .foregroundStyle(.streamSoft)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 24)
         Text(verbatim: code)
@@ -233,7 +240,7 @@ struct StreamOverlayTab: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
             .accessibilityIdentifier("overlay-code")
-        row("copy-done", "Done", chosen: true) {
+        done("copy-done", "Done") {
             page = .profiles
             land("profile-export")
         }
@@ -244,11 +251,11 @@ struct StreamOverlayTab: View {
         Text(refused ? "That isn\u{2019}t a whole profile. Copy all of its text and try again."
              : "Paste a profile\u{2019}s text with the keyboard on your iPhone, or type it.")
             .font(TVType.caption)
-            .foregroundStyle(refused ? StreamInk.felt : TVColor.secondary)
+            .foregroundStyle(refused ? StreamInk.felt : Color(white: 0.82))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 24)
         field("Profile text", "paste-field") { take() }
-        row("paste-done", "Import", chosen: true) { take() }
+        done("paste-done", "Import") { take() }
     }
 
     private func take() {

@@ -86,6 +86,7 @@ The request body is built in `Cloudmatch.swift` for WebRTC and adapted in `Nativ
 - `"availableSupportedControllers": [2]`, `"preferredController": 2` and `"appLaunchMode": 2`. These tell the rig that a gamepad is the main input and ask launchers to open their controller friendly view. Without them some games start in mouse and keyboard mode and ignore the pad.
 - Whether the game is owned on its store. Unowned games must say false.
 - Audio: `requestedAudioFormat` 0 for stereo, 2 for 5.1, 3 for 7.1, with the channel count in `surroundAudioInfo`.
+- `enablePersistingInGameSettings` follows Save Game Settings, on by default, on every route. NVIDIA's own app calls it "Save my in-game settings". Off, each session starts with the settings NVIDIA recommends for the game.
 - DLSS overrides (model, quality, ray reconstruction, frame generation) only on a new session and only when something is overridden. A resumed session keeps what it started with.
 - The native request uses the PC app's user agent (`NativeRequest.userAgent`).
 

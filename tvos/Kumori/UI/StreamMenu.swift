@@ -181,7 +181,7 @@ struct StreamMenu: View {
 
             var body: some View {
                 label
-                    .foregroundStyle(focused ? TVColor.ink : chosen ? TVColor.primary : TVColor.secondary)
+                    .foregroundStyle(focused ? TVColor.ink : chosen ? TVColor.primary : Color(white: 0.82))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .background {
@@ -201,7 +201,9 @@ struct StreamMenu: View {
     // MARK: The page
 
     private func page(_ active: StreamMode) -> some View {
-        let most: CGFloat = 690
+        // What the screen has left under the tabs, and over the buttons where there are some.
+        let most: CGFloat = tab == .game || tab == .stream ? 690 : 836
+        let longer = pageHeight > most
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 4) {
                 switch tab {
@@ -215,12 +217,21 @@ struct StreamMenu: View {
             }
             // Room for the row with focus to come closer without being cut off.
             .padding(20)
+            // And for the last row to stand clear of the soft edge.
+            .padding(.bottom, longer ? 36 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         }
         .scrollIndicators(.hidden)
-        .scrollDisabled(pageHeight <= most)
+        .scrollDisabled(!longer)
         .frame(width: width, height: min(pageHeight, most))
+        // More below: the page fades out instead of ending in the middle of a row.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, longer ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: 56)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
         .tvLiquidGlass(radius: 40)
         .focusSection()
@@ -462,7 +473,7 @@ private struct StreamTime: View {
 
     private func line(_ name: String, _ value: String?, _ ink: Color) -> some View {
         HStack {
-            Text(name).foregroundStyle(TVColor.secondary)
+            Text(name).foregroundStyle(.streamSoft)
             Spacer(minLength: 16)
             if let value { Text(value).foregroundStyle(ink).contentTransition(.numericText(countsDown: true)) }
         }
