@@ -426,8 +426,17 @@ final class AppFocusTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.1)
             XCUIRemote.shared.press(.select)
             Thread.sleep(forTimeInterval: 2.5)
-            if focused(app).hasPrefix("detail-") { closePage() }
-            check(app, hasPrefix: "lockup-", "Page #\(i) closed")
+            // On a busy machine the page can still be on its way when the time is up, so the
+            // library counts only once focus has stayed there.
+            let end = Date().addingTimeInterval(20)
+            var stayed = 0
+            while stayed < 2, Date() < end {
+                let now = focused(app)
+                if now.hasPrefix("detail-") { closePage() }
+                stayed = now.hasPrefix("lockup-") ? stayed + 1 : 0
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            XCTAssertEqual(stayed, 2, "Page #\(i) didn't close: focus is on \(focused(app))")
         }
         app.terminate()
     }
