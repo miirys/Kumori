@@ -186,4 +186,5 @@ void main()
     }
     float shown = opacity * cover;
     color = vec4(rgb * (left * shown) + noise * shown, shown);
+    if (among.x > 0.5) color.rgb = fromPq(clamp(rgb * left + noise, 0.0, 1.0)) * shown;
 }

@@ -6,6 +6,8 @@
 #include "core/Settings.h"
 #include "stream/media/PictureFeed.h"
 #include "ui/GameMotion.h"
+#include "ui/HdrLayer.h"
+#include "ui/HdrWindow.h"
 #include "ui/StreamPicture.h"
 
 #include <QGuiApplication>
@@ -13,6 +15,8 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QImage>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -100,6 +104,42 @@ static FramePtr painted(QSize size, const std::function<QColor(int, int)>& at)
     return f;
 }
 
+// PQ, both ways: a share of 10000 nits and the signal for it.
+static double pqOf(double light)
+{
+    const double v = std::pow(std::max(light, 0.0), 0.1593017578125);
+    return std::pow((0.8359375 + 18.8515625 * v) / (1 + 18.6875 * v), 78.84375);
+}
+
+// Bands of one colour each in HDR10, by their signals, in ten bits and the limited range.
+using Signal = std::array<double, 3>;
+static FramePtr inHdr(QSize size, const std::vector<Signal>& bands)
+{
+    FramePtr f(av_frame_alloc());
+    f->format = AV_PIX_FMT_P010;
+    f->width = size.width();
+    f->height = size.height();
+    f->colorspace = AVCOL_SPC_BT2020_NCL;
+    f->color_primaries = AVCOL_PRI_BT2020;
+    f->color_trc = AVCOL_TRC_SMPTE2084;
+    f->color_range = AVCOL_RANGE_MPEG;
+    av_frame_get_buffer(f.get(), 0);
+    for (int y = 0; y < size.height(); ++y) for (int x = 0; x < size.width(); ++x) {
+        const auto& [r, g, b] = bands[std::size_t(x) * bands.size() / std::size_t(size.width())];
+        const double l = 0.2627 * r + 0.678 * g + 0.0593 * b;
+        reinterpret_cast<std::uint16_t*>(f->data[0] + y * f->linesize[0])[x] = std::uint16_t(std::lround(64 + 876 * l) << 6);
+        if (x % 2 || y % 2) continue;
+        auto* uv = reinterpret_cast<std::uint16_t*>(f->data[1] + y / 2 * f->linesize[1]) + x;
+        uv[0] = std::uint16_t(std::lround(512 + 896 * (b - l) / 1.8814) << 6);
+        uv[1] = std::uint16_t(std::lround(512 + 896 * (r - l) / 1.4746) << 6);
+    }
+    return f;
+}
+
+// Black, white as other windows have it, what only HDR has, and colours past BT.709.
+static constexpr double White = 0.58068888; // 203 nits
+static std::vector<Signal> patches() { return {{0, 0, 0}, {0.3, 0.3, 0.3}, {White, White, White}, {0.7518, 0.7518, 0.7518}, {0.6, 0.1, 0.1}, {0.2, 0.65, 0.2}}; }
+
 static double lightOf(QColor c) { return 0.2126 * c.red() + 0.7152 * c.green() + 0.0722 * c.blue(); }
 
 class PictureTest : public QObject {
@@ -150,6 +190,34 @@ class PictureTest : public QObject {
             const bool close = std::abs(is.red() - want.red()) < 6 && std::abs(is.green() - want.green()) < 6 && std::abs(is.blue() - want.blue()) < 6;
             QVERIFY2(close, qPrintable(QStringLiteral("%1,%2 is %3, not %4").arg(at.x()).arg(at.y()).arg(is.name(), want.name())));
         }
+    }
+
+    QString apart(const QImage& image, const std::vector<Signal>& want, double most, double row = 0.5)
+    {
+        for (std::size_t i = 0; i < want.size(); ++i) {
+            const QColor is = image.pixelColor(int((double(i) + 0.5) * image.width() / double(want.size())), int(row * image.height()));
+            const Signal got{is.redF(), is.greenF(), is.blueF()};
+            for (std::size_t n = 0; n < 3; ++n) if (std::abs(got[n] - want[i][n]) > most) return QStringLiteral("patch %1 is %2 %3 %4, not %5 %6 %7").arg(i).arg(got[0]).arg(got[1]).arg(got[2]).arg(want[i][0]).arg(want[i][1]).arg(want[i][2]);
+        }
+        return {};
+    }
+    // The app's own arrangement: the picture and what lies over it, in one layer while both show.
+    std::unique_ptr<QQuickItem> around(QQmlEngine& engine)
+    {
+        qmlRegisterType<HdrLayer>("KumoriTest", 1, 0, "HdrLayer");
+        QQmlComponent c(&engine);
+        c.setData("import QtQuick; import KumoriTest\n"
+                  "Rectangle { property bool mixed: false; property bool laid: false; property alias under: under; color: 'black'\n"
+                  "layer.enabled: mixed; layer.format: ShaderEffectSource.RGBA16F; layer.effect: HdrLayer { }\n"
+                  "Item { id: under; anchors.fill: parent }\n"
+                  "Item { id: over; anchors.fill: parent; visible: parent.mixed || parent.laid; layer.enabled: parent.laid; layer.effect: HdrLayer { }\n"
+                  "Row { Repeater { model: ['white', '#808080', 'red', '#80ffffff']; Rectangle { required property color modelData; width: 20; height: 40; color: modelData } } }\n"
+                  "ShaderEffectSource { y: 200; width: 240; height: 20; sourceItem: under } } }", {});
+        std::unique_ptr<QQuickItem> made(qobject_cast<QQuickItem*>(c.create()));
+        if (!made) return qWarning() << c.errors(), nullptr;
+        made->setParentItem(window.contentItem());
+        made->setSize(window.size());
+        return made;
     }
 
 private slots:
@@ -619,6 +687,150 @@ private slots:
         drawn.clear();
         item.setClose(true);
         QTRY_VERIFY_WITH_TIMEOUT(drawn.count() > 0, 1000);
+    }
+
+    // ---- HDR ----
+
+    void hdr()
+    {
+        none();
+        item.setFilters(nullptr);
+        QQmlEngine engine;
+        const auto all = around(engine);
+        QVERIFY(all);
+        auto* hdr = new HdrWindow(&window);
+        auto* under = all->property("under").value<QQuickItem*>();
+        item.setParentItem(under);
+        const auto back = qScopeGuard([&] {
+            item.setParentItem(window.contentItem());
+            item.setHdr(false);
+            player.feed()->reset();
+            QTest::qWait(50);
+            delete hdr;
+            item.setVisible(false);
+            QTest::qWait(50);
+            item.setVisible(true);
+        });
+        player.feed()->reset();
+        QTest::qWait(50);
+        const double step = 1.0 / 255, near = 1.6 * step; // what is read back has eight bits
+        const auto frame = [&] { return inHdr({Width * 3, Height * 3}, patches()); };
+        enum { Alone, Laid, Mixed };
+        const auto set = [&](int how) { all->setProperty("mixed", how == Mixed); all->setProperty("laid", how == Laid); };
+        const double light = [] { const double v = std::pow(0.3, 1 / 78.84375); return std::pow((v - 0.8359375) / (18.8515625 - 18.6875 * v), 1 / 0.1593017578125); }();
+        const double grey = std::pow(10000.0 / 203 * light, 1 / 2.2);
+        const auto greys = [](const QImage& i) { return i.copy(0, 0, i.width() * 4 / 6, i.height()); };
+
+        // A window that cannot be in HDR shows it as others would be: white is white, what is brighter too.
+        look(frame());
+        QImage image = look(frame());
+        QCOMPARE(apart(greys(image), {{0, 0, 0}, {grey, grey, grey}, {1, 1, 1}, {1, 1, 1}}, 2.5 / 255), QString());
+        QVERIFY(!hdr->on());
+
+        // Alone in a window in HDR it goes out as it came.
+        hdr->pretend();
+        item.setHdr(true);
+        image = look(frame());
+        QVERIFY(hdr->on());
+        QCOMPARE(apart(image, patches(), near), QString());
+
+        // What lies over it comes out as bright as in any other window, whether it is brought into
+        // HDR by itself or with the picture. A copy of the picture, as under glass, has no more than white.
+        const double ratio = double(image.width()) / window.width(), mid = pqOf(std::pow(128 / 255.0, 2.2) * 203 / 10000);
+        const Signal red{pqOf(0.627404 * 0.0203), pqOf(0.069097 * 0.0203), pqOf(0.016391 * 0.0203)};
+        for (const int how : {Laid, Mixed}) {
+            set(how);
+            image = look(frame());
+            QVERIFY(hdr->on());
+            QCOMPARE(apart(image, patches(), how == Laid ? near : 3 * step), QString());
+            const auto over = [&](int n, const Signal& want) { return apart(image.copy(int((20 * n + 5) * ratio), int(10 * ratio), 4, 4), {want}, 2 * step); };
+            QCOMPARE(over(0, {White, White, White}), QString());
+            QCOMPARE(over(1, {mid, mid, mid}), QString());
+            QCOMPARE(over(2, red), QString());
+            const double half = how == Laid ? White * 128 / 255 : mid; // over black
+            QCOMPARE(over(3, {half, half, half}), QString());
+            QCOMPARE(apart(greys(image.copy(0, int(205 * ratio), int(240 * ratio), int(10 * ratio))), {{0, 0, 0}, {0.3, 0.3, 0.3}, {White, White, White}, {White, White, White}}, 0.012), QString());
+        }
+
+        // The next picture is not in HDR, and neither is the window from that very frame on.
+        std::array<QImage, 3> plain;
+        for (const int how : {Mixed, Laid, Alone}) {
+            set(how);
+            look(frame());
+            QVERIFY(hdr->on());
+            plain[std::size_t(how)] = look(picture(AV_PIX_FMT_P010));
+            QVERIFY(!hdr->on());
+            if (how != Alone) QCOMPARE(plain[std::size_t(how)].pixelColor(int(5 * ratio), int(10 * ratio)), QColor(Qt::white));
+        }
+        for (const QPoint at : {QPoint(56, 24), QPoint(72, 24), QPoint(8, 40), QPoint(72, 40)}) for (const int how : {Laid, Mixed}) {
+            const QColor a = seen(plain[Alone], at.x(), at.y()), b = seen(plain[std::size_t(how)], at.x(), at.y());
+            QVERIFY(std::abs(a.redF() - b.redF()) < 1.5 / 255 && std::abs(a.greenF() - b.greenF()) < 1.5 / 255 && std::abs(a.blueF() - b.blueF()) < 1.5 / 255);
+        }
+
+        // Filters are applied to the picture as it came, and the way out is the same.
+        item.setFilters(&filters);
+        use("letterbox", {{"size", 1}});
+        QCOMPARE(apart(look(frame()), patches(), near + step), QString());
+        set(Mixed);
+        QCOMPARE(apart(look(frame()), patches(), 3 * step + near), QString());
+        none();
+        set(Alone);
+    }
+
+    // COST=1: the graphics card's own time for a frame at 1440p, alone and with something over it.
+    void hdrCost()
+    {
+        if (!qEnvironmentVariableIsSet("COST")) QSKIP("only when asked");
+        none();
+        const QSize size(2560, 1440), before = window.size();
+        window.resize(size);
+        QTest::qWait(300);
+        QQmlEngine engine;
+        const auto all = around(engine);
+        QVERIFY(all);
+        all->setSize(size);
+        auto* hdr = new HdrWindow(&window);
+        item.setParentItem(all->property("under").value<QQuickItem*>());
+        item.setSize(size);
+        player.feed()->reset();
+        QTest::qWait(50);
+        hdr->pretend();
+        item.setHdr(true);
+        const FramePtr bright = inHdr(size, patches()), plain = painted(size, [](int x, int y) { return QColor(x % 256, y % 256, 90); });
+        std::mutex lock;
+        std::vector<double> times;
+        std::atomic<int> drawn = 0;
+        const auto ends = connect(&window, &QQuickWindow::afterRendering, &window, [&] {
+            ++drawn;
+            const double t = window.swapChain()->currentFrameCommandBuffer()->lastCompletedGpuTime() * 1000;
+            const std::lock_guard hold(lock);
+            if (t > 0) times.push_back(t);
+        }, Qt::DirectConnection);
+        for (int turn = 0; turn < 3; ++turn) for (const auto& [name, frame, how] : {std::tuple{"sdr", &plain, ""}, {"hdr alone", &bright, ""}, {"hdr with something over it", &bright, "laid"}, {"hdr as one", &bright, "mixed"}}) {
+            for (const char* one : {"laid", "mixed"}) all->setProperty(one, std::string_view(how) == one);
+            look(FramePtr(av_frame_clone(frame->get())));
+            QElapsedTimer clock;
+            clock.start();
+            const int from = drawn;
+            for (int i = 0; i < 400; ++i) {
+                if (i == 50) { const std::lock_guard hold(lock); times.clear(); }
+                // As the render thread does it for each picture of a stream.
+                const int last = drawn;
+                item.update();
+                for (int n = 0; n < 50 && drawn == last; ++n) QTest::qWait(1);
+            }
+            const std::lock_guard hold(lock);
+            std::ranges::sort(times);
+            qInfo() << name << "ms" << (times.empty() ? -1 : times[times.size() / 2]) << "frames a second" << (drawn - from) * 1000.0 / double(clock.elapsed());
+        }
+        disconnect(ends);
+        item.setParentItem(window.contentItem());
+        item.setHdr(false);
+        window.resize(before);
+        item.setSize(before);
+        player.feed()->reset();
+        QTest::qWait(50);
+        delete hdr;
     }
 
     // SHOW=folder draws the pictures in it with each filter, for looking at.

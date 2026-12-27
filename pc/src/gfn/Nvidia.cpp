@@ -286,6 +286,7 @@ QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId)
     double whole = j["totalTimeInMinutes"].number().value_or(0);
     if (whole <= 0) for (const char* part : {"allottedTimeInMinutes", "purchasedTimeInMinutes", "rolledOverTimeInMinutes"}) whole += j[part].number().value_or(0);
     if (whole > 0) m.hoursTotal = whole / 60;
+    for (const auto& e : j["features"]["features"].array()) if (e["key"].string() == u"HDR_ENABLED") m.hdr = e["textValue"].string() == u"true";
     m.unlimited = j["subType"].string() == u"UNLIMITED";
     co_return m;
 }

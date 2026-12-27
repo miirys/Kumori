@@ -116,6 +116,7 @@ struct Membership {
     std::optional<double> hoursLeft;
     std::optional<double> hoursTotal; // this month's, with what was bought and carried over
     bool unlimited = false;
+    bool hdr = true; // unless the service says otherwise
     bool operator==(const Membership&) const = default;
 };
 

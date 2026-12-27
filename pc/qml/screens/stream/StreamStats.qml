@@ -35,6 +35,13 @@ Item {
     function between(a, b, t) { return a + (b - a) * t; }
 
     readonly property bool on: shown && kind !== "off"
+    readonly property bool up: plate.active
+    // Room enough for it in its corner, or nothing while it is on its way to another.
+    readonly property rect room: {
+        if (across.moving || down.moving) return Qt.rect(0, 0, 0, 0);
+        const w = Math.max(28, leftward ? indent + 12 : 28) + Math.max(compact.width, detailed.width) + 40, h = 28 + detailed.height + 60;
+        return Qt.rect(leftward ? 0 : width - w, low ? height - h : 0, w, h);
+    }
     // On its way out it keeps the size and the words it had.
     property bool large: false
     function keep() { if (kind !== "off") large = kind === "detailed"; }

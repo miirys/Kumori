@@ -225,6 +225,12 @@ bool Player::framesAllowed(const QString& frames) const
     return !frames.startsWith(u'x') || !m || m->frameMultipliers.isEmpty() || m->frameMultipliers.contains(frames.mid(1) + u'X');
 }
 
+bool Player::hdrAllowed() const
+{
+    const auto& m = m_app->membership();
+    return !m || m->hdr;
+}
+
 int Player::rateFor(int lines, int fps) const
 {
     for (int r : {360, 240, 120}) if (r <= fps && modeAllowed(lines, r)) return r;
@@ -238,11 +244,11 @@ QVariantMap Player::streamFor(const QString& mode) const
         for (int n : {2160, 1440, 1080}) if (n <= most && n <= m_displaySize.height() && modeAllowed(n, 60)) return n;
         return 720;
     };
-    const auto make = [&](int lines, int fps, int mbps, bool fine, bool finer) {
-        return QVariantMap{{u"lines"_s, lines}, {u"fps"_s, rateFor(lines, fps)}, {u"bitrate"_s, mbps}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, fine ? u"enhanced"_s : u"standard"_s}, {u"hudSharpness"_s, finer}, {u"reflex"_s, true}};
+    const auto make = [&](int lines, int fps, int mbps, bool fine, bool finer, bool hdr = false) {
+        return QVariantMap{{u"lines"_s, lines}, {u"fps"_s, rateFor(lines, fps)}, {u"bitrate"_s, mbps}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, fine ? u"enhanced"_s : u"standard"_s}, {u"hudSharpness"_s, finer}, {u"hdr"_s, hdr}, {u"reflex"_s, true}};
     };
     if (mode == u"competitive") return make(lines(1080), 360, 0, false, false);
-    if (mode == u"cinematic") return make(lines(2160), 120, 100, true, true);
+    if (mode == u"cinematic") return make(lines(2160), 120, 100, true, true, m_displayHdr && hdrAllowed());
     if (mode == u"saver") return make(720, 60, 12, true, false);
     return make(lines(2160), std::max(60, int(std::lround(m_displayHz)) + 1), 0, true, false);
 }
@@ -374,7 +380,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     ask.gamepad = m_pads->leading() && m_pads->connected();
 
     CloudSession s;
-    const bool native = wantsNative(t);
+    const bool native = wantsNative(t) || wantsHdr(t);
     // Where the native connection brought no picture, it is left alone for a week or until it has
     // changed. Trying it costs a second rig every time.
     if (m_settings->nativeFailedIn() == NativeRoute && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
@@ -383,6 +389,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
         if (m_nativeCeiling) modes.removeIf([&](const Mode& m) { return m.height > m_nativeCeiling; });
         ask.route = Route::Native;
         ask.tenBit = wantsDeep(t);
+        ask.hdr = wantsHdr(t);
         try {
             s = co_await tryLadder(cm, run, ask, modes);
         } catch (const SessionError& e) {
@@ -392,7 +399,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     }
     if (!s.valid()) {
         ask.route = Route::Web;
-        ask.tenBit = false;
+        ask.tenBit = ask.hdr = false;
         ask.audioChannels = 2;
         s = co_await tryLadder(cm, run, ask, ladder::web(t));
     }
@@ -454,6 +461,12 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
                 last.reset();
             } else if (!stepsDown(e.refusal())) {
                 throw;
+            } else if (ask.hdr) {
+                // The refusal does not say what it was about, and HDR is worth less than the size.
+                note(u"without HDR"_s);
+                m_noHdr = true;
+                ask.hdr = false;
+                --i;
             }
         }
         // A quick run of requests is itself turned down.
@@ -501,10 +514,13 @@ bool Player::wantsDeep(Mode m) const
     return !m_safe && (codec == u"auto" || codec == u"hevc") && !m_settings->deepFailed() && hardware::decodesDeep(Codec::Hevc, {m.width, m.height});
 }
 
+// HDR takes ten bits, and a display that is showing it now.
+bool Player::wantsHdr(Mode m) const { return m_settings->hdr() && m_displayHdr && hdrAllowed() && !m_noHdr && wantsDeep(m); }
+
 LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> keep, std::optional<Mode> mode)
 {
     Mode t = mode ? *mode : target();
-    m_route = keep && !(*keep == Route::Native && m_noNative) ? *keep : wantsNative(t) && !m_noNative ? Route::Native : Route::Web;
+    m_route = keep && !(*keep == Route::Native && m_noNative) ? *keep : (wantsNative(t) || wantsHdr(t)) && !m_noNative ? Route::Native : Route::Web;
     if (m_route == Route::Web && (t.height > 1440 || t.fps > 120)) t = {1920, 1080, 60};
     m_fresh = false;
     m_claimed = true;
@@ -516,6 +532,7 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     r.reflex = m_reflex;
     r.finerHud = m_settings->hudSharpness();
     r.tenBit = m_route == Route::Native && wantsDeep(t);
+    r.hdr = m_route == Route::Native && wantsHdr(t);
     r.audioChannels = m_route == Route::Native ? speakers() : 2;
     r.controllers = padBitmap(m_pads->connected());
     r.gamepad = m_pads->leading() && m_pads->connected();
@@ -595,12 +612,13 @@ void Player::connectTo(const CloudSession& s)
     m_mbps = m_settings->bitrate();
     c.kbps = bitrateKbps(m, m_mbps);
     c.deep = m_deep = s.tenBit && s.transport == Transport::Nvst && wantsDeep(m);
+    c.hdr = m_hdr = s.hdr && m_deep && wantsHdr(m);
     c.audioChannels = speakers();
     c.displayHz = m_displayHz;
     c.volume = loudness();
     c.feed = m_feed;
     c.way = m_way;
-    note(u"connect"_s, u"%1, %2"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s));
+    note(u"connect"_s, u"%1, %2%3"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s, m_hdr ? u", in HDR"_s : wantsHdr(m) ? u", HDR not agreed to"_s : QString()));
 
     auto* e = m_engine = StreamEngine::make(c, this);
     connect(e, &StreamEngine::progress, this, [this](const QString& step) { if (m_phase == Phase::Connecting) setPhase(Phase::Connecting, step); });
@@ -652,6 +670,7 @@ void Player::goLive()
     if (!m_resumed && !m_sessionSince.isValid()) m_sessionSince = m_liveSince;
     m_worked = std::pair(m_route, m_asked);
     m_workedDeep = m_deep;
+    m_workedHdr = m_hdr;
     // The next game starts the way that worked.
     if (m_route == Route::Native && m_settings->value("nativeWay").toInt() != m_way) m_settings->keep("nativeWay", m_way);
     m_waysTried = 0;
@@ -1112,6 +1131,13 @@ bool Player::fallBack(const QString& detail)
 {
     if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
     if (!m_resumed && !m_fresh) return false;
+    // The least to give up is HDR.
+    if (m_hdr && m_answered && m_session.ready() && (!m_worked || !m_workedHdr)) {
+        note(u"HDR failed"_s, detail);
+        m_noHdr = true;
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
     // Try the new mode with eight bits before giving up on its size or rate.
     if (m_deep && m_answered && m_session.ready() && (!m_worked || !m_workedDeep)) {
         note(u"native failed"_s, detail);
@@ -1363,7 +1389,7 @@ void Player::finish()
     m_resumed.reset();
     m_route = Route::Web;
     m_asked = {};
-    m_fresh = m_claimed = m_safe = m_noNative = m_pickedUp = m_everLive = m_answered = m_restarted = false;
+    m_fresh = m_claimed = m_safe = m_noNative = m_noHdr = m_pickedUp = m_everLive = m_answered = m_restarted = false;
     m_nativeCeiling = m_waysTried = 0;
     m_pointerDone = false;
     m_codecInstead.clear();

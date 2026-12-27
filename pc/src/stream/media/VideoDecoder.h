@@ -72,7 +72,7 @@ private:
     int m_refusals = 0, m_errors = 0, m_silent = 0;
     void* m_device = nullptr; // on Windows, the one pictures are decoded on; only compared
     bool m_needKey = true;
-    std::tuple<int, int, int> m_look{-1, -1, -1}; // how the colours are written, for the log
+    std::tuple<int, int, int, int, int> m_look{-1, -1, -1, -1, -1}; // how the colours are written, for the log
 
     AVCodecContext* m_context = nullptr;
     AVPacket* m_packet = nullptr;

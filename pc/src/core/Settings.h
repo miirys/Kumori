@@ -26,6 +26,7 @@ class Settings : public QObject {
     Q_PROPERTY(QString upscaling READ upscaling WRITE setUpscaling NOTIFY changed)
     // Has the rig send what the game draws on top, such as menus, maps and text, more clearly.
     Q_PROPERTY(bool hudSharpness READ hudSharpness WRITE setHudSharpness NOTIFY changed)
+    Q_PROPERTY(bool hdr READ hdr WRITE setHdr NOTIFY changed)
     // What is changed in a game's own graphics settings is there again the next time. Without it every
     // session starts from what NVIDIA recommends.
     Q_PROPERTY(bool saveGameSettings READ saveGameSettings WRITE setSaveGameSettings NOTIFY changed)
@@ -78,6 +79,7 @@ public:
     QString region() const { return value("region").toString(); }
     QString upscaling() const { return value("upscaling", QStringLiteral("enhanced")).toString(); }
     bool hudSharpness() const { return value("hudSharpness", false).toBool(); }
+    bool hdr() const { return value("hdr", false).toBool(); }
     bool saveGameSettings() const { return value("saveGameSettings", true).toBool(); }
     QString stats() const { return value("stats", QStringLiteral("off")).toString(); }
     int idleMinutes() const { return value("idleMinutes", 30).toInt(); }
@@ -121,6 +123,7 @@ public:
     void setRegion(const QString& v) { set("region", v); }
     void setUpscaling(const QString& v) { set("upscaling", v); }
     void setHudSharpness(bool v) { set("hudSharpness", v); }
+    void setHdr(bool v) { set("hdr", v); }
     void setSaveGameSettings(bool v) { set("saveGameSettings", v); }
     void setStats(const QString& v) { set("stats", v); }
     void setIdleMinutes(int v) { set("idleMinutes", v); }

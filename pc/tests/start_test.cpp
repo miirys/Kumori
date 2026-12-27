@@ -48,6 +48,8 @@ class StartTest : public QObject {
     QString m_rigMode;
     bool m_deep = false;     // ten bits were asked for, and the service agrees to them
     bool m_deepFails = false; // but the rig sends no picture then
+    bool m_hdr = false;      // the same for HDR
+    bool m_hdrFails = false, m_hdrDeclined = false;
     QString m_clip;
     QJsonObject m_place;
 
@@ -70,7 +72,7 @@ class StartTest : public QObject {
         env.insert(u"POINTER"_s, QString::fromUtf8(m_pointer));
         if (!m_rigMode.isEmpty()) env.insert(u"RIG"_s, m_rigMode);
         if (native && !m_kept.isEmpty()) env.insert(u"KEPT"_s, QString::fromUtf8(m_kept));
-        if (m_deep && m_deepFails) env.insert(u"RIG"_s, u"silent"_s);
+        if ((m_deep && m_deepFails) || (m_hdr && m_hdrFails)) env.insert(u"RIG"_s, u"silent"_s);
         p->setProcessEnvironment(env);
         const QString beside = QCoreApplication::applicationDirPath(), clip = m_clip;
         if (native) p->start(beside + u"/rig"_s, {u"--serve"_s, clip, m_dir.path(), u"0"_s, u"0"_s});
@@ -96,11 +98,12 @@ class StartTest : public QObject {
             m_asked << QString::fromUtf8(method) + (native ? u" native"_s : u" web"_s);
             m_alive = true;
             m_deep = body.contains("\"bitDepth\":1");
+            m_hdr = body.contains("\"sdrHdrMode\":1") && !m_hdrDeclined;
             makeRig(native);
         } else if (method != "GET") {
             m_asked << QString::fromUtf8(method);
         }
-        const QJsonObject s{{u"sessionId"_s, u"s1"_s}, {u"sessionRequestData"_s, QJsonObject{{u"appId"_s, u"100"_s}}}, {u"status"_s, m_alive ? m_status : 0}, {u"connectionInfo"_s, QJsonArray{m_place}}, {u"finalizedStreamingFeatures"_s, QJsonObject{{u"bitDepth"_s, m_deep ? 1 : 0}}},
+        const QJsonObject s{{u"sessionId"_s, u"s1"_s}, {u"sessionRequestData"_s, QJsonObject{{u"appId"_s, u"100"_s}}}, {u"status"_s, m_alive ? m_status : 0}, {u"connectionInfo"_s, QJsonArray{m_place}}, {u"finalizedStreamingFeatures"_s, QJsonObject{{u"bitDepth"_s, m_deep ? 1 : 0}}}, {u"monitorSettings"_s, QJsonArray{QJsonObject{{u"sdrHdrMode"_s, m_hdr ? 1 : 0}}}},
                             {u"iceServerConfiguration"_s, QJsonObject{{u"iceServers"_s, QJsonArray{QJsonObject{{u"urls"_s, u"stun:127.0.0.1:9"_s}}}}}}};
         Q_UNUSED(head)
         return QJsonDocument(QJsonObject{{u"requestStatus"_s, QJsonObject{{u"statusCode"_s, 1}}}, {u"session"_s, s}, {u"sessions"_s, m_alive ? QJsonArray{s} : QJsonArray()}}).toJson(QJsonDocument::Compact);
@@ -194,7 +197,7 @@ private slots:
         m_rigMode.clear();
         m_status = 3;
         m_checksUntilReturn = 0;
-        m_deep = m_deepFails = false;
+        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = false;
         m_clip = qEnvironmentVariable("CLIP");
         open();
     }
@@ -273,6 +276,30 @@ private slots:
         QCOMPARE(m_said.contains("8 bits"), fails);
         QCOMPARE(settings->deepFailed(), fails);
         QCOMPARE(m_asked, fails ? QStringList({u"POST native"_s, u"PUT native"_s}) : QStringList{u"POST native"_s});
+    }
+    void hdr_data()
+    {
+        QTest::addColumn<QString>("how");
+        for (const char* how : {"agreed", "declined", "without a picture", "on a display without it"}) QTest::newRow(how) << QString::fromLatin1(how);
+    }
+    void hdr()
+    {
+        QFETCH(QString, how);
+        m_clip = qEnvironmentVariable("CLIP_DEEP");
+        if (!QFile::exists(m_clip) || !hardware::decodesDeep(Codec::Hevc, {2560, 1440})) QSKIP("no clip or no chip for it");
+        m_hdrDeclined = how == u"declined";
+        m_hdrFails = how == u"without a picture";
+        settings->setHdr(true);
+        settings->keep("codec", u"auto"_s);
+        player->setDisplayHdr(how != u"on a display without it");
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 25000));
+        for (auto& r : m_rigs) read(*r);
+        QCOMPARE(player->hdr(), how == u"agreed");
+        QCOMPARE(m_said.contains("10 bits in HDR"), how == u"agreed" || m_hdrFails);
+        QCOMPARE(m_said.contains("10 bits\n"), how != u"agreed");
+        QCOMPARE(m_asked, m_hdrFails ? QStringList({u"POST native"_s, u"PUT native"_s}) : QStringList{u"POST native"_s});
+        QVERIFY(!settings->deepFailed());
     }
     void tenBitsAfterChangingMode()
     {

@@ -116,14 +116,14 @@ void Settings::setDlssFrames(const QString& v)
 
 QVariantMap Settings::stream() const
 {
-    return {{u"lines"_s, lines()}, {u"fps"_s, fps()}, {u"bitrate"_s, bitrate()}, {u"codec"_s, codec()}, {u"upscaling"_s, upscaling()}, {u"hudSharpness"_s, hudSharpness()}, {u"reflex"_s, reflex()}};
+    return {{u"lines"_s, lines()}, {u"fps"_s, fps()}, {u"bitrate"_s, bitrate()}, {u"codec"_s, codec()}, {u"upscaling"_s, upscaling()}, {u"hudSharpness"_s, hudSharpness()}, {u"hdr"_s, hdr()}, {u"reflex"_s, reflex()}};
 }
 
-// As written down, where a number may have become text.
+// As written down, where a number may have become text, and from before there was HDR has none.
 static bool alike(const QVariantMap& a, const QVariantMap& b)
 {
     const auto keys = a.keys();
-    return std::ranges::all_of(keys, [&](const QString& k) { return a[k].toString() == b[k].toString(); });
+    return std::ranges::all_of(keys, [&](const QString& k) { return a[k].toString() == b.value(k, false).toString(); });
 }
 
 QString Settings::streamMode() const
@@ -138,6 +138,7 @@ void Settings::useStream(const QString& name, const QVariantMap& values)
     setCodec(values[u"codec"_s].toString());
     setUpscaling(values[u"upscaling"_s].toString());
     setHudSharpness(values[u"hudSharpness"_s].toBool());
+    setHdr(values[u"hdr"_s].toBool());
     setReflex(values[u"reflex"_s].toBool());
     setLines(values[u"lines"_s].toInt());
     setFps(values[u"fps"_s].toInt());

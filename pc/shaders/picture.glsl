@@ -13,6 +13,7 @@ layout(std140, binding = 0) uniform buf {
 #endif
     vec4 detail; // the size of one of the picture's dots, how crisp to make it, and whether it is drawn at another size
     vec4 finish; // how much noise, how closely colour keeps to brightness, the picture's own steps, and whether it is shown dot for dot
+    vec4 among;  // whether it is in HDR and has to be brought down to the colours of everything else
 #ifdef FILTERS
     vec4 level;   // from the picture's brightness to 0..1 and back: times, plus, one over times
     vec4 edges;   // Sharpen, one over what it takes for grain, Sharpen+ on edges and on texture
@@ -89,6 +90,8 @@ vec2 hues(vec2 p, float mid)
     vec4 share = (vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y) + 0.02) / (1.0 + far * far);
     return (hue(a) * share.x + hue(b) * share.y + hue(c) * share.z + hue(d) * share.w) / (share.x + share.y + share.z + share.w);
 }
+
+#include "hdr.glsl"
 
 // A picture of ten bits has steps finer than a window of eight can show. A little noise, always the
 // same for a dot, keeps dark skies from falling into bands.

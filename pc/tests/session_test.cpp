@@ -5,7 +5,9 @@
 #include "app/StreamHealth.h"
 #include "core/Settings.h"
 #include "gfn/Cloudmatch.h"
+#include "gfn/Launch.h"
 #include "pretend.h"
+#include "stream/nvst/Handshake.h"
 
 #include <QCoroTask>
 #include <QJsonArray>
@@ -154,13 +156,15 @@ private slots:
     void modesAndProfiles()
     {
         QSettings(QSettings::IniFormat, QSettings::UserScope, u"kumori"_s, u"kumori"_s).clear();
-        const QVariantMap fast{{u"lines"_s, 1080}, {u"fps"_s, 360}, {u"bitrate"_s, 0}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, u"standard"_s}, {u"hudSharpness"_s, false}, {u"reflex"_s, true}};
+        const QVariantMap fast{{u"lines"_s, 1080}, {u"fps"_s, 360}, {u"bitrate"_s, 0}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, u"standard"_s}, {u"hudSharpness"_s, false}, {u"hdr"_s, false}, {u"reflex"_s, true}};
         {
             Settings s;
             QCOMPARE(s.streamMode(), QString());
             s.setLines(1440);
             s.setFps(120);
+            s.setHdr(true);
             s.useStream(u"competitive"_s, fast);
+            QVERIFY(!s.hdr());
             QCOMPARE(s.streamMode(), u"competitive"_s);
             QCOMPARE(s.fps(), 360);
             // Any change makes it a custom one, and undoing the change brings the mode back.
@@ -168,9 +172,14 @@ private slots:
             QCOMPARE(s.streamMode(), QString());
             s.setFps(360);
             QCOMPARE(s.streamMode(), u"competitive"_s);
+            s.setHdr(true);
+            QCOMPARE(s.streamMode(), QString());
+            s.setHdr(false);
+            QCOMPARE(s.streamMode(), u"competitive"_s);
             s.useCustom();
             QCOMPARE(s.lines(), 1440);
             QCOMPARE(s.fps(), 120);
+            QVERIFY(s.hdr());
             s.saveProfile(u"  Couch / TV "_s);
             QCOMPARE(s.streamMode(), u"saved/Couch / TV"_s);
             s.useStream(u"competitive"_s, fast);
@@ -180,10 +189,20 @@ private slots:
         s.useProfile(u"Couch / TV"_s);
         QCOMPARE(s.streamMode(), u"saved/Couch / TV"_s);
         QCOMPARE(s.lines(), 1440);
+        QVERIFY(s.hdr());
         s.deleteProfile(u"Couch / TV"_s);
         QVERIFY(s.streamProfiles().isEmpty());
         QCOMPARE(s.streamMode(), QString());
         QCOMPARE(s.lines(), 1440);
+        // One from before there was HDR has none, and keeps its name.
+        QVariantMap older = fast;
+        older.remove(u"hdr"_s);
+        s.useStream(u"competitive"_s, older);
+        QVERIFY(!s.hdr());
+        s.keep("streamModeValues", older);
+        QCOMPARE(s.streamMode(), u"competitive"_s);
+        s.setHdr(true);
+        QCOMPARE(s.streamMode(), QString());
     }
 
     void initTestCase()
@@ -191,6 +210,51 @@ private slots:
         trustIdentity(m_dir.path());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir.path());
     }
+    void asksForHdr()
+    {
+        LaunchRequest r;
+        r.mode = {2560, 1440, 120};
+        r.route = Route::Native;
+        r.tenBit = true;
+        const auto body = [&](bool hdr) {
+            r.hdr = hdr;
+            auto b = sessionBody(r, u"d"_s, false);
+            b.remove(u"metaData"_s); // has a new name in it every time
+            return b;
+        };
+        const auto off = body(false);
+        auto on = body(true);
+        const auto monitor = [](const QJsonObject& b) { return b.value(u"clientRequestMonitorSettings"_s).toArray().first().toObject(); };
+        QCOMPARE(off.value(u"sdrHdrMode"_s).toInt(), 0);
+        QCOMPARE(monitor(off).value(u"sdrHdrMode"_s).toInt(), 0);
+        QVERIFY(monitor(off).value(u"displayData"_s).isNull());
+        QCOMPARE(on.value(u"sdrHdrMode"_s).toInt(), 1);
+        QCOMPARE(monitor(on).value(u"sdrHdrMode"_s).toInt(), 1);
+        QVERIFY(monitor(on).value(u"displayData"_s).isObject());
+        // The rig's own HDR for games that have none is something else.
+        QCOMPARE(on.value(u"requestedStreamingFeatures"_s).toObject().value(u"trueHdr"_s), QJsonValue(false));
+        QCOMPARE(on.value(u"requestedStreamingFeatures"_s), off.value(u"requestedStreamingFeatures"_s));
+        // And nothing else is different.
+        on[u"sdrHdrMode"_s] = 0;
+        on[u"clientRequestMonitorSettings"_s] = off.value(u"clientRequestMonitorSettings"_s);
+        QCOMPARE(on, off);
+    }
+    void announcesHdr()
+    {
+        nvst::Announced a;
+        a.mode = {2560, 1440, 120};
+        a.codec = Codec::Hevc;
+        a.deep = true;
+        const auto lines = [&](bool hdr) { a.hdr = hdr; return nvst::announcement(a).split('\n'); };
+        const auto off = lines(false), on = lines(true);
+        QCOMPARE(on.size(), off.size());
+        QByteArrayList before, after;
+        for (int i = 0; i < off.size(); ++i) if (on[i] != off[i]) before << off[i].trimmed(), after << on[i].trimmed();
+        QCOMPARE(before, QByteArrayList({"a=x-nv-video[0].dynamicRangeMode:0", "a=x-nv-video[0].encoderHdrCscMode:4", "a=x-nv-video[0].dx9EnableHdr:0"}));
+        QCOMPARE(after, QByteArrayList({"a=x-nv-video[0].dynamicRangeMode:1", "a=x-nv-video[0].encoderHdrCscMode:5", "a=x-nv-video[0].dx9EnableHdr:1"}));
+        QVERIFY(on.join('\n').contains("video[0].bitDepth:10"));
+    }
+
     void init()
     {
         rig = std::make_unique<Service>(m_dir.path());

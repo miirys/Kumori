@@ -13,6 +13,7 @@ Item {
     property Item cover
     property bool warm: false       // drawn once where nobody sees it, to have the shader ready
     readonly property bool up: far.value !== 0 || far.moving
+    readonly property bool changing: before.active
     readonly property bool still: far.value === 1 && !far.moving
     readonly property real share: Math.max(0, Math.min(1, far.value))
 

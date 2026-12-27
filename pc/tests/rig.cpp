@@ -479,8 +479,8 @@ static int serve(const QStringList& args)
                 rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
                 rig.user = value("general.iceUserNameFragmentV2").toStdString();
                 rig.shared = value("general.enableUnifiedSocket") == u"1";
-                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps, %s bits\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
-                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")), qPrintable(value("video[0].bitDepth")));
+                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps, %s bits%s\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
+                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")), qPrintable(value("video[0].bitDepth")), value("video[0].dynamicRangeMode") == u"1" ? " in HDR" : "");
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });
                 rig.bundleThread = std::thread([&rig] { rig.runBundle(); });
             } else if (method == u"PLAY") {

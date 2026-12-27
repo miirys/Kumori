@@ -46,6 +46,12 @@ PanePage {
             onClicked: page.host.choose(title, Name.options(Name.upscaling), () => page.s.upscaling, v => page.s.upscaling = v)
         }
         Entry { title: "HUD Sharpness"; detail: "Clearer menus and text in games, with Ultimate"; toggles: true; on: page.s.hudSharpness; onClicked: page.s.hudSharpness = !page.s.hudSharpness }
+        Entry {
+            visible: App.offersHdr
+            title: "HDR"; toggles: true; on: page.s.hdr
+            detail: !App.player.hdrAllowed() ? "Not in your plan" : !App.showsHdr ? "Turn on HDR for this display in your system settings" : page.s.codec !== "auto" && page.s.codec !== "hevc" ? "Needs the Automatic or HEVC video codec" : ""
+            onClicked: page.s.hdr = !page.s.hdr
+        }
     }
     Group {
         title: "Connection"

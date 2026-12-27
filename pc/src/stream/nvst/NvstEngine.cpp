@@ -356,7 +356,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         ours.deep = m_config.deep && m_codec == Codec::Hevc && !ours.chroma;
         ours.strips = rig.strips;
         ours.finerHud = m_config.session.finerHud;
-        qCInfo(nvstLog) << "bits:" << (ours.deep ? 10 : 8);
+        ours.hdr = m_config.hdr && ours.deep;
+        qCInfo(nvstLog) << "bits:" << (ours.deep ? 10 : 8) << (ours.hdr ? "in HDR" : "");
         qCInfo(nvstLog) << "finer signs and text:" << (ours.finerHud ? "on" : m_config.session.finerHud ? "left out" : "not offered");
         a = co_await rtsps->ask("ANNOUNCE", m_address, with({{"Content-Type", "application/sdp"}}), nvst::announcement(ours));
         if (gone()) co_return refuse(u"called off"_s);

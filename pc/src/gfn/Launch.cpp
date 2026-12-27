@@ -150,7 +150,7 @@ QJsonObject sessionBody(const LaunchRequest& r, const QString& deviceId, bool cl
         {u"reflex"_s, r.reflex && r.mode.fps >= 120},
         // The service writes 8 and 10 bit as 0 and 1.
         {u"bitDepth"_s, r.tenBit || r.hdr ? 1 : 0},
-        {u"cloudGsync"_s, false}, {u"enabledL4S"_s, false}, {u"trueHdr"_s, r.hdr}, {u"supportedHidDevices"_s, 0}, {u"profile"_s, 0},
+        {u"cloudGsync"_s, false}, {u"enabledL4S"_s, false}, {u"trueHdr"_s, false}, {u"supportedHidDevices"_s, 0}, {u"profile"_s, 0},
         {u"fallbackToLogicalResolution"_s, false}, {u"chromaFormat"_s, 0}, {u"prefilterMode"_s, 0}, {u"prefilterSharpness"_s, 0},
         {u"prefilterNoiseReduction"_s, 0}, {u"hudStreamingMode"_s, native && r.finerHud ? 1 : 0},
     };

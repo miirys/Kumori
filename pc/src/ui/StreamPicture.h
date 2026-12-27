@@ -34,6 +34,9 @@ class StreamPicture : public QQuickItem {
     Q_PROPERTY(kumori::Filters* filters MEMBER m_filters WRITE setFilters NOTIFY treatmentChanged)
     // How round the picture's corners are, in the item's own points, for when it does not fill the window.
     Q_PROPERTY(double corner MEMBER m_corner WRITE setCorner NOTIFY treatmentChanged)
+    // Whatever else shows is in an HdrLayer, so a picture in HDR may take the window with it. It goes
+    // out as it came then. In copies, and without this, it has the colours other windows have.
+    Q_PROPERTY(bool hdr MEMBER m_hdr WRITE setHdr NOTIFY treatmentChanged)
 
 public:
     explicit StreamPicture(QQuickItem* parent = nullptr);
@@ -51,6 +54,7 @@ public:
     void setCrisp(double amount);
     void setFilters(Filters* filters);
     void setCorner(double radius);
+    void setHdr(bool on);
     // Has what filters need made ready, the first time it is called.
     Q_INVOKABLE void warm();
 
@@ -81,6 +85,7 @@ private:
     double m_crisp = 0;
     Filters* m_filters = nullptr;
     double m_corner = 0;
+    bool m_hdr = false;
     QThread* m_hurried = nullptr; // the thread that draws the window, once it goes ahead of others
     bool m_warm = false; // what filters need has been made ready
     QMetaObject::Connection m_shown;

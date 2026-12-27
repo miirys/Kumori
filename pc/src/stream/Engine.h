@@ -53,6 +53,7 @@ struct EngineConfig {
     QString codec = QStringLiteral("auto"); // auto, h264, hevc, av1
     int kbps = 20000;
     bool deep = false; // ten bits, which the service has agreed to
+    bool hdr = false;  // and HDR, which takes them
     int audioChannels = 2;
     double displayHz = 60;
     float volume = 1; // 0 is silence

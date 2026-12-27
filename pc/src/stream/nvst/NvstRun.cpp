@@ -16,7 +16,7 @@ using namespace std::chrono_literals;
 Q_DECLARE_LOGGING_CATEGORY(nvstLog)
 
 // The commands of the control channels.
-enum Said : std::uint16_t { Network = 0x101, Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
+enum Said : std::uint16_t { Network = 0x101, Outcome = 0x102, SessionTimer = 0x103, Ended = 0x109, Haptics = 0x10b, HdrMode = 0x10e, CursorSystem = 0x10f, CursorBitmap = 0x110, InputVersion = 0x20e, Surround = 0x408 };
 enum Say : std::uint16_t {
     Ping = 0x200, PacingReport = 0x203, PictureAck = 0x204, Qos = 0x207, RtpStats = 0x208, RepeatStats = 0x20a, InputSwitch = 0x20b,
     WantKeyframe = 0x302, PointerInVideo = 0x308, PointerShapes = 0x30d, ChannelStats = 0x313, WantPackets = 0x317, Hello = 0x320, HelloToo = 0x321, CustomMessage = 0x10a,
@@ -150,6 +150,9 @@ void NvstRun::noteCommand(std::uint16_t code, View payload)
 {
     if (code == Outcome) {
         if (m_outcomes++ < 40) qCInfo(nvstLog).noquote() << "the rig on a command:" << QByteArray(reinterpret_cast<const char*>(payload.data()), qsizetype(std::min<std::size_t>(payload.size(), 8))).toHex(' ');
+    } else if (code == HdrMode && payload.size() >= 4) {
+        // Nothing hangs on it: each picture says itself what it is.
+        qCInfo(nvstLog) << "the rig's HDR mode:" << Reader(payload).le<std::uint32_t>();
     } else if (m_met.size() < 40 && m_met.insert(code).second) {
         qCInfo(nvstLog).noquote() << "the rig sends command" << QString::number(code, 16) << "| bytes" << payload.size();
     }

@@ -70,6 +70,7 @@ if(UNIX AND NOT APPLE)
             stable/tablet/tablet-v2
             stable/viewporter/viewporter
             unstable/idle-inhibit/idle-inhibit-unstable-v1
+            staging/color-management/color-management-v1
             staging/cursor-shape/cursor-shape-v1
             staging/pointer-warp/pointer-warp-v1
             staging/tearing-control/tearing-control-v1

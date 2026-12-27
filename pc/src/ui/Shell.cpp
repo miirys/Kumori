@@ -231,6 +231,11 @@ void Shell::attach(QQuickWindow* window)
     };
     connect(window, &QWindow::screenChanged, this, screen);
     screen();
+    m_hdr = new HdrWindow(window);
+    connect(m_hdr, &HdrWindow::changed, this, [this] {
+        m_player.setDisplayHdr(m_hdr->lit());
+        emit hdrChanged();
+    });
     connect(window, &QWindow::visibilityChanged, this, &Shell::checkView);
     checkView();
     connect(window, &QQuickWindow::afterAnimating, this, [this] {

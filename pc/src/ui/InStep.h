@@ -16,6 +16,8 @@ class InStep : public QQuickItem {
 
 public:
     using QQuickItem::QQuickItem;
+    // While the interface waits for the render thread.
+    static void quiet(QQuickItem* item);
 
 signals:
     void ofChanged();
@@ -24,8 +26,6 @@ protected:
     void itemChange(ItemChange change, const ItemChangeData& data) override;
 
 private:
-    static void quiet(QQuickItem* item);
-
     QPointer<QQuickItem> m_of;
     QMetaObject::Connection m_synced;
 };

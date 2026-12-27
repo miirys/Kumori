@@ -9,6 +9,7 @@
 #include "input/StreamInput.h"
 #include "pads/Pads.h"
 #include "ui/Awake.h"
+#include "ui/HdrWindow.h"
 #include "ui/Spring.h"
 
 #include <QElapsedTimer>
@@ -57,6 +58,9 @@ class Shell : public QObject {
     Q_PROPERTY(bool reduced READ reduced NOTIFY reducedChanged)
     // The graphics card can carry live glass and blur.
     Q_PROPERTY(bool rich READ rich NOTIFY richChanged)
+    // Kumori can show HDR on this system, and the display the window is on shows it now.
+    Q_PROPERTY(bool offersHdr READ offersHdr NOTIFY hdrChanged)
+    Q_PROPERTY(bool showsHdr READ showsHdr NOTIFY hdrChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString commit READ commit CONSTANT)
     Q_PROPERTY(QString system READ system CONSTANT)
@@ -85,6 +89,8 @@ public:
     bool awake() const { return m_awake; }
     bool reduced() const { return Frames::reduced; } // read many times in each frame
     bool rich() const { return m_rich; }
+    bool offersHdr() const { return m_hdr && m_hdr->offered(); }
+    bool showsHdr() const { return m_hdr && m_hdr->lit(); }
     QString version() const;
     QString commit() const;
     QString system() const;
@@ -137,6 +143,7 @@ signals:
     void awakeChanged();
     void reducedChanged();
     void richChanged();
+    void hdrChanged();
     void screenChanged();
     // The stream's shortcuts, by StreamAction, wherever the keys were pressed.
     void shortcut(int action);
@@ -174,6 +181,7 @@ private:
     Shortcuts m_shortcuts{&m_settings, &m_input};
     DiscordPresence m_discord{&m_settings};
     QPointer<QQuickWindow> m_window;
+    QPointer<HdrWindow> m_hdr;
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;
     Awake m_screen;
