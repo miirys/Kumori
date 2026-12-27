@@ -26,11 +26,11 @@ Item {
     Component.onCompleted: put(categories[category].url, {})
     function toTop() { if (front && front.page) front.page.scrollTo(0); }
     function first() { const row = rows.itemAt(category); if (row) row.forceActiveFocus(Qt.OtherFocusReason); }
-    // The tab is being opened: the page comes a little behind the categories.
-    function arrive(way) { if (front) front.carry.trail(64 * way, 0); }
+    // The tab is being opened: the page unfolds a little behind the categories.
+    function arrive(way) { if (front) front.come(48 * way, 0, -0.03); }
 
     function put(url, props) {
-        const slot = slotMaker.createObject(pages);
+        const slot = slotMaker.createObject(pages, { folds: folds });
         const p = Object.assign({ host: settings, current: true }, props);
         slot.load(url, p);
         slots = slots.concat([slot]);
@@ -43,21 +43,17 @@ Item {
         slots = [];
         category = i;
         const next = put(categories[i].url, {});
-        // Going through them quickly, each goes on from where the one before had got to, so that
-        // there is always one to read and never a queue.
-        if (old && old.busy && !old.readable) next.relieve(old);
-        else {
-            if (old) old.go(0, -36 * way, false);
-            next.come(0, 64 * way);
-        }
+        // Going through them quickly, each is a little ahead, so that there is always a name to read.
+        next.come(0, 44 * way, old && old.coming && !old.readable ? 0.04 : 0);
+        if (old) old.go(0, -30 * way, false);
     }
     function open(url, props) {
-        if (!front || !front.readable) return; // a second press while the page is still coming in
+        if (!front || slots.length > 1 && !front.readable) return; // the second press of two
         const from = front;
         from.last = inPane() ? Window.window.activeFocusItem : null;
         const slot = put(url, Object.assign({ deeper: true }, props));
-        slot.come(96, 0);
-        from.go(-56, 0, true);
+        slot.come(64, 0);
+        from.go(-44, 0, true);
         App.enter(slot);
     }
     // A menu of choices, over the row that was pressed.
@@ -74,8 +70,8 @@ Item {
         if (slots.length < 2) { first(); return; }
         const gone = front;
         slots = slots.slice(0, -1);
-        gone.go(96, 0, false);
-        front.come(-56, 0);
+        front.come(-44, 0, 0, front.last);
+        gone.go(64, 0, false);
         if (front.last && front.last.visible) front.last.forceActiveFocus(Qt.OtherFocusReason);
         else App.enter(front);
     }
@@ -86,6 +82,8 @@ Item {
     }
 
     Component { id: slotMaker; PaneSlot {} }
+    // Drawn once, unseen, so that the first change of page does not wait for its shader.
+    Cascade { parent: Nav.scopeRoot; width: 1; height: 1; source: Nav.ground; carry: Carry { Component.onCompleted: put(0, 0, 1) } leaving: true }
 
     Column {
         id: rail
@@ -177,7 +175,7 @@ Item {
 
     Item {
         id: pane
-        x: rail.x + rail.width + 64
+        x: Math.round((rail.x + rail.width + 64) * Theme.density) / Theme.density // or its layer is a little soft
         width: Math.min(1276, Theme.w - Theme.safeX - x)
         height: parent.height
         Keys.onPressed: e => {
@@ -196,6 +194,7 @@ Item {
                 if (!App.move(settings.front, e.key) && e.key === Qt.Key_Down && settings.front.page) settings.front.page.scrollTo(settings.front.page.most);
             }
         }
+        Folds { id: folds }
         Item { id: pages; anchors.fill: parent }
         TapHandler { acceptedButtons: Qt.BackButton; onTapped: if (settings.slots.length > 1) settings.back() }
     }

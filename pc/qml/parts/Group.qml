@@ -7,6 +7,8 @@ Column {
     property string title
     property color ground: "#13ffffff" // none on glass, which is a surface already
     default property alias rows: list.data
+    readonly property Item surface: face
+    readonly property Item lines: list
     width: parent ? parent.width : 0
     spacing: 12
     Words {
@@ -19,6 +21,7 @@ Column {
         Accessible.role: Accessible.Heading
     }
     Rectangle {
+        id: face
         width: parent.width
         height: list.height
         radius: Theme.panelRadius

@@ -12,16 +12,33 @@ Page {
     headroom: 170
     bottomSpace: 80
 
-    // Where one of its blocks ends and the next begins, halfway between them.
-    readonly property var cuts: {
-        const out = [];
+    // Where one of its rows ends and the next begins, and where the surfaces they lie on do, from the
+    // top of the page. Only worked out while it is on its way.
+    property bool carried: false
+    readonly property var parts: carried ? measure() : { ends: [], faces: [] }
+    function measure() {
+        const ends = [], faces = [];
         let end = -1;
+        const row = (y, height) => { if (end >= 0) ends.push((end + y) / 2); end = y + height; };
         for (const c of list.children) {
             if (!c.visible || c.height <= 0) continue;
-            if (end >= 0) out.push(topSpace - at + (end + c.y) / 2);
-            end = c.y + c.height;
+            const y = topSpace + c.y, face = c instanceof Group ? c.surface : c instanceof Rectangle ? c : null;
+            if (!face) { row(y, c.height); continue; }
+            if (face.height <= 0) { row(y, c.height); continue; }
+            const top = face === c ? y : y + face.y;
+            if (face !== c && face.y > 0) row(y, face.y - c.spacing);
+            faces.push([top, top + face.height]);
+            if (face === c) row(y, c.height);
+            else for (const r of c.lines.children) if (r.visible && r.height > 0) row(top + r.y, r.height);
         }
-        return out;
+        return { ends: ends, faces: faces };
+    }
+    // The row an item is in, or else the first one in sight.
+    function rowAt(item) {
+        let y = at + topSpace;
+        for (let i = item; i; i = i.parent) if (i === list) y = topSpace + item.mapToItem(list, 0, item.height / 2).y;
+        const i = parts.ends.findIndex(e => e > y);
+        return y === topSpace ? 0 : i < 0 ? parts.ends.length : i;
     }
 
     // Focus from the keys or a controller brings its row into view.
