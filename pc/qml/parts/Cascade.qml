@@ -24,6 +24,7 @@ ShaderEffect {
     readonly property real lag: App.reduced ? 0 : Math.min(0.022, 0.15 / Math.max(1, parts.ends.filter(y => y > at && y < at + height).length))
     readonly property size size: Qt.size(width, height)
     readonly property real bare: leaving ? 1 : 0
+    readonly property real foot: parts.foot ?? 1e5
     readonly property point drift: folds ? folds.drift : Qt.point(0, 0)
     readonly property real melt: folds ? folds.melt : 0
     readonly property matrix4x4 faces: folds && !App.reduced ? folds.faces : Qt.matrix4x4(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)

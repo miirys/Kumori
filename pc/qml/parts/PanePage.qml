@@ -31,7 +31,7 @@ Page {
             if (face === c) row(y, c.height);
             else for (const r of c.lines.children) if (r.visible && r.height > 0) row(top + r.y, r.height);
         }
-        return { ends: ends, faces: faces };
+        return { ends: ends, faces: faces, foot: end + 80 }; // with the bar beside it
     }
     // The row an item is in, or else the first one in sight.
     function rowAt(item) {
