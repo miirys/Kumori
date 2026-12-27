@@ -69,12 +69,11 @@ final class TabBarLightView: UIView {
     }
 
     private func place(animated: Bool) {
-        guard let window, let bar = Self.find(UITabBar.self, in: window), let tab = Self.tab(title, in: bar) else {
+        guard let window, let bar = Self.find(UITabBar.self, in: window), let frame = tab(in: bar) else {
             state.lit = false
             return
         }
         let view: UIView = face.view
-        let frame = tab.convert(tab.bounds, to: bar)
         if view.superview !== bar {
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
@@ -106,28 +105,28 @@ final class TabBarLightView: UIView {
         return nil
     }
 
-    /// The tab with this title: from its label up to the widest view that still holds only it.
-    private static func tab(_ title: String, in bar: UITabBar) -> UIView? {
-        guard let label = label(title, in: bar) else { return nil }
-        var at: UIView = label
-        while let up = at.superview, up !== bar, labels(in: up) == 1 { at = up }
-        return at === label ? nil : at
+    /// Where the open tab's fill is, in the bar: the smallest view that holds its title with room
+    /// to spare. The fill isn't around the title in the tree, only on screen. Without one, the
+    /// room the system leaves round a title.
+    private func tab(in bar: UITabBar) -> CGRect? {
+        guard let label = Self.label(title, in: bar) else { return nil }
+        let text = label.convert(label.bounds, to: bar)
+        var best: CGRect?
+        func walk(_ v: UIView) {
+            if v === face.view || v.isHidden { return }
+            let f = v.convert(v.bounds, to: bar)
+            if f.insetBy(dx: 12, dy: 6).contains(text), f.width < text.width + 140, f.height < 90,
+               f.width * f.height < best.map({ $0.width * $0.height }) ?? .infinity { best = f }
+            v.subviews.forEach(walk)
+        }
+        bar.subviews.forEach(walk)
+        return best ?? text.insetBy(dx: -34, dy: (text.height - 58) / 2)
     }
 
     private static func label(_ title: String, in view: UIView) -> UILabel? {
         if let l = view as? UILabel, l.text == title, !l.isHidden { return l }
         for s in view.subviews { if let hit = label(title, in: s) { return hit } }
         return nil
-    }
-
-    private static func labels(in view: UIView) -> Int {
-        var texts = Set<String>()
-        func walk(_ v: UIView) {
-            if let l = v as? UILabel, let t = l.text { texts.insert(t) }
-            v.subviews.forEach(walk)
-        }
-        walk(view)
-        return texts.count
     }
 
     #if DEBUG

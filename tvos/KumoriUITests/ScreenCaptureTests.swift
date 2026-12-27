@@ -155,7 +155,8 @@ final class ScreenCaptureTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.12)
             FixtureHarness.capture("tile-\(i)-arriving", in: self)
         }
-        Thread.sleep(forTimeInterval: 2)
+        // Unoptimised, the simulator takes seconds to frost a background.
+        Thread.sleep(forTimeInterval: 6)
         FixtureHarness.capture("tile-4-resting", in: self)
         app.terminate()
     }

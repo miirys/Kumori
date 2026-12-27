@@ -268,12 +268,12 @@ struct AmbientPath {
     }
 }
 
-/// Frosts a picture: filled into 480 × 270, blurred until nothing in it is left standing, leaned
+/// Frosts a picture: filled into 240 × 135, blurred until nothing in it is left standing, leaned
 /// towards its strongest colour, and held to the same dark as every other game's.
 enum AmbientFrost {
     /// The art is blurred at this size, then scaled up to cover the screen with room to drift.
-    static let small = CGSize(width: 480, height: 270)
-    static let cover: CGFloat = 4.4
+    static let small = CGSize(width: 240, height: 135)
+    static let cover: CGFloat = 8.8
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     /// Blurred in the same encoded sRGB the screen's own blur works in, so the picture
     /// keeps the same light and dark as when it was blurred live.
@@ -292,7 +292,7 @@ enum AmbientFrost {
         let target = CGRect(origin: .zero, size: size)
         let filled = scaled.transformed(by: CGAffineTransform(translationX: -dx, y: -dy)).cropped(to: target)
         // Any narrower, and what was in the picture is left standing there as blots.
-        let blurred = filled.clampedToExtent().applyingGaussianBlur(sigma: 30).cropped(to: target)
+        let blurred = filled.clampedToExtent().applyingGaussianBlur(sigma: 15).cropped(to: target)
         let count = Int(size.width) * Int(size.height)
         var sharp = [UInt8](repeating: 0, count: count * 4), soft = sharp
         let row = Int(size.width) * 4

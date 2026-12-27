@@ -14,6 +14,7 @@ using namespace metal;
     float2 q = abs(at) - straight;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
     float bend = clamp(1.0 + d / 13.0, 0.0, 1.0);
+    amount *= clamp(0.5 - d, 0.0, 1.0);
     if (bend <= 0.0 || amount <= 0.0) return half4(0.0h);
 
     // How far round the edge this is.

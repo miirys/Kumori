@@ -46,7 +46,7 @@ final class LookTests: XCTestCase {
     }
 
     func testABrightBackgroundIsHeldDown() {
-        var px = [UInt8](repeating: 255, count: 480 * 270 * 4)
+        var px = [UInt8](repeating: 255, count: 240 * 135 * 4)
         AmbientFrost.tone(&px, hue: SIMD3(repeating: 1))
         XCTAssertLessThanOrEqual(px[0], 66)
     }

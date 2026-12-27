@@ -228,6 +228,7 @@ final class AppFocusTests: XCTestCase {
         let note = XCTAttachment(string: tree)
         note.lifetime = .keepAlways
         add(note)
+        print(tree)
         XCTAssertTrue(tree.contains("(lit)"), "The open tab wasn't found in the bar:\n\(tree)")
     }
 

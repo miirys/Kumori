@@ -3,6 +3,8 @@ import SwiftUI
 /// The account's round picture, or its initials. Every one on screen reads the same choice, and
 /// a picture is only chosen once it is in memory, so all of them change in the same frame.
 struct TVPortrait: View {
+    /// Lighter than the fill of the category that is open, so its circle can still be seen there.
+    static let fill = Color(white: 0.27)
     let size: CGFloat
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var settings: Settings
@@ -10,7 +12,7 @@ struct TVPortrait: View {
     var body: some View {
         let picture = (app.profile?.userId).flatMap { settings.portraits[$0] }
         ZStack {
-            Circle().fill(Color(red: 0x2B / 255, green: 0x2B / 255, blue: 0x2E / 255))
+            Circle().fill(Self.fill)
             if let picture {
                 TVArtwork(source: TVArtworkSource(picture), title: "", titleOnPlaceholder: false, fill: true, placeholder: false, fades: false)
             } else {
@@ -65,7 +67,7 @@ struct PicturePage: View {
                     Button { choose(nil) } label: {
                         PictureFace(chosen: chosen == nil) {
                             ZStack {
-                                Color(red: 0x2B / 255, green: 0x2B / 255, blue: 0x2E / 255)
+                                TVPortrait.fill
                                 Text(TVPortrait.initials(app.profile?.name)).font(TVType.section)
                             }
                         }

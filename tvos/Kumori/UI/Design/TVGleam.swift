@@ -101,6 +101,9 @@ struct TVGleam: View {
     @State private var moving = false
     @State private var size = CGSize.zero
 
+    /// No rounder than what it lies on.
+    private var round: CGFloat { min(radius, size.width / 2, size.height / 2) }
+
     var body: some View {
         ZStack {
             if (lit || moving), size.width > 0 {
@@ -115,13 +118,13 @@ struct TVGleam: View {
             let first = size == .zero
             size = now
             if first, lit {
-                if place != 0 || reduced { light.settle(on: true, size: now, radius: radius) } else { start(true) }
+                if place != 0 || reduced { light.settle(on: true, size: now, radius: min(radius, now.width / 2, now.height / 2)) } else { start(true) }
             }
         }
         .onChange(of: lit) { _, now in start(now) }
         .onChange(of: place) { was, now in
             guard lit, !reduced, size.width > 0 else { return }
-            light.swap(now > was ? 1 : -1, size: size, radius: radius)
+            light.swap(now > was ? 1 : -1, size: size, radius: round)
             moving = true
         }
         .allowsHitTesting(false)
@@ -130,7 +133,7 @@ struct TVGleam: View {
 
     private func start(_ on: Bool) {
         guard size.width > 0 else { return }
-        light.light(on, size: size, radius: radius, quickly: sudden, reduced: reduced)
+        light.light(on, size: size, radius: round, quickly: sudden, reduced: reduced)
         moving = true
     }
 
@@ -139,7 +142,7 @@ struct TVGleam: View {
         let done = light.resting
         return Rectangle()
             .fill(Color.white)
-            .colorEffect(ShaderLibrary.kumoriGleam(.float2(size), .float(min(radius, size.width / 2, size.height / 2)),
+            .colorEffect(ShaderLibrary.kumoriGleam(.float2(size), .float(round),
                                                    .float(light.amount.x), .float(light.head), .float(light.run)))
             .onChange(of: now) { _, _ in if done, moving { moving = false } }
     }

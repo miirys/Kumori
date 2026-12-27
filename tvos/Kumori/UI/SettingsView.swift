@@ -510,7 +510,8 @@ struct SettingsPage<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, SettingsMetrics.paneInsetX)
                 .padding(.top, SettingsMetrics.paneInsetTop)
-                .padding(.bottom, SettingsMetrics.paneInsetTop)
+                // Clear of where the page fades out.
+                .padding(.bottom, SettingsMetrics.paneInsetTop * 2)
             }
             .scrollClipDisabled()
             .buttonStyle(SettingsRowStyle())
@@ -552,11 +553,11 @@ enum SettingsMetrics {
     static let railWidth: CGFloat = 420
     /// From a platter's edge to its symbol.
     static let railItemInset: CGFloat = 22
-    static let railRowHeight: CGFloat = 66
+    static let railRowHeight: CGFloat = 63
     static let railRadius: CGFloat = 20
     /// Between the categories of one group, and what more there is between groups.
     static let railGap: CGFloat = 4
-    static let railBreak: CGFloat = 20
+    static let railBreak: CGFloat = 16
     static let paneGap: CGFloat = 72
     static let paneInsetX: CGFloat = platterOutset + 8
     static let paneInsetTop: CGFloat = 40

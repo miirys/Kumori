@@ -66,6 +66,7 @@ final class TVLogos: @unchecked Sendable {
     @MainActor private static func drawn(_ url: URL) -> CGImage? {
         let title = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "title" }?.value ?? ""
         let renderer = ImageRenderer(content: GeneratedLogo(seed: Int(url.lastPathComponent) ?? 0, title: title))
+        renderer.proposedSize = ProposedViewSize(width: 600, height: nil)
         renderer.scale = 1
         renderer.isOpaque = false
         return renderer.cgImage
