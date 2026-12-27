@@ -72,7 +72,11 @@ struct AppScreenFixture: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if player.phase == .live, let g = player.game {
+                    // Stands back as `StreamController` has the picture do, for the Overlay page.
                     TVArtwork(source: g.tvHero, title: "", titleOnPlaceholder: false, fill: true)
+                        .clipShape(RoundedRectangle(cornerRadius: player.framed ? 43 : 0, style: .continuous))
+                        .scaleEffect(player.framed ? 980.0 / 1920 : 1)
+                        .offset(x: player.framed ? 390 : 0)
                         .ignoresSafeArea()
                 }
                 StreamOverlay()
@@ -116,8 +120,9 @@ struct AppScreenFixture: View {
         settings.codec = .auto
         settings.bitrateChoice = 0
         settings.region = ""
-        settings.showStats = name == "app-stream-live" || name == "app-stream-live-compact"
-        settings.statsDetailed = name == "app-stream-live"
+        settings.showStats = name.hasPrefix("app-stream-live")
+        settings.statsDetailed = name.hasPrefix("app-stream-live") && name != "app-stream-live-compact"
+        settings.statsCorner = .topRight
         settings.dlssModel = .recommended
         settings.dlssQuality = .quality
         settings.dlssRays = false
@@ -174,7 +179,7 @@ struct AppScreenFixture: View {
             player.applyFixture(phase: .queued(7), game: game)
         case "app-stream-connecting":
             player.applyFixture(phase: .connecting("Waiting for video"), game: game)
-        case "app-stream-live", "app-stream-live-compact":
+        case "app-stream-live", "app-stream-live-compact", "app-stream-live-trouble":
             var stats = StreamStats()
             stats.width = 2560
             stats.height = 1440
@@ -188,10 +193,19 @@ struct AppScreenFixture: View {
             stats.jitterMs = 1.8
             stats.framesDecoded = 93_412
             stats.framesDropped = 4
+            stats.targetFps = 60
+            stats.refreshHz = 60
+            if name == "app-stream-live-trouble" {
+                stats.lossPct = 2.6
+                stats.rttMs = 64
+            }
             player.applyFixture(phase: .live, game: game, stats: stats,
                                 notice: "Your Performance membership goes up to 1440p at 60 fps", liveFor: 1_560)
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
+        case "app-stream-menu-filters":
+            player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 27_000)
+            player.filters.edit { for id in ["details", "color", "vignette"] { $0.add(id) } }
         case "app-stream-ended":
             player.applyFixture(phase: .ended("No input for 30 minutes", error: false), game: game)
         case "app-stream-error":
@@ -242,6 +256,7 @@ enum AppScreenNames {
         "app-stream-live", "app-stream-live-compact", "app-stream-menu", "app-stream-ended", "app-stream-error",
         "app-stream-error-running", "app-stream-idle", "app-stream-notice", "app-stream-keyboard",
         "app-settings-playtime",
+        "app-stream-live-trouble", "app-stream-menu-filters",
     ]
 }
 #endif

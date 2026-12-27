@@ -30,12 +30,14 @@ final class Player: ObservableObject {
     @Published var menuOpen = false {
         didSet {
             pads.paused = menuOpen
-            if !menuOpen { menuClosedAt = Date(); framed = false; filters.bare = false }
+            if !menuOpen { menuClosedAt = Date(); framed = false; showsStats = false; filters.bare = false }
             touched()
         }
     }
     /// The picture stands back beside the menu, seen whole while what lies over it is changed.
     @Published var framed = false
+    /// The menu is on its Stats page, so they show beside it.
+    @Published var showsStats = false
     /// A shoulder button in the menu: the page before (-1) or after (1).
     let pageTurns = PassthroughSubject<Int, Never>()
     /// What is done to the picture on its way to the screen.
@@ -44,9 +46,6 @@ final class Player: ObservableObject {
     @Published private(set) var bitrate = 0
     /// Set while the stream has stayed below its target for a few seconds, with why.
     @Published private(set) var belowTarget: BelowTargetReason?
-    /// When the stats overlay last showed its below-target card. Kept here because the overlay
-    /// leaves the screen while the menu is open, and forgot that it had just shown it.
-    var lowCardAt: Date?
     /// Seconds until the idle timer ends the session, while its warning is up.
     @Published private(set) var idleLeft: Double?
     private var health = FrameHealth()
@@ -191,7 +190,9 @@ final class Player: ObservableObject {
     }
 
     /// The card in the rig, by the name players know it by.
-    var rig: String? { session?.gpu.map(RigName.of).flatMap { $0.isEmpty ? nil : $0 } }
+    var rig: String? { (session?.gpu ?? sampleGpu).map(RigName.of).flatMap { $0.isEmpty ? nil : $0 } }
+    /// Only fixtures have one.
+    private var sampleGpu: String?
 
     /// Where the way to a picture is, for the waiting screen's bar.
     var waitStep: WaitProgress.Step {
@@ -1073,7 +1074,6 @@ final class Player: ObservableObject {
         health.reset()
         belowTarget = nil
         lowNoticeShown = false
-        lowCardAt = nil
         StreamHistory.shared.clearSamples()
         startSafetyTimer()
         // The time left is counted down from a fresh number.
@@ -1540,6 +1540,7 @@ final class Player: ObservableObject {
         sessionEndsAt = nil
         sessionSince = nil
         framed = false
+        filters.save()
         // Muting is for the game on screen. The next one starts with its sound on.
         if muted { muted = false }
         asked = nil
@@ -1658,6 +1659,9 @@ extension Player {
         liveSince = liveFor.map { Date().addingTimeInterval(-$0) }
         lastResume = resumed
         self.idleLeft = idleLeft
+        sessionSince = liveSince
+        sampleGpu = "4080h / L40S"
+        filters.edit { $0 = FilterBook() }
     }
 }
 #endif

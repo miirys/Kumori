@@ -289,10 +289,12 @@ final class FilterPass: @unchecked Sendable {
             luma = ten ? .r16Unorm : .r8Unorm
             chroma = ten ? .rg16Unorm : .rg8Unorm
             let matrix = CVBufferCopyAttachment(pixels, kCVImageBufferYCbCrMatrixKey, nil) as? String
-            switch matrix {
-            case .some(kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String): (kr, kb) = (0.299, 0.114)
-            case .some(kCVImageBufferYCbCrMatrix_ITU_R_2020 as String): (kr, kb) = (0.2627, 0.0593)
-            default: (kr, kb) = (0.2126, 0.0722)
+            if matrix == kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String {
+                (kr, kb) = (0.299, 0.114)
+            } else if matrix == kCVImageBufferYCbCrMatrix_ITU_R_2020 as String {
+                (kr, kb) = (0.2627, 0.0593)
+            } else {
+                (kr, kb) = (0.2126, 0.0722)
             }
         }
 

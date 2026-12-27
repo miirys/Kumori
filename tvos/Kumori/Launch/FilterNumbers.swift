@@ -97,7 +97,12 @@ struct FilterNumbers: Equatable {
         static func each(_ r: Double, _ g: Double, _ b: Double) -> Mix { Mix([r, 0, 0, 0, g, 0, 0, 0, b]) }
 
         static func * (a: Mix, b: Mix) -> Mix {
-            Mix((0..<9).map { i in (0..<3).reduce(0) { $0 + a.m[i / 3 * 3 + $1] * b.m[$1 * 3 + i % 3] } })
+            var out = [Double](repeating: 0, count: 9)
+            for i in 0..<9 {
+                let row = i / 3 * 3, column = i % 3
+                for k in 0..<3 { out[i] += a.m[row + k] * b.m[k * 3 + column] }
+            }
+            return Mix(out)
         }
         static func + (a: Mix, b: Mix) -> Mix { Mix(zip(a.m, b.m).map(+)) }
         func times(_ k: Double) -> Mix { Mix(m.map { $0 * k }) }

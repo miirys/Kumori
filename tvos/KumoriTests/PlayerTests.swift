@@ -42,6 +42,34 @@ final class PlayerTests: XCTestCase {
         guard case .starting = player.phase else { return XCTFail("\(String(describing: player.phase))") }
     }
 
+    /// "Save Game Settings" goes along with every new session, as it is set.
+    func testGameSettingsAreSavedAsChosen() async throws {
+        for on in [true, false] {
+            settings.saveGameSettings = on
+            nonisolated(unsafe) var asked: [String] = []
+            StubProtocol.install { r in
+                if r.httpMethod == "POST", r.url?.path == "/v2/session" { asked.append(Self.body(r)) }
+                return nil
+            }
+            player.play(game)
+            try await wait { !asked.isEmpty }
+            for b in asked { XCTAssertTrue(b.contains("\"enablePersistingInGameSettings\":\(on)"), String(b.prefix(200))) }
+            player.cancel()
+        }
+        settings.saveGameSettings = true
+    }
+
+    /// A session's body, which the loader hands over as a stream.
+    private static func body(_ r: URLRequest) -> String {
+        if let b = r.httpBody { return String(decoding: b, as: UTF8.self) }
+        guard let s = r.httpBodyStream else { return "" }
+        s.open()
+        defer { s.close() }
+        var all = Data(), part = [UInt8](repeating: 0, count: 4096)
+        while case let n = s.read(&part, maxLength: part.count), n > 0 { all.append(contentsOf: part[0..<n]) }
+        return String(decoding: all, as: UTF8.self)
+    }
+
     /// Cancel stops the request in flight, which then fails. That brought the screen back.
     func testCancelDuringTheQueueStaysCancelled() async throws {
         StubProtocol.install { r in
