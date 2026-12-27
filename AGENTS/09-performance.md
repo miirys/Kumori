@@ -18,12 +18,12 @@ The standard is that browsing, focus moves and every animation are perfectly smo
 - The ambient background frosts each picture once, at load, off the main thread: filled into 480 by 270, blurred with its edges held (radius 14), slightly more saturated (`TVAmbient`). Before, it blurred the art again on the GPU on every frame of every cross fade.
 - The ambient drift is a Core Animation animation. As a SwiftUI animation it stepped every layer on the main thread sixty times a second, forever, behind every screen.
 - The ambient picture changes only after focus has rested on a game for a moment, so flicking along a shelf does not strobe the screen or trigger a fetch per tile.
-- A Home card fetches and decodes its wide picture only after it has been focused (or held open) once. A card that has only ever rested as a poster keeps one picture, not two. This was most of what scrolling quickly through Library used to decode.
-- Until the wide picture is decoded, the poster stays over it, so a card never fades to black.
+- A tile's words are laid out the first time it is focused, and its lights are drawn only while they are lit and stepped only while they move.
+- A game's logo is cut and cleaned once, off the main thread, and kept (`TVLogos`).
 - Rows do not redraw on every focus move. Where each card sits is written as they lay out, without triggering a redraw.
 - The library is sorted once when it changes (`AppModel.libraryAToZ`), not on every redraw. The same goes for the recently played row, the featured game and the play history's totals.
 - Home's shelves are in a `LazyVStack` under the hero. In a plain `VStack` every shelf built its cards and decoded their pictures before the first frame.
-- The ambient drift and the Settings light stop while a game's page fully covers them (`GamePageMotion.covers`) and carry on before the page starts to shrink. The screen is composed again for as long as anything on it moves, seen or not.
+- The background stops while a game's page fully covers them (`GamePageMotion.covers`) and carry on before the page starts to shrink. The screen is composed again for as long as anything on it moves, seen or not.
 - A picture that fails to load leaves the last background up. It used to fall back to a blur drawn live on every frame.
 - The app once re-sent an unchanged list of running sessions on every poll, which redrew screens that showed it. Only publish when the list actually changes.
 
@@ -38,11 +38,11 @@ The standard is that browsing, focus moves and every animation are perfectly smo
 - Only a good answer that decodes stays in the disk cache. A stored error page would otherwise be served as that picture every time.
 - Lists with small thumbnails ask for small pictures (`Game.tvThumb`), not the card size.
 
-### Settings
+### Shaders
 
-- The Settings light is drawn by the GPU at a third of the screen's size and scaled up. A field this soft looks the same as full size at a ninth of the cost.
-- It runs at the screen's full frame rate, but only while Settings is on screen or fading out. It is stopped the rest of the time.
-- Its shaders are compiled in the background at launch. Left to first use, SwiftUI compiled them on the main thread as Settings opened, which held the screen for a fraction of a second.
+- The background's lights take a few steps a second. They are so soft that no single step can be seen, and the screen rests in between.
+- Kumori's shaders are compiled in the background at launch (`TVShaders.prewarm`, `Splash.prewarm`). Left to first use, SwiftUI compiled them on the main thread as they came up, which held the screen for a fraction of a second.
+- The opening's cloud is drawn over the whole screen at full rate, but only until it has parted. Then it is taken away.
 
 ### Watching models
 

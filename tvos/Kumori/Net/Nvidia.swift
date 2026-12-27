@@ -63,6 +63,8 @@ struct Membership: Equatable {
     let tier: String?
     let modes: [AllowedMode]
     let hoursLeft: Double?
+    /// What the month began with: the plan's hours, those bought and those carried over.
+    var hoursTotal: Double?
     let unlimited: Bool
 }
 
@@ -322,10 +324,13 @@ enum Nvidia {
         // Some accounts list every mode without flags. Then all of them are allowed.
         var entitled = all.filter { $0.1 }.map { $0.0 }
         if entitled.isEmpty { entitled = all.map { $0.0 } }
+        let parts = ["allottedTimeInMinutes", "purchasedTimeInMinutes", "rolledOverTimeInMinutes"].compactMap { j[$0].double }
+        let minutes = j["totalTimeInMinutes"].double ?? (parts.isEmpty ? nil : parts.reduce(0, +))
         return Membership(
             tier: j["membershipTier"].string.map(tierName),
             modes: Array(Set(entitled)).sorted { ($0.height, $0.fps) > ($1.height, $1.fps) },
             hoursLeft: j["remainingTimeInMinutes"].double.map { $0 / 60 },
+            hoursTotal: minutes.map { $0 / 60 },
             unlimited: j["subType"].string == "UNLIMITED"
         )
     }

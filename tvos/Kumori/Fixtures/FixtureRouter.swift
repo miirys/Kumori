@@ -115,6 +115,8 @@ struct FixtureRoot: View {
     let config: FixtureConfig
     @State private var ready = false
     @State private var linkDone = false
+    /// How the system built its tab bar, for `testTheOpenTabIsLit`.
+    @State private var barTree = ""
     @ObservedObject private var link = LinkNavigator.shared
 
     var body: some View {
@@ -129,6 +131,13 @@ struct FixtureRoot: View {
                     .foregroundStyle(Color.clear)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("ready-" + config.name)
+            }
+            if !barTree.isEmpty {
+                Text(barTree)
+                    .font(.system(size: 4))
+                    .foregroundStyle(Color.clear)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("bar-tree")
             }
             if !config.linkScript.isEmpty {
                 Text(link.trace.joined(separator: " | "))
@@ -153,9 +162,14 @@ struct FixtureRoot: View {
         )
         .preferredColorScheme(.dark)
         .task {
+            MainThreadWatch.start()
             // Before `ready`, so the test can't post before anything listens.
             if config.linkWait { LinkScriptGate.listen() }
             try? await Task.sleep(for: config.settle)
+            if config.name == "app-home" {
+                let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+                barTree = TabBarLightView.dump(scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first)
+            }
             ready = true
             guard !config.linkScript.isEmpty else { return }
             try? await Task.sleep(for: .seconds(config.linkDelay))

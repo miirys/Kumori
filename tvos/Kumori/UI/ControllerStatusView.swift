@@ -63,19 +63,32 @@ struct ControllerStatusView: View {
 
             KumoriLinkSection()
 
-            Section("In a Game") {
-                PairRow(brand: "Kumori Menu", how: "Hold Menu")
-                PairRow(brand: "Mouse Mode", how: "Click both sticks")
-            }
-
-            Section {
+            Section("Feel") {
+                Button {
+                    let all = Settings.deadZones
+                    settings.deadZone = all[((all.firstIndex(of: settings.deadZone) ?? 0) + 1) % all.count]
+                } label: {
+                    SettingsRow(title: "Stick Dead Zone", value: settings.deadZone > 0 ? "\(settings.deadZone)%" : "Off",
+                                detail: "Raise it if the camera drifts by itself")
+                }
+                .accessibilityIdentifier("settings-dead-zone")
+                Button {
+                    let all = Settings.vibrations
+                    settings.vibration = all[((all.firstIndex { $0.0 == settings.vibration } ?? 0) + 1) % all.count].0
+                } label: {
+                    SettingsRow(title: "Vibration", value: Settings.vibrations.first { $0.0 == settings.vibration }?.1)
+                }
+                .accessibilityIdentifier("settings-vibration")
                 Button { settings.cycleMouseSensitivity() } label: {
-                    SettingsRow(title: "Mouse Sensitivity", value: settings.mouseSensitivityLabel)
+                    SettingsRow(title: "Mouse Mode Speed", value: settings.mouseSensitivityLabel)
                 }
                 .accessibilityValue(settings.mouseSensitivityLabel)
                 .accessibilityIdentifier("settings-mouse-sensitivity")
-            } header: {
-                Text("Mouse Mode")
+            }
+
+            Section("In a Game") {
+                PairRow(brand: "Kumori Menu", how: "Hold Menu")
+                PairRow(brand: "Mouse Mode", how: "Click both sticks")
             }
 
             Section("Pair") {
@@ -154,7 +167,6 @@ private struct InputPicture: View {
     ]
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: SettingsMetrics.radius, style: .continuous)
         VStack(alignment: .leading, spacing: 36) {
             HStack(alignment: .center, spacing: 56) {
                 Stick(label: "L", x: report.lx, y: report.ly, clicked: held(InputEncoder.leftStick))
@@ -177,7 +189,6 @@ private struct InputPicture: View {
         }
         .padding(SettingsMetrics.platterOutset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsRowGlass(shape: shape))
         .padding(.horizontal, -SettingsMetrics.platterOutset)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Input test")
