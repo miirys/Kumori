@@ -42,6 +42,7 @@ public:
     double rttMs = -1, jitterMs = -1, decodeMs = -1, mbps = -1, lossPct = -1;
     qint64 framesDecoded = 0, framesShown = 0, framesDropped = 0;
     qint64 packetsReceived = 0, packetsLost = 0;
+    qint64 framesWaited = 0; // that stood still for a packet to be sent again
     QString codec, decoder, transport, audio;
 };
 

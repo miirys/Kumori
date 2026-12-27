@@ -121,6 +121,7 @@ public:
     Q_INVOKABLE void dismiss();
     Q_INVOKABLE void changeStream(int lines, int fps, int mbps);
     Q_INVOKABLE void refreshPicture();
+    Q_INVOKABLE void renew();       // the same game over a new way through the network
     // Whether the plan has this mode, and what to say beside it: "Not in your plan", "Shown at 60 Hz".
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
     Q_INVOKABLE QString modeNote(int lines, int fps) const;
@@ -171,6 +172,7 @@ private:
     void goLive();
     void tick();
     void judge(double now);
+    bool judgeRoute(double now);
     // Whether the pictures have stopped coming, which starts asking why.
     bool quiet(const StreamStats& s, double now);
     QCoro::Task<void> askWhoPlays();
@@ -260,6 +262,9 @@ private:
     FrameHealth m_health;
     QString m_shortfallWords;
     bool m_lowSaid = false;
+    RouteHealth m_routeHealth;
+    double m_touchedAt = 0;
+    bool m_routeSaid = false;
     IdleClock m_idle;
     double m_idleLeft = -1;
     std::int64_t m_inputSeen = 0;

@@ -308,6 +308,7 @@ void Player::start(const Game& g)
     if (m_session.valid()) m_known.insert(m_session.id);
     m_session = {};
     m_worked.reset();
+    m_routeHealth = {};
     m_playingSince = m_sessionSince = m_sessionEnds = {};
     m_endMark = 0;
     setPhase(Phase::Starting, m_app->isEnding() ? u"Finishing your last session"_s : u"Requesting a rig"_s);
@@ -615,7 +616,8 @@ void Player::goLive()
     if (m_route == Route::Native && m_settings->value("nativeWay").toInt() != m_way) m_settings->keep("nativeWay", m_way);
     m_waysTried = 0;
     m_health.reset();
-    m_lowSaid = false;
+    m_lowSaid = m_routeSaid = false;
+    m_routeHealth.begin(m_clock.elapsed() / 1000.0);
     m_shortfallWords.clear();
     m_idle = IdleClock(m_settings->idleMinutes(), m_clock.elapsed() / 1000.0);
     note(u"playing"_s);
@@ -660,7 +662,8 @@ void Player::sessionEnds(int seconds)
 
 void Player::touched()
 {
-    m_idle.touched(m_clock.elapsed() / 1000.0);
+    m_touchedAt = m_clock.elapsed() / 1000.0;
+    m_idle.touched(m_touchedAt);
     if (m_idleLeft >= 0) {
         m_idleLeft = -1;
         emit idleChanged();
@@ -717,6 +720,7 @@ void Player::tick()
         m_inputSeen = m_input->lastActivityMs();
         touched();
     }
+    if (judgeRoute(now)) return;
     if (m_idle.expired(now)) {
         const int minutes = m_idle.minutes();
         note(u"idle"_s);
@@ -839,6 +843,24 @@ void Player::judge(double now)
     }
 }
 
+// Takes another way by itself when this one keeps losing packets and nobody would notice, and
+// otherwise says once where to do it.
+bool Player::judgeRoute(double now)
+{
+    if (m_route != Route::Native || !m_session.ready() || !m_routeHealth.update(now, m_stats.framesWaited)) return false;
+    if (!m_menuOpen && m_routeHealth.free(now, m_touchedAt, m_away)) {
+        m_routeHealth.taken(now);
+        note(u"new route"_s, m_away ? u"while away"_s : u"before playing"_s);
+        renew();
+        return true;
+    }
+    if (!std::exchange(m_routeSaid, true)) {
+        note(u"losing packets"_s);
+        emit notice(u"Your connection keeps losing packets. To try another route, choose Reconnect in the Kumori menu"_s);
+    }
+    return false;
+}
+
 QString Player::modeText() const
 {
     const Mode m{m_stats.width > 0 ? m_stats.width : m_asked.width, m_stats.height > 0 ? m_stats.height : m_asked.height, m_asked.fps};
@@ -926,6 +948,14 @@ void Player::setLoudness()
 void Player::refreshPicture()
 {
     if (m_engine) m_engine->requestKeyframe();
+}
+
+void Player::renew()
+{
+    if (!m_session.ready() || m_phase != Phase::Live) return;
+    setMenuOpen(false);
+    m_pending.clear();
+    reconnect(u"Taking another route"_s, m_asked);
 }
 
 void Player::changeStream(int lines, int fps, int mbps)

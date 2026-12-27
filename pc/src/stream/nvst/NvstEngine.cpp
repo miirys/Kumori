@@ -450,6 +450,7 @@ StreamStats NvstEngine::stats()
     auto s = m_meter.read(m_config, t, m_run ? &m_run->decoder() : nullptr);
     s.codec = codecName(m_codec);
     s.transport = u"Native"_s;
+    if (m_run) s.framesWaited = m_run->video().counters().waited;
     const int heard = m_run ? m_run->bundle().audioChannels() : 0;
     s.audio = heard == 8 ? u"7.1"_s : heard == 6 ? u"5.1"_s : u"Stereo"_s;
     return s;

@@ -335,6 +335,7 @@ FocusScope {
             Line { landing: true; icon: "play"; title: "Resume"; onClicked: menu.leave() }
             Line { icon: "cursor-text"; title: "Type in the Game"; onClicked: typing.active = true }
             Line { icon: "arrow-clockwise"; title: "Refresh Picture"; onClicked: { App.player.refreshPicture(); menu.leave(); } }
+            Line { icon: "arrows-clockwise"; title: "Reconnect"; onClicked: App.player.renew() }
             Line { icon: "arrows-out-simple"; title: "Full Screen"; toggles: true; on: menu.Window.window?.full ?? false; onClicked: menu.Window.window.toggleFull() }
         }
     }

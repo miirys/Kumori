@@ -209,6 +209,35 @@ private slots:
         QVERIFY(QCoro::waitFor(cloud()->end(u"s1"_s, Cloudmatch::endBases(active()))));
         QVERIFY(region->asked.contains("DELETE"));
     }
+
+    void routeThatLosesPackets()
+    {
+        RouteHealth r;
+        r.begin(100);
+        // One burst, however long its run of pictures, says nothing. Neither do few and far between.
+        QVERIFY(!r.update(110, 40));
+        for (int i = 1; i < 12; ++i) QVERIFY(!r.update(110 + i * 15, 40 + i));
+        // One every five seconds does.
+        r.begin(400);
+        bool bad = false;
+        for (int i = 1; i <= 6; ++i) QCOMPARE(bad = r.update(400 + i * 5, i), i == 6);
+        // And it is over a minute after the last.
+        QVERIFY(!r.update(491, 6));
+
+        // Another way is only taken before a first touch, or behind another window.
+        QVERIFY(r.free(430, 380, false));
+        QVERIFY(!r.free(430, 410, false));
+        QVERIFY(!r.free(470, 380, false));
+        QVERIFY(r.free(700, 690, true));
+        QVERIFY(!r.free(700, 698, true));
+        // Not again right away, and no more than twice.
+        r.taken(700);
+        r.begin(703);
+        QVERIFY(!r.free(720, 690, false));
+        QVERIFY(r.free(1010, 900, true));
+        r.taken(1010);
+        QVERIFY(!r.free(2000, 1000, true));
+    }
 };
 
 } // namespace
