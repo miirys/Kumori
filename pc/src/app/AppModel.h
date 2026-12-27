@@ -123,7 +123,7 @@ class AppModel : public QObject {
     Q_PROPERTY(QVariantList regions READ regions NOTIFY regionsChanged)
     Q_PROPERTY(QStringList running READ running NOTIFY sessionsChanged)
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
-    Q_PROPERTY(QVariantList playedSessions READ playedSessions NOTIFY historyChanged)
+    Q_PROPERTY(QVariantList playedDays READ playedDays NOTIFY historyChanged)
     Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
 
 public:
@@ -166,7 +166,7 @@ public:
     QVariantList regions() const;
     QStringList running() const;
     QVariantList playedGames() const;
-    QVariantList playedSessions() const;
+    QVariantList playedDays() const;
     bool historyChecked() const { return m_historyChecked; }
 
     Q_INVOKABLE void start();

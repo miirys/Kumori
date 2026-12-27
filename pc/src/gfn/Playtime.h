@@ -15,8 +15,6 @@ struct PlayedSession {
     QString start; // as the service wrote it, so a session seen twice is counted once
     int seconds = 0;
     QDateTime startDate;
-    QString store, resolution, device;
-    int fps = 0;
     QString id() const { return title + QChar(0x1f) + start; }
     bool operator==(const PlayedSession&) const = default;
 };

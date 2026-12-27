@@ -97,16 +97,12 @@ QList<PlayedSession> sessions()
     QList<PlayedSession> out;
     const auto all = games();
     for (int i = 0; i < 26; ++i) {
-        const auto& g = all[i % 5];
+        const auto& g = all[i / 3 % 5];
         PlayedSession s;
         s.title = g.title;
         s.start = u"fixture-%1"_s.arg(i);
         s.seconds = 1500 + i * 900;
-        s.startDate = QDateTime::currentDateTimeUtc().addSecs(-(i + 1) * 40000ll);
-        s.store = g.variants.first().store;
-        s.resolution = u"1440p"_s;
-        s.fps = 120;
-        s.device = u"PC"_s;
+        s.startDate = QDateTime::currentDateTimeUtc().addSecs(-(i + 1) * 16000ll);
         out << s;
     }
     return out;

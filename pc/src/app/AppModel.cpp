@@ -885,22 +885,42 @@ QVariantList AppModel::playedGames() const
     return out;
 }
 
-QVariantList AppModel::playedSessions() const
+// The sessions by day, and in each day by game: a game left and gone back to is several of them.
+QVariantList AppModel::playedDays() const
 {
     QVariantList out;
     const QLocale here;
-    for (const auto& s : m_history.sessions.mid(0, 600)) {
-        const QDateTime from = s.startDate.toLocalTime(), to = from.addSecs(s.seconds);
-        QVariantList about;
-        const auto add = [&](const QString& name, const QString& value) { if (!value.isEmpty()) about << QVariant(QStringList{name, value}); };
-        if (from.isValid()) add(u"Time"_s, u"%1 to %2"_s.arg(here.toString(from.time(), QLocale::ShortFormat), here.toString(to.time(), QLocale::ShortFormat)));
-        if (!s.store.isEmpty()) add(u"Store"_s, stores::label(s.store));
-        add(u"Quality"_s, QStringList{s.resolution, s.fps > 0 ? u"%1 fps"_s.arg(s.fps) : QString()}.filter(QRegularExpression(u"."_s)).join(u", "_s));
-        add(u"Device"_s, s.device);
-        const bool thisYear = from.date().year() == QDate::currentDate().year();
-        out << QVariantMap{{u"id"_s, s.id()}, {u"title"_s, s.title}, {u"time"_s, playtime::label(s.seconds)},
-            {u"date"_s, here.toString(from, thisYear ? u"ddd d MMM, "_s : u"ddd d MMM yyyy, "_s) + here.toString(from.time(), QLocale::ShortFormat)},
-            {u"about"_s, about}, {u"art"_s, gameTitled(s.title).thumb()}};
+    const QDate today = QDate::currentDate();
+    const auto clock = [&](const QDateTime& t) { return here.toString(t.time(), QLocale::ShortFormat); };
+    const auto length = [](int seconds) { return playtime::label(std::max(seconds, 1)); };
+    const auto& all = m_history.sessions;
+    for (qsizetype i = 0; i < all.size();) {
+        const QDate day = all[i].startDate.toLocalTime().date();
+        QStringList order;
+        QHash<QString, QList<const PlayedSession*>> games;
+        int whole = 0;
+        for (; i < all.size() && all[i].startDate.toLocalTime().date() == day; ++i) {
+            const QString key = playtime::key(all[i].title);
+            if (!games.contains(key)) order << key;
+            games[key] << &all[i];
+            whole += all[i].seconds;
+        }
+        QVariantList rows;
+        for (const auto& key : order) {
+            const auto& of = games[key];
+            int seconds = 0;
+            QVariantList parts;
+            for (const auto* s : of) {
+                seconds += s->seconds;
+                parts << QVariant(QStringList{clock(s->startDate.toLocalTime()), length(s->seconds)});
+            }
+            const auto first = of.last()->startDate.toLocalTime(), last = of.first()->startDate.toLocalTime().addSecs(of.first()->seconds);
+            rows << QVariantMap{{u"id"_s, day.toString(Qt::ISODate) + key}, {u"title"_s, of.first()->title}, {u"time"_s, length(seconds)}, {u"parts"_s, parts},
+                {u"when"_s, u"%1 to %2"_s.arg(clock(first), clock(last))}, {u"art"_s, gameTitled(of.first()->title).thumb()}};
+        }
+        const auto ago = day.daysTo(today);
+        const QString name = ago == 0 ? u"Today"_s : ago == 1 ? u"Yesterday"_s : here.toString(day, day.year() == today.year() ? u"dddd d MMMM"_s : u"d MMMM yyyy"_s);
+        out << QVariantMap{{u"title"_s, name}, {u"time"_s, length(whole)}, {u"games"_s, rows}};
     }
     return out;
 }

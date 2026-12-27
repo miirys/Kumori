@@ -141,8 +141,7 @@ static QList<PlayedSession> readKept()
     QFile f(historyPath());
     if (!f.open(QIODevice::ReadOnly)) return out;
     for (const auto& e : J::parse(f.readAll()).array()) {
-        PlayedSession s{e["title"].string(), e["start"].string(), int(e["seconds"].integer().value_or(0)), isoDate(e["date"].string()),
-                        e["store"].string(), e["resolution"].string(), e["device"].string(), int(e["fps"].integer().value_or(0))};
+        const PlayedSession s{e["title"].string(), e["start"].string(), int(e["seconds"].integer().value_or(0)), isoDate(e["date"].string())};
         if (!s.title.isEmpty()) out << s;
     }
     return out;
@@ -159,8 +158,7 @@ PlayHistory PlayHistory::remember(const QList<PlayedSession>& more)
     auto h = of(all.values());
     QJsonArray a;
     for (const auto& s : h.sessions) {
-        a.append(QJsonObject{{u"title"_s, s.title}, {u"start"_s, s.start}, {u"seconds"_s, s.seconds}, {u"date"_s, s.startDate.toUTC().toString(Qt::ISODateWithMs)},
-                             {u"store"_s, s.store}, {u"resolution"_s, s.resolution}, {u"device"_s, s.device}, {u"fps"_s, s.fps}});
+        a.append(QJsonObject{{u"title"_s, s.title}, {u"start"_s, s.start}, {u"seconds"_s, s.seconds}, {u"date"_s, s.startDate.toUTC().toString(Qt::ISODateWithMs)}});
     }
     QDir().mkpath(QFileInfo(historyPath()).path());
     QSaveFile f(historyPath());
