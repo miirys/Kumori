@@ -510,7 +510,7 @@ void Bundle::openChannels()
     m_asking = asking;
 }
 
-bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)
+bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data, Manner manner)
 {
     std::shared_lock hold(m_sctp);
     if (!m_association || !m_up || data.empty()) return false;
@@ -522,18 +522,20 @@ bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)
         how.sendv_flags |= SCTP_SEND_PRINFO_VALID;
         how.sendv_prinfo.pr_policy = c->kind == 1 ? SCTP_PR_SCTP_RTX : SCTP_PR_SCTP_TTL;
         how.sendv_prinfo.pr_value = c->limit;
+        if (manner != InTurn) how.sendv_sndinfo.snd_flags |= SCTP_UNORDERED;
+        if (manner == Once) how.sendv_prinfo.pr_policy = SCTP_PR_SCTP_RTX, how.sendv_prinfo.pr_value = 0;
     }
     return usrsctp_sendv(m_association, data.data(), data.size(), nullptr, 0, &how, sizeof how, SCTP_SENDV_SPA, 0) == std::ptrdiff_t(data.size());
 }
 
-bool Bundle::send(Channel channel, View message) { return isOpen(channel) && put(channel, Binary, message); }
+bool Bundle::send(Channel channel, View message, Manner how) { return isOpen(channel) && put(channel, Binary, message, how); }
 
-bool Bundle::command(Channel channel, std::uint16_t code, View payload)
+bool Bundle::command(Channel channel, std::uint16_t code, View payload, Manner how)
 {
     if (payload.size() > 0xffff) return false;
     Writer w(4 + payload.size());
     w.le(code).le(std::uint16_t(payload.size())).bytes(payload);
-    const bool sent = send(channel, w);
+    const bool sent = send(channel, w, how);
     std::scoped_lock hold(m_sentLock);
     auto& s = m_sent[code];
     ++(sent ? s.messages : s.failed);

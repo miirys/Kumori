@@ -42,7 +42,9 @@ public:
         if (!m_run) return false;
         if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
-        return m_run->bundle().command(channel, code, payload);
+        // Movement that waits for a lost packet before it comes to the game as a jerk.
+        const auto how = channel != Bundle::LooseControl ? Bundle::InTurn : lane == Lane::Newest ? Bundle::Once : Bundle::AnyTurn;
+        return m_run->bundle().command(channel, code, payload, how);
     }
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
@@ -53,7 +55,7 @@ public:
         if (generation != m_generation) return;
         // How each message begins, for the log.
         const QByteArray start = QByteArray(reinterpret_cast<const char*>(payload.data()), std::min<qsizetype>(qsizetype(payload.size()), 12)).toHex(' ');
-        if (m_noted < 60 && std::exchange(m_lastStart, start) != start) {
+        if (m_noted < 600 && std::exchange(m_lastStart, start) != start) {
             ++m_noted;
             qCInfo(nvstLog).noquote() << "pointer:" << (source == CursorSource::SystemCommand ? "10f" : "110") << "| bytes" << payload.size() << "|" << start;
         }

@@ -39,7 +39,7 @@ public:
         {
             std::scoped_lock hold(m_lock);
             channel = lane == Lane::Ordered ? m_ordered : m_loose;
-            if (lane == Lane::Unordered && (!channel || !channel->isOpen())) channel = m_ordered;
+            if (lane != Lane::Ordered && (!channel || !channel->isOpen())) channel = m_ordered;
         }
         if (!channel || !channel->isOpen()) return false;
         try {

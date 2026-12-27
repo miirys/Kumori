@@ -26,9 +26,15 @@ constexpr double kDragDistance = 8;
 // goes into mouse-look mostly does so at a key or a button, and then nothing is held back.
 constexpr auto kShortGap = std::chrono::milliseconds(700);
 constexpr auto kPressAnswer = std::chrono::milliseconds(1000);
+// Some games hide the pointer for a few milliseconds at a time while something is dragged, many times
+// over. Locking it for each of those would pull it back to where the rig last saw it.
+constexpr auto kBlink = std::chrono::milliseconds(50);
 // A left click starts launchers and mouse-look alike. In a launcher the mouse then mostly rests, so
 // once it moves this far the pointer is let go of.
 constexpr double kLookDistance = 24;
+// What tells mouse-look from a launcher that has no pointer for a while: it lasts, and the mouse is used.
+constexpr auto kSurelyLook = std::chrono::seconds(2);
+constexpr double kSurelyLooked = 400;
 
 std::int16_t takeWhole(double& amount)
 {
@@ -62,6 +68,8 @@ void InputCore::setLink(std::shared_ptr<InputLink> link)
     m_sentLocks.reset();
     m_pointerDirty = true;
     m_lingerUntil.reset();
+    m_lockedAt.reset();
+    m_looks = false;
     update();
 }
 
@@ -122,14 +130,18 @@ void InputCore::cursorMessage(InputLink::CursorSource source, std::span<const st
         m_wantInVideo = !wasRelative;
     }
     if (m_cursor.visible()) {
+        if (const auto since = std::exchange(m_lockedAt, std::nullopt); since && m_clock() - *since >= kSurelyLook && m_looked >= kSurelyLooked)
+            m_looks = true;
         if (std::exchange(m_lingerUntil, std::nullopt))
             m_cursor.takeReappearance(); // it never went away, and the player has it
     } else if (wasVisible && m_active) {
         const auto now = m_clock();
         if (m_dropped && now - *m_dropped < kDropAnswer)
-            holdPointer(now + kLongestGap, false);
-        else if (relative() && m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
+            holdPointer(now + kLongestGap, m_looks);
+        else if (!m_looks && relative() && m_buttons.empty() && m_keys.empty() && (!m_pressed || now - *m_pressed >= kPressAnswer))
             holdPointer(now + kShortGap, m_clicked && now - *m_clicked < kPressAnswer);
+        else if (relative())
+            holdPointer(now + kBlink, false);
     }
     m_pointerDirty = true;
     if (wasRelative != relative()) {
@@ -168,6 +180,7 @@ void InputCore::pointerBy(double dx, double dy)
 {
     if (!m_active || !relative() || m_lingerUntil)
         return;
+    m_looked += std::hypot(dx, dy);
     m_dx += dx;
     m_dy += dy;
 }
@@ -368,10 +381,10 @@ void InputCore::update()
     }
 }
 
-void InputCore::holdPointer(Clock::time_point until, bool clicked)
+void InputCore::holdPointer(Clock::time_point until, bool moving)
 {
     m_lingerUntil = until;
-    m_lookFrom = clicked ? m_at : std::nullopt;
+    m_lookFrom = moving ? m_at : std::nullopt;
 }
 
 void InputCore::stopLingering()
@@ -423,8 +436,11 @@ void InputCore::showPointer()
     case Shown::Hidden: m_backend.hide(); break;
     case Shown::Locked:
         m_backend.hide();
-        if (before != m_shown)
+        if (before != m_shown) {
+            m_lockedAt = m_clock();
+            m_looked = 0;
             m_backend.lock();
+        }
         break;
     case Shown::Shape: m_backend.showShape(m_cursor.shape()); break;
     case Shown::Image:

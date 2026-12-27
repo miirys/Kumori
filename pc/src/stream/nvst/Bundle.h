@@ -48,8 +48,10 @@ public:
     const char* start(const NvstDeal& deal);
 
     // Any thread. False when the channel is not open.
-    bool send(Channel channel, View message);
-    bool command(Channel channel, std::uint16_t code, View payload);
+    // In its channel's order, as soon as it is there, or that and not sent again when it is lost.
+    enum Manner { InTurn, AnyTurn, Once };
+    bool send(Channel channel, View message, Manner how = InTurn);
+    bool command(Channel channel, std::uint16_t code, View payload, Manner how = InTurn);
     // For the log, when no picture comes.
     int replies() const { return m_replies; }
     // The way there and back that the pictures and the input take, or -1 before the first measurement:
@@ -100,7 +102,7 @@ private:
     void answered(View reply);
     void measure();
     void makeAudio();
-    bool put(std::uint16_t channel, std::uint32_t kind, View data);
+    bool put(std::uint16_t channel, std::uint32_t kind, View data, Manner manner = InTurn);
     void fail(const char* why);
 
     const int m_wanted;
