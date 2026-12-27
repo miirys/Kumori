@@ -84,7 +84,7 @@ Item {
             y: part.y * picture.height
             width: part.z * picture.width
             height: part.w * picture.height
-            visible: picture.opacity === 1 && stage.opacity === 1 && part.w > 0 && (picture.tileAspect > 0 || picture.heroAspect > 0 && picture.heroAmount === 1)
+            visible: picture.opacity === 1 && stage.opacity === 1 && Nav.page?.opacity === 1 && part.w > 0 && (picture.tileAspect > 0 || picture.heroAspect > 0 && picture.heroAmount === 1)
             blending: false
             fragmentShader: picture.fragmentShader
             readonly property size size: picture.size

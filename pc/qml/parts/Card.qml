@@ -26,8 +26,9 @@ Press {
     reach: 18 // half the gap, so that a row has no dead places
     width: posterWidth
     height: posterHeight
-    // In whole steps: each time an order changes, Qt walks through every item there is.
-    z: open ? 2 : p > 0.001 || lift.value > 0.001 ? 1 : 0
+    // In whole steps: each time an order changes, Qt walks through every item there is. Two that change
+    // places do so halfway, when neither stands out over the other.
+    z: p > 0.5 ? 2 : p > 0.001 || lift.value > 0.001 ? 1 : 0
 
     readonly property real full: App.reduced ? 1 : 1.08 // how large it is once open
 

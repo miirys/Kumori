@@ -39,6 +39,28 @@ private:
     QList<Game> m_games;
 };
 
+// So many places, of which only the last ones come and go. Given a bare number, a Repeater makes all of
+// its items anew each time that changes.
+class Places : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(int count READ count WRITE setCount NOTIFY countChanged)
+
+public:
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : m_count; }
+    QVariant data(const QModelIndex&, int) const override { return {}; }
+    QHash<int, QByteArray> roleNames() const override { return {}; }
+    int count() const { return m_count; }
+    void setCount(int count);
+
+signals:
+    void countChanged();
+
+private:
+    int m_count = 0;
+};
+
 // The shelves of Home: "Also running", "Recently played", then the store's own rails.
 class ShelfList : public QAbstractListModel {
     Q_OBJECT

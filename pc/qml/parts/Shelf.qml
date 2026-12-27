@@ -218,7 +218,7 @@ Item {
 
         Repeater {
             id: cards
-            model: shelf.count
+            model: Places { count: shelf.count }
             // They can be made in any order, so each is joined to its neighbours as it comes.
             onItemAdded: (i, item) => {
                 item.before = i > 0 ? itemAt(i - 1) : null;

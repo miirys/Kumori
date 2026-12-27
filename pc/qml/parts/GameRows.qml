@@ -11,7 +11,7 @@ Column {
     readonly property real rowHeight: Theme.medium + Theme.artHeight(width) + Theme.clearance
 
     Repeater {
-        model: Math.ceil(rows.games.count / rows.columns)
+        model: Places { count: Math.ceil(rows.games.count / rows.columns) }
         ShelfSlot {
             id: slot
             required property int index

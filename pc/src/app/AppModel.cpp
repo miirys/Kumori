@@ -39,6 +39,22 @@ void GameList::set(const QList<Game>& games)
     if (before != m_games.size()) emit countChanged();
 }
 
+void Places::setCount(int count)
+{
+    count = std::max(0, count);
+    if (count == m_count) return;
+    if (count > m_count) {
+        beginInsertRows({}, m_count, count - 1);
+        m_count = count;
+        endInsertRows();
+    } else {
+        beginRemoveRows({}, count, m_count - 1);
+        m_count = count;
+        endRemoveRows();
+    }
+    emit countChanged();
+}
+
 QVariant ShelfList::data(const QModelIndex& i, int role) const
 {
     if (i.row() < 0 || i.row() >= m_rows.size()) return {};
