@@ -117,7 +117,7 @@ FocusScope {
         readonly property real above: pick.from.y - gap - 120 // clear of the tabs
         readonly property real full: pick.options.length * pick.each + 20
         readonly property bool down: full <= under || under >= above
-        readonly property real wide: Math.max(300, Math.min(560, widest.width + 112))
+        readonly property real wide: Math.max(300, Math.min(widest.width + 112, pick.aside ? pick.width - pick.edge - gap - 40 : pick.width - 2 * Theme.medium))
         readonly property real tall: Math.min(full, pick.aside ? pick.height - 80 : Math.max(3 * pick.each, down ? under : above))
         readonly property rect home: {
             if (pick.aside) {
@@ -252,8 +252,8 @@ FocusScope {
                                 Accessible.checked: checked
                                 onClicked: pick.take(option)
                                 Icon { x: 18; anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 24; opacity: one.checked ? 1 : 0; scale: one.checked || App.reduced ? 1 : 0.6; Behavior on opacity { NumberAnimation { duration: 90 } } Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutBack } } }
-                                Words { x: 56; anchors.verticalCenter: parent.verticalCenter; text: one.option.text; size: Theme.caption + 1; weight: Font.Medium; font.features: ({ "tnum": 1 }) }
-                                Words { anchors.right: parent.right; anchors.rightMargin: 22; anchors.verticalCenter: parent.verticalCenter; text: one.option.note ?? ""; size: Theme.detail - 1; color: Theme.secondary; font.features: ({ "tnum": 1 }) }
+                                Words { x: 56; width: Math.min(implicitWidth, one.width - x - 22 - (note.text ? note.implicitWidth + 20 : 0)); anchors.verticalCenter: parent.verticalCenter; text: one.option.text; size: Theme.caption + 1; weight: Font.Medium; font.features: ({ "tnum": 1 }) }
+                                Words { id: note; anchors.right: parent.right; anchors.rightMargin: 22; anchors.verticalCenter: parent.verticalCenter; text: one.option.note ?? ""; size: Theme.detail - 1; color: Theme.secondary; font.features: ({ "tnum": 1 }) }
                             }
                         }
                     }

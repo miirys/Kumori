@@ -15,8 +15,6 @@ struct PlayedSession {
     QString start; // as the service wrote it, so a session seen twice is counted once
     int seconds = 0;
     QDateTime startDate;
-    QString store, resolution, device;
-    int fps = 0;
     QString id() const { return title + QChar(0x1f) + start; }
     bool operator==(const PlayedSession&) const = default;
 };
@@ -44,8 +42,8 @@ namespace playtime {
 // "Honkai: Star Rail\u2122" and "honkai star rail" are the same game.
 QString key(const QString& title);
 QList<PlayedSession> parse(const J& j);
-// The account's last year of sessions, asked for a month at a time.
-QCoro::Task<QList<PlayedSession>> fetch(QString token, QString access, bool unlimited);
+// The account's last year of sessions, on every device, asked for a month at a time.
+QCoro::Task<QList<PlayedSession>> fetch(QString token, QString access);
 // "142 h", "2 h 40 min", "35 min", "Under a minute", "None".
 QString label(double seconds);
 }

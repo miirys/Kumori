@@ -1,8 +1,8 @@
 import QtQuick
 import Kumori
 
-// What has been played on GeForce NOW, on every device: the month at a glance, then the sessions
-// a page at a time, or the games by hours.
+// What has been played on GeForce NOW, on every device: the month at a glance, then day by day, or
+// the games by hours.
 PanePage {
     id: page
     title: "Playtime"
@@ -11,8 +11,20 @@ PanePage {
     property int at2: 0
     property string open
     readonly property int per: 6
-    readonly property var all: byGame ? App.model.playedGames : App.model.playedSessions
-    readonly property int pages: Math.max(1, Math.ceil(all.length / per))
+    readonly property var days: App.model.playedDays
+    // Whole days, until there are enough rows for a page.
+    readonly property var dayPages: {
+        const out = [];
+        let rows = per;
+        for (const d of days) {
+            if (rows >= per) { out.push([]); rows = 0; }
+            out[out.length - 1].push(d);
+            rows += d.games.length;
+        }
+        return out;
+    }
+    readonly property var all: App.model.playedGames
+    readonly property int pages: Math.max(1, byGame ? Math.ceil(all.length / per) : dayPages.length)
     readonly property int now: Math.min(byGame ? at2 : at1, pages - 1)
     readonly property var sum: { App.model.playedGames; App.model.timeLeft; return App.model.playSummary(); }
     readonly property var favourites: App.model.playedGames.slice(0, 3)
@@ -63,79 +75,87 @@ PanePage {
     Segments {
         each: 200
         landing: true
-        options: [{ value: false, text: "Sessions" }, { value: true, text: "By Game" }]
+        options: [{ value: false, text: "By Day" }, { value: true, text: "By Game" }]
         value: page.byGame
         onPicked: v => { page.byGame = v; page.open = ""; }
     }
     Group {
-        title: page.byGame ? "All Time" : page.all.length ? page.count(page.all.length) : "Sessions"
-        Words { visible: page.all.length === 0; x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: !App.model.historyChecked ? "Loading your play history\u2026" : page.byGame ? "No games played yet" : "No sessions yet"; color: Theme.secondary }
-        Repeater {
-            model: page.all.slice(page.now * page.per, (page.now + 1) * page.per)
-            Column {
-                id: unit
-                required property var modelData
-                required property int index
-                readonly property bool open: !page.byGame && page.open === modelData.id
-                readonly property var game: open ? App.model.gameTitled(modelData.title) : null
-                width: parent.width
-                Entry {
-                    id: line
+        visible: page.all.length === 0
+        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: App.model.historyChecked ? "No games played yet" : "Loading your play history\u2026"; color: Theme.secondary }
+    }
+    Repeater {
+        model: page.byGame ? [] : page.dayPages[page.now] ?? []
+        Group {
+            id: day
+            required property var modelData
+            title: modelData.title + ", " + modelData.time
+            Repeater {
+                model: day.modelData.games
+                Column {
+                    id: unit
+                    required property var modelData
+                    readonly property bool several: modelData.parts.length > 1
+                    readonly property bool open: several && page.open === modelData.id
+                    readonly property var game: App.model.gameTitled(modelData.title)
                     width: parent.width
-                    label: unit.modelData.title + ", " + unit.modelData.time
-                    height: 104 + (page.byGame ? 0 : 92 * fold.value)
-                    onClicked: {
-                        if (page.byGame) Nav.openGame(App.model.gameTitled(unit.modelData.title), "");
-                        else page.open = unit.open ? "" : unit.modelData.id;
-                    }
-                    Spring { id: fold; to: unit.open ? 1 : 0; response: App.reduced ? 0.09 : 0.4; damping: 0.9; near: 0.002 }
-                    Item {
-                        parent: line
-                        anchors.fill: parent
-                        clip: fold.value > 0.001 && fold.value < 0.999
-                        Thumb { x: 28; y: 25; width: 96; height: 54; radius: 10; source: unit.modelData.art }
-                        Column {
-                            x: 146
-                            y: 52 - height / 2
-                            width: parent.width - x - 28 - time.width - 60
-                            spacing: page.byGame ? 10 : 2
-                            Words { width: parent.width; text: unit.modelData.title; color: line.ink; weight: line.lit ? Font.DemiBold : Font.Medium }
-                            Words { visible: !page.byGame; text: unit.modelData.date ?? ""; size: Theme.detail; color: line.inkSoft }
-                            Row {
-                                visible: page.byGame
-                                spacing: 16
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 420
-                                    height: 6
-                                    radius: 3
-                                    color: Qt.alpha(line.ink, 0.14)
-                                    Rectangle { width: Math.max(8, parent.width * (unit.modelData.share ?? 0)); height: 6; radius: 3; color: Qt.alpha(line.ink, 0.7) }
-                                }
-                                Words { text: page.byGame ? page.count(unit.modelData.count) : ""; size: Theme.detail; color: line.inkSoft }
-                            }
+                    Line {
+                        id: line
+                        about: unit.modelData
+                        says: unit.several ? page.count(unit.modelData.parts.length) + ", " + unit.modelData.when : unit.modelData.when
+                        mark: unit.several ? "caret-down" : unit.game.valid ? "caret-right" : ""
+                        told: !mark
+                        turned: fold.value
+                        height: 104 + (times.height + 24) * fold.value
+                        onClicked: {
+                            if (unit.several) page.open = unit.open ? "" : unit.modelData.id;
+                            else Nav.openGame(unit.game, "");
                         }
-                        Words { id: time; anchors.right: parent.right; anchors.rightMargin: page.byGame ? 28 : 74; y: 52 - height / 2; text: unit.modelData.time; color: line.inkSoft }
-                        Icon { visible: !page.byGame; anchors.right: parent.right; anchors.rightMargin: 28; y: 52 - height / 2; name: "caret-down"; size: 24; color: line.inkSoft; transform: Scale { origin.y: 12; yScale: 1 - 2 * fold.value } }
-                        Row {
-                            x: 146
-                            y: 100
-                            spacing: 36
+                        Spring { id: fold; to: unit.open ? 1 : 0; response: App.reduced ? 0.09 : 0.4; damping: 0.9; near: 0.002 }
+                        Item {
+                            parent: line
+                            anchors.fill: parent
+                            clip: true
                             visible: fold.value > 0.01
                             opacity: Math.max(0, Math.min(1, fold.value * 1.6 - 0.6))
-                            Repeater {
-                                model: page.byGame ? [] : unit.modelData.about
-                                Column {
-                                    required property var modelData
-                                    spacing: 2
-                                    Words { text: parent.modelData[0]; size: Theme.detail; weight: Font.DemiBold; color: line.inkSoft }
-                                    Words { text: parent.modelData[1]; size: 27; weight: Font.DemiBold; color: line.ink }
+                            Grid {
+                                id: times
+                                x: 146
+                                y: 100
+                                columns: 3
+                                columnSpacing: 56
+                                rowSpacing: 8
+                                Repeater {
+                                    model: fold.value > 0.01 || unit.open ? unit.modelData.parts : []
+                                    Row {
+                                        required property var modelData
+                                        spacing: 14
+                                        Words { text: parent.modelData[0]; size: Theme.detail; weight: Font.DemiBold; color: line.ink; font.features: ({ "tnum": 1 }) }
+                                        Words { text: parent.modelData[1]; size: Theme.detail; color: line.inkSoft }
+                                    }
                                 }
                             }
                         }
                     }
+                    Entry { visible: unit.open && unit.game.valid; title: "Open " + unit.modelData.title; chevron: true; onClicked: Nav.openGame(unit.game, "") }
                 }
-                Entry { visible: unit.open && !!unit.game && unit.game.valid; title: "Open " + unit.modelData.title; chevron: true; onClicked: Nav.openGame(unit.game, "") }
+            }
+        }
+    }
+    Group {
+        visible: page.byGame && page.all.length > 0
+        title: "All Time"
+        Repeater {
+            model: page.byGame ? page.all.slice(page.now * page.per, (page.now + 1) * page.per) : []
+            Line {
+                id: total
+                required property var modelData
+                readonly property var game: App.model.gameTitled(modelData.title)
+                about: modelData
+                says: page.count(modelData.count)
+                share: modelData.share
+                mark: game.valid ? "caret-right" : ""
+                told: !mark
+                onClicked: Nav.openGame(game, "")
             }
         }
     }
@@ -148,6 +168,46 @@ PanePage {
         Action { icon: "caret-right"; label: "Next page"; height: 64; landing: page.now < page.pages - 1; opacity: page.now >= page.pages - 1 ? 0.4 : 1; onClicked: page.turn(1) }
     }
 
+    // A game: its art, what there is to say about it, and how long it was played.
+    component Line: Entry {
+        id: row
+        property var about
+        property string says
+        property real share: -1  // of the most played one's time, as a bar
+        property string mark
+        property real turned: 0  // the mark, from down to up
+        label: about.title + ", " + about.time + ", " + says
+        height: 104
+        Item {
+            parent: row
+            width: parent.width
+            height: 104
+            Thumb { x: 28; y: 25; width: 96; height: 54; radius: 10; source: row.about.art }
+            Column {
+                x: 146
+                anchors.verticalCenter: parent.verticalCenter
+                width: time.x - x - 30
+                spacing: row.share < 0 ? 2 : 10
+                Words { width: parent.width; text: row.about.title; color: row.ink; weight: row.lit ? Font.DemiBold : Font.Medium }
+                Row {
+                    width: parent.width
+                    spacing: 16
+                    Rectangle {
+                        visible: row.share >= 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 420
+                        height: 6
+                        radius: 3
+                        color: Qt.alpha(row.ink, 0.14)
+                        Rectangle { width: Math.max(8, parent.width * row.share); height: 6; radius: 3; color: Qt.alpha(row.ink, 0.7) }
+                    }
+                    Words { text: row.says; size: Theme.detail; color: row.inkSoft }
+                }
+            }
+            Words { id: time; anchors.right: parent.right; anchors.rightMargin: 74; anchors.verticalCenter: parent.verticalCenter; text: row.about.time; color: row.inkSoft }
+            Icon { visible: name !== ""; anchors.right: parent.right; anchors.rightMargin: 28; anchors.verticalCenter: parent.verticalCenter; name: row.mark; size: 24; color: row.inkSoft; transform: Scale { origin.y: 12; yScale: 1 - 2 * row.turned } }
+        }
+    }
     component Figure: Column {
         property string value
         property string label
