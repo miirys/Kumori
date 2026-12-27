@@ -178,6 +178,8 @@ struct StreamSlider: View {
             }
         }
         .onChange(of: focused) { _, now in now ? listen() : LinkNavigator.shared.stopListening(id) }
+        // `step` counts from the value it was made with.
+        .onChange(of: share) { _, _ in if focused { listen() } }
         .onAppear { if focused { listen() } }
         .onDisappear { LinkNavigator.shared.stopListening(id) }
         .accessibilityElement(children: .ignore)

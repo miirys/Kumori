@@ -358,6 +358,13 @@ final class AppFocusTests: XCTestCase {
         for id in ["stream-retry", "stream-retry-safe", "stream-end-session", "stream-close"] {
             XCTAssertTrue(panel.contains(app.buttons[id].frame), "\(id) is outside the panel: \(app.buttons[id].frame)")
         }
+        // Ending the game asks first here too, and Back keeps it.
+        FixtureHarness.press(.up)
+        check(app, is: "stream-end-session", "Up to End Game")
+        FixtureHarness.press(.select)
+        check(app, is: "confirm-cancel", "it asks, with Cancel first")
+        FixtureHarness.press(.menu)
+        check(app, is: "stream-end-session", "Back returns to End Game")
     }
 
     /// Typing opens on the field, and every row of buttons can be reached.

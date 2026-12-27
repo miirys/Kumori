@@ -72,6 +72,8 @@ struct StreamMenu: View {
         .onAppear { shown = true; turned() }
         .onChange(of: tab) { _, _ in turned() }
         .onChange(of: focus) { _, now in
+            // It is there. Where it goes from here is the player's.
+            if now == landing { landing = nil }
             // The page turns as focus moves along the tabs.
             if let now, now.hasPrefix("tab-"), let t = Tab(rawValue: String(now.dropFirst(4))) { tab = t }
         }
@@ -129,7 +131,8 @@ struct StreamMenu: View {
     private func settle(_ id: String, ifNone: Bool = false) async {
         for wait in [20, 80, 160, 400] {
             try? await Task.sleep(for: .milliseconds(wait))
-            if Task.isCancelled || focus == id || (landing != nil && landing != id) || confirmEnd || typing || (ifNone && focus != nil) { return }
+            if Task.isCancelled || focus == id || confirmEnd || typing { return }
+            if ifNone ? focus != nil || landing != nil : landing != id { return }
             focus = id
         }
     }

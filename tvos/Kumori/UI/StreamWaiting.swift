@@ -118,6 +118,7 @@ struct StreamEnded: View {
     @EnvironmentObject private var player: Player
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: String?
+    @State private var confirmEnd = false
 
     var body: some View {
         ZStack {
@@ -180,6 +181,11 @@ struct StreamEnded: View {
             }
         }
         .onBack { player.dismiss() }
+        .endSessionConfirmation(
+            isPresented: $confirmEnd, title: player.game?.title ?? "this game",
+            onCancel: { focus = "end" },
+            onEnd: { player.quit() }
+        )
     }
 
     /// The buttons side by side, or one under the other when all four are there or the text
@@ -200,9 +206,9 @@ struct StreamEnded: View {
                     .accessibilityIdentifier("stream-retry-safe")
             }
             if error, player.holdsSession {
-                // The game may still be running in the cloud. End it in one press,
-                // rather than leaving it to block the next launch.
-                Button { player.quit() } label: { Text("End Game") }
+                // The game may still be running in the cloud. It can be ended here,
+                // rather than left to block the next launch.
+                Button { confirmEnd = true } label: { Text("End Game") }
                     .buttonStyle(StreamRowStyle(alignment: .center, chosen: true, ending: true))
                     .focused($focus, equals: "end")
                     .accessibilityIdentifier("stream-end-session")

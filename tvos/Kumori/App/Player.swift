@@ -785,6 +785,7 @@ final class Player: ObservableObject {
         var ask = LaunchRequest(appId: appId, width: m.width, height: m.height, fps: m.fps)
         ask.route = route
         ask.saveSettings = settings.saveGameSettings
+        ask.audioChannels = nativeAudio
         asked = (ask.width, ask.height, ask.fps)
         claimed = true
         return ask
@@ -1245,7 +1246,13 @@ final class Player: ObservableObject {
            !(nativeAllowed && settings.route4k == .native) {
             let note = "To play in \(m.label), end this game and start it again"
             if let now = playing, now.height == 1080, now.fps == 60 {
-                notice = note
+                // The bitrate chosen with it can still be had.
+                if settings.bitrateChoice != bitrate {
+                    pendingNote = note
+                    reconnect(s, "Reconnecting", mode: asked)
+                } else {
+                    notice = note
+                }
                 return
             }
             pendingNote = note
