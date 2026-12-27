@@ -62,8 +62,8 @@ Item {
         part = "";
         if (i >= 0) page.show(i);
     }
-    // One that takes longer to make is finished at once, by now with nothing moving.
-    Timer { id: late; interval: 180; onTriggered: browse.hurry = true }
+    // Finishing one at once holds up everything, so it is only for one that takes far too long.
+    Timer { id: late; interval: 900; onTriggered: browse.hurry = true }
 
     Connections {
         target: Nav
@@ -71,15 +71,19 @@ Item {
         function onOpenGame(game, source) { browse.open(game, source); }
     }
 
-    // How many of the pages have been made or are being made ahead of time.
+    // How many of the pages have been made or are being made ahead of time. It begins under the
+    // opening, or whoever goes to another tab right after it is there before the page is.
     property int ahead: -1
+    property int putOff: 0
     Timer {
         id: soon
-        interval: 400
-        running: App.model.loaded && !growth.artVisible && !App.player.active && !Nav.opening
+        interval: Nav.opening ? 30 : 200
+        running: !growth.artVisible && !App.player.active
         onTriggered: {
             if (growth.artVisible || App.player.active) return;
-            if (Nav.scrolling || !App.atRest()) { restart(); return; }
+            // Something always moves while the player looks round, so it does not wait for long.
+            if (Nav.scrolling || !Nav.opening && !App.atRest() && ++browse.putOff < 3) { restart(); return; }
+            browse.putOff = 0;
             while (browse.ahead < pages.count - 1) {
                 browse.ahead++;
                 if (pages.itemAt(browse.ahead).status !== Loader.Ready) return;
@@ -192,7 +196,8 @@ Item {
                     asynchronous: browse.landed && !(now && browse.hurry)
                     onStatusChanged: if (status === Loader.Ready && index <= browse.ahead) soon.restart()
                     onLoaded: if (browse.landed && now && browse.up !== index) browse.turn()
-                    visible: now || carry.shown
+                    // While it is made some of it is there already, which nobody should see.
+                    visible: now && status === Loader.Ready || carry.shown
                     source: modelData + ".qml"
                     Binding { target: item; property: "current"; value: now && !growth.artVisible; when: item !== null }
                 }
