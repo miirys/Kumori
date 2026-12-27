@@ -407,6 +407,24 @@ final class AppFocusTests: XCTestCase {
         app.terminate()
     }
 
+    /// Pages opened, turned back and opened again, one after another, each looked at the moment
+    /// it has gone. The app once stopped answering right there, for good.
+    func testPagesOpenedAndClosedManyTimes() {
+        let app = FixtureHarness.launch("app-library")
+        reachContent(app, prefix: "lockup-")
+        continueAfterFailure = false
+        for i in 1...25 {
+            XCUIRemote.shared.press(.select)
+            XCUIRemote.shared.press(.menu)
+            Thread.sleep(forTimeInterval: 0.1)
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: 2.5)
+            if focused(app).hasPrefix("detail-") { closePage() }
+            check(app, hasPrefix: "lockup-", "Page #\(i) closed")
+        }
+        app.terminate()
+    }
+
     /// Back while a page is opening ends where Back always does: on the card the page came
     /// from. A second quick Back doesn't leave the app. With no page up, Back still goes to
     /// the tab bar.

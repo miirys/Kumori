@@ -122,13 +122,13 @@ struct AppScreenFixture: View {
         settings.region = ""
         settings.showStats = name == "app-stream-live" || name == "app-stream-live-compact"
         settings.statsDetailed = name == "app-stream-live"
-        settings.dynamicBackground = name != "app-settings-appearance"
-        settings.portraits = name == "app-settings-picture" ? [CatalogueFixtures.profile.userId: "fixture://art/4"] : [:]
-        settings.saveGameSettings = true
         settings.dlssModel = .recommended
         settings.dlssQuality = .quality
         settings.dlssRays = false
         settings.dlssFrames = .game
+        settings.dynamicBackground = name != "app-settings-appearance"
+        settings.portraits = name == "app-settings-picture" ? [CatalogueFixtures.profile.userId: "fixture://art/4"] : [:]
+        settings.saveGameSettings = true
 
         var s = AppModel.FixtureState()
         s.profile = CatalogueFixtures.profile
