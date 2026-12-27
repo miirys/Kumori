@@ -356,7 +356,7 @@ private struct TileName: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             Color.clear
-            if let image {
+            if let image = image ?? url.flatMap({ TVLogos.shared.image($0) }) {
                 let size = Self.size(image.size, in: box)
                 let fits = min(1, (box.height - 2 * edge - room) / max(1, size.height))
                 Image(uiImage: image)
@@ -382,12 +382,16 @@ private struct TileName: View {
         .task(id: url) {
             guard let url else { image = nil; missing = true; return }
             if let ready = TVLogos.shared.image(url) { image = ready; shown = true; missing = false; return }
+            shown = false
             let got = await TVLogos.shared.load(url)
             if Task.isCancelled { return }
             image = got
             missing = got == nil
             shown = got != nil
         }
+        // A lazy grid keeps the state of every tile it has made. Out of sight, only the cache
+        // holds the logo, so a long library doesn't keep them all.
+        .onDisappear { image = nil }
     }
 
     /// As much of the tile for each, whatever its shape.

@@ -38,7 +38,8 @@ struct Splash: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(late ? "Still connecting" : "Kumori")
-        .task(id: done) {
+        // Again when Reduce Motion changes meanwhile: the clock this waits for stands still with it.
+        .task(id: [done, reduced]) {
             guard done else { return }
             // The page is made in these moments. Making it holds the main thread, which only
             // shows while something moves fast.

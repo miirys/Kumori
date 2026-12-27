@@ -47,6 +47,7 @@ Four player slots. A controller keeps its slot as long as it stays connected, an
 
 - A resting stick is never exactly centred, and the leftover tilt reached the rig as real input: the camera crept on its own. The game path uses a radial dead zone of 10 percent. Radial means the two axes are judged by their combined length, so diagonals are not flattened and the stick does not snap to an axis. Travel past the zone is rescaled so full tilt still reaches the ends.
 - Do not cap the stick vector to the unit circle. A pad with a square gate reports about (1, 1) in a corner, and capping cut a full diagonal to 70 percent per axis. Clamp each axis instead.
+- The player can set the zone from 0 to 25 percent in the in-game menu (`Settings.deadZone`), and it applies at once.
 - Kumori Link trims at the box too. Both zones only pull toward centre, so a larger one simply wins.
 
 ## The Siri Remote as a pad
@@ -97,7 +98,7 @@ The game's rumble comes back on both routes, and the rig only sends it after bei
 - Native streams ask for it when input opens and get control command 0x010b (`NvstHapticEvent`).
 - The WebRTC route asks on the ordered input channel and expects the same records there (`RumbleMessage` in `PadLogic.swift`). The message has not been seen on a real stream yet, so it is only taken when every length in it adds up. The log says "rumble asked for" when input opens and "rumble from the game on the input channel" when the first one arrives. Any other message is logged as hex, up to six a stream. If a rumbling game at 1080p60 shows only hex lines, the format is in them.
 
-`PadRumble` works the motors on a queue of its own, because starting a haptic engine waits for the controller. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
+`PadRumble` works the motors on a queue of its own, because starting a haptic engine waits for the controller. A pad that reports separate motor handles (Xbox, DualSense) gets the heavy motor on the left and the light one on the right, as a console does; others get the stronger of the two. Vibration in the in-game menu (full, half or off) scales both, and Off stops what is running. Motors stop after the event's duration unless the game sends another, and stop at once when the stream ends or the pad leaves.
 
 ## Controllers tvOS refuses
 

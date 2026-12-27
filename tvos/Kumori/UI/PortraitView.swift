@@ -40,8 +40,8 @@ struct PicturePage: View {
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var settings: Settings
     @Environment(\.settingsNav) private var nav
-    /// The one being fetched, so a second press doesn't race it.
-    @State private var fetching: Task<Void, Never>?
+    /// The one being fetched, so a later choice doesn't race it, on this page or the next.
+    @MainActor private static var fetching: Task<Void, Never>?
 
     private static let columns = 6
 
@@ -111,8 +111,8 @@ struct PicturePage: View {
 
     private func choose(_ address: String?) {
         guard let user = app.profile?.userId else { return }
-        fetching?.cancel()
-        fetching = Task { @MainActor in
+        Self.fetching?.cancel()
+        Self.fetching = Task { @MainActor in
             if let address, let url = TVArtworkSource(address).remoteURL, await TVImageCache.shared.load(url) == nil { return }
             if !Task.isCancelled { settings.portraits[user] = address }
         }

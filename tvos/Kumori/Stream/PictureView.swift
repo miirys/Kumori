@@ -40,6 +40,16 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     /// Called on the main thread, once per track, when the first frame goes to the screen.
     var onFirst: (() -> Void)?
 
+    /// What is drawn over the frames before they are shown. While no filter is in use a frame
+    /// goes on as the decoder made it.
+    var filters: FilterPass?
+    // Filtered frames come back from the graphics chip a little later. Numbered as they
+    // arrive, so one that is overtaken when the last filter goes off is dropped, not shown late.
+    private var arrived: UInt64 = 0
+    private var passed: UInt64 = 0
+    /// The track the frames in the works belong to. Counts up with every `reset()`.
+    private var epoch: UInt64 = 0
+
     /// The view's layer's renderer, which may be used from any thread.
     fileprivate var screen: AVSampleBufferVideoRenderer?
     private let lock = NSLock()
@@ -114,7 +124,20 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     /// Shows a native frame on the next refresh (see the note above).
     func showPaced(_ pixels: CVPixelBuffer, from stream: UInt64) {
         paceLock.lock()
-        guard run == stream else { paceLock.unlock(); return }
+        arrived &+= 1
+        let number = arrived
+        paceLock.unlock()
+        switch filters?.draw(pixels, done: { [weak self] in self?.queue($0, number, from: stream) }) ?? .asItIs {
+        case .asItIs: queue(pixels, number, from: stream)
+        case .drawing: break
+        case .leftOut: count(dropped: 1)
+        }
+    }
+
+    private func queue(_ pixels: CVPixelBuffer, _ number: UInt64, from stream: UInt64) {
+        paceLock.lock()
+        guard run == stream, number > passed else { paceLock.unlock(); return }
+        passed = number
         waiting.append(pixels)
         if waiting.count > 2 {
             count(dropped: UInt64(waiting.count - 2))
@@ -194,6 +217,7 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
     func reset() {
         stopPacing()
         lock.lock()
+        epoch &+= 1
         shown = false
         format = nil
         reportedFailure = false
@@ -211,7 +235,43 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
         guard let frame, frame.width > 0, frame.height > 0 else { return }
         lock.lock()
         defer { lock.unlock() }
-        guard let r = screen, let pixels = pixelBuffer(frame), let sample = sampleBuffer(pixels) else { return }
+        guard screen != nil, let pixels = pixelBuffer(frame) else { return }
+        let origin = (frame.buffer as? LKRTCCVPixelBuffer)?.pixelBuffer === pixels ? "decoder" : "copy"
+        arrived &+= 1
+        let number = arrived, epoch = epoch
+        let first: () -> Void = { [weak self] in self?.onFirst?() }
+        let outcome = filters?.draw(pixels) { [weak self] out in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.epoch == epoch, number > self.passed else { return }
+            self.passed = number
+            self.put(out, from: origin, first: first)
+        }
+        switch outcome ?? .asItIs {
+        case .asItIs:
+            passed = number
+            put(pixels, from: origin, first: first)
+        case .drawing: break
+        case .leftOut: count(dropped: 1)
+        }
+    }
+
+    /// A frame the native NVST receiver decoded. Called on the ticker thread.
+    private func show(_ pixels: CVPixelBuffer, from stream: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard welcomes(stream) else { return }
+        put(pixels, from: "native") { [weak self] in
+            guard let self, self.welcomes(stream) else { return }
+            self.onFirst?()
+        }
+    }
+
+    /// Hands a frame to the layer. `first` is called on the main thread for a track's first one.
+    /// Called with the lock held.
+    private func put(_ pixels: CVPixelBuffer, from origin: String, first: @escaping () -> Void) {
+        guard let r = screen, let sample = sampleBuffer(pixels) else { return }
         if r.status == .failed || r.requiresFlushToResumeDecoding {
             if r.status == .failed, !reportedFailure {
                 reportedFailure = true
@@ -227,36 +287,8 @@ final class PictureFeed: NSObject, LKRTCVideoRenderer, @unchecked Sendable {
         if !shown {
             shown = true
             let fmt = CVPixelBufferGetPixelFormatType(pixels)
-            Self.logger.notice("picture first frame \(CVPixelBufferGetWidth(pixels), privacy: .public)x\(CVPixelBufferGetHeight(pixels), privacy: .public) format \(Self.fourCC(fmt), privacy: .public) from \((frame.buffer as? LKRTCCVPixelBuffer)?.pixelBuffer === pixels ? "decoder" : "copy", privacy: .public)")
-            let first = onFirst
-            DispatchQueue.main.async { first?() }
-        }
-    }
-
-    /// A frame the native NVST receiver decoded. Called on the ticker thread.
-    private func show(_ pixels: CVPixelBuffer, from stream: UInt64) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard welcomes(stream), let r = screen, let sample = sampleBuffer(pixels) else { return }
-        if r.status == .failed || r.requiresFlushToResumeDecoding {
-            if r.status == .failed, !reportedFailure {
-                reportedFailure = true
-                let e = r.error as NSError?
-                Self.logger.notice("picture renderer failed: \(e?.domain ?? "-", privacy: .public) \(e?.code ?? 0, privacy: .public), flushing")
-            }
-            r.flush()
-        }
-        guard r.isReadyForMoreMediaData else { count(dropped: 1); return }
-        r.enqueue(sample)
-        count(presented: 1)
-        if !shown {
-            shown = true
-            let fmt = CVPixelBufferGetPixelFormatType(pixels)
-            Self.logger.notice("picture first frame \(CVPixelBufferGetWidth(pixels), privacy: .public)x\(CVPixelBufferGetHeight(pixels), privacy: .public) format \(Self.fourCC(fmt), privacy: .public) from native")
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.welcomes(stream) else { return }
-                self.onFirst?()
-            }
+            Self.logger.notice("picture first frame \(CVPixelBufferGetWidth(pixels), privacy: .public)x\(CVPixelBufferGetHeight(pixels), privacy: .public) format \(Self.fourCC(fmt), privacy: .public) from \(origin, privacy: .public)")
+            DispatchQueue.main.async(execute: first)
         }
     }
 

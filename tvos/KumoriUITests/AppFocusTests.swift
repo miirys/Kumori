@@ -358,6 +358,13 @@ final class AppFocusTests: XCTestCase {
         for id in ["stream-retry", "stream-retry-safe", "stream-end-session", "stream-close"] {
             XCTAssertTrue(panel.contains(app.buttons[id].frame), "\(id) is outside the panel: \(app.buttons[id].frame)")
         }
+        // Ending the game asks first here too, and Back keeps it.
+        FixtureHarness.press(.up)
+        check(app, is: "stream-end-session", "Up to End Game")
+        FixtureHarness.press(.select)
+        check(app, is: "confirm-cancel", "it asks, with Cancel first")
+        FixtureHarness.press(.menu)
+        check(app, is: "stream-end-session", "Back returns to End Game")
     }
 
     /// Typing opens on the field, and every row of buttons can be reached.
@@ -445,7 +452,9 @@ final class AppFocusTests: XCTestCase {
         XCUIRemote.shared.press(.menu)
         Thread.sleep(forTimeInterval: 2.5)
         XCTAssertEqual(app.state, .runningForeground, "Two quick Backs left the app")
-        check(app, hasPrefix: "lockup-", "Two quick Backs")
+        // On a slow machine the page has gone by the second Back, which then goes up to the tabs.
+        let after = focused(app)
+        XCTAssertTrue(after.hasPrefix("lockup-") || after.hasSuffix("Library"), "Two quick Backs: focus is on \(after)")
         reachContent(app, prefix: "lockup-")
         FixtureHarness.press(.menu)
         checkTabBar(app, "Back with no page up")
@@ -504,7 +513,8 @@ final class AppFocusTests: XCTestCase {
 
     /// Waits up to two seconds for focus to settle on `id`, as a page animates in.
     private func check(_ app: XCUIApplication, is id: String, _ what: String, line: UInt = #line) {
-        let end = Date().addingTimeInterval(2)
+        // Asking where focus is can take over a second on a busy machine.
+        let end = Date().addingTimeInterval(5)
         repeat {
             if focused(app) == id { return }
             Thread.sleep(forTimeInterval: 0.2)

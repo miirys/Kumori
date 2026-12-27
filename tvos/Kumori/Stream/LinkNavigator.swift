@@ -157,6 +157,29 @@ final class LinkNavigator: ObservableObject {
         return nil
     }
 
+    // MARK: A slider with focus
+
+    private var listener: String?
+
+    /// `id` has focus and takes directions first. It says whether it used one.
+    func listen(_ id: String, _ use: @escaping (Direction) -> Bool) {
+        listener = id
+        focusedMove = use
+    }
+
+    /// The next one may have begun to listen before this one hears that focus left it.
+    func stopListening(_ id: String) {
+        guard listener == id else { return }
+        listener = nil
+        focusedMove = nil
+    }
+
+    /// Moves focus to the nearest item that way, as a direction on a controller would.
+    func nudge(_ d: Direction) {
+        guard let window, let system = UIFocusSystem.focusSystem(for: window), let current = system.focusedItem else { return }
+        geometricMove(d, from: current, in: window, system: system)
+    }
+
     // MARK: Focus
 
     private var window: UIWindow? {

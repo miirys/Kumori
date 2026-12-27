@@ -21,6 +21,8 @@ struct RootView: View {
         // One quiet cross-fade between signing in and the app. The first page is made under the
         // opening, which parts over it.
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.signedIn)
+        // The library loads once more after signing in.
+        .onChange(of: app.loading) { _, loading in if loading { opening = true } }
         .task { await app.start() }
         .background { StreamWatcher() }
     }

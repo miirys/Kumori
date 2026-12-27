@@ -13,6 +13,17 @@ Both put their frames on screen through `Stream/PictureView.swift`.
 
 Lesson: if the stats say frames are decoded but the screen is black, the problem is between the decoder and the layer, not the network.
 
+## Filters
+
+The Overlay page of the in-game menu puts filters over the picture, with profiles that go between the Apple TV and the PC as text. The filters, their order, ranges and arithmetic, and the text format are the PC app's (`pc/src/core/Filters.cpp`, `pc/shaders/picture-filters.glsl`). `FiltersTests` holds profiles and numbers worked out by the PC's own code. Change both sides together.
+
+- With no filter in use a frame takes the same way as ever: decoder, pacer, layer. Keep it so.
+- With one in use, `FilterPass` draws the decoded frame into a buffer of the same pixel format with a Metal compute shader, as soon as it arrives and before the pacer. The layer, the pacing and the TV's mode do not change, and the cost is the time the graphics chip takes.
+- At most two frames are in the works. One more is left out and counted as dropped, since waiting would be delay that stays. If more than one frame in fifty is left out, the Overlay page says the Apple TV cannot keep up.
+- Frames are numbered as they arrive, so a filtered frame that is overtaken when the last filter goes off is never shown late.
+- Only 4:2:0 in 8 and 10 bits is drawn. Anything else is shown without filters, and the Overlay page says so.
+- Use whole thread groups and let the shader ignore what lies past the edge. The first Apple TV 4K cannot cut off the last group.
+
 ## Frame pacing
 
 Native frames are shown on the display's own beat:

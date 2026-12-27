@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import LiveKitWebRTC
 import UIKit
@@ -29,15 +30,22 @@ final class Player: ObservableObject {
     @Published var menuOpen = false {
         didSet {
             pads.paused = menuOpen
-            if !menuOpen { menuClosedAt = Date() }
+            if !menuOpen { menuClosedAt = Date(); framed = false; showsStats = false; filters.bare = false }
             touched()
         }
     }
+    /// The picture stands back beside the menu, seen whole while what lies over it is changed.
+    @Published var framed = false
+    /// The menu is on its Stats page, so they show beside it.
+    @Published var showsStats = false
+    /// A shoulder button in the menu: the page before (-1) or after (1).
+    let pageTurns = PassthroughSubject<Int, Never>()
+    /// What is done to the picture on its way to the screen.
+    let filters: PictureFilters
+    /// The bitrate this stream was set up with, 0 for Automatic.
+    @Published private(set) var bitrate = 0
     /// Set while the stream has stayed below its target for a few seconds, with why.
     @Published private(set) var belowTarget: BelowTargetReason?
-    /// When the stats overlay last showed its below-target card. Kept here because the overlay
-    /// leaves the screen while the menu is open, and forgot that it had just shown it.
-    var lowCardAt: Date?
     /// Seconds until the idle timer ends the session, while its warning is up.
     @Published private(set) var idleLeft: Double?
     private var health = FrameHealth()
@@ -90,6 +98,10 @@ final class Player: ObservableObject {
     private var lastLive: (route: Route, mode: (width: Int, height: Int, fps: Int))?
     /// A session the server said is over, though its list may still hold it for a moment.
     private var goneId: String?
+    /// When the rig said this session ends, once it has.
+    private var sessionEndsAt: Date?
+    /// Since when the session in hand has had its rig.
+    private var sessionSince: Date?
     /// The mark the last "Your session ends in" notice was for.
     private var endMark: Int?
 
@@ -131,6 +143,7 @@ final class Player: ObservableObject {
     init(app: AppModel, settings: Settings) {
         self.app = app
         self.settings = settings
+        filters = PictureFilters(settings: settings)
         pads.onMenu = { [weak self] in
             // The same press that closes the menu also arrives here, so wait a beat before reopening.
             guard let self, self.phase == .live, Date().timeIntervalSince(self.menuClosedAt) > 0.4 else { return }
@@ -154,6 +167,10 @@ final class Player: ObservableObject {
             self.notice = text
         }
         pads.onActivity = { [weak self] in self?.touched() }
+        pads.onTurn = { [weak self] by in
+            guard let self, self.menuOpen else { return }
+            self.pageTurns.send(by)
+        }
         // The game's rumble for a controller relayed by Kumori Link goes back to the box.
         pads.rumbleRemote = { slot, low, high, ms in KumoriLink.shared.rumble(slot: slot, low: low, high: high, milliseconds: ms) }
     }
@@ -164,6 +181,27 @@ final class Player: ObservableObject {
     var timeLeft: TimeLeft? {
         guard let m = app.membership else { return nil }
         return TimeLeft.estimate(reportedHours: m.hoursLeft, unlimited: m.unlimited, at: app.membershipAt, liveSince: liveSince, now: Date())
+    }
+
+    /// How much of the rig's own limit on this session is left, while a stream is up.
+    var sessionSpan: SessionSpan? {
+        guard liveSince != nil else { return nil }
+        return SessionSpan.of(tier: app.membership?.tier, since: sessionSince, ends: sessionEndsAt)
+    }
+
+    /// The card in the rig, by the name players know it by.
+    var rig: String? { (session?.gpu ?? sampleGpu).map(RigName.of).flatMap { $0.isEmpty ? nil : $0 } }
+    /// Only fixtures have one.
+    private var sampleGpu: String?
+
+    /// Where the way to a picture is, for the waiting screen's bar.
+    var waitStep: WaitProgress.Step {
+        switch phase {
+        case .queued(let place): return .queued(place)
+        case .connecting: return .connecting
+        case .starting where session?.ready == false: return .setup(session?.setupMs.map { Double($0) / 1000 })
+        default: return .asking
+        }
     }
 
     /// Seconds until the idle timer would end the session, or nil when it's off or no
@@ -435,6 +473,7 @@ final class Player: ObservableObject {
                 let s = try await obtain(cm)
                 if Task.isCancelled { return }
                 session = s
+                sessionSince = Self.since(s.id, fresh: lastResume == nil)
                 if let a = asked { Self.remember(s.id, route: route, mode: a) }
                 // The stream screen waits for the one before it to finish leaving, and a rig
                 // picked up again can be ready sooner than that.
@@ -469,6 +508,19 @@ final class Player: ObservableObject {
     // MARK: What each session was started with
 
     private static let modesKey = "sessionModes"
+    private static let sinceKey = "sessionSince"
+
+    /// When a session got its rig, kept so that one picked up again counts on from there.
+    /// `fresh` is one that got it just now.
+    static func since(_ id: String, fresh: Bool) -> Date? {
+        var all = UserDefaults.standard.dictionary(forKey: sinceKey) as? [String: Double] ?? [:]
+        if let at = all[id] { return Date(timeIntervalSince1970: at) }
+        guard fresh, !id.isEmpty else { return nil }
+        let now = Date()
+        all[id] = now.timeIntervalSince1970
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: all.sorted { $0.value > $1.value }.prefix(20).map { ($0.key, $0.value) }), forKey: sinceKey)
+        return now
+    }
 
     /// Kept per session, so resuming it (after Home, or after the app was closed) asks for
     /// the same way in and the same mode, not the TV client's 1080p60.
@@ -518,6 +570,7 @@ final class Player: ObservableObject {
         lastLive = nil
         playingSince = nil
         endMark = nil
+        sessionEndsAt = nil
         launchKnown = Set(app.sessions.map(\.sessionId))
         if let old = session?.id { launchKnown.insert(old) }
         route = .web
@@ -539,6 +592,7 @@ final class Player: ObservableObject {
             ask.accountLinked = v?.owned ?? true
             // The safe retry asks for nothing the rig could fail to apply.
             ask.dlss = safeAttempt ? DlssOverrides() : settings.dlss
+            ask.saveSettings = settings.saveGameSettings
             askedHeight = t.height
             var s: CloudSession?
             let wantsNative = NativeRequest.wanted(width: t.width, height: t.height, fps: t.fps)
@@ -730,6 +784,8 @@ final class Player: ObservableObject {
         askedHeight = m.height
         var ask = LaunchRequest(appId: appId, width: m.width, height: m.height, fps: m.fps)
         ask.route = route
+        ask.saveSettings = settings.saveGameSettings
+        ask.audioChannels = nativeAudio
         asked = (ask.width, ask.height, ask.fps)
         claimed = true
         return ask
@@ -774,6 +830,7 @@ final class Player: ObservableObject {
 
     private func connect(_ s: CloudSession) {
         phase = .connecting("Connecting to the rig")
+        bitrate = settings.bitrateChoice
         if s.transport == .nvst { connectNative(s); return }
         let m = settings.mode
         // A claimed session can still list the mode it had before, so what was just asked
@@ -838,7 +895,7 @@ final class Player: ObservableObject {
         pads.sendMouse = { [weak e] dx, dy, wheel, buttons in
             e?.sendMouse(dx: dx, dy: dy, wheel: wheel, buttons: buttons)
         }
-        pads.mouseSensitivity = settings.mouseSensitivity
+        applyFeel()
         pads.start()
         // Controllers relayed by a Kumori Link box join like local ones.
         KumoriLink.shared.onReport = { [weak self] slot, report in self?.pads.remote(slot, report) }
@@ -854,6 +911,7 @@ final class Player: ObservableObject {
 
     /// The rig said how long the session has left. Said once at each mark, as it may repeat it.
     private func sessionEnds(in seconds: Int) {
+        if seconds > 0 { sessionEndsAt = Date().addingTimeInterval(Double(seconds)) }
         guard let mark = SessionEnd.mark(seconds: seconds), mark < endMark ?? .max else { return }
         endMark = mark
         notice = SessionEnd.words(seconds: seconds)
@@ -949,7 +1007,7 @@ final class Player: ObservableObject {
         pads.sendMouse = { [weak n] dx, dy, wheel, buttons in
             n?.sendMouse(dx: dx, dy: dy, wheel: wheel, buttons: buttons)
         }
-        pads.mouseSensitivity = settings.mouseSensitivity
+        applyFeel()
         pads.start()
         // Controllers relayed by a Kumori Link box join like local ones.
         KumoriLink.shared.onReport = { [weak self] slot, report in self?.pads.remote(slot, report) }
@@ -1017,7 +1075,6 @@ final class Player: ObservableObject {
         health.reset()
         belowTarget = nil
         lowNoticeShown = false
-        lowCardAt = nil
         StreamHistory.shared.clearSamples()
         startSafetyTimer()
         // The time left is counted down from a fresh number.
@@ -1160,6 +1217,18 @@ final class Player: ObservableObject {
         return true
     }
 
+    /// `rate` is the bitrate to go on with, 0 for Automatic. It is agreed when a stream is set
+    /// up, so another one alone reconnects too, in the mode that is playing.
+    func change(to m: StreamMode, bitrate rate: Int) {
+        let same = rate == bitrate
+        settings.bitrateChoice = rate
+        if m != playing || same { changeMode(m); return }
+        menuOpen = false
+        guard let s = session, s.ready, let phase, !isEnded(phase) else { return }
+        pendingNote = nil
+        reconnect(s, rate > 0 ? "Reconnecting at \(rate) Mbps" : "Reconnecting", mode: asked)
+    }
+
     /// Changes the resolution. With a game running, the stream reconnects to the same rig at
     /// the new size. The game itself keeps going.
     func changeMode(_ m: StreamMode) {
@@ -1177,7 +1246,13 @@ final class Player: ObservableObject {
            !(nativeAllowed && settings.route4k == .native) {
             let note = "To play in \(m.label), end this game and start it again"
             if let now = playing, now.height == 1080, now.fps == 60 {
-                notice = note
+                // The bitrate chosen with it can still be had.
+                if settings.bitrateChoice != bitrate {
+                    pendingNote = note
+                    reconnect(s, "Reconnecting", mode: asked)
+                } else {
+                    notice = note
+                }
                 return
             }
             pendingNote = note
@@ -1220,6 +1295,15 @@ final class Player: ObservableObject {
             finish()
         }
     }
+
+    /// Hands the controllers the feel chosen in Settings or in the menu.
+    func applyFeel() {
+        pads.mouseSensitivity = settings.mouseSensitivity
+        pads.vibration = Double(settings.vibration) / 100
+        pads.deadZone = Double(settings.deadZone) / 100
+    }
+
+    func sampleRumble() { pads.sampleRumble() }
 
     /// Whether the error screen should offer the 1080p60 H.264 retry.
     var offerSafeRetry: Bool {
@@ -1460,6 +1544,10 @@ final class Player: ObservableObject {
         lastLive = nil
         goneId = nil
         endMark = nil
+        sessionEndsAt = nil
+        sessionSince = nil
+        framed = false
+        filters.save()
         // Muting is for the game on screen. The next one starts with its sound on.
         if muted { muted = false }
         asked = nil
@@ -1578,6 +1666,9 @@ extension Player {
         liveSince = liveFor.map { Date().addingTimeInterval(-$0) }
         lastResume = resumed
         self.idleLeft = idleLeft
+        sessionSince = liveSince
+        sampleGpu = "4080h / L40S"
+        filters.edit { $0 = FilterBook() }
     }
 }
 #endif

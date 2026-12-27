@@ -72,8 +72,6 @@ struct RequestIdentity: Equatable {
     let platformName: String
     /// Whether requests that carry an Origin say play.geforcenow.com.
     let sendsOrigin: Bool
-    /// `enablePersistingInGameSettings` in the request body.
-    let persistsSettings: Bool
     /// The request body's desktop shape, as OpenNOW's Android client sends it with the PC
     /// client's headers: a monitor at 100 dpi with no display data, and the full feature list.
     var desktopBody: Bool { clientType == "NATIVE" }
@@ -91,15 +89,15 @@ struct RequestIdentity: Equatable {
         switch route.wire {
         case .tv, .web:
             return RequestIdentity(userAgent: tvUA, clientType: "BROWSER", streamer: "WEBRTC", deviceMake: "LG",
-                                   deviceOs: "WEBOS", deviceType: "TV", platformName: "browser", sendsOrigin: true, persistsSettings: false)
+                                   deviceOs: "WEBOS", deviceType: "TV", platformName: "browser", sendsOrigin: true)
         case .desktop:
             return RequestIdentity(userAgent: desktopUA, clientType: "NATIVE", streamer: "NVIDIA-CLASSIC", deviceMake: "UNKNOWN",
-                                   deviceOs: "WINDOWS", deviceType: "DESKTOP", platformName: "windows", sendsOrigin: true, persistsSettings: true)
+                                   deviceOs: "WINDOWS", deviceType: "DESKTOP", platformName: "windows", sendsOrigin: true)
         case .native:
             // OpenNOW's tvOS client: the PC app's user agent, made APPLE and model tvOS.
             return RequestIdentity(userAgent: NativeRequest.userAgent, clientType: "NATIVE", streamer: "NVIDIA-CLASSIC", deviceMake: "APPLE",
                                    deviceOs: "WINDOWS", deviceType: "DESKTOP", deviceModel: "tvOS", platformName: "windows",
-                                   sendsOrigin: true, persistsSettings: true)
+                                   sendsOrigin: true)
         }
     }
 }
