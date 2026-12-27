@@ -585,10 +585,12 @@ public:
         m_geometry.setDrawingMode(QSGGeometry::DrawTriangleStrip);
         setGeometry(&m_geometry);
         setMaterial(&m_plain);
-        setFlag(UsePreprocess);
+        // Once a frame, and before glass copies what is under it. Its copies draw this node as well.
+        m_drawing = QObject::connect(window, &QQuickWindow::beforeRendering, window, [this] { fetch(); }, Qt::DirectConnection);
     }
     ~PictureNode() override
     {
+        QObject::disconnect(m_drawing);
         m_line->generation = -1;
         m_line->asked = false; // whatever was on its way to this node will not come
     }
@@ -652,9 +654,13 @@ public:
         return true;
     }
 
+private:
     // On the render thread, right before the window is drawn, so the picture is the newest there is.
-    void preprocess() override
+    void fetch()
     {
+        const QSGNode* top = this;
+        while (top->parent()) top = top->parent();
+        if (top->type() != RootNodeType) return; // out of sight
         m_line->asked = false;
         if (m_generation != m_feed->generation()) return; // the item is about to replace this node
         bool more = false;
@@ -667,7 +673,6 @@ public:
         if (m_copies && m_stale) copy();
     }
 
-private:
     void copy()
     {
         std::array<char, PlainBytes + TreatmentBytes> numbers{};
@@ -702,6 +707,7 @@ private:
     }
 
     QQuickWindow* m_window;
+    QMetaObject::Connection m_drawing;
     std::shared_ptr<PictureFeed> m_feed;
     std::shared_ptr<PictureLine> m_line;
     Planes m_planes;
@@ -854,7 +860,6 @@ void StreamPicture::itemChange(ItemChange change, const ItemChangeData& data)
     if (change == ItemVisibleHasChanged) {
         if (!data.boolValue) m_hidden = true;
         else update();
-        if (data.boolValue && !std::exchange(m_warm, true)) new Warmer(this);
     }
     if (change == ItemSceneChange) {
         disconnect(m_shown);
@@ -866,6 +871,11 @@ void StreamPicture::itemChange(ItemChange change, const ItemChangeData& data)
         });
     }
     QQuickItem::itemChange(change, data);
+}
+
+void StreamPicture::warm()
+{
+    if (!std::exchange(m_warm, true)) new Warmer(this);
 }
 
 void StreamPicture::fit()

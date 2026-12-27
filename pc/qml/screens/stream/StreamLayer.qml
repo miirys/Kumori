@@ -35,10 +35,10 @@ Item {
 
     onOnChanged: {
         // The last game's menu may still be on its way out, and the picture may not have begun to go.
-        if (on) { menu.active = false; covers = opacity >= 1; Nav.push(keys); take(); }
+        if (on) { menu.active = false; rehearsal.step = Math.min(rehearsal.step, 3); covers = opacity >= 1; Nav.push(keys); take(); }
         else { covers = false; Nav.popFrom(keys); }
     }
-    onLiveChanged: if (live) take()
+    onLiveChanged: if (live) { video.warm(); take(); }
     function take() { if (!menu.on && live) keys.forceActiveFocus(Qt.OtherFocusReason); }
 
     function shortcut(action) {
@@ -66,6 +66,7 @@ Item {
             id: showcase
             anchors.fill: parent
             on: show.live && (menu.item?.stoodBack ?? false)
+            warm: rehearsal.active && rehearsal.step === 3
             scene: scene
             cover: cover
             // A pretend stream has no picture, only the shape it would have.
@@ -150,6 +151,32 @@ Item {
             }
         }
 
+        // What will lie over the game is drawn while the game is still on its way, too faint to see,
+        // so that its first time holds up no picture. A step at a time, once the page stands still.
+        Timer {
+            interval: 260
+            repeat: true
+            running: show.waiting && show.covers && rehearsal.step < 6
+            onTriggered: {
+                if (menu.status === Loader.Loading) return;
+                switch (++rehearsal.step) {
+                case 2: video.warm(); break;
+                case 4: menu.asynchronous = menu.active = true; break;
+                }
+            }
+        }
+        Loader {
+            id: rehearsal
+            property int step: 0
+            active: show.waiting && step > 0 && step < 4
+            opacity: 0.002
+            sourceComponent: Item {
+                Behind { id: behind; page: scene; area: Qt.rect(0, 0, 64, 64) }
+                InStep { of: behind }
+                Glass { width: 64; height: 64; under: behind.clear; over: behind.frost; liquid: true }
+            }
+        }
+
         Fade { anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; held: show.live && (item?.drawing ?? false); sourceComponent: StreamWaiting { } }
         Fade { anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
 
@@ -206,11 +233,11 @@ Item {
             layer.textureSize: Theme.pixels(width, height)
             onOnChanged: {
                 enabled = on; // before anything in it is given the keys
-                if (on) { active = true; item.open(); } else Qt.callLater(shut);
+                if (on) { asynchronous = false; active = true; item.open(); } else Qt.callLater(shut);
             }
             // Left alone when the game is over with it: the menu goes with everything else.
             function shut() { if (item && !on && show.on) { item.close(); show.take(); } }
-            sourceComponent: StreamMenu { source: scene; ground: showcase; display: showcase.place; stood: showcase.share; clear: showcase.still; onGone: { show.take(); menu.active = false; } }
+            sourceComponent: StreamMenu { source: scene; ground: showcase; display: showcase.place; stood: showcase.share; clear: showcase.still; ahead: show.waiting && rehearsal.step === 5; onGone: show.take() }
         }
     }
 }

@@ -280,6 +280,24 @@ private slots:
         QCOMPARE(feed.dropped(), 3);
     }
 
+    // A pair is shown one after the other. Once a picture had to give way the newest goes up at once.
+    void behindShowsTheNewest()
+    {
+        using namespace std::chrono_literals;
+        PictureFeed feed;
+        feed.setPace(120, 240);
+        bool more = false;
+        auto now = PictureFeed::Clock::time_point(1h);
+        const auto offer = [&](int n) { for (int i = 0; i < n; ++i) feed.offer(picture(AV_PIX_FMT_NV12), {}, now += 8ms); };
+        offer(2);
+        QVERIFY(feed.take(more, now += 4ms) && more);
+        QVERIFY(feed.take(more, now += 4ms) && !more);
+        QCOMPARE(feed.dropped(), 0);
+        offer(3);
+        QVERIFY(feed.take(more, now += 4ms) && !more);
+        QCOMPARE(feed.dropped(), 2);
+    }
+
     // A stream that is over leaves its last picture until it has been out of sight.
     void lastPictureStays()
     {

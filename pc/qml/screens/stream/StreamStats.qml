@@ -75,6 +75,7 @@ Item {
                 levels: false
                 area: Qt.rect(plate.x - 24, plate.y - 24, body.held.width + 48, body.held.height + 48) // past its edge, where the blur has nothing to go by
             }
+            InStep { of: behind }
             Glass {
                 anchors.fill: parent
                 under: behind.clear

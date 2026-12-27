@@ -15,6 +15,10 @@ FocusScope {
     property rect display
     property real stood: 0
     property bool clear: false
+    // Made while the game is still on its way and kept for as long as it is on, so that opening it
+    // takes no time. `ahead` has it drawn once where it waits, beside the window.
+    property bool ahead: false
+    visible: shown || slide.moving || ahead
     signal gone()
     readonly property var s: App.settings
     readonly property size playing: App.player.asked
@@ -100,13 +104,15 @@ FocusScope {
         if (bar || !page || !App.enter(page)) tabs.itemAt(i).forceActiveFocus(Qt.OtherFocusReason);
     }
 
-    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) menu.gone() }
+    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) { Nav.pop(menu); menu.at = 0; menu.gone(); } }
     Component.onCompleted: slide.snap(0)
 
     Behind { id: beside; page: menu.clear ? menu.ground : menu.source; area: Qt.rect(0, 0, 56 + menu.wide, Theme.h) }
     // What is asked over the menu may lie anywhere.
     readonly property alias behind: behind
     Behind { id: behind; page: typing.active || ending.active || erasing.active ? menu.source : null }
+    InStep { of: beside }
+    InStep { of: behind }
     Shield { onOutside: menu.leave() }
     // Pressed, the picture shows itself as it came.
     MouseArea {

@@ -51,6 +51,8 @@ public:
     void setCrisp(double amount);
     void setFilters(Filters* filters);
     void setCorner(double radius);
+    // Has what filters need made ready, the first time it is called.
+    Q_INVOKABLE void warm();
 
     // Fills in what the window is drawn with. Called on the render thread as soon as it is known.
     static Graphics describe(QQuickWindow* window);
