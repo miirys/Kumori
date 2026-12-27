@@ -37,6 +37,8 @@ public:
         int bytes = -1, dropped = -1;
     };
     Room room() const;
+    // How long the datagram that was read last had been here by then, in milliseconds. Linux only.
+    double layMs() const;
     // One datagram, or nothing when none is waiting. The view is into `buffer`.
     std::span<std::uint8_t> read(std::span<std::uint8_t> buffer, Peer* from = nullptr) const;
 

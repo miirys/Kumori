@@ -141,6 +141,9 @@ private:
     std::map<std::int64_t, Clock::time_point> m_made; // the last ones that were worked out, and when
     std::int64_t m_settled = -1;  // nothing up to here is needed any more
     double m_swap = 0;            // how long packets have been overtaken by others lately, in ms
+    double m_pause = 0;           // the longest pause inside a picture lately, in ms
+    std::int64_t m_guessed = -1;  // up to here packets are only known from what their picture said of itself
+    Clock::time_point m_ticked{}, m_back{}; // the last look at what is missing, and the first one after a long break
     double m_rtt = 30;
     std::int64_t m_passed = -1;   // up to here every repair packet has had its turn
     std::uint32_t m_newest = 0;

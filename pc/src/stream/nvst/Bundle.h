@@ -35,6 +35,15 @@ public:
     bool open(std::unique_ptr<Udp> socket);
     std::uint16_t port() const { return m_socket->port(); }
     Udp::Room room() const { return m_socket->room(); }
+    // Whether a late packet was late or only read late: the longest this thread was away from the
+    // socket since it was last asked, for how much of that it had no processor, how many pages had to
+    // come back from the disk, and the longest a packet lay there. The bundle's thread.
+    struct Away {
+        double ms = 0, crowded = 0, lay = 0;
+        long pages = 0;
+        int times = 0; // over 4 ms
+    };
+    Away away() { return std::exchange(m_away, {}); }
     const std::string& fingerprint() const { return m_fingerprint; }
     const char* start(const NvstDeal& deal);
 
@@ -81,6 +90,7 @@ private:
     friend struct SctpHooks;
 
     void run();
+    void noteAway(double ms);
     void shake();
     void readRecords(View datagram);
     void establish();
@@ -137,6 +147,9 @@ private:
     std::chrono::steady_clock::time_point m_firstSound{};
     std::optional<std::pair<std::uint16_t, std::uint32_t>> m_lastSound;
     std::uint32_t m_step = 240; // samples in one packet
+    Away m_away;
+    double m_crowded = 0; // as it was when last looked at
+    long m_pages = 0;
 };
 
 } // namespace kumori
