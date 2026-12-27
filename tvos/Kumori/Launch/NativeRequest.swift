@@ -42,7 +42,6 @@ enum NativeRequest {
         r["appLaunchMode"] = 2
         r["sdrHdrMode"] = 0
         r["clientDisplayHdrCapabilities"] = null
-        r["enablePersistingInGameSettings"] = true
         // One monitor per attempt, at the mode this attempt asks for.
         r["clientRequestMonitorSettings"] = [[
             "monitorId": 0, "positionX": 0, "positionY": 0,

@@ -3,21 +3,26 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceMotion) private var reduced
+    /// The opening is still over the first page.
+    @State private var opening = true
 
     var body: some View {
         ZStack {
             TVColor.canvas.ignoresSafeArea()
             if app.loading {
-                Splash().transition(.opacity)
+                Color.clear
             } else if app.signedIn {
                 MainView().transition(.opacity)
             } else {
                 SignInView().transition(.opacity)
             }
+            if opening { Splash(done: !app.loading) { opening = false } }
         }
-        // One quiet cross-fade between the three states. No zoom.
-        .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.loading)
+        // One quiet cross-fade between signing in and the app. The first page is made under the
+        // opening, which parts over it.
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: app.signedIn)
+        // The library loads once more after signing in.
+        .onChange(of: app.loading) { _, loading in if loading { opening = true } }
         .task { await app.start() }
         .background { StreamWatcher() }
     }
@@ -59,7 +64,18 @@ extension EnvironmentValues {
 
 /// The four places in the app, on the system tab bar so the Siri Remote works as people expect.
 struct MainView: View {
-    enum Tab: Hashable { case home, library, search, settings }
+    enum Tab: Int, Hashable {
+        case home, library, search, settings
+
+        var title: String {
+            switch self {
+            case .home: return "Home"
+            case .library: return "Library"
+            case .search: return "Search"
+            case .settings: return "Settings"
+            }
+        }
+    }
 
     @State private var tab: Tab
     @State private var detail: Game?
@@ -108,6 +124,7 @@ struct MainView: View {
                 // The dark that comes up with the picture is enough.
             if let gameStage { GamePageStageView(stage: gameStage) }
         }
+        .background { TabBarLight(title: tab.title, index: tab.rawValue) }
         .environment(\.tvAmbient, ambient)
         // Something to show from the first frame, before anything has focus, and once the
         // library arrives.
@@ -124,21 +141,21 @@ struct MainView: View {
 
     private var tabs: some View {
         TabView(selection: $tab) {
-            HomeView(open: open, browse: { tab = .search })
+            HomeView(open: open, browse: { tab = .search }, active: tab == .home)
                 .environment(\.tvShelfColumn, homeColumn)
                 .tvTabEntrance(active: tab == .home)
-                .tabItem { Text("Home") }.tag(Tab.home)
+                .tabItem { Text(Tab.home.title) }.tag(Tab.home)
             LibraryView(open: open, browse: { tab = .search })
                 .environment(\.tvShelfColumn, libraryColumn)
                 .tvTabEntrance(active: tab == .library)
-                .tabItem { Text("Library") }.tag(Tab.library)
+                .tabItem { Text(Tab.library.title) }.tag(Tab.library)
             SearchView(open: open, initialText: searchText)
                 .environment(\.tvShelfColumn, searchColumn)
                 .tvTabEntrance(active: tab == .search)
-                .tabItem { Text("Search") }.tag(Tab.search)
+                .tabItem { Text(Tab.search.title) }.tag(Tab.search)
             SettingsView(path: settingsPath)
                 .tvTabEntrance(active: tab == .settings)
-                .tabItem { Text("Settings") }.tag(Tab.settings)
+                .tabItem { Text(Tab.settings.title) }.tag(Tab.settings)
         }
         .environment(\.tvZoomSources, zoomSources)
         .environment(\.tvZoomHeldSource, detailSource)
@@ -240,23 +257,15 @@ private struct MainBackground: View {
     /// Settings is the tab on screen.
     let settings: Bool
     let motion: GamePageMotion
+    @EnvironmentObject private var choices: Settings
+    /// Off the screen under a stream.
+    @State private var away = false
 
     var body: some View {
-        TVAmbientBackdrop(ambient: ambient, covered: motion.covers)
-        // Settings sits on black with drifting light instead of a game's art.
-        TVGlowBackdrop(visible: settings, covered: motion.covers)
-    }
-}
-
-/// The wordmark, still, while the saved sign-in is checked. It is on screen for a moment, so
-/// it doesn't perform.
-struct Splash: View {
-    var body: some View {
-        Image("Wordmark")
-            .resizable()
-            .scaledToFit()
-            .frame(width: 420)
-            .accessibilityLabel("Kumori")
+        TVAmbientBackdrop(ambient: ambient, dynamic: choices.dynamicBackground, quiet: settings, covered: motion.covers || away)
+            .onAppear { away = false; ambient.frosts = choices.dynamicBackground }
+            .onDisappear { away = true }
+            .onChange(of: choices.dynamicBackground) { _, now in ambient.frosts = now }
     }
 }
 

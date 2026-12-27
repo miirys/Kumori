@@ -35,6 +35,7 @@ struct PlaytimePage: View {
                 }
                 .focusSection()
             }
+            .settingsBare()
             if byGame {
                 Section(app.playSessions.isEmpty ? "On This Apple TV" : "All Time") { gamesList(totals) }
             } else {
@@ -125,7 +126,7 @@ struct PlaytimePage: View {
                 .accessibilityIdentifier("playtime-next")
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 18)
+        .padding(.vertical, 18)
         .focusSection()
         // Down from the list lands on the arrow that does something: on to the next page, or
         // back from the last one.
@@ -157,8 +158,8 @@ struct PlaytimePage: View {
                 .frame(minHeight: SettingsMetrics.rowHeight)
         } else {
             let most = max(1, totals.first?.seconds ?? 1)
-            // A page at a time, like the sessions: every row is its own piece of glass, and a
-            // long history put a hundred of them in the page at once.
+            // A page at a time, like the sessions: a long history put
+            // a hundred rows in the page at once.
             let pages = Self.pages(totals.count)
             let current = min(gamesPage, pages - 1)
             ForEach(totals.dropFirst(current * Self.perPage).prefix(Self.perPage), id: \.key) { t in
@@ -265,14 +266,8 @@ private struct PlaytimeSummary: View {
                 }
             }
         }
-        .padding(34)
+        .padding(.vertical, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
-            SettingsRowGlass(shape: shape)
-        }
-        // As wide as the rows under it.
-        .padding(.horizontal, -SettingsMetrics.platterOutset)
         .accessibilityElement(children: .combine)
     }
 

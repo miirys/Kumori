@@ -374,9 +374,8 @@ struct DetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
             if let kicker {
-                Text(kicker.uppercased())
+                Text(kicker)
                     .font(TVType.caption.weight(.semibold))
-                    .tracking(3)
                     .foregroundStyle(TVColor.secondary)
                     .lineLimit(1)
                     .modifier(ChainRide(motion: motion, piece: .publisher))

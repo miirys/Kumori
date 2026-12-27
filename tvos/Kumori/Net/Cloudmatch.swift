@@ -39,6 +39,8 @@ struct CloudSession {
     var seatStep: Int?
     /// The session's own error code, for the log.
     var errorCode: Int?
+    /// How long the rig's setup is expected to take, in milliseconds, where the service guesses.
+    var setupMs: Int?
     /// The RTSPS control endpoints the rig advertises for the native stream, exactly as it gave
     /// them: scheme, host, port and path. Empty when it advertises none.
     var nativeEndpoints: [String] = []
@@ -95,6 +97,9 @@ struct LaunchRequest {
     var dlss = DlssOverrides()
     /// Audio channels to ask the native stream for: 2, 6 or 8.
     var audioChannels = 2
+    /// Whether what is changed in the game's own settings is there again next time. Off, a
+    /// session starts with what NVIDIA recommends for the game.
+    var saveSettings = true
 }
 
 /// DLSS settings the cloud rig forces on a game, with the numbers the official client sends.
@@ -522,7 +527,7 @@ final class Cloudmatch {
             "appLaunchMode": 2,
             "partnerCustomData": "",
             "accountLinked": claim ? true : r.accountLinked,
-            "enablePersistingInGameSettings": id.persistsSettings,
+            "enablePersistingInGameSettings": r.saveSettings,
             "userAge": 26,
             "requestedStreamingFeatures": features,
         ]
@@ -602,6 +607,7 @@ final class Cloudmatch {
             },
             seatStep: s["seatSetupInfo"]["seatSetupStep"].int ?? s["sessionProgress"]["seatSetupStep"].int,
             errorCode: s["errorCode"].int,
+            setupMs: [s, s["seatSetupInfo"], s["sessionProgress"], s["progressInfo"]].compactMap { positive($0["seatSetupEta"].int) ?? positive($0["eta"].int) }.first,
             // Read apart from the browser signaling entry, and never rewritten: the native
             // receiver connects to exactly what the rig advertises. No endpoint is assumed.
             nativeEndpoints: NvstRtspEndpoints.collect(connections: s["connectionInfo"].raw as? [[String: Any]] ?? [],

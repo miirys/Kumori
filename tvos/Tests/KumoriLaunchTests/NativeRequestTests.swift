@@ -71,6 +71,18 @@ final class NativeRequestTests: XCTestCase {
         XCTAssertTrue(monitors[0]["displayData"] is NSNull)
     }
 
+    /// Save Game Settings is the player's choice, whichever way the rig is asked for.
+    func testGameSettingsAreSavedAsChosen() {
+        for on in [true, false] {
+            var web = webBody()
+            web["enablePersistingInGameSettings"] = on
+            for claim in [true, false] {
+                let b = NativeRequest.transform(web, width: 3840, height: 2160, fps: 60, claim: claim)
+                XCTAssertEqual(b["enablePersistingInGameSettings"] as? Bool, on)
+            }
+        }
+    }
+
     func testReflexIsOnAt120AndDlssIsKept() throws {
         let fast = NativeRequest.transform(webBody(), width: 2560, height: 1440, fps: 120)
         let f = try XCTUnwrap(fast["requestedStreamingFeatures"] as? [String: Any])

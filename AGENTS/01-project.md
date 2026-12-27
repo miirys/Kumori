@@ -94,6 +94,7 @@ The WebRTC stream and input.
 - `StreamEngine.swift`: the WebRTC stream, using a pinned LiveKit WebRTC xcframework.
 - `Signaling.swift`, `SDP.swift`: the signaling socket and SDP munging.
 - `PictureView.swift`: puts frames on screen with `AVSampleBufferDisplayLayer`, for both engines, and paces native frames.
+- `PictureFilters.swift`, `FilterPass.swift`, `PictureFilters.metal`: the filters over the picture (see 05).
 - `AV1Decoder.swift`: hardware AV1 through VideoToolbox.
 - `Gamepads.swift`, `PadLogic.swift`, `InputEncoder.swift`, `PadRumble.swift`, `ControllerCenter.swift`: controllers (see 06).
 - `KumoriLink.swift`, `LinkNavigator.swift`, `LinkBack.swift`: Kumori Link on the tvOS side (see 06).
@@ -107,12 +108,14 @@ The WebRTC stream and input.
 
 ### tvos/Kumori/UI
 
+- `StreamMenu.swift`, `StreamOverlayTab.swift`, `StreamStats.swift`, `StreamWaiting.swift`: the menu, the filters' page, the stats, and the waiting and ended screens over a stream. `StreamParts.swift` has their rows, sliders, bar and ring.
 - `RootView.swift`: tabs and the main screens.
 - `Browse.swift`: Home, Library and Search.
 - `GamePage.swift`, `GamePageMotion.swift`: a game's page and its spring driven open and close (see 08).
+- `Splash.swift`: the opening. `PortraitView.swift`: the account's picture and where it is chosen.
 - `SettingsView.swift`, `KumoriLinkSection.swift`, `PlaytimePage.swift`, `DebugPage.swift`, `DebugTools.swift`, `ControllerStatusView.swift`.
 - `StreamView.swift`, `StreamKeyboard.swift`, `EndSessionConfirmation.swift`: the in stream screens.
-- `Design/`: the design system pieces. `TVTokens` (sizes and spacing), `TVMotion` (named animations), `TVArtwork`, `TVLockups`, `TVExpandingCard` (Home cards), `TVAmbient` (blurred game art background), `TVGlowBackdrop` (Settings light), `TVPanels`, `TVPowerGlyph`, `TVStatus`, `BrowseMemory`, `GeneratedArt`.
+- `Design/`: the design system pieces. `TVTokens` (sizes and spacing), `TVMotion` (named animations), `TVArtwork`, `TVLockups`, `TVGameTile` (game tiles and their rows), `TVLogo` (games' logos made ready), `TVGleam` with `TVLight.metal` (the lights in an edge, the wandering background, the opening's cloud), `TabBarLight`, `TVAmbient` (the background), `TVPanels`, `TVPowerGlyph`, `TVStatus`, `BrowseMemory`, `GeneratedArt`.
 
 ### tvos/Kumori/Fixtures
 

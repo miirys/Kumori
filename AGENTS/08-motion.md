@@ -62,7 +62,7 @@ Scrolling:
 - Do not scale or move Home behind the page. The original spec scaled Home to 0.96 under a black layer. That caused the screen to jump when coming back, other tiles to resize, and the page to end up shrunken with black borders, stuck partway. It happened twice. Home now only dims under the page. This overrides the earlier spec.
 - One frame clock. The motion is stepped by a display link, to the time the frame will be on screen, so every frame moves by exactly one frame's time. Stepping by whenever a callback happened to run made motion uneven. A second driver stepping the same frame drew the page twice in one frame.
 - But have a backstop. If the display link stops (it can), the page froze partway, photographed at 80 percent size with rounded tile corners still on. `GamePageMotionPulse` uses SwiftUI's animation clock to step the motion only when the display link has gone quiet while something is still moving, and restarts the link.
-- The tile morph. A resting tile is a tall poster that morphs into a wider shape under focus. On select, the page grows from that focused shape. The art must scale with the frame in both directions; when it did not, the picture flashed un-animated for a moment. The poster image fades only over the last part of the spring.
+- The page grows from the tile as it is under focus, lifted. The art must scale with the frame in both directions; when it did not, the picture flashed un-animated for a moment.
 - Anything scheduled for later (the section reveal) must be dropped when the person turns around. Left in the queue, an item fired after its own reversal and stayed dim under focus.
 - Tiles are only pushed aside for a page that grew from a tile. The banner's frame is the whole screen, so every tile counted as its neighbour and the first shelf split down the middle.
 - The page's springs place every frame, so SwiftUI must not animate those views as well. A `withAnimation` anywhere else in the same frame carries their size and position along at its own pace: a picture that finished loading while the page grew trailed behind it, with a black band beside and under it. The stage drops animations with `.transaction`, and everything else the springs place uses the scoped `.animation(nil) { ... }`. Fade art in with a scoped opacity too, never by loading it inside `withAnimation`.
@@ -85,12 +85,13 @@ Details on the Home banner opens a game page from a picture that is part of the 
 
 ## Other approved motion
 
-- Home cards opening sideways into banners under focus, with neighbours making room so the row moves as one (`TVMotion` card spring).
+- A game tile rising under focus (`TVMotion.tileUp`, `tileDown`): the lights come up at two corners and go to the other two on two chasing springs, so they set off as softly as they land, then rest.
+- The opening (`Splash.swift`): the wordmark gathers out of a bank of cloud, and the cloud parts over the page, which is already there. It opens where it is thin first. Never by way of black. It is stepped by at most a twentieth of a second a frame, so making the page under it can't make it jump.
 - The ambient background: the new art fades in over the old (the old stays fully drawn underneath), with a very slow drift run by Core Animation, so it costs the app nothing per frame (see 09).
-- Settings pages arriving slowly, out of a soft blur, settling slowly rather than stopping. Rows arrive after the page. The first version was too fast and generic.
-- Switching into and out of Settings must blend: the Settings background fades in over the other tabs' ambient art and back out, never a hard cut.
+- Settings pages: the rows come in one after another out of a soft blur, settling slowly rather than stopping. The first version was too fast and generic.
 - Glass arriving with a soft liquid swell and a small settle, as the system's pop ups do. Glass leaving quick and even, so it never lingers.
-- The in stream menu: a longer, softer glass blur in and out.
+- The in stream menu: its panes swell in one just after the other, and it leaves in a soft blur. The mark of the open tab glides from tab to tab, and the glass grows and shrinks to the page it holds.
+- The picture springs back beside the menu on the Overlay page. Only the view's transform moves, so frames go on arriving as before, and it starts from wherever it is when it is turned back half way.
 - One picture replacing another (the banner, a screenshot) uses `.transition(.tvCover(_:))`: the new one fades in over the old one, which stays whole until it is covered. Fading both at once dips to black halfway. Load the new picture before swapping.
 - From Play to the first picture there is one waiting screen whose words change. It must not be rebuilt for each step, or the art dims and Cancel loses focus every time.
 - A view that slides in with `.move(edge:)` must be no bigger than what it shows. A notice framed to the whole screen slides in from a whole screen away.
@@ -104,11 +105,11 @@ Details on the Home banner opens a game page from a picture that is part of the 
 - Whole page zoom transitions (from the desktop app era).
 - Anything that snaps at the end, jumps on reverse, or takes a different path back.
 - Scaling the screen behind a page.
-- Breathing, pulsing or looping decorative motion, status icons included. The Settings light moves continuously, but from noise, so it never loops.
+- Breathing, pulsing or looping decorative motion, status icons included. The background's lights move all the time, but on paths that never come round to the same place.
 
-## The Settings background
+## The background
 
-What was wanted, in the end: a monochrome white light moving through smoke on true black, with random looking paths, well animated. What it is now (`TVGlowBackdrop.swift` with `SettingsLight.metal`): threads and veils of white silk flowing on black, lit by soft lights that wander the whole screen. Only shades of white. Paths come from two layers of noise, slow and quicker, stretched so the light reaches every edge and a little past, so nothing runs on a loop or settles in the middle.
+Two soft lights over near black, as on the PC (`kumoriAmbient` in `TVLight.metal`), rosy charcoal, on paths that never repeat. With Dynamic Background it is the focused game's art instead, frosted once.
 
 Rejected on the way: coloured ink, soft coloured glows behind glass, glowing circles with no real blur ("looks cheap"), a slow dark gradient, and any composition that sits in the centre.
 

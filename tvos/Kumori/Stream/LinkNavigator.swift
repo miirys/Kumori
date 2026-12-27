@@ -39,6 +39,11 @@ final class LinkNavigator: ObservableObject {
     func cardFocused(_ id: String, _ run: @escaping () -> Void) { focusedAction = (id, run) }
     func cardUnfocused(_ id: String) { if focusedAction?.id == id { focusedAction = nil } }
 
+    /// What a direction does on the focused control itself, asked before focus moves: Left and
+    /// Right at the ends of Home's banner turn it. The remote's presses reach it through
+    /// `onMoveCommand`.
+    var focusedMove: ((Direction) -> Bool)?
+
     /// Every STATE packet, changed or not.
     func heard() { lastHeard = Date() }
 
@@ -152,6 +157,29 @@ final class LinkNavigator: ObservableObject {
         return nil
     }
 
+    // MARK: A slider with focus
+
+    private var listener: String?
+
+    /// `id` has focus and takes directions first. It says whether it used one.
+    func listen(_ id: String, _ use: @escaping (Direction) -> Bool) {
+        listener = id
+        focusedMove = use
+    }
+
+    /// The next one may have begun to listen before this one hears that focus left it.
+    func stopListening(_ id: String) {
+        guard listener == id else { return }
+        listener = nil
+        focusedMove = nil
+    }
+
+    /// Moves focus to the nearest item that way, as a direction on a controller would.
+    func nudge(_ d: Direction) {
+        guard let window, let system = UIFocusSystem.focusSystem(for: window), let current = system.focusedItem else { return }
+        geometricMove(d, from: current, in: window, system: system)
+    }
+
     // MARK: Focus
 
     private var window: UIWindow? {
@@ -182,6 +210,10 @@ final class LinkNavigator: ObservableObject {
             system.requestFocusUpdate(to: window)
             system.updateFocusIfNeeded()
             note("nothing focused, now \(Self.name(system.focusedItem))")
+            return
+        }
+        if let focusedMove, focusedMove(d) {
+            note("\(d) taken by \(Self.name(current))")
             return
         }
         // The remote's arrow press, sent to the window itself. A press sent to the focused SwiftUI

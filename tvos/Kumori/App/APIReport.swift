@@ -159,7 +159,7 @@ struct APIReport {
             var c: [String: Any] = ["status": s.status, "transport": s.transport == .nvst ? "native" : "webrtc"]
             if let w = s.width, let h = s.height { c["width"] = w; c["height"] = h }
             if let f = s.fps { c["fps"] = f }
-            if let gpu = s.gpu { c["gpu"] = gpu }
+            if let gpu = s.gpu { c["gpu"] = gpu; c["rig"] = RigName.of(gpu) }
             if let q = s.queuePosition { c["queuePosition"] = q }
             d["cloud"] = c
         }
@@ -236,6 +236,10 @@ struct APIReport {
             "bitrate": Settings.bitrateLabel(settings.bitrateChoice),
             "region": settings.region.isEmpty ? "Automatic" : settings.region,
             "stats": settings.statsLabel,
+            "saveGameSettings": settings.saveGameSettings,
+            "vibration": settings.vibration,
+            "stickDeadZone": settings.deadZone,
+            "statsCorner": settings.statsCorner.label,
             "idleEndMinutes": settings.idleMinutes,
             "audioLayout": settings.audioLayout.label,
             "mouseSensitivity": settings.mouseSensitivity,
@@ -247,6 +251,7 @@ struct APIReport {
                 "rayReconstruction": settings.dlssRays, "frameGeneration": settings.dlssFrames.label,
             ],
             "route4k": settings.route4k.map(\.rawValue) ?? "none",
+            "dynamicBackground": settings.dynamicBackground,
             "failedRoutes4k": settings.failedRoutes.map(\.rawValue).sorted(),
         ]
     }

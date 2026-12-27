@@ -21,6 +21,12 @@ final class Gamepads {
     /// Pointer speed as a multiple of the default. The player sets it from Settings; it takes
     /// effect on the next pointer step, so a change applies without leaving mouse mode.
     var mouseSensitivity: Double = 1
+    /// How strongly the motors run, from 0 to 1, whatever the game asks for.
+    var vibration: Double = 1 {
+        didSet { if vibration <= 0, oldValue > 0 { stopRumble() } }
+    }
+    /// The share of a stick's travel around its middle that the game doesn't see.
+    var deadZone = PadQuantize.stickDeadZone
     private var pointer = PointerMode()
     private var pointerTimer: Timer?
     private var pointerLast: TimeInterval = 0
@@ -36,6 +42,19 @@ final class Gamepads {
     /// Called when someone really uses a controller: a button, a trigger or a stick moved
     /// past a small margin. Also while Kumori's menu is open. Drives the idle timer.
     var onActivity: (() -> Void)?
+
+    /// Called with -1 or 1 when a shoulder button is pressed while Kumori's menu is open: the
+    /// menu's page before or after this one.
+    var onTurn: ((Int) -> Void)?
+    private var shoulders: [ObjectIdentifier: Int] = [:]
+
+    private func turn(_ id: ObjectIdentifier, _ buttons: Int) {
+        let now = buttons & (InputEncoder.leftBumper | InputEncoder.rightBumper)
+        // A shoulder still held from the game says nothing until it has been let go.
+        let pressed = now & ~(shoulders[id] ?? now)
+        shoulders[id] = now
+        if pressed & InputEncoder.leftBumper != 0 { onTurn?(-1) } else if pressed & InputEncoder.rightBumper != 0 { onTurn?(1) }
+    }
     private var activity: [ObjectIdentifier: ActivityGate] = [:]
 
     private func noteActivity(_ id: ObjectIdentifier, _ r: PadReport?) {
@@ -48,7 +67,7 @@ final class Gamepads {
     var paused = false {
         didSet {
             if oldValue && !paused { holdBackHeldButtons() }
-            if paused { releasePointerButtons(); stopRumble() }
+            if paused { releasePointerButtons(); stopRumble(); shoulders = [:] }
             reportAll()
         }
     }
@@ -143,6 +162,7 @@ final class Gamepads {
         remoteReports = [:]
         remoteMenuDown = [:]
         activity = [:]
+        shoulders = [:]
         slots.removeAll()
         paused = false
     }
@@ -161,7 +181,15 @@ final class Gamepads {
     /// each 0...1, held for `seconds` unless another rumble comes first. Nothing rumbles while
     /// Kumori's menu is open.
     func rumble(slot: Int, low: Double, high: Double, seconds: Double) {
-        guard running, !paused, let id = slots.slots.first(where: { $0.value == slot })?.key else { return }
+        guard !paused else { return }
+        run(slot: slot, low: low * vibration, high: high * vibration, seconds: seconds)
+    }
+
+    /// A short rumble on player 1's controller as strong as it is set now, to feel the choice.
+    func sampleRumble() { run(slot: slots.slots.values.min() ?? 0, low: 0.8 * vibration, high: 0.8 * vibration, seconds: 0.25) }
+
+    private func run(slot: Int, low: Double, high: Double, seconds: Double) {
+        guard running, let id = slots.slots.first(where: { $0.value == slot })?.key else { return }
         if let boxSlot = remotes.first(where: { ObjectIdentifier($0.value) == id })?.key {
             let on = low > 0 || high > 0
             if on { remoteRumbling.insert(boxSlot) } else { remoteRumbling.remove(boxSlot) }
@@ -407,8 +435,14 @@ final class Gamepads {
         noteActivity(id, r)
         let connected = slots.mask
         if paused {
+            turn(id, r.buttons)
             send(slot, connected, 0, 0, 0, 0, 0, 0, 0)
             return
+        }
+        // The box trims its sticks as much as Kumori does by itself. More than that is done here.
+        if deadZone > PadQuantize.stickDeadZone {
+            (r.lx, r.ly) = PadQuantize.deadzone(x: r.lx, y: r.ly, inner: deadZone)
+            (r.rx, r.ry) = PadQuantize.deadzone(x: r.rx, y: r.ry, inner: deadZone)
         }
         // Menu is a gesture, as on a local controller: the game sees Start only for a tap.
         r.buttons &= ~InputEncoder.start
@@ -442,10 +476,11 @@ final class Gamepads {
         noteActivity(id, Self.read(c))
         let connected = slots.mask
         if paused {
+            if let r = Self.read(c) { turn(id, r.buttons) }
             send(slot, connected, 0, 0, 0, 0, 0, 0, 0)
             return
         }
-        guard var r = Self.read(c, startDown: gestures[id]?.startDown ?? false) else { return }
+        guard var r = Self.read(c, startDown: gestures[id]?.startDown ?? false, deadZone: deadZone) else { return }
         var f = filters[id] ?? HeldButtonFilter()
         if c.extendedGamepad != nil {
             var chord = chords[id] ?? ChordToggle()
@@ -538,13 +573,13 @@ final class Gamepads {
 
     /// A controller's state as the rig wants it. Menu itself is never a button here: its tap
     /// arrives as `startDown`.
-    static func read(_ c: GCController, startDown: Bool = false) -> PadReport? {
-        if let g = c.extendedGamepad { return read(g, startDown: startDown) }
+    static func read(_ c: GCController, startDown: Bool = false, deadZone: Double = PadQuantize.stickDeadZone) -> PadReport? {
+        if let g = c.extendedGamepad { return read(g, startDown: startDown, deadZone: deadZone) }
         if let m = c.microGamepad { return read(m) }
         return nil
     }
 
-    static func read(_ g: GCExtendedGamepad, startDown: Bool = false) -> PadReport {
+    static func read(_ g: GCExtendedGamepad, startDown: Bool = false, deadZone: Double = PadQuantize.stickDeadZone) -> PadReport {
         var buttons = 0
         func set(_ pressed: Bool, _ bit: Int) { if pressed { buttons |= bit } }
         set(g.dpad.up.isPressed, InputEncoder.up)
@@ -564,9 +599,9 @@ final class Gamepads {
         set(g.buttonHome?.isPressed ?? false, InputEncoder.guide)
         // A radial dead zone on both sticks, so a resting stick's drift doesn't reach the game.
         let left = PadQuantize.deadzone(x: PadQuantize.axis(g.leftThumbstick.xAxis.value),
-                                        y: PadQuantize.axis(g.leftThumbstick.yAxis.value))
+                                        y: PadQuantize.axis(g.leftThumbstick.yAxis.value), inner: deadZone)
         let right = PadQuantize.deadzone(x: PadQuantize.axis(g.rightThumbstick.xAxis.value),
-                                         y: PadQuantize.axis(g.rightThumbstick.yAxis.value))
+                                         y: PadQuantize.axis(g.rightThumbstick.yAxis.value), inner: deadZone)
         return PadReport(
             buttons: buttons,
             lt: PadQuantize.trigger(g.leftTrigger.value), rt: PadQuantize.trigger(g.rightTrigger.value),

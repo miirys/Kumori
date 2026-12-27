@@ -6,7 +6,7 @@ Kumori's look was reached through many rounds of feedback on a real TV. The rule
 
 ## The overall look
 
-- Black, not dark grey. The canvas is near black (`TVColor.canvas`, #080808) and Settings is true black. The app is meant for OLED TVs, where black is off. A "dark" background that is visibly grey was rejected.
+- Black, not dark grey. The canvas is near black (`TVColor.canvas`, #080808), with a soft rosy charcoal light wandering over it. The app is meant for OLED TVs, where black is off. A "dark" background that is visibly grey was rejected.
 - Monochrome chrome. Text and controls are white and shades of grey. Colour comes only from game art. No accent colours in the interface, no coloured ink, no pink or green highlights. A hot pink banner from an early version was called out as not belonging.
 - Art is the hero. Let game artwork, type and the system's own focus do the work. Decoration competes with the art.
 - Restraint like Apple's own apps. When unsure, look at how the Apple TV app, Music or Settings handles the same thing, and do that. Generic "AI made" interfaces were rejected outright: random translucency, pills with glowing dots, cards inside cards, and decorative effects that mean nothing.
@@ -15,7 +15,7 @@ Kumori's look was reached through many rounds of feedback on a real TV. The rule
 
 - Pills, chips and badges with dots. A "Running" pill with a pulsing dot was rejected twice. Running state is said in words: the button reads "Resume" and a quiet caption says "Still running".
 - Glows and halos. Glowing circles, glowing dots, soft coloured glows behind panels.
-- Outlines and rings. No 1 px borders, no focus rings, no outline to show the selected choice. A selected choice is a brighter fill. Focus is the system's lift, or a filled white platter, never a stroke.
+- Outlines and rings. No 1 px borders, no focus rings, no outline to show the selected choice. A selected choice is a brighter fill. Focus is a lift with two short lights in the edge at opposite corners (`TVGleam`), the system's own lift, or a filled white platter. The lights are not an outline: they fade out along the edge and never close into a ring, and nothing spreads outside the shape.
 - Thin fonts and hairlines. No light or thin weights, no hairline dividers, no near identical dark shades side by side.
 - Fallback title text under artwork. When a game's art has loaded, no text title may sit behind it. It showed through every fade and cross fade as a faint ghost title. Only show a text title when there is no art at all.
 - Repeated helper tags. A resolution picker that said "Shown at 60 Hz" on every row looked like spam. Say a thing once, in one place, or not at all. The current picker is separate Resolution and Frame rate steppers, with no "Shown at 1080p 120 Hz" line.
@@ -69,10 +69,11 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 
 ### Home
 
-- A full width banner at the top for recent or featured games, with Play (system glass) and Details. Its picture is the reference crop for the Details transition (see 08).
-- Shelves of expanding cards (`TVExpandingCard`), as on the Android app: a poster at rest that, under focus, opens sideways into a wide banner with the title, store and genre, and a few lines about it. Neighbours make room so the row moves as one. Seven posters across at default text size, fewer at larger sizes.
-- Up and Down land on the card nearest the column focus came from, so focus moves straight up and down instead of drifting toward the middle of an open card.
-- Behind everything, the focused game's art blurred into soft glass, darkened for legibility and drifting very slowly (`TVAmbient`). A new picture fades in over the old one, which stays fully drawn underneath, so the screen never dims and brightens on each move.
+- A full width banner at the top with Play (system glass) and Details. It turns between the game to go on with and the last few played: Left on Play and Right on the last button turn it by hand, and by itself it turns every 9 seconds, at most twice round, never with a game running, Reduce Motion, the page scrolled, or anything over Home. Its picture is the reference crop for the Details transition (see 08).
+- Shelves of wide tiles (`TVGameTile`), as on the PC: the game's art with its own logo from NVIDIA, or its title where there is no logo. Four across at default text size, fewer at larger sizes. Under focus a tile lifts, the lights travel round its edge, and the logo goes up to make room for a few whole sentences about the game. The rest of the row steps back a little. No tile changes its size in the layout.
+- Up and Down land on the tile nearest the column focus came from.
+- Behind everything, with Dynamic Background on (the default), the focused game's art frosted to an even dark and drifting very slowly. Off, two soft rosy charcoal lights that wander over black (`TVAmbient`). A new picture fades in over the old one, which stays fully drawn underneath, so the screen never dims and brightens on each move.
+- The tab bar is the system's own glass. `TabBarLight` adds the two lights to the open tab.
 
 ### The game page (approved "take 5")
 
@@ -87,23 +88,33 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 
 ### Settings
 
-- A rail on the left and a pane on the right. The rail is grouped Streaming, Input and General, and each item shows its current value underneath.
+- The same pages, order and words as the PC: Stream, Sound, While Playing and DLSS, then Controllers, then Appearance, Playtime and About. Icon and name only; the groups are set apart by space, without headings.
+- At the foot of the list: the hours left over a bar (amber under a tenth), the account with its picture and plan, and Sign Out, last and red only under focus.
+- Each group of rows lies on one quiet surface. A row is the white platter under focus and nothing at rest. On and off is a switch. A row has a second line only where its name can't say enough.
 - Selected choices are a brighter fill. No outlines.
-- The About page has its own layout and shows only what matters: the app, the build, the display and the decoders. Advanced and diagnostic detail lives on the Debug page (stream stats, connection and server info, codec support, HDMI chain).
-- The background is a monochrome light moving through smoke on true black (see 08 and 09 for how it is drawn). Coloured versions, glowing circles and a centred composition were all rejected.
-- Pages arrive slowly and settle softly. "Too fast and generic" was the feedback on the first version.
+- A picture for the account is chosen from the art of the player's own games, since it needs no other device. It is swapped once it is in memory, so every place that shows it changes in the same frame.
+- The About page has its own layout and shows only what matters: the app, the build, the display and the decoders. Advanced and diagnostic detail lives on the Debug page, which opens from About (stream stats, connection and server info, codec support, HDMI chain).
+- The background is the app's own, held back so that long lists are read on something quiet. The earlier light in smoke, for Settings alone, is gone: one background for the whole app.
+- Another page's rows come in one after another out of a blur, and the page before makes way.
 
 ### In stream
 
-- The in stream menu is glass, opens with a longer, softer blur, and always opens with something focused.
-- Stats come in a compact line and a detailed mode. The detailed mode shows exact packets lost and resent, jitter, codec, decoder, display refresh and audio.
-- The low frame rate notice: not in a game's first 10 minutes, about 5 seconds, at most once a minute, one natural sentence, then it animates out.
+- The menu (`StreamMenu.swift`) has the PC's form: a column on the left with six tabs (Game, Stream, Sound, Stats, Controls, Overlay), the page of the open one, and a foot for what ends or changes the stream. It opens on Resume. The game beside it is not dimmed or blurred.
+- Moving along the tabs turns the page. Up from anywhere in a page comes to its own tab, so only that tab can take focus until the bar has it. The shoulder buttons turn pages from anywhere. Back closes the menu, and on a page inside Overlay it goes back one step.
+- The panes are glass and the rows on them are not: glass on glass turns flat grey. The row with focus is a white platter that comes a little closer.
+- A slider is one row. Left and Right move it by a fortieth of its way, Up and Down leave it. It must also be registered with `LinkNavigator`, which moves focus itself.
+- A change of resolution, frame rate or bitrate waits for one button at the foot, so the stream reconnects once.
+- End Game is plain until it has focus, then its words are red.
+- The Overlay page has the picture spring back into a frame beside the menu, never under it (`StreamController.frame`).
+- Stats (`StreamStats.swift`) come as one line (rate, latency, loss) or as a list with the name left and the value right: the connection, the picture, the rig. A value is amber or red only when it can be felt (`StreamTrouble`), and then one sentence says what that means. Rigs go by the card people know, "RTX 4080", never "4080h / L40S" (`RigName`).
+- The waiting screen has a plain bar (`WaitProgress`), which never stands still and never turns back, and a ring that turns evenly beside the message.
+- The low frame rate notice: not in a game's first 10 minutes, at most once a minute, one natural sentence, then it animates out.
 - Ending a game always asks first (`.endSessionConfirmation`), with Cancel focused first and Back cancelling.
 
 ## DESIGN-SYSTEM.md rules that are superseded
 
 - Rule 6 (no badges on artwork) still holds for artwork. The game page's quality badges are an approved exception because they sit in the text column.
-- Rule 7 (quiet motion: no stagger, no blur in, only native focus motion) was relaxed by approved designs: the game page's chained springs and lag blur, the expanding Home cards, the drifting ambient background, the moving Settings light, and the Settings page row arrival. Its spirit still applies everywhere else: no decorative motion, and Reduce Motion removes all of it.
-- Rule 3's tile counts (6 posters across) were replaced on Home by the expanding cards' 7 posters.
+- Rule 7 (quiet motion: no stagger, no blur in, only native focus motion) was relaxed by approved designs: the game page's chained springs and lag blur, the lights in a tile's edge, the wandering background, the opening, and the Settings page row arrival. Its spirit still applies everywhere else: no decorative motion, and Reduce Motion removes all of it.
+- Rule 1's system focus effect was replaced on game tiles by `TVGameTile`'s own lift and lights.
 
 When you change an approved design, update this file and DESIGN-SYSTEM.md together so they never disagree.

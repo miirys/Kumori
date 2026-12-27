@@ -14,6 +14,7 @@ struct AppScreenFixture: View {
     @StateObject private var app: AppModel
     @StateObject private var player: Player
     @StateObject private var controllers = ControllerCenter()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static var all: [String] { AppScreenNames.all }
 
@@ -40,7 +41,8 @@ struct AppScreenFixture: View {
 
     @ViewBuilder private var screen: some View {
         switch name {
-        case "app-splash": ZStack { TVColor.canvas.ignoresSafeArea(); Splash() }
+        case "app-splash": ZStack { TVColor.canvas.ignoresSafeArea(); Splash(done: false) {} }
+        case "app-opening": OpeningFixture()
         case "app-signin", "app-signin-waiting", "app-signin-declined": SignInView()
         case "app-home", "app-home-running", "app-home-loading", "app-home-empty", "app-home-error":
             MainView(tab: .home)
@@ -60,7 +62,10 @@ struct AppScreenFixture: View {
         case "app-settings-account": MainView(tab: .settings, settingsPath: [.account])
         case "app-settings-about": MainView(tab: .settings, settingsPath: [.about])
         case "app-settings-controllers": MainView(tab: .settings, settingsPath: [.controllers])
-        case "app-settings-debug": MainView(tab: .settings, settingsPath: [.debug])
+        case "app-settings-debug": MainView(tab: .settings, settingsPath: [.about, .debug])
+        case "app-settings-playing": MainView(tab: .settings, settingsPath: [.playing])
+        case "app-settings-appearance": MainView(tab: .settings, settingsPath: [.appearance])
+        case "app-settings-picture": MainView(tab: .settings, settingsPath: [.account, .picture])
         case "app-settings-playtime": MainView(tab: .settings, settingsPath: [.playtime])
         case "app-stream-keyboard":
             ZStack {
@@ -72,7 +77,11 @@ struct AppScreenFixture: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if player.phase == .live, let g = player.game {
+                    // Stands back as `StreamController` has the picture do, for the Overlay page.
                     TVArtwork(source: g.tvHero, title: "", titleOnPlaceholder: false, fill: true)
+                        .clipShape(RoundedRectangle(cornerRadius: player.framed ? 43 : 0, style: .continuous))
+                        .scaleEffect(player.framed ? (typeSize.isAccessibilitySize ? 780.0 : 980.0) / 1920 : 1)
+                        .offset(x: player.framed ? (typeSize.isAccessibilitySize ? 490 : 390) : 0)
                         .ignoresSafeArea()
                 }
                 StreamOverlay()
@@ -91,7 +100,7 @@ struct AppScreenFixture: View {
     private static let membership = Membership(
         tier: "Ultimate",
         modes: [AllowedMode(width: 3840, height: 2160, fps: 120), AllowedMode(width: 2560, height: 1440, fps: 120)],
-        hoursLeft: 86, unlimited: false
+        hoursLeft: 86, hoursTotal: 115, unlimited: false
     )
 
     private static let regions = [
@@ -122,6 +131,9 @@ struct AppScreenFixture: View {
         settings.dlssQuality = .quality
         settings.dlssRays = false
         settings.dlssFrames = .game
+        settings.dynamicBackground = name != "app-settings-appearance"
+        settings.portraits = name == "app-settings-picture" ? [CatalogueFixtures.profile.userId: "fixture://art/4"] : [:]
+        settings.saveGameSettings = true
 
         var s = AppModel.FixtureState()
         s.profile = CatalogueFixtures.profile
@@ -174,7 +186,7 @@ struct AppScreenFixture: View {
             player.applyFixture(phase: .queued(7), game: game)
         case "app-stream-connecting":
             player.applyFixture(phase: .connecting("Waiting for video"), game: game)
-        case "app-stream-live", "app-stream-live-compact":
+        case "app-stream-live", "app-stream-live-compact", "app-stream-live-trouble":
             var stats = StreamStats()
             stats.width = 2560
             stats.height = 1440
@@ -188,10 +200,22 @@ struct AppScreenFixture: View {
             stats.jitterMs = 1.8
             stats.framesDecoded = 93_412
             stats.framesDropped = 4
+            stats.targetFps = 60
+            stats.refreshHz = 60
+            settings.statsCorner = .topRight
+            if name == "app-stream-live-trouble" {
+                settings.showStats = true
+                settings.statsDetailed = true
+                stats.lossPct = 2.6
+                stats.rttMs = 64
+            }
             player.applyFixture(phase: .live, game: game, stats: stats,
                                 notice: "Your Performance membership goes up to 1440p at 60 fps", liveFor: 1_560)
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
+        case "app-stream-menu-filters":
+            player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 27_000)
+            player.filters.edit { for id in ["details", "color", "vignette"] { $0.add(id) } }
         case "app-stream-ended":
             player.applyFixture(phase: .ended("No input for 30 minutes", error: false), game: game)
         case "app-stream-error":
@@ -237,11 +261,30 @@ enum AppScreenNames {
         "app-detail", "app-detail-running", "app-detail-long",
         "app-settings", "app-settings-stream", "app-settings-mode", "app-settings-codec",
         "app-settings-dlss", "app-settings-account", "app-settings-about", "app-settings-controllers",
-        "app-settings-debug",
+        "app-settings-debug", "app-opening", "app-settings-playing", "app-settings-appearance", "app-settings-picture",
         "app-stream-starting", "app-stream-queued", "app-stream-connecting",
         "app-stream-live", "app-stream-live-compact", "app-stream-menu", "app-stream-ended", "app-stream-error",
         "app-stream-error-running", "app-stream-idle", "app-stream-notice", "app-stream-keyboard",
         "app-settings-playtime",
+        "app-stream-live-trouble", "app-stream-menu-filters",
     ]
+}
+
+/// The opening over Home, held on the cloud for a moment first so a screenshot can catch it part.
+private struct OpeningFixture: View {
+    @State private var done = false
+    @State private var over = false
+
+    var body: some View {
+        ZStack {
+            TVColor.canvas.ignoresSafeArea()
+            MainView(tab: .home)
+            if !over { Splash(done: done) { over = true } }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(4))
+            done = true
+        }
+    }
 }
 #endif

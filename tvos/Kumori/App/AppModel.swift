@@ -444,16 +444,18 @@ final class AppModel: ObservableObject {
         // fetched this time stays as it was, rather than emptying the screen.
         if library != games { library = games }
         if let railsNow, shelves != railsNow { shelves = railsNow }
-        // The cards' pictures, before anyone scrolls to them. The ones Home opens on are
+        // The tiles' pictures, before anyone scrolls to them. The ones Home opens on are
         // made ready to draw; the rest only go to the disk, since a screen of them decoded is
         // tens of megabytes and most are never looked at.
         let onScreen: [Game] = Array(recent.prefix(8)) + Array((shelves.first?.games ?? []).prefix(8))
-        let opening: [URL] = onScreen.compactMap { $0.tvPoster.remoteURL }
+        let opening: [URL] = onScreen.compactMap { $0.tvHeroCard.remoteURL }
         TVImageCache.shared.prefetch(opening)
+        let logos: [URL] = onScreen.compactMap(\.tvLogo)
+        Task.detached(priority: .utility) { for u in logos { _ = await TVLogos.shared.load(u) } }
         let further: [Game] = shelves.flatMap { Array($0.games.prefix(10)) } + Array(games.prefix(40))
         var later: [URL] = []
         for g in further {
-            later += [g.tvPoster.remoteURL, g.tvHeroCard.remoteURL].compactMap { $0 }
+            later += [g.tvHeroCard.remoteURL, g.tvLogo].compactMap { $0 }
         }
         var seen = Set(opening)
         TVImageCache.shared.warm(later.filter { seen.insert($0).inserted })

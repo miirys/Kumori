@@ -127,9 +127,10 @@ final class GamePageMotionTests: XCTestCase {
 
     /// As the picture dissolves into its tile, the tile is drawn exactly where the picture is.
     func testTheTileIsDrawnWhereThePictureIsWhileTheyDissolve() {
-        // A card 567 by 320, drawn 4% larger from the middle of its leading edge.
-        let box = CGRect(x: 80, y: 620, width: 567, height: 320)
-        let drawn = CGRect(x: 80, y: 613.6, width: 589.68, height: 332.8)
+        // A tile 410 by 231, drawn larger from its middle and up a little, as under focus.
+        let box = CGRect(x: 530, y: 620, width: 410, height: 231)
+        let w = box.width * TVGameTile.lift, h = box.height * TVGameTile.lift
+        let drawn = CGRect(x: box.midX - w / 2, y: box.midY - TVGameTile.rise - h / 2, width: w, height: h)
         let screen = TVTokens.stage
         for g in [0, 0.01, 0.045] as [CGFloat] {
             let ride = TileRide(g: g, tile: drawn).effectValue(size: box.size)

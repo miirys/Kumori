@@ -41,6 +41,19 @@ struct GeneratedArt: View {
     }
 }
 
+/// A generated game's logo by itself, on nothing, for fixtures.
+struct GeneratedLogo: View {
+    let seed: Int
+    let title: String
+
+    var body: some View {
+        Wordmark(title: title, style: abs(seed / 2) % Wordmark.styles, width: 900, dark: false)
+            .frame(maxWidth: 560)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(20)
+    }
+}
+
 // MARK: Title treatment
 
 private struct Wordmark: View {
