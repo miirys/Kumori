@@ -11,7 +11,6 @@ FocusScope {
     property Item ground         // what it hangs over
     signal chosen(int index)
 
-    readonly property bool pointed: hover.hovered
     // At a desk it is the size of a window's own controls.
     readonly property real inset: Theme.couch ? 8 : 6
     readonly property real tabHeight: Theme.couch ? 66 : 52
@@ -23,7 +22,7 @@ FocusScope {
     visible: slide.value > 0.01
 
     // What lies under the bar is not pointed at through it.
-    HoverHandler { id: hover; blocking: true }
+    HoverHandler { blocking: true }
     RectangularShadow { anchors.fill: parent; radius: bar.tabRadius + bar.inset; blur: 32; offset.y: 6; color: "#33000000" }
     // Whatever passes under it shows through, so only the strip it covers is copied.
     Under { id: strip; sourceItem: bar.ground; sourceRect: Qt.rect(bar.x - 60, 0, bar.width + 120, bar.height + 90); detail: 0.5; live: bar.visible }

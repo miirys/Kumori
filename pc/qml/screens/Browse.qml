@@ -227,17 +227,20 @@ Item {
                 wanted = false;
                 if (Nav.scope === browse) App.enter(tabs);
             }
-            shown: wanted || at < 60 || upward && App.mouse || near || pointed && App.mouse || activeFocus || account.active || face.over || face.activeFocus && !App.mouse
+            shown: wanted || at < 60 || upward && App.mouse || near || activeFocus || account.active || face.activeFocus && !App.mouse
             onChosen: i => browse.choose(i, App.mouse, true)
             // Down lands on the category on show, never somewhere in its page.
             Keys.onDownPressed: e => { if (browse.settings && browse.page) browse.page.first(); else e.accepted = false; }
             // The arrows choose as they go, so past the last tab it is always Settings that is open.
             Keys.onRightPressed: e => { if (browse.settings) face.call(); else e.accepted = false; }
             Keys.onUpPressed: face.call()
+            // It lies over the bar, which would else take the pointer from it on its way past, go
+            // back for want of it, and so on.
             Item {
                 parent: under
                 width: under.width
-                height: 110
+                height: tabs.height + 46
+                z: 11
                 HoverHandler { id: edge }
             }
         }
