@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 #ifdef __linux__
@@ -20,26 +22,18 @@ namespace kumori {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-// About one port in six is fast. Far routers answer only a dozen or so at once, so they go in waves.
-static constexpr int Wave = 12, Runners = 2 * Wave;
-static constexpr auto NextWave = 35ms;
+// About one port in six is fast.
+static constexpr int Runners = 24;
 // The routers close to the player are the same for every port, and too far out a packet could arrive.
 static constexpr int NearestHop = 4, FarthestHop = 12;
-// For the answers of one round. The handshake leaves about a fifth of a second for them all.
-static constexpr auto Round = 75ms;
-// What takes this many milliseconds longer than the fastest is not waited for.
-static constexpr double Hopeless = 15;
-static constexpr std::size_t Finalists = 4;
-// Less than this is chance. One answer will do: a port's answers stay within 1 ms or so of each other,
-// and the odd one out is late, never early.
-static constexpr double WorthIt = 2;
-
-static double middle(std::vector<double> v)
-{
-    if (v.empty()) return -1;
-    std::ranges::nth_element(v, v.begin() + std::ptrdiff_t(v.size() / 2));
-    return v[v.size() / 2];
-}
+// For the answers of one round. The handshake leaves about a fifth of a second for them all, so what
+// takes this many milliseconds longer than the fastest is not waited for.
+static constexpr auto Round = 75ms, Look = 50ms;
+static constexpr double Hopeless = 4;
+// Whoever is this close to the best at the near router is timed at the far one.
+static constexpr double Close = 1.5;
+// Far routers answer only a few at once.
+static constexpr std::size_t Few = 4;
 
 [[maybe_unused]] static double since(Clock::time_point from, Clock::time_point now) { return std::chrono::duration<double, std::milli>(now - from).count(); }
 
@@ -54,7 +48,7 @@ void PortRace::start(const Peer& rig)
     m_rig = rig;
     const auto add = [this] {
         auto socket = std::make_unique<Udp>();
-        if (socket->open(8 << 20)) m_runners.push_back({std::move(socket), {}});
+        if (socket->open(8 << 20)) m_runners.push_back({std::move(socket)});
     };
     add();
 #ifdef __linux__
@@ -73,22 +67,12 @@ std::unique_ptr<Udp> PortRace::take()
     m_quit = true;
     if (m_thread.joinable()) m_thread.join();
     if (m_runners.empty()) return nullptr;
-    m_told = QByteArray::number(m_runners.size()) + " ports, at hop " + QByteArray::number(m_hops) + ", ms and answers:";
-    std::size_t best = 0;
-    double least = -1;
-    std::vector<double> all;
-    for (std::size_t i = 0; i < m_runners.size(); ++i) {
-        const double ms = middle(m_runners[i].ms);
-        m_told += ' ' + QByteArray::number(ms, 'f', 1) + '/' + QByteArray::number(m_runners[i].ms.size());
-        if (ms < 0) continue;
-        all.push_back(ms);
-        if (least < 0 || ms < least) best = i, least = ms;
-    }
-    // A first one that went unanswered is taken to be like most.
-    const double first = m_runners[0].ms.empty() ? middle(all) : middle(m_runners[0].ms);
-    if (least < 0 || first - least < WorthIt) best = 0;
-    m_told += " | took number " + QByteArray::number(best + 1);
-    auto chosen = std::move(m_runners[best].socket);
+    const auto best = std::ranges::min_element(m_runners, {}, [](const Runner& r) { return std::tuple(r.far < 0, r.far, r.near < 0, r.near); });
+    const auto told = [](double ms) { return ms < 0 ? QByteArray("-") : QByteArray::number(ms, 'f', 1); };
+    m_told = QByteArray::number(m_runners.size()) + " ports, ms to hop " + QByteArray::number(m_near) + " and " + QByteArray::number(m_far) + ':';
+    for (const auto& r : m_runners) m_told += ' ' + told(r.near) + (r.far < 0 ? QByteArray() : '/' + told(r.far));
+    m_told += " | took number " + QByteArray::number(best - m_runners.begin() + 1) + " by " + (best->far >= 0 ? "hop " + QByteArray::number(m_far) : best->near >= 0 ? "hop " + QByteArray::number(m_near) : QByteArray("chance")) + ", " + told(best->near) + " and " + told(best->far);
+    auto chosen = std::move(best->socket);
     m_runners.clear();
     chosen->limitHops(0);
     return chosen;
@@ -125,24 +109,29 @@ void PortRace::run()
     struct Lane {
         const Udp* socket;
         int hops;
-        std::vector<double>* ms;
+        double* ms;
         Clock::time_point sent{};
         bool waiting = false;
     };
-    // Every lane sends one packet, a little after the one before it, and has until the end of the
-    // round to hear of it, or until it can no longer be among the fast ones. Whoever sent one that went
-    // unanswered does not run again: a late answer would look like a quick one to the next.
-    const auto race = [this](std::vector<Lane> lanes, bool all) {
+    struct Pace {
+        std::size_t group;
+        Clock::duration between, longest;
+        bool all = false;  // waits for the slow ones too
+        double enough = 0; // one as fast as this ends it
+    };
+    // Every lane sends one packet, a little after the one before it and in groups, and has until the
+    // end of the round to hear of it, or until it can no longer be among the fast ones.
+    const auto race = [this](std::vector<Lane> lanes, const Pace& pace) {
         std::vector<pollfd> fds;
         for (const auto& l : lanes) {
             l.socket->limitHops(l.hops);
             fds.push_back({int(l.socket->handle()), 0, 0});
         }
         const auto began = Clock::now();
-        const auto due = [&](std::size_t i) { return began + i * 700us + i / Wave * NextWave; };
-        double least = -1;
-        for (std::size_t sent = 0, heard = 0; !m_quit && heard < lanes.size() && Clock::now() < due(lanes.size() - 1) + Round;) {
-            if (!all && sent == lanes.size() && least >= 0 && std::ranges::none_of(lanes, [&, now = Clock::now()](const Lane& l) { return l.waiting && since(l.sent, now) < least + Hopeless; })) break;
+        const auto due = [&](std::size_t i) { return began + i * 500us + i / pace.group * pace.between; };
+        double least = 1e9;
+        for (std::size_t sent = 0, heard = 0; !m_quit && heard < lanes.size() && least > pace.enough && Clock::now() < due(lanes.size() - 1) + pace.longest;) {
+            if (!pace.all && sent == lanes.size() && std::ranges::none_of(lanes, [&, now = Clock::now()](const Lane& l) { return l.waiting && since(l.sent, now) < least + Hopeless; })) break;
             for (; sent < lanes.size() && Clock::now() >= due(sent); ++sent) {
                 auto& l = lanes[sent];
                 l.waiting = true;
@@ -154,55 +143,70 @@ void PortRace::run()
             for (std::size_t i = 0; i < lanes.size(); ++i) {
                 if (!fds[i].revents || !turnedBack(fds[i].fd) || !std::exchange(lanes[i].waiting, false)) continue;
                 const double ms = since(lanes[i].sent, now);
-                lanes[i].ms->push_back(ms);
-                least = least < 0 ? ms : std::min(least, ms);
+                *lanes[i].ms = ms;
+                least = std::min(least, ms);
                 ++heard;
             }
         }
     };
 
-    // The farthest router that answers sees the most of the way. To the rig of the last race it is known.
-    static std::atomic<std::uint64_t> known{0};
-    const std::uint64_t same = std::uint64_t(m_rig.ip) << 8, last = known;
+    // Which routers answer, the farthest first. Those far out get a second chance. For the rig of the
+    // last race it is known.
+    static std::mutex lock;
+    static std::pair<std::uint32_t, std::vector<int>> last;
     std::vector<int> hops;
-    std::vector<Udp> scouts(FarthestHop - NearestHop + 1);
-    if ((last & ~std::uint64_t(0xff)) == same && last & 0xff) {
-        hops.push_back(int(last & 0xff));
-    } else {
-        std::vector<std::vector<double>> found(scouts.size());
-        std::vector<Lane> lanes;
-        for (std::size_t i = scouts.size(); i-- > 0;) if (scouts[i].open(1 << 18)) lanes.push_back({&scouts[i], NearestHop + int(i), &found[i]});
-        race(std::move(lanes), true);
-        for (std::size_t i = found.size(); i-- > 0;) if (!found[i].empty()) hops.push_back(NearestHop + int(i));
+    {
+        std::scoped_lock hold(lock);
+        if (last.first == m_rig.ip) hops = last.second;
     }
+    std::vector<Udp> scouts(2 * (FarthestHop - NearestHop + 1));
+    if (hops.empty()) {
+        std::vector<double> found(scouts.size(), -1);
+        std::vector<Lane> lanes;
+        const auto hopOf = [&](std::size_t i) { return FarthestHop - int(i % (scouts.size() / 2)); };
+        for (std::size_t i = 0; i < scouts.size(); ++i) if ((i < scouts.size() / 2 || hopOf(i) > 7) && scouts[i].open(1 << 18)) lanes.push_back({&scouts[i], hopOf(i), &found[i]});
+        race(std::move(lanes), {scouts.size() / 2, 6ms, Look, true});
+        for (std::size_t i = 0; i < scouts.size() / 2; ++i) if (found[i] >= 0 || found[i + scouts.size() / 2] >= 0) hops.push_back(hopOf(i));
+        if (m_quit) return;
+    }
+    if (hops.empty()) return;
 
-    const auto answered = [this] { return std::size_t(std::ranges::count_if(m_runners, [](const Runner& r) { return !r.ms.empty(); })); };
-    for (const int far : hops) {
-        if (m_quit || answered() >= m_runners.size() / 2) break;
-        m_hops = far;
+    // The near one is two routers closer, where that one answers, or else the next that does.
+    const auto answered = [this] { return std::size_t(std::ranges::count_if(m_runners, [](const Runner& r) { return r.near >= 0; })); };
+    for (const int near : hops) {
+        if (near > hops.front() - 2 && hops.back() <= hops.front() - 2) continue;
+        m_near = near;
         std::vector<Lane> lanes;
         for (auto& r : m_runners) {
-            r.ms.clear();
-            lanes.push_back({r.socket.get(), far, &r.ms});
+            r.near = -1;
+            lanes.push_back({r.socket.get(), near, &r.near});
         }
-        race(std::move(lanes), false);
+        race(std::move(lanes), {lanes.size(), 0ms, Round});
+        if (m_quit) return;
+        if (answered() >= m_runners.size() / 2) break;
     }
-    if (m_quit) return;
-    known = answered() >= m_runners.size() / 2 ? same | std::uint64_t(m_hops) : 0;
+    if (!answered()) return;
+    {
+        std::scoped_lock hold(lock);
+        last = {m_rig.ip, hops};
+    }
 
-    // Two that agree on the lowest, with no second wave far below the first, need no more proof.
-    std::vector<Runner*> best;
-    double early = 1e9, late = 1e9;
-    for (std::size_t i = 0; i < m_runners.size(); ++i) {
-        if (m_runners[i].ms.empty()) continue;
-        best.push_back(&m_runners[i]);
-        (i < Wave ? early : late) = std::min(i < Wave ? early : late, m_runners[i].ms[0]);
+    std::vector<Runner*> close;
+    for (auto& r : m_runners) if (r.near >= 0) close.push_back(&r);
+    std::ranges::sort(close, {}, &Runner::near);
+    const double least = close.front()->near;
+    std::erase_if(close, [least](const Runner* r) { return r->near > least + Close; });
+    for (const int far : hops) {
+        if (far <= m_near || m_quit) break;
+        m_far = far;
+        // Whoever is not heard from is asked once more.
+        for (int time = 0; time < 2 && !m_quit && std::ranges::none_of(close, [least](const Runner* r) { return r->far >= 0 && r->far <= least + 0.5; }); ++time) {
+            std::vector<Lane> lanes;
+            for (auto* r : close) if (r->far < 0) lanes.push_back({r->socket.get(), far, &r->far});
+            if (!lanes.empty()) race(std::move(lanes), {Few, 10ms, Round, false, least + 0.5}); // no way is shorter than to the near one
+        }
+        if (std::ranges::any_of(close, [](const Runner* r) { return r->far >= 0; })) break;
     }
-    std::ranges::sort(best, {}, [](const Runner* r) { return r->ms[0]; });
-    if (best.size() < 2 || (best[1]->ms[0] - best[0]->ms[0] < WorthIt / 2 && early - late < WorthIt)) return;
-    std::vector<Lane> lanes;
-    for (auto* r : best | std::views::take(Finalists)) lanes.push_back({r->socket.get(), m_hops, &r->ms});
-    race(std::move(lanes), false);
 }
 
 #else
