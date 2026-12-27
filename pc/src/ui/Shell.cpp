@@ -3,6 +3,9 @@
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
 
+#ifdef Q_OS_LINUX
+#include <QWaylandCompositor>
+#endif
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -644,6 +647,12 @@ void Shell::still()
 
 void Shell::openLink(const QUrl& url) { QDesktopServices::openUrl(url); }
 void Shell::copy(const QString& text) { QGuiApplication::clipboard()->setText(text); }
+void Shell::lendClipboard([[maybe_unused]] QObject* screen)
+{
+#ifdef Q_OS_LINUX
+    if (auto* c = qobject_cast<QWaylandCompositor*>(screen)) c->overrideSelection(QGuiApplication::clipboard()->mimeData());
+#endif
+}
 
 QString Shell::icon(const QString& name) const { return QString(QChar(glyphs().value(name, {u' ', false}).code)); }
 QString Shell::iconFont(const QString& name) const { return glyphs().value(name, {u' ', false}).bold ? u"Kumori Icons Bold"_s : u"Kumori Icons Fill"_s; }

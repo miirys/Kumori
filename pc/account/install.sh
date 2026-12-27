@@ -11,6 +11,6 @@ rm -rf "$to" "$service"
 mkdir -p "$to/assets/fonts" "$to/account" "$data/dbus-1/services"
 cp assets/kumori-wordmark.svg "$to/assets/"
 cp assets/fonts/Kumori*.ttf "$to/assets/fonts/"
-cp account/Account.qml account/look.css account/look.js account/history.js account/kumori-account "$to/account/"
+cp account/Account.qml account/look.css account/look.js account/history.js account/pointer.js account/kumori-account "$to/account/"
 sed "s|@HERE@|$to|" account/app.kumori.Kumori.Account.service > "$service"
 gdbus call --session --dest org.freedesktop.DBus --object-path / --method org.freedesktop.DBus.ReloadConfig > /dev/null

@@ -829,23 +829,36 @@ void AppModel::addPlayed(const Game& g, int seconds)
 // The helper on this computer that can read the account's own list, if it is there. It is a program
 // of its own, because it takes a whole browser, and it only runs while it reads.
 #ifdef Q_OS_LINUX
-static QDBusMessage askHelper(const QString& what)
+void AppModel::readAccountHistory()
 {
-    return QDBusMessage::createMethodCall(u"app.kumori.Kumori.Account"_s, u"/"_s, u"app.kumori.Kumori.Account"_s, what);
+    if (!m_signedIn || m_accountHistory != u"ok" || (m_accountHistoryAt.isValid() && m_accountHistoryAt.secsTo(now()) < 600)) return;
+    askHelper({});
 }
 
-void AppModel::readAccountHistory(bool ask)
+void AppModel::signInToAccount(const QString& display)
 {
-    if (!m_signedIn || m_accountHistory == u"reading") return;
-    if (!ask && (m_accountHistory == u"none" || !m_settings->value("accountHistory").toBool() || (m_accountHistoryAt.isValid() && m_accountHistoryAt.secsTo(now()) < 600))) return;
-    const QString before = m_accountHistory;
+    if (m_signedIn && !display.isEmpty()) askHelper(display);
+}
+
+void AppModel::endAccountSignIn()
+{
+    if (m_accountHistory == u"ok") return;
+    ++m_accountCall; // its answer comes too late
+    m_accountHistory = u"sign-in"_s;
+    emit accountHistoryChanged();
+}
+
+void AppModel::askHelper(const QString& display)
+{
     m_accountHistory = u"reading"_s;
     emit accountHistoryChanged();
-    const int epoch = m_epoch;
-    auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(askHelper(ask ? u"SignIn"_s : u"Read"_s), ask ? 20 * 60000 : 60000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch] {
+    auto call = QDBusMessage::createMethodCall(u"app.kumori.Kumori.Account"_s, u"/"_s, u"app.kumori.Kumori.Account"_s, display.isEmpty() ? u"Read"_s : u"SignIn"_s);
+    if (!display.isEmpty()) call << display;
+    const int epoch = m_epoch, serial = ++m_accountCall;
+    auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, display.isEmpty() ? 60000 : 20 * 60000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch, serial] {
         w->deleteLater();
-        if (epoch != m_epoch) return;
+        if (epoch != m_epoch || serial != m_accountCall) return;
         const QDBusPendingReply<QString> r = *w;
         const J j = r.isError() ? J() : J::parse(r.value().toUtf8());
         const QString state = j["state"].string();
@@ -858,7 +871,7 @@ void AppModel::readAccountHistory(bool ask)
             m_historyChecked = true;
             emit historyChanged();
         }
-        m_accountHistory = state == u"ok" ? u"ok"_s : state == u"error" || r.isError() ? u"error"_s : u"sign-in"_s;
+        m_accountHistory = state == u"ok" || state == u"sign-in" ? state : u"error"_s;
         emit accountHistoryChanged();
     });
 }
@@ -875,7 +888,10 @@ void AppModel::findHelper()
     });
 }
 #else
-void AppModel::readAccountHistory(bool) {}
+void AppModel::readAccountHistory() {}
+void AppModel::signInToAccount(const QString&) {}
+void AppModel::endAccountSignIn() {}
+void AppModel::askHelper(const QString&) {}
 void AppModel::findHelper() {}
 #endif
 

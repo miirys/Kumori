@@ -187,7 +187,10 @@ public:
     Q_INVOKABLE kumori::Game gameTitled(const QString& title) const;
     // Playtime's summary: what was played in the last month, and its share of the month's time.
     Q_INVOKABLE QVariantMap playSummary() const;
-    Q_INVOKABLE void readAccountHistory(bool ask); // `ask` may show the sign-in
+    Q_INVOKABLE void readAccountHistory();
+    // The same, with NVIDIA's sign-in shown on the display named here.
+    Q_INVOKABLE void signInToAccount(const QString& display);
+    Q_INVOKABLE void endAccountSignIn();
     Q_INVOKABLE QString bestStream() const;
 
     // ---- For the player ----
@@ -288,6 +291,8 @@ private:
     PlayHistory m_history;
     bool m_historyChecked = false;
     void findHelper();
+    void askHelper(const QString& display);
+    int m_accountCall = 0;
     QString m_accountHistory = QStringLiteral("none");
     QDateTime m_accountHistoryAt;
 };

@@ -1,8 +1,8 @@
 import QtQuick
 import Kumori
 
-// What has been played with Kumori here, or on every device once the account's own list is in: the month at a glance, then day by day, or the games by
-// hours.
+// What has been played with Kumori here, or on every device once the account's own list is in: the
+// month at a glance, then day by day, or the games by hours.
 PanePage {
     id: page
     title: "Playtime"
@@ -12,7 +12,7 @@ PanePage {
     property string open
     readonly property int per: 6
     readonly property string list: App.model.accountHistory
-    Component.onCompleted: App.model.readAccountHistory(false)
+    Component.onCompleted: App.model.readAccountHistory()
     readonly property var days: App.model.playedDays
     // Whole days, until there are enough rows for a page.
     readonly property var dayPages: {
@@ -83,8 +83,17 @@ PanePage {
             value: ({ "sign-in": "Sign In", "reading": "Loading\u2026", "error": "Try Again" })[page.list] ?? ""
             chevron: page.list === "sign-in" || page.list === "error"
             told: !chevron
-            onClicked: App.model.readAccountHistory(true)
+            onClicked: signing.active = true
         }
+    }
+    Loader {
+        id: signing
+        parent: Nav.scopeRoot
+        anchors.fill: parent
+        active: false
+        z: 100
+        source: active ? "qrc:/qt/qml/Kumori/AccountSheet.qml" : ""
+        Connections { target: signing.item; function onClosed() { signing.active = false; } }
     }
     Segments {
         visible: page.all.length > 0

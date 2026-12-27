@@ -113,6 +113,7 @@ public:
     Q_INVOKABLE bool pointsAt(QQuickItem* item) const;
     Q_INVOKABLE void openLink(const QUrl& url);
     Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE void lendClipboard(QObject* screen); // to what is shown on a WaylandCompositor
     Q_INVOKABLE QString icon(const QString& name) const;
     Q_INVOKABLE QString iconFont(const QString& name) const;
     // Where the stream's picture is in the window, and the size the rig draws at.

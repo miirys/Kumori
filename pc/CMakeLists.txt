@@ -123,8 +123,8 @@ set(KUMORI_LIBRARIES ${USRSCTP_LIBRARY} kumori_input Qt6::Quick Qt6::Qml Qt6::Sv
     Qt6::WebSockets QCoro::Core QCoro::Network ${KEYCHAIN}
     SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::SSL OpenSSL::Crypto PkgConfig::SRTP PkgConfig::MEDIA PkgConfig::QR)
 if(UNIX AND NOT APPLE)
-    find_package(Qt6 REQUIRED COMPONENTS DBus)
-    list(APPEND KUMORI_LIBRARIES PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus
+    find_package(Qt6 REQUIRED COMPONENTS DBus WaylandCompositor)
+    list(APPEND KUMORI_LIBRARIES PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus Qt6::WaylandCompositor
         # That library keeps its state in globals, so the two copies must not find each other.
         -Wl,--exclude-libs,libusrsctp.a)
 endif()
