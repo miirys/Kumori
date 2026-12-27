@@ -1,10 +1,12 @@
 import CoreImage
 import SwiftUI
 import UIKit
+import simd
 
-// The living background behind Home, Library, Search and Settings: the art of the game that
-// has focus, blurred into soft glass, darkened so text on it stays readable, and drifting
-// very slowly. When focus rests on another game the new art blooms in over the old one.
+// The living background behind Home, Library, Search and Settings. With Dynamic Background on it
+// is the art of the game that has focus, frosted, darkened so text on it stays readable, and
+// drifting very slowly; when focus rests on another game the new art blooms in over the old one.
+// With it off, two soft lights of a warm grey wander over black.
 
 /// Which game's art the background shows. One per `MainView`; anything that puts focus on a
 /// game tells it, and only the background itself watches it, so moving focus redraws nothing
@@ -16,6 +18,10 @@ final class TVAmbient: ObservableObject {
     /// never fades in to an empty frame and then pops the art in. Nil if it couldn't load.
     private(set) var image: UIImage?
     private var pending: Task<Void, Never>?
+    /// Dynamic Background is on. Off, only which game has focus is kept, and nothing is frosted.
+    var frosts = true {
+        didSet { if frosts, !oldValue, image == nil { set(source) } }
+    }
 
     /// Show `source` once focus has rested on it for a moment, so flicking along a shelf
     /// doesn't strobe the whole screen, and once its picture is ready.
@@ -25,7 +31,7 @@ final class TVAmbient: ObservableObject {
         pending = Task { [weak self] in
             try? await Task.sleep(for: TVAmbient.dwell)
             guard !Task.isCancelled else { return }
-            let image = await TVAmbient.load(source)
+            let image = self?.frosts == true ? await TVAmbient.load(source) : nil
             guard !Task.isCancelled else { return }
             self?.image = image
             self?.source = source
@@ -38,7 +44,7 @@ final class TVAmbient: ObservableObject {
         pending?.cancel()
         guard source != self.source || needs(source) else { return }
         pending = Task { [weak self] in
-            let image = await TVAmbient.load(source)
+            let image = self?.frosts == true ? await TVAmbient.load(source) : nil
             guard !Task.isCancelled else { return }
             self?.image = image
             self?.source = source
@@ -47,7 +53,7 @@ final class TVAmbient: ObservableObject {
 
     /// `source` isn't up, or its picture couldn't load last time.
     private func needs(_ source: TVArtworkSource) -> Bool {
-        source != .missing && (source != self.source || image == nil)
+        source != .missing && (source != self.source || (frosts && image == nil))
     }
 
     /// Downloads (or reads from the shared cache), shrinks and frosts a picture, once, off
@@ -95,11 +101,15 @@ extension EnvironmentValues {
 /// The background itself. Put it behind the tab view, full bleed.
 ///
 /// A new game's art fades in on top of the old one, which stays fully drawn underneath until
-/// the new one has covered it. Fading one out while the other fades in would let the black
-/// canvas show through halfway, and the whole screen would dim and brighten on every move.
+/// the new one has covered it. Fading one out while the other fades in would let the ground
+/// show through halfway, and the whole screen would dim and brighten on every move.
 struct TVAmbientBackdrop: View {
     @ObservedObject var ambient: TVAmbient
-    /// A game's page covers all of it, so the drift holds still.
+    /// Dynamic Background: the art of the game with focus, rather than the lights.
+    var dynamic = true
+    /// Behind Settings it is held back, so long lists are read on something quiet.
+    var quiet = false
+    /// Nobody sees it: a game's page or a stream covers all of it, so it holds still.
     var covered = false
     @Environment(\.tvReduceMotion) private var reduced
     @Environment(\.tvReduceTransparency) private var opaque
@@ -107,15 +117,38 @@ struct TVAmbientBackdrop: View {
     /// The latest picture asked for while three were still on their way.
     @State private var waiting: AmbientLayer?
 
+    private var art: Bool { dynamic && !layers.isEmpty }
+
     var body: some View {
         ZStack {
             TVColor.canvas
             if !opaque {
-                ForEach(layers) { layer in
-                    if let image = layer.image {
-                        AmbientDrift(image: image, drifting: !reduced, held: covered)
-                            .modifier(AmbientFadeIn(duration: reduced ? 0.1 : Self.fade))
-                    }
+                AmbientLights(held: covered || art)
+                ZStack {
+                    if art { pictures.transition(.opacity) }
+                }
+                .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.9), value: art)
+            }
+            TVColor.canvas
+                .opacity(quiet ? 0.55 : 0)
+                .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.5), value: quiet)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        // Told by the picture, not by its game: a game whose picture couldn't load leaves the
+        // last one up, and its own comes in if a later try gets it.
+        .onAppear { if ambient.image != nil { add(ambient.source) } }
+        .onChange(of: ambient.image) { _, now in if now != nil { add(ambient.source) } }
+    }
+
+    private var pictures: some View {
+        ZStack {
+            TVColor.canvas
+            ForEach(layers) { layer in
+                if let image = layer.image {
+                    AmbientDrift(image: image, drifting: !reduced, held: covered)
+                        .modifier(AmbientFadeIn(duration: reduced ? 0.1 : Self.fade))
                 }
             }
             // The veil: dark enough that secondary text clears 4.5:1 on the brightest art,
@@ -128,17 +161,10 @@ struct TVAmbientBackdrop: View {
                 ],
                 startPoint: .top, endPoint: .bottom
             )
-            // A soft vignette, so the screen's edges sit back and the middle glows.
+            // The edges of the screen sit back.
             RadialGradient(colors: [.clear, .black.opacity(0.5)], center: .center,
                            startRadius: 360, endRadius: 1200)
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        // Told by the picture, not by its game: a game whose picture couldn't load leaves the
-        // last one up, and its own comes in if a later try gets it.
-        .onAppear { if ambient.image != nil { add(ambient.source) } }
-        .onChange(of: ambient.image) { _, now in if now != nil { add(ambient.source) } }
     }
 
     /// How long a new picture takes to cover the old one.
@@ -195,18 +221,63 @@ private struct AmbientFadeIn: ViewModifier {
     }
 }
 
-/// Frosts a picture the way the background used to live: filled into 480 × 270, blurred
-/// with its edges held (radius 14), and a touch more saturated.
+/// Two soft lights that wander over black and never come round to quite the same place. A few
+/// steps a second are enough: they are so soft that no single one can be seen.
+private struct AmbientLights: View {
+    let held: Bool
+    @Environment(\.tvReduceMotion) private var reduced
+    @State private var clock = AmbientClock()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: held || reduced)) { context in
+            let at = AmbientPath(seconds: held || reduced ? clock.seconds : clock.step(to: context.date))
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(Color.black)
+                    .colorEffect(ShaderLibrary.kumoriAmbient(.float2(geo.size), .float4(at.first.x, at.first.y, at.second.x, at.second.y),
+                                                             .float2(at.swell)))
+            }
+        }
+    }
+}
+
+/// Seconds the lights have moved. Time they were held still doesn't count, so they carry on
+/// from where they stopped.
+private final class AmbientClock {
+    private(set) var seconds: Double = 0
+    private var last: Date?
+
+    func step(to now: Date) -> Double {
+        seconds += min(0.1, max(0, last.map { now.timeIntervalSince($0) } ?? 0))
+        last = now
+        return seconds
+    }
+}
+
+/// Where the two lights are, over the screen, and how large.
+struct AmbientPath {
+    let first: CGPoint
+    let second: CGPoint
+    let swell: CGPoint
+
+    init(seconds t: Double) {
+        func wave(_ period: Double) -> Double { sin(2 * .pi * t / period) }
+        first = CGPoint(x: 0.47 + 0.17 * wave(29), y: 0.30 + 0.13 * wave(21))
+        second = CGPoint(x: 0.79 - 0.24 * wave(37), y: 0.54 - 0.2 * wave(26))
+        swell = CGPoint(x: 1 + 0.14 * wave(17), y: 1 + 0.2 * wave(19))
+    }
+}
+
+/// Frosts a picture: filled into 480 × 270, blurred until nothing in it is left standing, leaned
+/// towards its strongest colour, and held to the same dark as every other game's.
 enum AmbientFrost {
     /// The art is blurred at this size, then scaled up to cover the screen with room to drift.
     static let small = CGSize(width: 480, height: 270)
     static let cover: CGFloat = 4.4
+    private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     /// Blurred in the same encoded sRGB the screen's own blur works in, so the picture
     /// keeps the same light and dark as when it was blurred live.
-    private static let context: CIContext = {
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-        return CIContext(options: [.cacheIntermediates: false, .workingColorSpace: srgb, .outputColorSpace: srgb])
-    }()
+    private static let context = CIContext(options: [.cacheIntermediates: false, .workingColorSpace: space, .outputColorSpace: space])
 
     static func frost(_ picture: CGImage) -> UIImage? {
         let size = small
@@ -220,12 +291,75 @@ enum AmbientFrost {
         let dy = (scaled.extent.height - size.height) / 2 + scaled.extent.minY
         let target = CGRect(origin: .zero, size: size)
         let filled = scaled.transformed(by: CGAffineTransform(translationX: -dx, y: -dy)).cropped(to: target)
-        let blurred = filled.clampedToExtent()
-            .applyingGaussianBlur(sigma: 14)
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.05])
-            .cropped(to: target)
-        guard let out = context.createCGImage(blurred, from: target) else { return nil }
+        // Any narrower, and what was in the picture is left standing there as blots.
+        let blurred = filled.clampedToExtent().applyingGaussianBlur(sigma: 30).cropped(to: target)
+        let count = Int(size.width) * Int(size.height)
+        var sharp = [UInt8](repeating: 0, count: count * 4), soft = sharp
+        let row = Int(size.width) * 4
+        context.render(filled, toBitmap: &sharp, rowBytes: row, bounds: target, format: .RGBA8, colorSpace: space)
+        context.render(blurred, toBitmap: &soft, rowBytes: row, bounds: target, format: .RGBA8, colorSpace: space)
+        tone(&soft, hue: strongest(sharp))
+        guard let data = CFDataCreate(nil, soft, soft.count), let provider = CGDataProvider(data: data),
+              let out = CGImage(width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row,
+                                space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
         return UIImage(cgImage: out)
+    }
+
+    /// The strongest colour a picture has, at a brightness of one. Not the average: red beside
+    /// green turns to mud when it is this soft.
+    static func strongest(_ px: [UInt8]) -> SIMD3<Float> {
+        // One part for each twelfth of the colour wheel, and one for what has hardly any colour.
+        var parts = [SIMD4<Float>](repeating: .zero, count: 13)
+        for n in stride(from: 0, to: px.count, by: 4) {
+            let r = Float(px[n]) / 255, g = Float(px[n + 1]) / 255, b = Float(px[n + 2]) / 255
+            let most = max(r, g, b), chroma = most - min(r, g, b)
+            let weight: Float = chroma < 0.12 ? 0.02 : chroma * chroma
+            var part = 12
+            if chroma >= 0.12 {
+                var hue: Float = most == r ? (g - b) / chroma : most == g ? (b - r) / chroma + 2 : (r - g) / chroma + 4
+                if hue < 0 { hue += 6 }
+                part = min(11, Int(hue * 2))
+            }
+            parts[part] += SIMD4(r, g, b, 1) * weight
+        }
+        let own = parts.max { $0.w < $1.w } ?? .zero
+        let grey = 0.2126 * own.x + 0.7152 * own.y + 0.0722 * own.z
+        guard grey > 0.0001 else { return SIMD3(repeating: 1) }
+        return SIMD3(own.x, own.y, own.z) / grey
+    }
+
+    /// Leans every pixel towards one colour and holds the whole down to an even dark.
+    static func tone(_ px: inout [UInt8], hue: SIMD3<Float>) {
+        var planes = [SIMD3<Float>](repeating: .zero, count: px.count / 4)
+        var levels = [Int](repeating: 0, count: 256)
+        var sum: Float = 0
+        for i in planes.indices {
+            var v = SIMD3(Float(px[i * 4]), Float(px[i * 4 + 1]), Float(px[i * 4 + 2]))
+            let grey = 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z
+            v += (grey * hue - v) * 0.8
+            v = simd_max(SIMD3(repeating: 0), grey + (v - grey) * 0.72)
+            planes[i] = v
+            // One strong colour counts as bright whatever its grey says.
+            let y = max(grey, 0.55 * v.max())
+            sum += y
+            levels[min(255, max(0, Int(y)))] += 1
+        }
+        // All but a tenth of it is darker than this.
+        var high = 255, left = planes.count / 10
+        while high > 0 {
+            left -= levels[high]
+            if left <= 0 { break }
+            high -= 1
+        }
+        let mean = sum / Float(max(1, planes.count))
+        let level = min(1, 66 / max(mean, 1), 96 / max(Float(high), 1))
+        for i in planes.indices {
+            let v = planes[i] * level
+            px[i * 4] = UInt8(min(255, v.x.rounded()))
+            px[i * 4 + 1] = UInt8(min(255, v.y.rounded()))
+            px[i * 4 + 2] = UInt8(min(255, v.z.rounded()))
+        }
     }
 }
 

@@ -24,6 +24,8 @@ enum CatalogueFixtures {
         /// Milliseconds the artwork takes to "download".
         var artDelay = 0
         var screenshots = 0
+        /// Some games have no logo, and set their title instead.
+        var logo = true
     }
 
     /// The fixed clock everything is measured from: 19 Nov 2026, 18:00 UTC.
@@ -44,7 +46,7 @@ enum CatalogueFixtures {
         Entry(id: "fx-hollow-signal-xbox", title: "Hollow Signal", store: "XBOX", genres: ["HORROR"], art: 9, playedHoursAgo: nil),
         Entry(id: "fx-long-title", title: "The Extraordinarily Long Chronicle of the Lantern Keepers: Definitive Anniversary Edition",
               store: "GOG", genres: ["ROLE_PLAYING"], art: 5, playedHoursAgo: 120,
-              summary: "A title long enough to test every line limit in the app."),
+              summary: "A title long enough to test every line limit in the app.", logo: false),
         Entry(id: "fx-paper-moons", title: "Paper Moons", store: "EPIC", genres: ["PLATFORMER"], art: nil, playedHoursAgo: nil),
         Entry(id: "fx-saltmarsh", title: "Saltmarsh", store: "STEAM", genres: ["STRATEGY"], art: 7, playedHoursAgo: nil,
               summary: "Bright artwork, to check text and focus contrast over light pictures."),
@@ -55,7 +57,7 @@ enum CatalogueFixtures {
         Entry(id: "fx-moth-and-key", title: "Moth & Key", store: "GOG", genres: ["PUZZLE"], art: 14, playedHoursAgo: nil),
         Entry(id: "fx-late-art", title: "Slow Download", store: "STEAM", genres: ["ARCADE"], art: 18, playedHoursAgo: nil, artDelay: 1500),
         Entry(id: "fx-deep-current", title: "Deep Current", store: "XBOX", genres: ["ACTION"], art: 16, playedHoursAgo: nil),
-        Entry(id: "fx-pollen", title: "Pollen", store: "EPIC", genres: ["CASUAL"], art: 17, playedHoursAgo: nil),
+        Entry(id: "fx-pollen", title: "Pollen", store: "EPIC", genres: ["CASUAL"], art: 17, playedHoursAgo: nil, logo: false),
     ]
 
     /// Fourteen sessions, so the Playtime page has three pages, the last one short.
@@ -109,7 +111,8 @@ enum CatalogueFixtures {
         if let seed = e.art {
             let delay = e.artDelay > 0 ? "?delay=\(e.artDelay)" : ""
             let url = "fixture://art/\(seed)\(delay)"
-            var images = ["TV_BANNER": [url], "GAME_BOX_ART": [url], "MARQUEE_HERO_IMAGE": [url]]
+            var images = ["TV_BANNER": [url], "GAME_BOX_ART": [url], "HERO_IMAGE": [url]]
+            if e.logo { images["GAME_LOGO"] = ["fixture://logo/\(seed)?title=\(e.title.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")"] }
             if e.screenshots > 0 { images["SCREENSHOTS"] = (0..<e.screenshots).map { "fixture://art/\($0 + 20)" } }
             json["images"] = images
         }

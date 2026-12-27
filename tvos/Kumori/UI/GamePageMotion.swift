@@ -657,10 +657,10 @@ struct StagePush: ViewModifier {
             } else if motion.artVisible, !motion.sinks, let o = motion.originFrame, let f = sources?.sources[source]?.frame,
                       abs(f.midY - o.midY) < o.height / 2 {
                 // How many tiles away, in the same row.
-                let pitch = max(1, f.width + TVExpandingCard.gap)
+                let pitch = max(1, f.width + TVTokens.gutter)
                 let right = f.minX >= o.midX
                 let gap = right ? f.minX - o.maxX : o.minX - f.maxX
-                let d = 1 + max(0, ((gap - TVExpandingCard.gap) / pitch).rounded())
+                let d = 1 + max(0, ((gap - TVTokens.gutter) / pitch).rounded())
                 // A page fading out in place lets them back as it goes.
                 dx = (right ? 1 : -1) * 70 * clamp01(motion.g) * clamp01(motion.presence.x) / max(1, d * 0.7)
             }
@@ -683,14 +683,14 @@ struct StagePush: ViewModifier {
 struct TileRide: GeometryEffect {
     /// How far the picture is from the tile (0) to the full screen (1).
     var g: CGFloat
-    /// The tile as drawn, in the window. It sits against its layout box's leading edge.
+    /// The tile as drawn, in the window: up on its layout box's middle, by its rise.
     var tile: CGRect
 
     func effectValue(size: CGSize) -> ProjectionTransform {
         guard g != 0, tile.width > 0 else { return ProjectionTransform() }
         let screen = TVTokens.stage
         let k = 1 + g * (screen.width / tile.width - 1)
-        let cx = tile.width / 2, cy = size.height / 2
+        let cx = size.width / 2, cy = size.height / 2 - TVGameTile.rise
         let dx = g * (screen.width / 2 - tile.midX), dy = g * (screen.height / 2 - tile.midY)
         return ProjectionTransform(CGAffineTransform(translationX: cx + dx, y: cy + dy)
             .scaledBy(x: k, y: k).translatedBy(x: -cx, y: -cy))

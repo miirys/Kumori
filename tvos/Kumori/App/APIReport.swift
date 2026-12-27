@@ -239,6 +239,7 @@ struct APIReport {
             "idleEndMinutes": settings.idleMinutes,
             "audioLayout": settings.audioLayout.label,
             "mouseSensitivity": settings.mouseSensitivity,
+            "dynamicBackground": settings.dynamicBackground,
             "kumoriLink": KumoriLink.shared.box == nil ? "Off" : "On",
             // The store picked on a game's page, by game id.
             "storeChoice": settings.storeChoice,

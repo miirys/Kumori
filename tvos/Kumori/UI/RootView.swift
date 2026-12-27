@@ -240,11 +240,15 @@ private struct MainBackground: View {
     /// Settings is the tab on screen.
     let settings: Bool
     let motion: GamePageMotion
+    @EnvironmentObject private var choices: Settings
+    /// Off the screen under a stream.
+    @State private var away = false
 
     var body: some View {
-        TVAmbientBackdrop(ambient: ambient, covered: motion.covers)
-        // Settings sits on black with drifting light instead of a game's art.
-        TVGlowBackdrop(visible: settings, covered: motion.covers)
+        TVAmbientBackdrop(ambient: ambient, dynamic: choices.dynamicBackground, quiet: settings, covered: motion.covers || away)
+            .onAppear { away = false; ambient.frosts = choices.dynamicBackground }
+            .onDisappear { away = true }
+            .onChange(of: choices.dynamicBackground) { _, now in ambient.frosts = now }
     }
 }
 

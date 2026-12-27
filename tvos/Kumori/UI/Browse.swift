@@ -6,13 +6,13 @@ import SwiftUI
 extension Game {
     /// Landscape art for shelves.
     var tvArt: TVArtworkSource { TVArtworkSource(banner ?? hero) }
-    /// Portrait art for the library grid.
+    /// Portrait art.
     var tvPoster: TVArtworkSource { TVArtworkSource(boxArt ?? banner) }
     /// The widest picture, for full-screen backdrops: 3840 wide, pixel for pixel what an
     /// Apple TV 4K draws a page at. (2560 was upscaled half again and looked soft on a 4K TV.)
     var tvHero: TVArtworkSource { TVArtworkSource(hero ?? banner) }
-    /// The same picture at a card's size: a ninth of the pixels to fetch, decode and keep, so
-    /// a shelf of opening cards and the blurred background never wait on 4K art.
+    /// The same picture at a tile's size: a ninth of the pixels to fetch, decode and keep, so
+    /// a shelf of tiles and the blurred background never wait on 4K art.
     var tvHeroCard: TVArtworkSource {
         TVArtworkSource((hero ?? banner).map { $0.replacingOccurrences(of: "w=3840", with: "w=1280") })
     }
@@ -24,17 +24,19 @@ extension Game {
         })
     }
 
+    var tvLogo: URL? { logo.flatMap { URL(string: $0) } }
+
     /// "Action, Adventure"
     var metadataLine: String {
         genres.prefix(2).joined(separator: ", ")
     }
 }
 
-// MARK: Cards
+// MARK: Tiles
 
-/// A game as an expanding card: poster at rest, wide with its title and summary under focus.
+/// A game as a tile: its art and logo at rest, up with a few words about it under focus.
 /// Home, Library and Search all use it, so a game looks and moves the same everywhere.
-struct GameCard: View {
+struct GameTile: View {
     let game: Game
     let width: CGFloat
     /// Where its page grows from.
@@ -44,24 +46,20 @@ struct GameCard: View {
     @EnvironmentObject private var app: AppModel
 
     var body: some View {
-        TVExpandingCard(id: game.id, title: game.title, line: game.metadataLine, summary: game.summary,
-                        // The clean backdrop, not the banner: the card sets the title itself.
-                        poster: game.tvPoster, wide: game.tvHeroCard, width: width,
-                        running: app.session(for: game) != nil, backdrop: game.tvHeroCard,
-                        rowFocus: focus) { open(game, source) }
-            .tvZoomSource(source, art: game.tvHeroCard, lift: 1.04, anchor: .leading)
+        TVGameTile(id: game.id, title: game.title, line: game.metadataLine, summary: game.summary,
+                   art: game.tvHeroCard, logo: game.tvLogo, width: width,
+                   running: app.session(for: game) != nil, rowFocus: focus) { open(game, source) }
+            .tvZoomSource(source, art: game.tvHeroCard, lift: TVGameTile.lift, rise: TVGameTile.rise)
             .modifier(StagePush(source: source))
     }
 }
 
-/// Games cut into rows of cards, for Library and Search. Each row scrolls sideways on its
-/// own as a card opens, the way a Home shelf does.
+/// Games cut into rows of tiles, for Library and Search.
 struct GameRows: View {
     let games: [Game]
     /// Names the zoom sources: "library", "search".
     let place: String
     let open: (Game, String) -> Void
-    @Environment(\.tvLayout) private var layout
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private struct Row: Identifiable {
@@ -70,14 +68,14 @@ struct GameRows: View {
     }
 
     var body: some View {
-        let perRow = typeSize.isAccessibilitySize ? 4 : (typeSize > .large ? 5 : 7)
+        let perRow = TVTokens.columns(.landscape, at: typeSize)
         let rows = stride(from: 0, to: games.count, by: perRow).map {
             Row(id: $0, games: Array(games[$0..<min($0 + perRow, games.count)]))
         }
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
-                TVExpandingShelf(title: nil, items: row.games) { g, w, focus in
-                    GameCard(game: g, width: w, source: "\(place)|\(g.id)", focus: focus, open: open)
+                TVTileShelf(title: nil, items: row.games) { g, w, focus in
+                    GameTile(game: g, width: w, source: "\(place)|\(g.id)", focus: focus, open: open)
                 }
             }
         }
@@ -174,7 +172,7 @@ struct HomeView: View {
                     .focusSection()
                 }
                 // Made as they come near the screen. All at once, Home built and decoded
-                // eight cards for every shelf NVIDIA has before its first frame.
+                // a row of tiles for every shelf NVIDIA has before its first frame.
                 LazyVStack(alignment: .leading, spacing: TVTokens.section) {
                     if !running.isEmpty {
                         shelf("Also running", running)
@@ -183,8 +181,8 @@ struct HomeView: View {
                         shelf("Recently played", Array(recent.prefix(12)))
                     }
                     // By position: two shelves can share an ID or a title, and the same game
-                    // on both then gave two cards one zoom source, so a page could grow out
-                    // of the wrong card.
+                    // on both then gave two tiles one zoom source, so a page could grow out
+                    // of the wrong tile.
                     ForEach(Array(app.shelves.enumerated()), id: \.offset) { i, s in
                         shelf(s.title.isEmpty ? "More to play" : s.title, s.games, key: "\(i)")
                     }
@@ -264,8 +262,8 @@ struct HomeView: View {
     }
 
     private func shelf(_ title: String, _ games: [Game], key: String = "") -> some View {
-        TVExpandingShelf(title: title, items: games) { g, w, focus in
-            GameCard(game: g, width: w, source: "\(title)\(key)|\(g.id)", focus: focus, open: open)
+        TVTileShelf(title: title, items: games) { g, w, focus in
+            GameTile(game: g, width: w, source: "\(title)\(key)|\(g.id)", focus: focus, open: open)
         }
     }
 }

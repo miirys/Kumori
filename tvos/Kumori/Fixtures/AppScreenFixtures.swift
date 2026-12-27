@@ -91,7 +91,7 @@ struct AppScreenFixture: View {
     private static let membership = Membership(
         tier: "Ultimate",
         modes: [AllowedMode(width: 3840, height: 2160, fps: 120), AllowedMode(width: 2560, height: 1440, fps: 120)],
-        hoursLeft: 86, unlimited: false
+        hoursLeft: 86, hoursTotal: 115, unlimited: false
     )
 
     private static let regions = [

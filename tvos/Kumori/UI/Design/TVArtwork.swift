@@ -79,6 +79,9 @@ final class TVImageCache: @unchecked Sendable {
 
     func image(_ url: URL) -> UIImage? { images.object(forKey: url as NSURL) }
 
+    /// A picture's bytes, for something that makes its own picture out of them.
+    func bytes(_ url: URL) async -> Data? { await fetch(url) }
+
     /// Lets go of every decoded picture that isn't on screen. They come back from the disk.
     func trim() { images.removeAllObjects() }
 

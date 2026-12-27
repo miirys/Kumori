@@ -152,6 +152,22 @@ enum AudioLayout: String, CaseIterable {
     }
 }
 
+enum StatsCorner: String, CaseIterable {
+    case topRight, topLeft, bottomRight, bottomLeft
+
+    var label: String {
+        switch self {
+        case .topRight: return "Top right"
+        case .topLeft: return "Top left"
+        case .bottomRight: return "Bottom right"
+        case .bottomLeft: return "Bottom left"
+        }
+    }
+
+    var left: Bool { self == .topLeft || self == .bottomLeft }
+    var low: Bool { self == .bottomRight || self == .bottomLeft }
+}
+
 extension CaseIterable where Self: Equatable {
     /// The case after this one, wrapping round.
     var next: Self {
@@ -189,6 +205,27 @@ final class Settings: ObservableObject {
     /// Minutes without controller input before a stream's cloud session is ended, 0 for never.
     @Published var idleMinutes: Int { didSet { store.set(idleMinutes, forKey: "idleMinutes") } }
 
+    /// Whether a game keeps what was changed in its own settings for next time. Off, every
+    /// session starts with the settings NVIDIA recommends for it.
+    @Published var saveGameSettings: Bool { didSet { store.set(saveGameSettings, forKey: "saveGameSettings") } }
+
+    /// How strongly controllers rumble, as a percentage: full, half or off.
+    @Published var vibration: Int { didSet { store.set(vibration, forKey: "vibration") } }
+    static let vibrations = [(100, "Full"), (50, "Half"), (0, "Off")]
+
+    /// How far a stick moves before the game feels it, as a percentage of its travel.
+    @Published var deadZone: Int { didSet { store.set(deadZone, forKey: "deadZone") } }
+    static let deadZones = [0, 5, 10, 15, 20, 25]
+
+    /// Where on the picture the stats stand.
+    @Published var statsCorner: StatsCorner { didSet { store.set(statsCorner.rawValue, forKey: "statsCorner") } }
+
+    /// The filters over the picture and their profiles, as `FilterBook` writes them down.
+    var filters: Data? {
+        get { store.data(forKey: "filters") }
+        set { store.set(newValue, forKey: "filters") }
+    }
+
     /// The store each game launches from, by game id, when it is on more than one and the
     /// player picked one on the game page.
     @Published var storeChoice: [String: String] { didSet { store.set(storeChoice, forKey: "storeChoice") } }
@@ -214,6 +251,9 @@ final class Settings: ObservableObject {
 
     /// The sensitivities the picker steps through, as multiples of the default pointer speed.
     static let mouseSensitivities: [Double] = [0.35, 0.5, 0.7, 1.0, 1.3, 1.6, 2.0]
+
+    /// Whether the background matches the game being looked at. Off, two soft lights wander there.
+    @Published var dynamicBackground: Bool { didSet { store.set(dynamicBackground, forKey: "dynamicBackground") } }
 
     /// The mouse sensitivity as a percentage of the default, e.g. "70%".
     var mouseSensitivityLabel: String { "\(Int((mouseSensitivity * 100).rounded()))%" }
@@ -275,9 +315,14 @@ final class Settings: ObservableObject {
         showStats = store.bool(forKey: "stats")
         statsDetailed = store.bool(forKey: "statsDetailed")
         idleMinutes = (store.object(forKey: "idleMinutes") as? Int).flatMap { IdleClock.choices.contains($0) ? $0 : nil } ?? IdleClock.standard
+        saveGameSettings = store.object(forKey: "saveGameSettings") as? Bool ?? true
+        vibration = (store.object(forKey: "vibration") as? Int).flatMap { v in Self.vibrations.contains { $0.0 == v } ? v : nil } ?? 100
+        deadZone = (store.object(forKey: "deadZone") as? Int).flatMap { Self.deadZones.contains($0) ? $0 : nil } ?? 10
+        statsCorner = StatsCorner(rawValue: store.string(forKey: "statsCorner") ?? "") ?? .topRight
         audioLayout = AudioLayout(rawValue: store.string(forKey: "audioLayout") ?? "") ?? .auto
         storeChoice = store.dictionary(forKey: "storeChoice") as? [String: String] ?? [:]
         mouseSensitivity = (store.object(forKey: "mouseSensitivity") as? Double).flatMap { Self.mouseSensitivities.contains($0) ? $0 : nil } ?? 1.0
+        dynamicBackground = store.object(forKey: "dynamicBackground") as? Bool ?? true
         dlssModel = DlssModel(rawValue: store.string(forKey: "dlssModel") ?? "") ?? .game
         dlssQuality = DlssQuality(rawValue: store.string(forKey: "dlssQuality") ?? "") ?? .game
         dlssRays = store.bool(forKey: "dlssRays")
