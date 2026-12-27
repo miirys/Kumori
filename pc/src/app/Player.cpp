@@ -737,11 +737,10 @@ QVariantList Player::dlss() const
         if (!m_dlssAsked[model].toInt() && !m_session.dlss[model].toInt()) return;
         // In NVIDIA's numbers, where 2 is Preset A.
         const int n = m_session.dlss[model].toInt();
-        QString value = !n ? u"Not for this game"_s : n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
+        QString value = !n ? u"Not available"_s : n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
         // The rig only speaks up once the game uses DLSS.
-        if (n && !m_dlssState.isEmpty()) value += m_dlssState[active].toBool() ? u", on"_s : u", off"_s;
         const int times = m_dlssState[u"fgCurrentMultiplier"_s].toInt();
-        if (n && active == "fgOverrideActive"_L1 && times > 1) value += u", %1x"_s.arg(times);
+        if (n && !m_dlssState.isEmpty()) value += !m_dlssState[active].toBool() ? u", off"_s : active == "fgOverrideActive"_L1 && times > 1 ? u", %1x"_s.arg(times) : u", on"_s;
         out << QVariantMap{{u"name"_s, name}, {u"value"_s, value}};
     };
     add(u"Super Resolution"_s, "srModel"_L1, "srOverrideActive"_L1);

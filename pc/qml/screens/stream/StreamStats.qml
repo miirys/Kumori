@@ -48,7 +48,8 @@ Item {
     onKindChanged: keep()
     Component.onCompleted: keep()
     property size compact: Qt.size(250, 48)
-    property size detailed: Qt.size(320, 260)
+    property real listHeight: 260
+    readonly property size detailed: Qt.size(App.player.dlss.length > 0 ? 440 : 320, listHeight) // what DLSS has to say is longer
     readonly property size full: large ? detailed : compact
 
     Spring { id: come; to: stats.on ? 1 : 0; response: App.reduced ? 0.09 : stats.on ? 0.46 : 0.3; damping: stats.on && !App.reduced ? 0.82 : 1 }
@@ -158,8 +159,8 @@ Item {
                     y: 74
                     width: stats.detailed.width - 52
                     visible: bloom.value > 0.02
-                    onHeightChanged: stats.detailed = Qt.size(320, y + Math.ceil(height) + 20)
-                    Component.onCompleted: stats.detailed = Qt.size(320, y + Math.ceil(height) + 20)
+                    onHeightChanged: stats.listHeight = y + Math.ceil(height) + 20
+                    Component.onCompleted: stats.listHeight = y + Math.ceil(height) + 20
                     // The way here.
                     Fact { turn: 0; name: "Latency"; value: stats.n(stats.s.rttMs, 0, " ms"); level: stats.latency }
                     Fact { turn: 0; name: "Jitter"; value: stats.n(stats.s.jitterMs, 1, " ms") }
