@@ -91,12 +91,13 @@ public:
         while (!m_times.empty() && now - m_times.front() > Span) m_times.pop_front();
         return int(m_times.size()) >= Enough;
     }
-    // Whether another way can be taken now without getting in anyone's way: before a first touch,
-    // while the game loads, or with another window in front.
+    // Whether another way can be taken now without getting in anyone's way: before anyone plays,
+    // while the game loads, or with another window in front. The pointer that comes in with the first
+    // picture is nobody playing.
     bool free(double now, double touched, bool away) const
     {
         if (m_taken >= Most || (m_taken && now - m_at < Between)) return false;
-        return away ? now - touched >= Resting : touched <= m_began && now - m_began <= Settling;
+        return away ? now - touched >= Resting : touched < m_began + Resting && now - m_began >= Resting && now - m_began <= Settling;
     }
     void taken(double now)
     {

@@ -226,6 +226,8 @@ private slots:
 
         // Another way is only taken before a first touch, or behind another window.
         QVERIFY(r.free(430, 380, false));
+        QVERIFY(r.free(430, 402, false));
+        QVERIFY(!r.free(403, 402, false));
         QVERIFY(!r.free(430, 410, false));
         QVERIFY(!r.free(470, 380, false));
         QVERIFY(r.free(700, 690, true));

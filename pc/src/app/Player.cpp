@@ -618,7 +618,6 @@ void Player::goLive()
     m_health.reset();
     m_lowSaid = m_routeSaid = false;
     m_routeHealth.begin(m_clock.elapsed() / 1000.0);
-    if (m_input) m_inputSeen = m_input->lastActivityMs(); // the press on Play is not one in the game
     m_shortfallWords.clear();
     m_idle = IdleClock(m_settings->idleMinutes(), m_clock.elapsed() / 1000.0);
     note(u"playing"_s);
