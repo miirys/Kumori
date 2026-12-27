@@ -12,6 +12,7 @@ Item {
     property rect area: Qt.rect(0, 0, 0, 0)
     readonly property bool part: area.width > 0
     property real detail: 0.54 // of an area: the sharp copy's size against the stage
+    property int haze: 24 // how far the soft copy is out of focus, more where there are words under the glass
     property bool levels: true // smaller and smaller copies of that one, for reading it softer
     readonly property rect seen: part ? area : Qt.rect(0, 0, Theme.w, Theme.h)
     // The page may be laid out in the window's pixels.
@@ -32,7 +33,7 @@ Item {
         width: behind.coarse.width
         height: behind.coarse.height
         blurEnabled: true
-        blurMax: 24
+        blurMax: behind.haze
         blur: 1
         autoPaddingEnabled: false
     }

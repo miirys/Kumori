@@ -16,4 +16,17 @@
             e.classList.add("named");
         }
     }).observe(document, { childList: true, subtree: true });
+    // Where the page is, only while it moves. A bar of its own would push the page aside.
+    let bar, rest;
+    addEventListener("scroll", () => {
+        const e = document.scrollingElement, room = e.scrollHeight - innerHeight;
+        if (room < 1) return;
+        if (!bar?.isConnected) { bar = document.createElement("div"); bar.id = "kumori-bar"; document.body.append(bar); }
+        const height = Math.max(40, innerHeight * innerHeight / e.scrollHeight);
+        bar.style.height = height + "px";
+        bar.style.transform = `translateY(${e.scrollTop / room * (innerHeight - height)}px)`;
+        bar.classList.add("moving");
+        clearTimeout(rest);
+        rest = setTimeout(() => bar.classList.remove("moving"), 900);
+    }, { passive: true });
 })();

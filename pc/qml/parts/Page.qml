@@ -26,7 +26,7 @@ Item {
     readonly property bool carrying: current && visible && enabled && moving
     // Over the last of a scroll a card may answer a pointer that comes to it.
     readonly property bool quick: drag.active || Math.abs(scroll.speed) > 140
-    onCarryingChanged: Nav.scrolling = carrying
+    onCarryingChanged: { Nav.scrolling = carrying; App.watchScroll(carrying); }
     Component.onDestruction: if (carrying) Nav.scrolling = false
     onMostChanged: {
         if (scroll.value > most) jump(most);

@@ -44,7 +44,7 @@ FocusScope {
     }
 
     Swell { id: swell; onGone: sheet.closed() }
-    Behind { id: behind; page: Nav.page }
+    Behind { id: behind; page: Nav.page; haze: 64 }
     Shield { onOutside: sheet.leave() }
     TapHandler { acceptedButtons: Qt.BackButton; onTapped: sheet.leave() }
     Rectangle { anchors.fill: parent; color: "black"; opacity: (behind.clear ? 0.42 : 0.6) * swell.shown }

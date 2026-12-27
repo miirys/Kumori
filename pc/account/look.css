@@ -6,24 +6,24 @@
 body, body * { font-family: "Kumori Text", sans-serif !important; letter-spacing: 0 !important; }
 body, label, span, div, p, h1, h2, h3, li, mat-label { color: #fff !important; }
 html, body { overflow-x: hidden !important; }
-::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #ffffff40; border-radius: 3px; }
+::-webkit-scrollbar { display: none; }
+#kumori-bar { position: fixed; right: 0; top: 0; width: 4px; border-radius: 2px; background: #ffffff66 !important; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+#kumori-bar.moving { opacity: 1; transition-duration: 0.09s; }
 /* The page is just as sure of its own rules, so these say it with an id. */
 :root body:not(#_) {
     #main-header, .footer { display: none !important; }
     #page-content { background: transparent !important; padding: 0 !important; margin: 0 !important; min-height: 0 !important; }
     .box-container, .box-content, .section, .forms-container, .log-in, .form, .row, .form-group { width: 100% !important; max-width: none !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; }
-    .box-content { padding: 4px 6px 16px !important; box-sizing: border-box !important; }
+    .box-content { padding: 4px 6px 0 !important; box-sizing: border-box !important; }
     .navigation.v2, .navigation.v2 * { height: auto !important; text-align: left !important; justify-content: flex-start !important; padding: 0 !important; margin: 0 !important; }
     #page_new_title, #page_new_title * { font-family: "Kumori Display", "Kumori Text", sans-serif !important; font-size: 31px !important; font-weight: 700 !important; line-height: 38px !important; white-space: normal !important; }
-    .hint-title { margin: 6px 0 20px !important; padding: 0 !important; }
+    .hint-title { margin: 6px 0 18px !important; padding: 0 !important; }
     .hint-title, .hint-title * { text-align: left !important; color: #ffffffb3 !important; font-size: 16px !important; font-weight: 400 !important; line-height: 22px !important; }
     .navigation.v2, .hint-title, form, router-outlet, signin-identifier, nv-third-party-login, .body-text { padding: 0 !important; }
     form, .body-text { margin: 0 !important; width: 100% !important; max-width: none !important; }
 
     /* Fields */
-    .mat-mdc-form-field { display: block !important; width: 100% !important; margin: 0 0 12px !important; }
+    .mat-mdc-form-field { display: block !important; width: 100% !important; margin: 0 !important; }
     .mat-mdc-text-field-wrapper.mdc-text-field { display: flex !important; align-items: center !important; height: 54px !important; min-height: 0 !important; padding: 0 18px !important; border: 0 !important; border-radius: 16px !important; background-color: #ffffff1a !important; overflow: hidden !important; }
     .mat-mdc-text-field-wrapper.mdc-text-field:focus-within { background-color: #ffffff2e !important; }
     .mat-mdc-form-field-flex { display: flex !important; align-items: center !important; width: 100% !important; height: 54px !important; padding: 0 !important; }
@@ -35,13 +35,15 @@ html, body { overflow-x: hidden !important; }
     label.mdc-floating-label { position: absolute !important; top: 50% !important; left: 0 !important; transform: translateY(-50%) !important; transition: none !important; }
     label.mdc-floating-label, label.mdc-floating-label * { font-size: 17px !important; line-height: 24px !important; color: #ffffff80 !important; }
     label.mdc-floating-label--float-above, .mat-mdc-form-field-infix:has(input[placeholder]:not([placeholder=""])) label.mdc-floating-label { opacity: 0 !important; }
-    .mat-mdc-form-field-subscript-wrapper { margin-top: 4px !important; }
+    /* What is wrong has its place kept free, so the page stays put when it comes. */
+    .mat-mdc-form-field-subscript-wrapper { display: block !important; min-height: 30px !important; margin: 0 !important; padding: 4px 0 6px !important; box-sizing: border-box !important; }
+    .mat-mdc-form-field-flex::before, .mat-mdc-form-field-flex::after { display: none !important; }
     .mat-mdc-form-field-hint-wrapper, .mat-mdc-form-field-error-wrapper { position: static !important; padding: 0 2px !important; }
-    .mat-mdc-form-field-subscript-wrapper:not(:has(mat-error, .mat-mdc-form-field-error, mat-hint)), .clearfix:empty { display: none !important; }
+    .clearfix:empty { display: none !important; }
     .subscript-error, .subscript-error *, .mat-mdc-form-field-error, .mat-mdc-form-field-error *, .error, .text-danger { color: #ff8a80 !important; font-size: 14px !important; text-align: left !important; }
 
     /* Stay logged in */
-    .mat-mdc-checkbox { display: block !important; margin: 0 0 14px !important; }
+    .mat-mdc-checkbox { display: block !important; margin: 0 0 12px !important; }
     .mat-internal-form-field { display: flex !important; align-items: center !important; gap: 10px !important; margin: 0 !important; }
     .mdc-checkbox { flex: none !important; width: 22px !important; height: 22px !important; padding: 0 !important; margin: 0 !important; }
     .mdc-checkbox__background { top: 0 !important; left: 0 !important; width: 22px !important; height: 22px !important; border: 0 !important; border-radius: 7px !important; background-color: #ffffff2e !important; }
@@ -59,7 +61,7 @@ html, body { overflow-x: hidden !important; }
     button.btn:disabled * { color: #ffffff66 !important; }
     button.alt-btn, button.secondary-btn { background-color: #ffffff1a !important; }
     button.alt-btn *, button.secondary-btn * { color: #fff !important; }
-    .third-party-options-splitter { height: auto !important; margin: 8px 0 12px !important; padding: 0 !important; border: 0 !important; }
+    .third-party-options-splitter { height: auto !important; margin: 4px 0 10px !important; padding: 0 !important; border: 0 !important; }
     .third-party-options-splitter * { position: static !important; width: auto !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; text-align: center !important; font-size: 14px !important; line-height: 20px !important; color: #ffffff80 !important; }
     .third-party-options-splitter::before, .third-party-options-splitter::after, .third-party-options-splitter *::before, .third-party-options-splitter *::after { display: none !important; }
 

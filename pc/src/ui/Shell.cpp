@@ -261,11 +261,27 @@ void Shell::catchUp()
     m_model.cameBack();
 }
 
-// One line in the log for each return: whether the frames after it came in time.
+// One line in the log for each return and each scroll: whether the frames came in time.
 void Shell::watchReturn(qint64 away)
 {
-    if (m_return.on || away < 200) return;
-    const bool live = m_player.phase() == Player::Phase::Live;
+    if (away < 200 || !watch(m_player.phase() == Player::Phase::Live)) return;
+    QTimer::singleShot(1500, this, [this, away] { report(u"back in %1 after %2 s"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(away) / 1000, 0, 'f', 1)); });
+}
+
+void Shell::watchScroll(bool on)
+{
+    if (!m_window || m_player.active()) return;
+    if (on) {
+        if (!m_return.on) m_scrolls = watch(false);
+    } else if (std::exchange(m_scrolls, false)) {
+        report(u"scrolled%1%2"_s.arg(m_window->visibility() == QWindow::FullScreen ? u""_s : u" in a window"_s, m_model.sessions().isEmpty() ? u""_s : u" with a game left running"_s));
+    }
+}
+
+bool Shell::watch(bool live)
+{
+    if (m_return.on && !m_scrolls) return false;
+    m_scrolls = false;
     // A game may run slower than was asked for, so its pictures are held to their own step.
     const double refresh = 1000 / std::max(24.0, m_window->screen() ? m_window->screen()->refreshRate() : 60);
     const double step = live ? std::max(refresh, m_player.feed()->stepMs()) : refresh;
@@ -278,23 +294,25 @@ void Shell::watchReturn(qint64 away)
         m_return.moved = false;
         m_return.frames = m_return.missed = 0;
         m_return.worst = 0;
-        m_return.away = away;
     }
     m_return.live = live;
     m_return.moves = false;
     m_return.late = qint64(step * 1.5e6);
     m_return.on = true;
-    QTimer::singleShot(1500, this, [this] {
-        m_return.on = false;
-        std::scoped_lock hold(m_return.lock);
-        if (!m_return.frames) return;
-        // Between frames it waits for the desktop to ask for one, or in a stream for a picture.
-        static constexpr std::array names{"between frames", "sync", "drawing", "swap"};
-        const auto slowest = std::ranges::max_element(m_return.slowest) - m_return.slowest.begin();
-        const QString why = m_return.missed ? u", mostly %1"_s.arg(QLatin1StringView(names[std::size_t(slowest)])) : QString();
-        const QString skipped = m_return.live ? u", %1 pictures skipped"_s.arg(m_player.feed()->dropped() - m_return.dropped) : QString();
-        qCInfo(framesLog).noquote() << u"back in %1 after %2 s: worst gap %3 ms, %4 of %5 late%6%7"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(m_return.away) / 1000, 0, 'f', 1).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped);
-    });
+    return true;
+}
+
+void Shell::report(const QString& what)
+{
+    if (!m_return.on.exchange(false)) return;
+    std::scoped_lock hold(m_return.lock);
+    if (m_return.frames < 10) return;
+    // Between frames it waits for the desktop to ask for one, or in a stream for a picture.
+    static constexpr std::array names{"between frames", "sync", "drawing", "swap"};
+    const auto slowest = std::ranges::max_element(m_return.slowest) - m_return.slowest.begin();
+    const QString why = m_return.missed ? u", mostly %1"_s.arg(QLatin1StringView(names[std::size_t(slowest)])) : QString();
+    const QString skipped = m_return.live ? u", %1 pictures skipped"_s.arg(m_player.feed()->dropped() - m_return.dropped) : QString();
+    qCInfo(framesLog).noquote() << u"%1: worst gap %2 ms, %3 of %4 late%5%6"_s.arg(what).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped);
 }
 
 // On the render thread, at the end of each part of a frame.

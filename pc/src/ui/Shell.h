@@ -113,6 +113,7 @@ public:
     Q_INVOKABLE bool pointsAt(QQuickItem* item) const;
     Q_INVOKABLE void openLink(const QUrl& url);
     Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE void watchScroll(bool on); // a page has set off, or has come to rest
     Q_INVOKABLE void lendClipboard(QObject* screen); // to what is shown on a WaylandCompositor
     Q_INVOKABLE QString icon(const QString& name) const;
     Q_INVOKABLE QString iconFont(const QString& name) const;
@@ -158,6 +159,8 @@ private:
     void checkView();
     void catchUp();
     void watchReturn(qint64 away);
+    bool watch(bool live);
+    void report(const QString& what);
     void swapped();
     enum Part { Between, Sync, Draw, Swap };
     void reached(Part part);
@@ -182,6 +185,7 @@ private:
     QElapsedTimer m_moved;
     QTimer m_slowed, m_still;
     QString m_startPage, m_windowed;
+    bool m_scrolls = false; // what is watched is a scroll
     // Coming back from another window or desktop.
     QElapsedTimer m_left;
     bool m_shown = false, m_hidden = false;
@@ -196,7 +200,7 @@ private:
         std::array<qint64, 4> parts{}, slowest{}; // of this frame, and of the late ones together
         bool moved = false;
         int frames = 0, missed = 0;
-        qint64 worst = 0, away = 0;
+        qint64 worst = 0;
         qint64 shown = 0, dropped = 0; // the stream's totals
     } m_return;
 };
