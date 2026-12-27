@@ -161,23 +161,19 @@ Item {
                     visible: bloom.value > 0.02
                     onHeightChanged: stats.listHeight = y + Math.ceil(height) + 20
                     Component.onCompleted: stats.listHeight = y + Math.ceil(height) + 20
-                    // The way here.
+                    // How it feels.
                     Fact { turn: 0; name: "Latency"; value: stats.n(stats.s.rttMs, 0, " ms"); level: stats.latency }
-                    Fact { turn: 0; name: "Jitter"; value: stats.n(stats.s.jitterMs, 1, " ms") }
-                    Fact { turn: 1; name: "Packet Loss"; value: stats.lost; level: stats.loss }
-                    Fact { turn: 1; name: "Bitrate"; value: stats.n(stats.s.mbps, 1, " Mbps") }
+                    Fact { turn: 0; name: "Packet Loss"; value: stats.lost; level: stats.loss }
+                    Fact { turn: 1; name: "Decoding"; value: stats.n(stats.s.decodeMs, 0, " ms"); level: stats.decode; visible: level > 0 }
                     Item { width: 1; height: 12 }
-                    // What is made of it.
+                    // What it is.
                     Fact { turn: 2; name: "Resolution"; value: stats.s.width > 0 ? stats.s.width + " \u00d7 " + stats.s.height : "\u2013" }
-                    Fact { turn: 2; name: "Codec"; value: stats.s.codec || "\u2013" }
-                    Fact { turn: 3; name: "Decoding"; value: stats.n(stats.s.decodeMs, 1, " ms"); level: stats.decode }
-                    Fact { turn: 3; name: "Frames Dropped"; value: stats.n(stats.s.dropped, 0) }
-                    Item { visible: App.player.rig !== ""; width: 1; height: 12 }
-                    Fact { turn: 4; name: "Rig"; value: App.player.rig; visible: value !== "" }
+                    Fact { turn: 2; name: "Bitrate"; value: stats.n(stats.s.mbps, 0, " Mbps") }
+                    Fact { turn: 3; name: "Rig"; value: App.player.rig; visible: value !== "" }
                     Item { visible: App.player.dlss.length > 0; width: 1; height: 12 }
                     Repeater {
                         model: App.player.dlss.length
-                        Fact { required property int index; readonly property var about: App.player.dlss[index] ?? ({}); turn: 5; name: about.name ?? ""; value: about.value ?? "" }
+                        Fact { required property int index; readonly property var about: App.player.dlss[index] ?? ({}); turn: 4; name: about.name ?? ""; value: about.value ?? "" }
                     }
                     Words {
                         visible: text !== ""

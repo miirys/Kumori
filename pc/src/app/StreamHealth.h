@@ -74,6 +74,7 @@ class RouteHealth {
 public:
     static constexpr double Span = 60, Settling = 60, Resting = 5, Between = 300;
     static constexpr int Enough = 6, Most = 2;
+    static constexpr int Quiet = FrameHealth::Quiet; // the same time without a word
 
     // A new stream, which is a new way. What was done about the ones before still counts.
     void begin(double now)

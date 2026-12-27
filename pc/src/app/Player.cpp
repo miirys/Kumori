@@ -733,19 +733,25 @@ void Player::heardFromRig(const QJsonObject& message)
 QVariantList Player::dlss() const
 {
     QVariantList out;
+    bool left = false;
     const auto add = [&](const QString& name, QLatin1StringView model, QLatin1StringView active) {
         if (!m_dlssAsked[model].toInt() && !m_session.dlss[model].toInt()) return;
         // In NVIDIA's numbers, where 2 is Preset A.
         const int n = m_session.dlss[model].toInt();
-        QString value = !n ? u"Not available"_s : n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
+        if (!n) {
+            left = true;
+            return;
+        }
+        QString value = n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
         // The rig only speaks up once the game uses DLSS.
         const int times = m_dlssState[u"fgCurrentMultiplier"_s].toInt();
-        if (n && !m_dlssState.isEmpty()) value += !m_dlssState[active].toBool() ? u", off"_s : active == "fgOverrideActive"_L1 && times > 1 ? u", %1x"_s.arg(times) : u", on"_s;
+        if (!m_dlssState.isEmpty()) value += !m_dlssState[active].toBool() ? u", off"_s : active == "fgOverrideActive"_L1 && times > 1 ? u", %1x"_s.arg(times) : u", on"_s;
         out << QVariantMap{{u"name"_s, name}, {u"value"_s, value}};
     };
     add(u"Super Resolution"_s, "srModel"_L1, "srOverrideActive"_L1);
     add(u"Ray Reconstruction"_s, "rrModel"_L1, "rrOverrideActive"_L1);
     add(u"Frame Generation"_s, "fgModel"_L1, "fgOverrideActive"_L1);
+    if (out.isEmpty() && left) out << QVariantMap{{u"name"_s, u"DLSS"_s}, {u"value"_s, u"Not available"_s}};
     return out;
 }
 
@@ -943,7 +949,7 @@ bool Player::judgeRoute(double now)
         renew();
         return true;
     }
-    if (!std::exchange(m_routeSaid, true)) {
+    if (m_playingSince.secsTo(QDateTime::currentDateTimeUtc()) >= RouteHealth::Quiet && !std::exchange(m_routeSaid, true)) {
         note(u"losing packets"_s);
         emit notice(u"High packet loss. Try Reconnect in the menu"_s);
     }
