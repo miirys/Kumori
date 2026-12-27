@@ -111,7 +111,7 @@ void Spring::setTo(double v)
         return;
     }
     if (v == m_spring.target) return;
-    m_tail = 0;
+    m_tail = 0, m_held = false;
     aim(v);
 }
 
@@ -125,7 +125,7 @@ void Spring::aim(double v)
 
 void Spring::snap(double v)
 {
-    m_started = true;
+    m_started = true, m_held = false;
     const bool target = v != m_spring.target, value = v != m_spring.x;
     m_spring.snap(v);
     if (target) emit toChanged();
@@ -171,18 +171,26 @@ void Spring::wheel(double notches, double step, double most, double grain)
     double to = std::clamp((turned ? m_spring.x : m_spring.target) + by, 0.0, most);
     if (grain > 0) to = std::min(std::round(to / grain), std::floor(most / grain + 1e-6)) * grain;
     if (Frames::reduced) return snap(to);
+    m_held = false;
     aim(to);
     if (std::abs(notches) >= 0.5) m_tail = glideOnce + (glideOn - glideOnce) * std::clamp(std::abs(m_turned) - 1, 0.0, 1.0);
     else if (notches != 0 || m_tail == 0) m_tail = glideFine;
 }
 
-void Spring::follow(double v)
+// A touchpad tells where the finger is about half as often as a fast display shows a picture. Put
+// there each time, a page would stand still in every other one, so it is drawn after the finger.
+static constexpr double handResponse = 0.05;
+
+void Spring::follow(double by, double most)
 {
     const double dt = m_followed.isValid() ? double(m_followed.nsecsElapsed()) / 1e9 : 1;
     m_followed.start();
+    const double from = m_held ? m_spring.target : m_spring.x, to = std::clamp(from + by, 0.0, most);
     const double keep = dt > 0.1 ? 0 : std::exp(-dt / 0.03);
-    m_hand = dt > 0.1 ? 0 : m_hand * keep + (v - m_spring.x) / std::max(dt, 0.001) * (1 - keep);
-    snap(v);
+    m_hand = dt > 0.1 ? 0 : m_hand * keep + (to - from) / std::max(dt, 0.001) * (1 - keep);
+    if (Frames::reduced) return snap(to);
+    m_tail = 0, m_held = true;
+    aim(to);
 }
 
 void Spring::release(double most, double grain)
@@ -192,7 +200,7 @@ void Spring::release(double most, double grain)
     double to = std::clamp(m_spring.x + m_hand / coastTail, 0.0, most);
     if (grain > 0) to = std::min(std::round(to / grain), std::floor(most / grain)) * grain;
     m_spring.v = m_hand;
-    m_hand = 0;
+    m_hand = 0, m_held = false;
     aim(to);
     m_tail = coastTail;
 }
@@ -210,6 +218,7 @@ bool Spring::frame(double dt)
 {
     if (Frames::reduced) m_spring.set(0.09, 1);
     else if (m_tail > 0) m_spring.glide(glideStart, m_tail);
+    else if (m_held) m_spring.set(handResponse, 1);
     else m_spring.set(m_response, m_damping);
     const double before = m_spring.x;
     if (m_bounded) {

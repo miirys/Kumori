@@ -302,7 +302,7 @@ Item {
     function push(e) {
         const end = Math.max(0, rest - room);
         const d = e.angleDelta.x || e.angleDelta.y;
-        if (e.pixelDelta.x !== 0) { slide.snap(Math.max(0, Math.min(end, slide.value - e.pixelDelta.x / Theme.unit))); gather.restart(); }
+        if (e.pixelDelta.x !== 0) { slide.follow(-e.pixelDelta.x / Theme.unit, end); gather.restart(); }
         else if (d) { slide.wheel(-d / 120, pitch, end); gather.restart(); }
     }
 
