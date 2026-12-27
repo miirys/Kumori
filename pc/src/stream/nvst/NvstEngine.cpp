@@ -460,6 +460,7 @@ StreamStats NvstEngine::stats()
 void NvstEngine::takeDown()
 {
     m_link->attach(nullptr);
+    m_race.reset(); // its sockets are of no use to the next try
     if (!m_run) return;
     // It waits for the stream's threads, so it is not done on the interface's.
     m_down = QtConcurrent::run([run = m_run.release(), before = m_down]() mutable {
