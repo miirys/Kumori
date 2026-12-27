@@ -64,7 +64,7 @@ Item {
     }
     // Finishing one at once holds up everything, so it is only for one that takes far too long.
     Timer { id: late; interval: 900; onTriggered: browse.hurry = true }
-    Timer { interval: 8; repeat: true; running: late.running; onTriggered: App.make(5) }
+    Timer { interval: 4; repeat: true; running: late.running; onTriggered: App.make(2) } // no more at a time than fits beside a frame
 
     Connections {
         target: Nav
@@ -167,6 +167,7 @@ Item {
 
             // Drawn once, unseen, so that the first change of tab does not wait for its shader.
             Turn { width: 1; height: 1; source: copy; carry: Carry { Component.onCompleted: put(0, 0, 1) } }
+            Ride { visible: Nav.opening; link: ({ blur: 1, opacity: 0.5, scaleX: 1, scaleY: 1, dy: 0 }); Words { text: "K" } } // and the first game's page not for this
 
             Repeater {
                 id: pages
@@ -319,7 +320,7 @@ Item {
         sourceComponent: PictureCrop { onClosed: Profile.leave() }
     }
 
-    GameStage { id: picture; anchors.fill: parent; game: browse.game; motion: growth; visible: growth.artVisible && browse.game !== null }
+    GameStage { id: picture; anchors.fill: parent; game: browse.game; motion: growth; visible: growth.artVisible && browse.game !== null || first }
     Loader {
         id: gamePage
         active: false

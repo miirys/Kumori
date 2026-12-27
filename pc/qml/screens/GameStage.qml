@@ -18,15 +18,17 @@ Item {
     // the words. Going, the words leave first. Two pages' words are never seen together.
     readonly property real shown: Math.max(0, Math.min(1, motion.presence / 0.55))
     readonly property real spoken: { const t = Math.max(0, Math.min(1, (motion.presence - 0.45) / 0.55)); return t * t * (3 - 2 * t); }
-    readonly property rect at: fromTile
+    readonly property rect at: first ? Qt.rect(0, 0, 1, 1) : fromTile
         ? Qt.rect(mix(tile.x, 0), mix(tile.y, 0), mix(tile.width, width), mix(tile.height, height))
         : Qt.rect(0, 0, width, height)
     // What the first screen's words are drawn at, inside the picture.
     readonly property real k: fromTile ? mix(tile.width / width, 1) : 1
     function mix(a, b) { return a + (b - a) * g; }
 
-    visible: motion.artVisible
-    opacity: motion.sinkOpacity
+    // Drawn once under the opening, a point large, or the first page to open waits for its shader.
+    readonly property bool first: !motion.artVisible && Nav.opening
+    visible: motion.artVisible || first
+    opacity: first ? 1 : motion.sinkOpacity
 
     Rectangle { anchors.fill: parent; color: "black"; opacity: stage.g1 * stage.shown }
 
@@ -44,7 +46,7 @@ Item {
         y: stage.at.y
         width: Math.max(1, stage.at.width)
         height: Math.max(1, stage.at.height)
-        opacity: stage.fromTile || stage.motion.sinks ? stage.shown * stage.motion.cover : Math.min(stage.shown, stage.g * 1.5)
+        opacity: stage.first ? 1 : stage.fromTile || stage.motion.sinks ? stage.shown * stage.motion.cover : Math.min(stage.shown, stage.g * 1.5)
         fragmentShader: "qrc:/shaders/page.frag.qsb"
         readonly property size size: Qt.size(width, height)
         readonly property real radius: stage.fromTile ? Theme.artRadius * 1.04 * (1 - stage.g1) : 0
@@ -69,6 +71,40 @@ Item {
         // Home's banner is darker than an open page's picture, and it starts out as that.
         readonly property real scrim: stage.motion.sinks ? 1 - stage.g1 : 0
         readonly property real keep: stage.motion.sinks ? stage.motion.sinkCover : 1
+        readonly property vector4d part: Qt.vector4d(0, 0, 1, 1)
+
+        // As far as it hides what is under it, all of that is not drawn: the page it grows over costs
+        // the graphics card as much as this does.
+        ShaderEffect {
+            readonly property vector4d part: {
+                const x = picture.radius > 0 ? 1 / picture.width : 0, y = picture.radius / picture.height;
+                return Qt.vector4d(x, y, 1 - 2 * x, (picture.keep < 1 ? 0.5 : 1 - y) - y);
+            }
+            x: part.x * picture.width
+            y: part.y * picture.height
+            width: part.z * picture.width
+            height: part.w * picture.height
+            visible: picture.opacity === 1 && stage.opacity === 1 && part.w > 0 && (picture.tileAspect > 0 || picture.heroAspect > 0 && picture.heroAmount === 1)
+            blending: false
+            fragmentShader: picture.fragmentShader
+            readonly property size size: picture.size
+            readonly property real radius: picture.radius
+            readonly property variant tile: picture.tile
+            readonly property variant hero: picture.hero
+            readonly property real tileAspect: picture.tileAspect
+            readonly property real heroAspect: picture.heroAspect
+            readonly property real held: picture.held
+            readonly property real heroAmount: picture.heroAmount
+            readonly property real blurred: picture.blurred
+            readonly property real calm: picture.calm
+            readonly property real grow: picture.grow
+            readonly property real dim: picture.dim
+            readonly property real zoom: picture.zoom
+            readonly property real rise: picture.rise
+            readonly property real lean: picture.lean
+            readonly property real scrim: picture.scrim
+            readonly property real keep: picture.keep
+        }
     }
     // The tile's own picture is there from the first frame; the full one covers it when it is in.
     Image {
