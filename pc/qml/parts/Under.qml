@@ -11,9 +11,10 @@ ShaderEffectSource {
     property bool strip: sourceRect.width > 0 // only a part of a page that moves under it
     visible: false
     live: true
-    // The strip under the tabs would draw the moving page a second time.
+    // The strip under the tabs would draw a page that opens a second time. While one scrolls it has to
+    // keep up, or the glass shows what is long gone and jumps when the page stops.
     Binding on live {
-        when: copy.strip && (Nav.scrolling || (Nav.motion && Nav.motion.artVisible) || App.player.active)
+        when: copy.strip && ((Nav.motion && Nav.motion.artVisible) || App.player.active)
         value: false
     }
     smooth: true
