@@ -108,9 +108,10 @@ Item {
         Item {
             width: parent.width
             height: leaving.y + rail.each
-            // One patch stays on the category that is open, a fainter one goes along with the pointer.
-            Glide { target: rows.made > settings.category ? rows.itemAt(settings.category).line : null; inset: 0; radius: 18; strength: 0.09 }
-            Glide { target: rail.under; inset: 0; radius: 18; strength: 0.06 }
+            // One patch stays on the category that is open, a fainter one goes along with the pointer
+            // and into the first where they meet.
+            Glide { id: stays; seeks: false; target: rows.made > settings.category ? rows.itemAt(settings.category).line : null; inset: 0; radius: 18; strength: 0.09 }
+            Glide { on: App.mouse || leaving.lit; other: stays.shape; inset: 0; radius: 18; strength: 0.06 }
             Column {
                 id: list
                 width: parent.width
@@ -139,7 +140,6 @@ Item {
                             title: spot.about.title
                             icon: spot.about.icon
                             selected: spot.index === settings.category
-                            onHoveredChanged: if (hovered) rail.under = name; else if (rail.under === name) rail.under = null
                             onPicked: settings.show(spot.index)
                             onClicked: { settings.show(spot.index); if (!App.mouse && settings.front) App.enter(settings.front); }
                         }
@@ -148,13 +148,11 @@ Item {
             }
             RailRow {
                 id: leaving
-                readonly property bool over: hovered && App.mouse || lit
                 y: who.y + who.height + 14
                 width: parent.width
                 title: "Sign Out"
                 icon: "sign-out"
                 danger: true
-                onOverChanged: if (over) rail.under = leaving; else if (rail.under === leaving) rail.under = null
                 onClicked: settings.signOut()
             }
             // In line with the icons and with where the rows end.
@@ -175,7 +173,6 @@ Item {
                 }
             }
         }
-        property Item under: null
     }
 
     Item {
@@ -238,10 +235,11 @@ Item {
         landing: selected
         height: rail.each
         followsPointer: false
+        readonly property bool glides: true
         scale: App.reduced ? 1 : 1 - 0.02 * push.value
         Spring { id: push; to: row.pressed && App.mouse ? 1 : 0; response: 0.22; damping: 0.8 }
         onActiveFocusChanged: if (activeFocus && !App.mouse) picked()
-        Spring { id: chosen; to: row.selected || row.hovered && App.mouse || row.danger && row.lit ? 1 : 0; response: App.reduced ? 0.09 : 0.3; damping: 1 }
+        Spring { id: chosen; to: row.selected || row.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.3; damping: 1 }
         readonly property color ink: Theme.mix(Theme.secondary, danger ? Theme.danger : Theme.primary, chosen.value)
         Icon { x: 22; anchors.verticalCenter: parent.verticalCenter; name: row.icon; size: 30; color: row.ink }
         Words { x: 72; width: parent.width - x - 16; anchors.verticalCenter: parent.verticalCenter; text: row.title; size: 27; weight: Font.DemiBold; color: row.ink }

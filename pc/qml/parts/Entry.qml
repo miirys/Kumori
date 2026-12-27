@@ -21,7 +21,7 @@ Press {
     readonly property color ink: danger ? Theme.mix(Theme.primary, Theme.danger, near.value) : Theme.primary
     property color soft: Theme.tertiary // its value; lighter on glass, which may lie over anything
     readonly property color inkSoft: Theme.mix(soft, Theme.secondary, near.value)
-    Spring { id: near; to: entry.lit ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
+    Spring { id: near; to: entry.lit || entry.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
 
     label: title.text + (toggles ? on ? ", On" : ", Off" : "") + (value ? ", " + value : "") + (detail ? ", " + detail : "")
     property alias title: title.text

@@ -12,6 +12,7 @@ Item {
     property alias hovered: hover.hovered
     property alias pointer: hover.point
     property bool keyed: false
+    property bool marked: false      // the highlight of its list is on it
     readonly property bool pressed: tap.pressed || keyed
     readonly property bool lit: activeFocus && (!App.mouse || hover.hovered)
 

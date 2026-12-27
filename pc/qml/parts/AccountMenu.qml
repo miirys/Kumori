@@ -140,15 +140,7 @@ FocusScope {
                         }
                         Line { label: "Sign Out"; icon: "sign-out"; danger: true; onClicked: { menu.leave(); menu.signOutAsked(); } }
                     }
-                    readonly property Item focused: Window.activeFocusItem
-                    Glide {
-                        readonly property Item row: { const f = parent.focused; return f && f.parent === rows ? f : null; }
-                        target: row
-                        on: row !== null && row.lit
-                        inset: 0
-                        radius: 20
-                        strength: 0.13
-                    }
+                    Glide { inset: 0; radius: 20; strength: 0.13 }
                 }
             }
         }
@@ -173,8 +165,9 @@ FocusScope {
         property string icon
         property string value
         property bool danger: false
+        readonly property bool glides: true
         readonly property color ink: danger ? Theme.mix(Theme.primary, Theme.danger, warm.value) : Theme.primary
-        Spring { id: warm; to: line.lit ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
+        Spring { id: warm; to: line.lit || line.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
         width: parent.width
         height: 60
         enabled: !menu.done

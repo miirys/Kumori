@@ -242,6 +242,7 @@ FocusScope {
                                 readonly property var option: pick.options[index]
                                 readonly property bool can: option.can !== false
                                 readonly property bool checked: index === pick.chosen
+                                readonly property bool glides: true
                                 width: column.width
                                 height: pick.each
                                 enabled: can && !pick.done
@@ -256,15 +257,7 @@ FocusScope {
                             }
                         }
                     }
-                    readonly property Item focused: Window.activeFocusItem
-                    Glide {
-                        readonly property Item row: { const f = parent.focused; return f && f.parent === column ? f : null; }
-                        target: row
-                        on: row !== null && row.lit
-                        inset: 0
-                        radius: 20
-                        strength: 0.13
-                    }
+                    Glide { carried: scroll.moving && Math.abs(scroll.speed) > 140; inset: 0; radius: 20; strength: 0.13 }
                 }
             }
         }

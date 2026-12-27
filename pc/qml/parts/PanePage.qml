@@ -58,16 +58,6 @@ Page {
             }
         }
         // One highlight for all its groups, over the rows.
-        Glide {
-            readonly property Item row: {
-                const f = page.focused;
-                if (!f || f.glides !== true) return null;
-                for (let i = f.parent; i; i = i.parent) if (i === list) return f;
-                return null;
-            }
-            target: row
-            on: row !== null && row.lit && page.current
-            radius: 18
-        }
+        Glide { on: page.current; carried: page.quick; radius: 18 }
     }
 }

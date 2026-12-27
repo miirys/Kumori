@@ -158,6 +158,14 @@ void Spring::push(double velocity)
     go();
 }
 
+void Spring::shift(double by)
+{
+    if (by == 0) return;
+    m_spring.x += by;
+    emit valueChanged();
+    go();
+}
+
 // The wheel only moves the target, never the speed, so notches flow into one another. What it adds
 // to the speed comes within a few frames, and the rest takes its time. A wheel that keeps turning
 // gets a longer tail than a single notch, which carries the speed over from one notch to the next. A
