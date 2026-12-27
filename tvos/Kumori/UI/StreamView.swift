@@ -115,6 +115,7 @@ final class StreamController: GCEventViewController {
         overlay.didMove(toParent: self)
 
         // The native receiver draws into the same view, without a WebRTC track.
+        videoView.feed.filters = player.filters.pass
         player.screen = videoView.feed
         player.$video.receive(on: RunLoop.main).sink { [weak self] t in self?.show(t) }.store(in: &watching)
         player.$phase.combineLatest(player.$menuOpen).receive(on: RunLoop.main).sink { [weak self] phase, menu in

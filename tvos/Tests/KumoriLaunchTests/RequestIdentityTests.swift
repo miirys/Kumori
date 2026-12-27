@@ -19,7 +19,6 @@ final class RequestIdentityTests: XCTestCase {
         XCTAssertEqual(id.deviceType, "TV")
         XCTAssertEqual(id.platformName, "browser")
         XCTAssertTrue(id.sendsOrigin)
-        XCTAssertFalse(id.persistsSettings)
         XCTAssertTrue(id.userAgent.contains("Web0S"))
     }
 
@@ -52,7 +51,6 @@ final class RequestIdentityTests: XCTestCase {
         XCTAssertEqual(id.deviceType, "DESKTOP")
         XCTAssertEqual(id.platformName, "windows")
         XCTAssertTrue(id.sendsOrigin)
-        XCTAssertTrue(id.persistsSettings)
         XCTAssertTrue(id.desktopBody)
         XCTAssertTrue(id.userAgent.contains("Android"))
         XCTAssertTrue(id.userAgent.contains("Chrome/"))

@@ -159,7 +159,7 @@ struct APIReport {
             var c: [String: Any] = ["status": s.status, "transport": s.transport == .nvst ? "native" : "webrtc"]
             if let w = s.width, let h = s.height { c["width"] = w; c["height"] = h }
             if let f = s.fps { c["fps"] = f }
-            if let gpu = s.gpu { c["gpu"] = gpu }
+            if let gpu = s.gpu { c["gpu"] = gpu; c["rig"] = RigName.of(gpu) }
             if let q = s.queuePosition { c["queuePosition"] = q }
             d["cloud"] = c
         }
@@ -239,6 +239,10 @@ struct APIReport {
             "idleEndMinutes": settings.idleMinutes,
             "audioLayout": settings.audioLayout.label,
             "mouseSensitivity": settings.mouseSensitivity,
+            "saveGameSettings": settings.saveGameSettings,
+            "vibration": settings.vibration,
+            "stickDeadZone": settings.deadZone,
+            "statsCorner": settings.statsCorner.label,
             "kumoriLink": KumoriLink.shared.box == nil ? "Off" : "On",
             // The store picked on a game's page, by game id.
             "storeChoice": settings.storeChoice,

@@ -39,6 +39,11 @@ final class LinkNavigator: ObservableObject {
     func cardFocused(_ id: String, _ run: @escaping () -> Void) { focusedAction = (id, run) }
     func cardUnfocused(_ id: String) { if focusedAction?.id == id { focusedAction = nil } }
 
+    /// What a direction does on the focused control itself, asked before focus moves: Left and
+    /// Right at the ends of Home's banner turn it. The remote's presses reach it through
+    /// `onMoveCommand`.
+    var focusedMove: ((Direction) -> Bool)?
+
     /// Every STATE packet, changed or not.
     func heard() { lastHeard = Date() }
 
@@ -182,6 +187,10 @@ final class LinkNavigator: ObservableObject {
             system.requestFocusUpdate(to: window)
             system.updateFocusIfNeeded()
             note("nothing focused, now \(Self.name(system.focusedItem))")
+            return
+        }
+        if let focusedMove, focusedMove(d) {
+            note("\(d) taken by \(Self.name(current))")
             return
         }
         // The remote's arrow press, sent to the window itself. A press sent to the focused SwiftUI
