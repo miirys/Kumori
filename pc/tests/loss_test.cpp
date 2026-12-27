@@ -290,7 +290,7 @@ private slots:
     {
         const auto r = play({.name = "", .alone = 0.006, .againLost = 0.6}, 60);
         QCOMPARE(r.wrong, 0);
-        QVERIFY2(r.keys < 60, qPrintable(QString::number(r.keys)));
+        QVERIFY2(r.sent - r.came < 35, qPrintable(QString::number(r.sent - r.came)));
     }
 
     void heavyLoss()
