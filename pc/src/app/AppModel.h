@@ -234,7 +234,7 @@ private:
     QCoro::Task<Tokens> renewal(Tokens t, int epoch);
     QCoro::Task<void> reload(int epoch);
     QCoro::Task<void> loadAll(QString token, int epoch);
-    QCoro::Task<void> loadHistory(QString token, QString access, bool unlimited, int epoch);
+    QCoro::Task<void> loadHistory(QString token, QString access, int epoch);
     QCoro::Task<void> searchNow(QString text, int run);
     QCoro::Task<void> comeBack();
 

@@ -473,14 +473,14 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
         emit accountChanged();
     } catch (const ApiError&) {
     }
-    loadHistory(token, m_tokens.access, unlimited(), epoch);
+    loadHistory(token, m_tokens.access, epoch);
 }
 
-QCoro::Task<void> AppModel::loadHistory(QString token, QString access, bool unlimited, int epoch)
+QCoro::Task<void> AppModel::loadHistory(QString token, QString access, int epoch)
 {
     QList<PlayedSession> list;
     try {
-        list = co_await playtime::fetch(token, access, unlimited);
+        list = co_await playtime::fetch(token, access);
     } catch (const ApiError&) {
     }
     if (epoch != m_epoch) co_return;
