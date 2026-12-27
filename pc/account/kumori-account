@@ -1,0 +1,60 @@
+#!/usr/bin/python3 -I
+# Starts the window that reads the play history from NVIDIA's website, when Kumori asks over D-Bus.
+# Read() uses a sign-in from before and shows nothing. SignIn() shows the window. Both answer with
+# the sessions as JSON, or with why there are none. Nothing of it stays running afterwards.
+import json, os, subprocess, sys
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "kumori-account")
+NAME = "app.kumori.Kumori.Account"
+FACE = f"<node><interface name='{NAME}'><method name='Read'><arg type='s' direction='out'/></method><method name='SignIn'><arg type='s' direction='out'/></method></interface></node>"
+
+loop, waiting, running = GLib.MainLoop(), [], None
+
+def start(ask):
+    global running
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    os.chmod(DATA, 0o700)
+    fonts = os.path.join(DATA, "fonts.conf")
+    with open(fonts, "w") as f:
+        f.write('<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include>/etc/fonts/fonts.conf</include>'
+                f"<dir>{os.path.join(HERE, '../assets/fonts')}</dir></fontconfig>")
+    env = dict(os.environ, XDG_DATA_HOME=DATA, XDG_CACHE_HOME=os.path.join(DATA, "cache"), FONTCONFIG_FILE=fonts, QML_XHR_ALLOW_FILE_READ="1",
+               QT_FORCE_STDERR_LOGGING="1", QT_LOGGING_RULES="*=false;qml.debug=true")
+    p = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDERR_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE)
+    p.set_environ([f"{k}={v}" for k, v in env.items()])
+    running = p.spawnv(["qml6", os.path.join(HERE, "Account.qml"), "--"] + (["--ask"] if ask else ["--quiet"]) + ([] if ask else ["-platform", "offscreen"]))
+    running.communicate_utf8_async(None, None, ended)
+
+def ended(p, result):
+    global running
+    running = None
+    answer = '{"state":"error","why":"the window did not start"}'
+    try:
+        for line in p.communicate_utf8_finish(result)[2].splitlines():
+            if "ANSWER " in line:
+                answer = json.dumps(json.loads(line.split("ANSWER ", 1)[1]))
+    except (GLib.Error, ValueError):
+        pass
+    for call in waiting:
+        call.return_value(GLib.Variant("(s)", (answer,)))
+    waiting.clear()
+    GLib.timeout_add(500, lambda: running is None and not waiting and loop.quit())
+
+def called(bus, sender, path, face, method, args, call):
+    if running is not None and method == "SignIn":
+        call.return_value(GLib.Variant("(s)", ('{"state":"busy"}',)))
+        return
+    waiting.append(call)
+    if running is None:
+        start(method == "SignIn")
+
+def ready(bus, name):
+    bus.register_object("/", Gio.DBusNodeInfo.new_for_xml(FACE).interfaces[0], called, None, None)
+
+Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, ready, None, lambda *a: loop.quit())
+GLib.timeout_add_seconds(20, lambda: loop.quit() if running is None and not waiting else True)
+loop.run()

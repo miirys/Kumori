@@ -35,6 +35,20 @@ QString label(double seconds)
     return u"%1 h %2 min"_s.arg(m / 60).arg(m % 60);
 }
 
+QList<PlayedSession> parse(const J& j)
+{
+    QList<PlayedSession> out;
+    for (const auto& e : j["sessionHistory"].array()) {
+        PlayedSession s;
+        s.title = e["gameTitle"].string();
+        s.start = e["sessionStartDate"].string();
+        s.startDate = isoDate(s.start);
+        s.seconds = int(std::clamp(e["totalPlaytime"].number().value_or(0), 0.0, 1e6) * 60); // it counts in minutes
+        if (!s.title.isEmpty() && s.startDate.isValid()) out << s;
+    }
+    return out;
+}
+
 } // namespace playtime
 
 // ---- What is kept ----
@@ -67,7 +81,7 @@ static QList<PlayedSession> readKept()
     QFile f(historyPath());
     if (!f.open(QIODevice::ReadOnly)) return out;
     for (const auto& e : J::parse(f.readAll()).array()) {
-        const PlayedSession s{e["title"].string(), e["start"].string(), int(e["seconds"].integer().value_or(0)), isoDate(e["date"].string())};
+        const PlayedSession s{e["title"].string(), e["start"].string(), int(e["seconds"].integer().value_or(0)), isoDate(e["date"].string()), e["own"].boolean().value_or(false)};
         if (!s.title.isEmpty()) out << s;
     }
     return out;
@@ -75,15 +89,14 @@ static QList<PlayedSession> readKept()
 
 PlayHistory PlayHistory::remembered() { return of(readKept()); }
 
-PlayHistory PlayHistory::remember(const QList<PlayedSession>& more)
+static PlayHistory keep(const QHash<QString, PlayedSession>& all)
 {
-    QHash<QString, PlayedSession> all;
-    for (const auto& s : readKept()) all.insert(s.id(), s);
-    for (const auto& s : more) all.insert(s.id(), s);
-    auto h = of(all.values());
+    auto h = PlayHistory::of(all.values());
     QJsonArray a;
     for (const auto& s : h.sessions) {
-        a.append(QJsonObject{{u"title"_s, s.title}, {u"start"_s, s.start}, {u"seconds"_s, s.seconds}, {u"date"_s, s.startDate.toUTC().toString(Qt::ISODateWithMs)}});
+        QJsonObject o{{u"title"_s, s.title}, {u"start"_s, s.start}, {u"seconds"_s, s.seconds}, {u"date"_s, s.startDate.toUTC().toString(Qt::ISODateWithMs)}};
+        if (s.own) o[u"own"_s] = true;
+        a.append(o);
     }
     QDir().mkpath(QFileInfo(historyPath()).path());
     QSaveFile f(historyPath());
@@ -92,6 +105,27 @@ PlayHistory PlayHistory::remember(const QList<PlayedSession>& more)
         f.commit();
     }
     return h;
+}
+
+PlayHistory PlayHistory::remember(const QList<PlayedSession>& more)
+{
+    QHash<QString, PlayedSession> all;
+    for (const auto& s : readKept()) all.insert(s.id(), s);
+    for (const auto& s : more) all.insert(s.id(), s);
+    return keep(all);
+}
+
+PlayHistory PlayHistory::account(const QList<PlayedSession>& list)
+{
+    QHash<QString, PlayedSession> all;
+    QDateTime newest;
+    for (const auto& s : list) {
+        all.insert(s.id(), s);
+        const auto end = s.startDate.addSecs(s.seconds + 60);
+        if (!newest.isValid() || end > newest) newest = end;
+    }
+    for (const auto& s : readKept()) if (!s.own || !newest.isValid() || s.startDate > newest) if (!all.contains(s.id())) all.insert(s.id(), s);
+    return keep(all);
 }
 
 void PlayHistory::forget() { QFile::remove(historyPath()); }

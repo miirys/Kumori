@@ -1,0 +1,81 @@
+/* NVIDIA's sign-in page in Kumori's colours. Nothing of it is hidden but its frame, which the window
+   has instead, with the address. */
+:root { color-scheme: dark !important; }
+html, body, .app-page-container, #page-content, .box-container, .box-content, .section, .forms-container, .log-in, nv-oauth-app, .footer, .global-footer-container, .global-footer { background: #080808 !important; border: 0 !important; box-shadow: none !important; }
+body, body * { font-family: "Kumori Text", "KumoriText", "Inter", sans-serif !important; letter-spacing: 0 !important; }
+body, label, span, div, p, h1, h2, h3, li, mat-label { color: #fff !important; }
+#main-header { display: none !important; }
+#page-content { padding: 24px 0 0 !important; margin: 0 !important; min-height: 0 !important; }
+.box-container, .box-content { width: 100% !important; max-width: 460px !important; margin: 0 auto !important; padding: 0 !important; }
+.section { padding: 0 8px !important; }
+.navigation.v2, .navigation.v2 * { background: transparent !important; text-align: left !important; justify-content: flex-start !important; padding-left: 0 !important; margin-left: 0 !important; }
+#page_new_title, #page_new_title * { font-size: 30px !important; font-weight: 700 !important; line-height: 1.25 !important; }
+.hint-title, .hint-title * { text-align: left !important; color: #c5c5c5 !important; font-size: 16px !important; font-weight: 400 !important; }
+.mat-mdc-form-field, .form-group { width: 100% !important; }
+.mdc-text-field, .mat-mdc-text-field-wrapper { background: #1c1c1e !important; border: 0 !important; border-radius: 14px !important; padding: 0 18px !important; }
+.mdc-text-field:focus-within { background: #2a2a2e !important; }
+.mdc-line-ripple, .mdc-notched-outline, .mat-mdc-form-field-focus-overlay { display: none !important; }
+input:not([type=checkbox]) { background: transparent !important; border: 0 !important; outline: 0 !important; box-shadow: none !important; color: #fff !important; caret-color: #fff !important; font-size: 17px !important; min-height: 52px !important; }
+input::placeholder { color: #9a9a9a !important; }
+input:-webkit-autofill { -webkit-text-fill-color: #fff !important; transition: background-color 99999s !important; }
+.mdc-checkbox__background { border-color: #9a9a9a !important; border-radius: 6px !important; }
+.mdc-checkbox__native-control:checked ~ .mdc-checkbox__background { background: #fff !important; border-color: #fff !important; }
+.mdc-checkbox__checkmark, .mdc-checkbox__background path { color: #121212 !important; stroke: #121212 !important; }
+.mat-ripple, .mdc-checkbox__ripple { display: none !important; }
+.buttons-container, .sign-in-button-container { float: none !important; width: 100% !important; text-align: left !important; }
+button.btn, .btn { width: 100% !important; min-height: 52px !important; border: 0 !important; border-radius: 26px !important; background: #fff !important; box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important; }
+button.btn, button.btn *, .btn, .btn * { color: #121212 !important; font-size: 17px !important; font-weight: 600 !important; text-transform: none !important; }
+button.btn:disabled { background: #1c1c1e !important; }
+button.btn:disabled * { color: #9a9a9a !important; }
+.alt-btn, .secondary-btn.btn { background: transparent !important; }
+.alt-btn, .alt-btn * { color: #c5c5c5 !important; }
+.alt-btn:hover { background: #1c1c1e !important; }
+.third-party-options-splitter, .third-party-options-splitter * { border: 0 !important; background: transparent !important; color: #9a9a9a !important; }
+.third-party-options-splitter::before, .third-party-options-splitter::after, .third-party-options-splitter *::before, .third-party-options-splitter *::after { display: none !important; }
+.thirdparty-login .row { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 10px !important; margin: 0 !important; }
+div.thirdparty-login-item, .thirdparty-login, .thirdparty-login .row, .thirdparty-login-item > *, nv-third-party-login div { background-color: #080808 !important; }
+.thirdparty-login-item { width: 100% !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+.thirdparty-login-item a { display: flex !important; align-items: center !important; justify-content: center !important; width: 100% !important; height: 52px !important; margin: 0 !important; border: 0 !important; border-radius: 26px !important; background-color: #1c1c1e !important; box-shadow: none !important; }
+.thirdparty-login-item a:hover, .thirdparty-login-item a:focus-visible { background-color: #2a2a2e !important; }
+.thirdparty-login-item a > span { display: flex !important; align-items: center !important; justify-content: center !important; gap: 10px !important; width: auto !important; }
+.thirdparty-login-item .logo-holder { float: none !important; margin: 0 !important; position: static !important; }
+.thirdparty-login-item .button-label { font-size: 15px !important; font-weight: 500 !important; }
+div.thirdparty-login-item a { background-color: #1c1c1e !important; }
+div.thirdparty-login-item a:hover, div.thirdparty-login-item a:focus-visible { background-color: #2a2a2e !important; }
+.thirdparty-login-item .logo-holder { background-color: transparent !important; width: 24px !important; height: 24px !important; background-size: 20px !important; background-position: center !important; background-repeat: no-repeat !important; }
+#external_login_btn_apple .logo-holder { filter: invert(1) !important; }
+a { color: #c5c5c5 !important; text-decoration: none !important; }
+a:hover { color: #fff !important; }
+:focus-visible { outline: 2px solid #fff !important; outline-offset: 2px !important; }
+.subscript-error, .subscript-error *, .mat-mdc-form-field-error, .error, .text-danger { color: #ff6b61 !important; }
+.mat-mdc-select-panel, .mat-mdc-autocomplete-panel, .mat-mdc-dialog-surface, .mdc-dialog__surface { background: #202020 !important; border-radius: 16px !important; }
+.redirect-text, .redirect-text *, .global-footer *, .global-footer-links * { font-size: 13px !important; color: #9a9a9a !important; }
+.redirect-text .btn, .redirect-text .btn * { font-size: 15px !important; color: #c5c5c5 !important; }
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2a2e; border-radius: 4px; }
+form .mat-mdc-form-field .mat-mdc-text-field-wrapper.mdc-text-field { background-color: #1c1c1e !important; height: auto !important; min-height: 56px !important; }
+form .mat-mdc-form-field .mat-mdc-text-field-wrapper.mdc-text-field:focus-within { background-color: #2a2a2e !important; }
+.mat-mdc-form-field-flex, .mat-mdc-form-field-infix { background: transparent !important; width: 100% !important; min-height: 0 !important; border: 0 !important; padding: 0 !important; }
+label.mdc-floating-label, label.mat-mdc-floating-label { position: absolute !important; top: -26px !important; left: -18px !important; transform: none !important; font-size: 14px !important; color: #9a9a9a !important; }
+label.mdc-floating-label * { color: #9a9a9a !important; font-size: 14px !important; }
+form .mat-mdc-form-field { margin-top: 26px !important; overflow: visible !important; }
+.mat-mdc-text-field-wrapper, .mat-mdc-form-field-flex, .mat-mdc-form-field-infix { overflow: visible !important; }
+.section, .form-group, .forms-container, .log-in, .row { padding-left: 0 !important; padding-right: 0 !important; margin-left: 0 !important; margin-right: 0 !important; }
+.mat-mdc-checkbox { margin-left: -11px !important; }
+.mat-internal-form-field-label { font-size: 15px !important; color: #c5c5c5 !important; }
+.thirdparty-login .row { margin-top: 6px !important; }
+.redirect-text, .redirect-text div { text-align: center !important; }
+div.thirdparty-login-item { height: 52px !important; border: 0 !important; }
+div.thirdparty-login-item a, div.thirdparty-login-item a * { border: 0 !important; outline-offset: -2px !important; }
+.thirdparty-login-item a > span { height: 52px !important; line-height: normal !important; }
+.thirdparty-login-item .button-label { display: block !important; position: static !important; float: none !important; width: auto !important; height: auto !important; line-height: 22px !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; }
+#external_login_btn_microsoft .logo-holder { background-size: 26px !important; border-radius: 4px !important; }
+form .mat-mdc-form-field { margin-top: 6px !important; }
+.mat-mdc-form-field-infix { padding: 0 18px !important; height: 56px !important; }
+input:not([type=checkbox]) { height: 56px !important; }
+label.mdc-floating-label, label.mat-mdc-floating-label { top: 35px !important; left: 0 !important; transform: translateY(-50%) !important; font-size: 17px !important; }
+label.mdc-floating-label * { font-size: 17px !important; }
+label.mdc-floating-label--float-above { opacity: 0 !important; }
+#loginNextButton { margin-top: 10px !important; }
+.thirdparty-login-item .button-label { font-size: 14px !important; }

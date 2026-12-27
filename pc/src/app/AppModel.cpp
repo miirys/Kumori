@@ -6,8 +6,15 @@
 #include <QCoroFuture>
 #include <QCoroTimer>
 #include <QCryptographicHash>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#endif
 #include <QDesktopServices>
 #include <QLocale>
+#include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QPromise>
 #include <QtConcurrentRun>
@@ -19,6 +26,8 @@ namespace kumori {
 
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
+
+static Q_LOGGING_CATEGORY(playtimeLog, "kumori.playtime")
 
 static QDateTime now() { return QDateTime::currentDateTimeUtc(); }
 
@@ -106,7 +115,9 @@ QString AppModel::signInAddress() const { return QString(m_challenge.uri).remove
 
 void AppModel::start()
 {
-    if (!m_fixtures) startUp();
+    if (m_fixtures) return;
+    findHelper();
+    startUp();
 }
 
 QCoro::Task<void> AppModel::startUp()
@@ -144,6 +155,7 @@ void AppModel::claimHistory(const QString& userId)
     if (last == owner) return;
     if (!last.isEmpty()) {
         PlayHistory::forget();
+        m_settings->keep("accountHistory", false);
         m_history = {};
         m_settings->keep("streamed", {});
         emit historyChanged();
@@ -809,10 +821,63 @@ void AppModel::addPlayed(const Game& g, int seconds)
     m[g.id] = m.value(g.id).toInt() + seconds;
     m_settings->keep("streamed", m);
     const auto from = QDateTime::currentDateTimeUtc().addSecs(-seconds);
-    m_history = PlayHistory::remember({{g.title, from.toString(Qt::ISODateWithMs), seconds, from}});
+    m_history = PlayHistory::remember({{g.title, from.toString(Qt::ISODateWithMs), seconds, from, true}});
     emit historyChanged();
     arrange();
 }
+
+// The helper on this computer that can read the account's own list, if it is there. It is a program
+// of its own, because it takes a whole browser, and it only runs while it reads.
+#ifdef Q_OS_LINUX
+static QDBusMessage askHelper(const QString& what)
+{
+    return QDBusMessage::createMethodCall(u"app.kumori.Kumori.Account"_s, u"/"_s, u"app.kumori.Kumori.Account"_s, what);
+}
+
+void AppModel::readAccountHistory(bool ask)
+{
+    if (!m_signedIn || m_accountHistory == u"reading") return;
+    if (!ask && (m_accountHistory == u"none" || !m_settings->value("accountHistory").toBool() || (m_accountHistoryAt.isValid() && m_accountHistoryAt.secsTo(now()) < 600))) return;
+    const QString before = m_accountHistory;
+    m_accountHistory = u"reading"_s;
+    emit accountHistoryChanged();
+    const int epoch = m_epoch;
+    auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(askHelper(ask ? u"SignIn"_s : u"Read"_s), ask ? 20 * 60000 : 60000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch] {
+        w->deleteLater();
+        if (epoch != m_epoch) return;
+        const QDBusPendingReply<QString> r = *w;
+        const J j = r.isError() ? J() : J::parse(r.value().toUtf8());
+        const QString state = j["state"].string();
+        const auto list = playtime::parse(j);
+        qCInfo(playtimeLog).noquote() << "account list:" << (r.isError() ? r.error().name() : state) << j["why"].string() << "|" << list.size() << "sessions";
+        if (state == u"ok") {
+            m_settings->keep("accountHistory", true);
+            m_accountHistoryAt = now();
+            m_history = PlayHistory::account(list);
+            m_historyChecked = true;
+            emit historyChanged();
+        }
+        m_accountHistory = state == u"ok" ? u"ok"_s : state == u"error" || r.isError() ? u"error"_s : u"sign-in"_s;
+        emit accountHistoryChanged();
+    });
+}
+
+void AppModel::findHelper()
+{
+    auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"ListActivatableNames"_s)), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
+        w->deleteLater();
+        const QDBusPendingReply<QStringList> r = *w;
+        if (r.isError() || !r.value().contains(u"app.kumori.Kumori.Account")) return;
+        m_accountHistory = m_settings->value("accountHistory").toBool() ? u"ok"_s : u"sign-in"_s;
+        emit accountHistoryChanged();
+    });
+}
+#else
+void AppModel::readAccountHistory(bool) {}
+void AppModel::findHelper() {}
+#endif
 
 QString AppModel::playedLine(const Game& g) const
 {

@@ -857,7 +857,7 @@ bool Player::judgeRoute(double now)
     }
     if (!std::exchange(m_routeSaid, true)) {
         note(u"losing packets"_s);
-        emit notice(u"Your connection keeps losing packets. To try another route, choose Reconnect in the Kumori menu"_s);
+        emit notice(u"High packet loss. Try Reconnect in the menu"_s);
     }
     return false;
 }
@@ -956,7 +956,7 @@ void Player::renew()
     if (!m_session.ready() || m_phase != Phase::Live) return;
     setMenuOpen(false);
     m_pending.clear();
-    reconnect(u"Taking another route"_s, m_asked);
+    reconnect(u"Reconnecting"_s, m_asked);
 }
 
 void Player::changeStream(int lines, int fps, int mbps)

@@ -125,6 +125,8 @@ class AppModel : public QObject {
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
     Q_PROPERTY(QVariantList playedDays READ playedDays NOTIFY historyChanged)
     Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
+    // The account's own list of sessions: "none" without the helper that reads it, "sign-in", "reading", "ok" or "error".
+    Q_PROPERTY(QString accountHistory MEMBER m_accountHistory NOTIFY accountHistoryChanged)
 
 public:
     AppModel(Settings* settings, QObject* parent = nullptr);
@@ -185,6 +187,7 @@ public:
     Q_INVOKABLE kumori::Game gameTitled(const QString& title) const;
     // Playtime's summary: what was played in the last month, and its share of the month's time.
     Q_INVOKABLE QVariantMap playSummary() const;
+    Q_INVOKABLE void readAccountHistory(bool ask); // `ask` may show the sign-in
     Q_INVOKABLE QString bestStream() const;
 
     // ---- For the player ----
@@ -227,6 +230,7 @@ signals:
     void regionsChanged();
     void sessionsChanged();
     void historyChanged();
+    void accountHistoryChanged();
 
 private:
     QCoro::Task<void> startUp();
@@ -283,6 +287,9 @@ private:
     int m_searchRun = 0;
     PlayHistory m_history;
     bool m_historyChecked = false;
+    void findHelper();
+    QString m_accountHistory = QStringLiteral("none");
+    QDateTime m_accountHistoryAt;
 };
 
 } // namespace kumori

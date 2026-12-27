@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=app.kumori.Kumori.Account
+Exec=@HERE@/account/kumori-account

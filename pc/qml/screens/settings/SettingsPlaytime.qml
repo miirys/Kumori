@@ -1,7 +1,7 @@
 import QtQuick
 import Kumori
 
-// What has been played with Kumori here: the month at a glance, then day by day, or the games by
+// What has been played with Kumori here, or on every device once the account's own list is in: the month at a glance, then day by day, or the games by
 // hours.
 PanePage {
     id: page
@@ -11,6 +11,8 @@ PanePage {
     property int at2: 0
     property string open
     readonly property int per: 6
+    readonly property string list: App.model.accountHistory
+    Component.onCompleted: App.model.readAccountHistory(false)
     readonly property var days: App.model.playedDays
     // Whole days, until there are enough rows for a page.
     readonly property var dayPages: {
@@ -49,8 +51,8 @@ PanePage {
             spacing: 26
             Row {
                 spacing: 56
-                Figure { visible: value !== ""; value: page.sum.month ?? ""; label: "used this month on all devices" }
-                Figure { value: page.sum.used; label: "in Kumori in the last 30 days" }
+                Figure { visible: value !== ""; value: page.sum.month ?? ""; label: "this month" }
+                Figure { value: page.sum.used; label: "last 30 days" }
                 Figure { visible: App.model.unlimited || App.model.timeLeft !== ""; value: App.model.unlimited ? "Unlimited" : App.model.timeLeft; label: App.model.unlimited ? "time left" : "left this month" }
             }
             Row {
@@ -73,6 +75,17 @@ PanePage {
             }
         }
     }
+    Group {
+        visible: page.list !== "none" && page.list !== "ok"
+        Entry {
+            title: "NVIDIA Playtime"
+            detail: page.list === "error" ? "Can\u2019t reach NVIDIA" : ""
+            value: ({ "sign-in": "Sign In", "reading": "Loading\u2026", "error": "Try Again" })[page.list] ?? ""
+            chevron: page.list === "sign-in" || page.list === "error"
+            told: !chevron
+            onClicked: App.model.readAccountHistory(true)
+        }
+    }
     Segments {
         visible: page.all.length > 0
         each: 200
@@ -83,7 +96,7 @@ PanePage {
     }
     Group {
         visible: page.all.length === 0
-        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: App.model.historyChecked ? "Games you play in Kumori show up here" : "Loading your play history\u2026"; color: Theme.secondary }
+        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: App.model.historyChecked ? "No playtime yet" : "Loading your play history\u2026"; color: Theme.secondary }
     }
     Repeater {
         model: page.byGame ? [] : page.dayPages[page.now] ?? []
