@@ -2,6 +2,7 @@
 
 #include "stream/nvst/Deal.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -30,9 +31,10 @@ public:
     Bundle(int channels, float volume) : m_wanted(channels), m_volume(volume) {}
     ~Bundle();
 
-    bool open();
-    std::uint16_t port() const { return m_socket.port(); }
-    Udp::Room room() const { return m_socket.room(); }
+    // With a socket that is open already, or one of its own.
+    bool open(std::unique_ptr<Udp> socket);
+    std::uint16_t port() const { return m_socket->port(); }
+    Udp::Room room() const { return m_socket->room(); }
     const std::string& fingerprint() const { return m_fingerprint; }
     const char* start(const NvstDeal& deal);
 
@@ -41,6 +43,10 @@ public:
     bool command(Channel channel, std::uint16_t code, View payload);
     // For the log, when no picture comes.
     int replies() const { return m_replies; }
+    // The way there and back that the pictures and the input take, or -1 before the first measurement:
+    // by the rig's answers to what opens the way, or else by those on the control channels.
+    double rttMs() const { return m_rtt > 0 ? m_rtt : m_channelRtt; }
+    double channelRttMs() const { return m_channelRtt; }
     int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
     // The rig has said yes to every channel a stream needs.
@@ -62,6 +68,7 @@ public:
     std::function<bool(std::span<std::uint8_t> packet)> onOther;
     // A packet of a picture, locked with the same key as the sound and opened already.
     std::function<void(View packet)> onPicture;
+    std::function<int()> onWait; // before each wait: how many milliseconds it may take
     std::function<void()> onTick; // a few times in each hundredth of a second at most
     std::function<void(const char* why)> onFailed;
 
@@ -80,13 +87,15 @@ private:
     void openChannels();
     void hear(const Message& m);
     void sound(std::span<std::uint8_t> packet);
+    void answered(View reply);
+    void measure();
     void makeAudio();
     bool put(std::uint16_t channel, std::uint32_t kind, View data);
     void fail(const char* why);
 
     const int m_wanted;
     std::atomic<float> m_volume;
-    Udp m_socket;
+    std::unique_ptr<Udp> m_socket;
     NvstDeal m_deal;
     std::string m_fingerprint;
     std::atomic<bool> m_quit{false};
@@ -117,6 +126,12 @@ private:
     std::optional<AudioLayout> m_layout;
     std::thread m_opening;
     std::optional<std::uint32_t> m_soundFrom, m_pictureFrom, m_otherFrom; // who sends which
+    std::chrono::steady_clock::time_point m_pictureAt{}; // the last one that opened
+    int m_recounts = 0;
+    // The last few requests the rig was sent: how each begins, and when.
+    std::array<std::pair<std::array<std::uint8_t, 12>, std::chrono::steady_clock::time_point>, 8> m_requests;
+    std::size_t m_request = 0;
+    std::atomic<double> m_rtt{-1}, m_channelRtt{-1};
     std::set<std::uint32_t> m_met; // the senders that the log has
     std::atomic<int> m_heard{0}, m_replies{0}, m_sounds{0};
     std::chrono::steady_clock::time_point m_firstSound{};

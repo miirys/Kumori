@@ -25,6 +25,11 @@ public:
         qint64 repaired = 0;  // worked out from repair packets
         qint64 disordered = 0, late = 0, twice = 0, gaps = 0;
         qint64 requests = 0, asked = 0, askedAgain = 0, resent = 0;
+        qint64 mended = 0;                  // blocks with a repaired packet in them
+        std::array<qint64, 3> where{};      // repaired in the first, middle and last third of a block
+        int longestRun = 0;                 // most repaired packets next to each other
+        qint64 cameAnyway = 0;              // came by themselves after they had been worked out
+        qint64 unread = 0;                  // from the pictures' sender, but not as we know them
         std::uint32_t longestGap = 0, deepest = 0;
         std::uint32_t timestamp = 0; // the newest packet's, 90 kHz
         std::int64_t highest = 0;    // its sequence number, counted on past 16 bits
@@ -51,8 +56,10 @@ public:
     struct Rhythm {
         Evenness::Report rig;
         Spread::Report way;
+        Spread::Report after; // how long after their repair packets came by themselves
+        Spread::Report took;  // from a picture's first packet to the one that made it whole
     };
-    Rhythm rhythm() { return {m_beat.take(), m_late.take()}; }
+    Rhythm rhythm() { return {m_beat.take(), m_late.take(), m_after.take(), m_took.take()}; }
 
     explicit Pictures(Codec codec) : m_codec(codec) { m_beat.setFps(1000); } // measured against its own usual step
 
@@ -79,7 +86,8 @@ private:
     struct Block {
         int sources = 0, repairs = 0, present = 0;
         std::int64_t first = 0;    // place of its first packet
-        bool done = false;
+        std::int64_t start = 0;    // and its sequence number
+        bool done = false, placed = false;
         std::vector<std::pair<int, Bytes>> parity;
     };
     struct Frame {
@@ -98,7 +106,9 @@ private:
     };
 
     bool put(Frame& f, std::int64_t place, Bytes data);
-    void repair(Frame& f, Block& b);
+    void repair(Frame& f, Block& b, Clock::time_point now);
+    void settle(const Block& b);
+    void missTheEnd(Clock::time_point now);
     void check(std::uint32_t frame, int block, int row, View parity);
     std::vector<View> sourcesOf(const Frame& f, const Block& b) const;
     void drain();
@@ -109,6 +119,11 @@ private:
     const Codec m_codec;
     std::map<std::uint32_t, Frame> m_frames;
     std::map<std::int64_t, Hole> m_holes;
+    std::map<std::int64_t, Clock::time_point> m_made; // the last ones that were worked out, and when
+    std::int64_t m_settled = -1;  // nothing up to here is needed any more
+    std::int64_t m_newestStart = 0; // where the newest picture begins
+    std::uint32_t m_newest = 0;
+    std::optional<std::int64_t> m_endPlace; // the last place of the picture handed on last
     std::optional<std::uint32_t> m_next; // the picture that is due
     std::optional<std::int64_t> m_highest, m_place;
     bool m_needKey = true;
@@ -131,7 +146,7 @@ private:
     double m_swaySquared = 0;
     int m_swayed = 0;
     Evenness m_beat;
-    Spread m_late;
+    Spread m_late, m_after, m_took;
     double m_kbps = 0;
     Counters m_counters;
 };

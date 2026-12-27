@@ -3,6 +3,7 @@
 #include "stream/Engine.h"
 #include "stream/StatsMeter.h"
 #include "stream/nvst/NvstRun.h"
+#include "stream/nvst/PortRace.h"
 #include "stream/nvst/Rtsps.h"
 
 #include <QCoroTask>
@@ -50,6 +51,7 @@ private:
     const Codec m_codec;
     std::shared_ptr<NvstLink> m_link;
     std::unique_ptr<NvstRun> m_run;
+    std::unique_ptr<PortRace> m_race; // until the sockets are needed
     Rtsps* m_rtsps = nullptr;
     Rtsps::Headers m_common;
     QByteArray m_address;

@@ -80,6 +80,14 @@ void VideoPort::give(View packet)
     chase(Pictures::Clock::now());
 }
 
+int VideoPort::attend()
+{
+    std::scoped_lock hold(m_work);
+    if (m_quit) return 5;
+    chase(Pictures::Clock::now());
+    return m_pictures.waiting() ? 1 : 5;
+}
+
 bool VideoPort::offer(std::span<std::uint8_t> datagram)
 {
     std::scoped_lock hold(m_work);

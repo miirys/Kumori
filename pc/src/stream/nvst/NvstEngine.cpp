@@ -7,6 +7,7 @@
 #include <QCoroFuture>
 #include <QCoroTimer>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QRandomGenerator>
@@ -205,6 +206,10 @@ static QByteArray randomText(int length)
     return out;
 }
 
+// Where rigs take a stream. The answer to SETUP says so for certain, but by then there is no time left
+// to look for the best way there.
+static int usualPort = 5004;
+
 QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoint)
 {
     const QPointer self(this);
@@ -221,6 +226,19 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
     // Kept here as well: the one in the engine is replaced or gone after a wait.
     const QPointer<Rtsps> rtsps = m_rtsps = new Rtsps(this);
     const auto gone = [&] { return !self || m_over || !rtsps; };
+    // The addresses and ports of a stream decide which of the provider's paths it takes, so the paths
+    // are timed while the rest of this waits for the rig.
+    m_race.reset();
+    QHostInfo::lookupHost(host, this, [this, rtsps](const QHostInfo& found) {
+        if (!rtsps || m_over || m_race || m_run) return;
+        for (const auto& a : found.addresses()) {
+            const Peer to = Peer::of(plainAddress(a), std::uint16_t(usualPort));
+            if (!to.valid()) continue;
+            m_race = std::make_unique<PortRace>();
+            m_race->start(to);
+            return;
+        }
+    });
     const auto with = [this](Rtsps::Headers more) { return m_common + std::move(more); };
 
     try {
@@ -245,7 +263,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
 
         step = 3;
         m_run = makeRun();
-        if (!m_run->open()) co_return refuse(u"no sockets"_s);
+        const auto race = std::move(m_race);
+        if (!m_run->open(race ? race->take() : nullptr)) co_return refuse(u"no sockets"_s);
         bool shared = rig.shared || m_config.way == EngineConfig::OneSocket;
         const int mine = shared ? m_run->bundle().port() : m_run->video().port();
         const QByteArray ports = "unicast;X-GS-ClientPort=" + QByteArray::number(mine) + '-' + QByteArray::number(mine + 1);
@@ -284,6 +303,9 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         }
         if (!peer.valid()) co_return refuse(u"SETUP named no address for the pictures"_s);
         if (const QByteArray fresh = a.headers.value("session").split(';').first().trimmed(); !fresh.isEmpty()) m_common.last().second = fresh;
+
+        if (race) qCInfo(nvstLog).noquote() << "paths:" << race->told().constData() << (race->rig().ip != peer.ip ? "| the rig streams from another address" : race->rig().port != peer.port ? "| the rig streams from another port" : "| measured to where the rig streams from");
+        usualPort = peer.port;
 
         step = 4;
         NvstDeal deal;
@@ -375,7 +397,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
 void NvstEngine::watch()
 {
     if (!m_run || m_over) return;
-    m_run->video().setRtt(m_rtsps ? m_rtsps->rttMs() : -1);
+    m_run->setRtt(m_rtsps ? m_rtsps->rttMs() : -1);
     if (const qint64 n = m_run->pictures(); n != m_seen) {
         m_seen = n;
         if (!std::exchange(m_live, true)) qCInfo(nvstLog).noquote() << "first picture:" << m_shape << (m_run->video().heard().shared ? "| on the bundle's socket" : "| on its own socket");
@@ -423,7 +445,7 @@ StreamStats NvstEngine::stats()
     StatsMeter::Totals t;
     if (m_run) {
         const auto c = m_run->video().counters();
-        t = {c.packets, c.bytes, c.lost, c.pictures, c.jitter / 90, m_rtsps ? m_rtsps->rttMs() : -1};
+        t = {c.packets, c.bytes, c.lost, c.pictures, c.jitter / 90, m_run->rttMs(m_rtsps ? m_rtsps->rttMs() : -1)};
     }
     auto s = m_meter.read(m_config, t, m_run ? &m_run->decoder() : nullptr);
     s.codec = codecName(m_codec);
