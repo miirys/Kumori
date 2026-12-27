@@ -165,7 +165,7 @@ private:
     void sleepIfIdle();
     void checkView();
     void catchUp();
-    void watchReturn(qint64 away);
+    void watchReturn(qint64 away, bool hidden);
     bool watch(bool live);
     void report(const QString& what);
     void swapped();
@@ -208,7 +208,9 @@ private:
         std::array<qint64, 4> parts{}, slowest{}; // of this frame, and of the late ones together
         bool moved = false;
         int frames = 0, missed = 0;
-        qint64 worst = 0;
+        std::chrono::steady_clock::time_point began{};
+        std::array<qint64, 4> worstParts{};
+        qint64 worst = 0, worstAt = 0; // the longest gap, and how long after the start it was over
         qint64 shown = 0, dropped = 0; // the stream's totals
     } m_return;
 };

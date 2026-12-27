@@ -267,10 +267,10 @@ void Shell::catchUp()
 }
 
 // One line in the log for each return and each scroll: whether the frames came in time.
-void Shell::watchReturn(qint64 away)
+void Shell::watchReturn(qint64 away, bool hidden)
 {
     if (away < 200 || !watch(m_player.phase() == Player::Phase::Live)) return;
-    QTimer::singleShot(1500, this, [this, away] { report(u"back in %1 after %2 s"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(away) / 1000, 0, 'f', 1)); });
+    QTimer::singleShot(1500, this, [this, away, hidden] { report(u"back in %1 after %2 s%3"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(away) / 1000, 0, 'f', 1).arg(hidden ? u" out of sight"_s : u""_s)); });
 }
 
 void Shell::watchScroll(bool on)
@@ -298,7 +298,9 @@ bool Shell::watch(bool live)
         m_return.dropped = m_player.feed()->dropped();
         m_return.moved = false;
         m_return.frames = m_return.missed = 0;
-        m_return.worst = 0;
+        m_return.worst = m_return.worstAt = 0;
+        m_return.worstParts = {};
+        m_return.began = std::chrono::steady_clock::now();
     }
     m_return.live = live;
     m_return.moves = false;
@@ -317,7 +319,9 @@ void Shell::report(const QString& what)
     const auto slowest = std::ranges::max_element(m_return.slowest) - m_return.slowest.begin();
     const QString why = m_return.missed ? u", mostly %1"_s.arg(QLatin1StringView(names[std::size_t(slowest)])) : QString();
     const QString skipped = m_return.live ? u", %1 pictures skipped"_s.arg(m_player.feed()->dropped() - m_return.dropped) : QString();
-    qCInfo(framesLog).noquote() << u"%1: worst gap %2 ms, %3 of %4 late%5%6"_s.arg(what).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped);
+    QStringList split;
+    for (std::size_t i = 0; i < names.size(); ++i) split << u"%1 %2"_s.arg(QLatin1StringView(names[i])).arg(double(m_return.worstParts[i]) / 1e6, 0, 'f', 1);
+    qCInfo(framesLog).noquote() << u"%1: worst gap %2 ms, %3 of %4 late%5%6 | the worst after %7 ms: %8"_s.arg(what).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped).arg(m_return.worstAt / 1000000).arg(split.join(u", "));
 }
 
 // On the render thread, at the end of each part of a frame.
@@ -348,7 +352,11 @@ void Shell::swapped()
         ++m_return.missed;
         for (std::size_t i = 0; i < parts.size(); ++i) m_return.slowest[i] += parts[i];
     }
-    m_return.worst = std::max(m_return.worst, gap);
+    if (gap > m_return.worst) {
+        m_return.worst = gap;
+        m_return.worstAt = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_return.began).count();
+        m_return.worstParts = parts;
+    }
 }
 
 void Shell::checkView()
@@ -359,7 +367,7 @@ void Shell::checkView()
     const bool exposed = m_window && m_window->isExposed();
     if (m_shown && !m_left.isValid() && (!exposed || (Frames::shared().inView() && !here))) m_left.start();
     else if (m_left.isValid() && (here || (exposed && m_hidden))) {
-        watchReturn(m_left.elapsed());
+        watchReturn(m_left.elapsed(), m_hidden);
         m_left.invalidate();
     }
     m_shown = m_shown || exposed;
