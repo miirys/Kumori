@@ -91,7 +91,9 @@ void Player::setPhase(Phase p, const QString& message, int queue, int setupMs)
     if (p != Phase::Ended) m_failed = m_takenOver = false;
     // Quiet and gone before the page is told, as the game may be next on it.
     if (p != Phase::Queued && p != Phase::Starting) m_ads->stop();
+    const bool waited = std::exchange(m_inLine, p == Phase::Queued);
     emit phaseChanged();
+    if (waited && (p == Phase::Starting || p == Phase::Connecting)) emit queueOver();
 }
 
 // The steps of a launch, for the log and the details on the error page. Only fixed words, sizes

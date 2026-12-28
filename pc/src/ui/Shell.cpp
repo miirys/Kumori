@@ -128,6 +128,9 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_player, &Player::menuChanged, this, &Shell::share);
     connect(&m_player, &Player::linkChanged, this, &Shell::share);
     connect(&m_player, &Player::phaseChanged, this, &Shell::tellDiscord);
+    connect(&m_player, &Player::queueOver, this, [this] {
+        if (m_window && !m_window->isActive()) m_notice.show(m_window, m_player.game().title, u"Your turn has come. The game is starting"_s);
+    });
     connect(&m_settings, &Settings::changed, this, &Shell::tellDiscord);
     m_idle.setSingleShot(true);
     m_idle.setInterval(60000);
@@ -254,6 +257,7 @@ void Shell::attach(QQuickWindow* window)
         checkView();
         m_player.setAway(m_window && !m_window->isActive());
         if (!m_window || !m_window->isActive()) return m_catchUp.stop();
+        m_notice.close();
         // Nothing is on show yet that asking right away could disturb.
         if (!m_model.loaded()) return m_model.cameBack();
         m_putOff = 0;

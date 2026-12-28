@@ -175,6 +175,7 @@ signals:
     void notice(const QString& text);
     void linkChanged();
     void quitReady();
+    void queueOver(); // there is a rig after waiting for one
 
 private:
     using Obtain = std::function<QCoro::Task<CloudSession>(std::shared_ptr<Cloudmatch>, int run)>;
@@ -245,6 +246,7 @@ private:
 
     Phase m_phase = Phase::None;
     QString m_message;
+    bool m_inLine = false;
     int m_queue = 0, m_setupMs = -1;
     bool m_failed = false, m_takenOver = false, m_menuOpen = false, m_muted = false, m_away = false;
     Game m_game;
