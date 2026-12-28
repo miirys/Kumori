@@ -53,6 +53,7 @@ Item {
     }
     function whole(y) { return Math.min(Math.round(y * Theme.density), Math.floor(most * Theme.density)) / Theme.density; }
     function jump(y) { scroll.snap(Math.max(0, Math.min(most, y))); }
+    function halt() { jump(whole(scroll.value)); }
     // Brings something fully on screen, with room around it.
     function reveal(item, above, below) {
         const y = item.mapToItem(column, 0, 0).y + column.y;

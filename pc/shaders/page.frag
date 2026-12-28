@@ -88,9 +88,13 @@ void main()
     c.rgb *= mix(1.0, (1.0 - low) * (1.0 - side) * (1.0 - top), grow);
     float near = uv.x < 0.35 ? mix(0.78, 0.624, uv.x / 0.35) : mix(0.624, 0.10, ramp(0.35, 1.0, uv.x));
     c.rgb *= 1.0 - near * scrim;
+    // Further down than the picture goes there is only the dark of the page, and it runs out into that.
+    float past = max(0.0, (0.5 / (1.0 + lean) + 0.5 + rise - anchor.y) / (1.0 + zoom) + anchor.y - 1.0);
+    if (past > 0.0) { float t = ramp(0.0, min(0.5, 3.0 * past) * max(keep, 0.1), 1.0 - at.y); c.rgb *= t * t * (3.0 - 2.0 * t); }
     c.rgb *= 1.0 - dim;
 
-    float whole = 1.0 - (1.0 - keep) * ramp(0.5, 1.0, uv.y);
+    // Home's banner thins out in its own lower half, wherever it was scrolled to.
+    float whole = 1.0 - (1.0 - keep) * ramp(0.5, 1.0, at.y);
     if (radius > 0.0) {
         vec2 p = abs(uv - 0.5) * size - size * 0.5 + radius;
         float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - radius;

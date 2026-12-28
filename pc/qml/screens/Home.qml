@@ -192,7 +192,7 @@ Item {
                         under: Nav.ground; over: copy
                         text: "Details"
                         onActiveFocusChanged: if (activeFocus) banner.show()
-                        onClicked: if (banner.sure()) { words.settle(); Nav.openGame(home.hero, "hero|" + home.hero.id); }
+                        onClicked: if (banner.sure()) { words.settle(); view.halt(); Nav.openGame(home.hero, "hero|" + home.hero.id); }
                         Keys.onRightPressed: e => { if (home.heroRunning) e.accepted = false; else banner.go(1); }
                     }
                     Action {
