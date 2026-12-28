@@ -713,7 +713,7 @@ private slots:
         });
         player.feed()->reset();
         QTest::qWait(50);
-        const double step = 1.0 / 255, near = 1.6 * step; // what is read back has eight bits
+        const double step = 1.0 / 255, slack = 1.6 * step; // what is read back has eight bits
         const auto frame = [&] { return inHdr({Width * 3, Height * 3}, patches()); };
         enum { Alone, Laid, Mixed };
         const auto set = [&](int how) { all->setProperty("mixed", how == Mixed); all->setProperty("laid", how == Laid); };
@@ -732,7 +732,7 @@ private slots:
         item.setHdr(true);
         image = look(frame());
         QVERIFY(hdr->on());
-        QCOMPARE(apart(image, patches(), near), QString());
+        QCOMPARE(apart(image, patches(), slack), QString());
 
         // What lies over it comes out as bright as in any other window, whether it is brought into
         // HDR by itself or with the picture. A copy of the picture, as under glass, has no more than white.
@@ -742,7 +742,7 @@ private slots:
             set(how);
             image = look(frame());
             QVERIFY(hdr->on());
-            QCOMPARE(apart(image, patches(), how == Laid ? near : 3 * step), QString());
+            QCOMPARE(apart(image, patches(), how == Laid ? slack : 3 * step), QString());
             const auto over = [&](int n, const Signal& want) { return apart(image.copy(int((20 * n + 5) * ratio), int(10 * ratio), 4, 4), {want}, 2 * step); };
             QCOMPARE(over(0, {White, White, White}), QString());
             QCOMPARE(over(1, {mid, mid, mid}), QString());
@@ -770,9 +770,9 @@ private slots:
         // Filters are applied to the picture as it came, and the way out is the same.
         item.setFilters(&filters);
         use("letterbox", {{"size", 1}});
-        QCOMPARE(apart(look(frame()), patches(), near + step), QString());
+        QCOMPARE(apart(look(frame()), patches(), slack + step), QString());
         set(Mixed);
-        QCOMPARE(apart(look(frame()), patches(), 3 * step + near), QString());
+        QCOMPARE(apart(look(frame()), patches(), 3 * step + slack), QString());
         none();
         set(Alone);
     }
