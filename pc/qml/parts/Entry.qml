@@ -32,7 +32,7 @@ Press {
     height: implicitHeight
     z: lit ? 1 : 0
     opacity: enabled || !parent || !parent.enabled ? 1 : 0.38 // not for a page that is on its way out
-    scale: App.reduced ? 1 : 1 - 0.012 * push.value
+    scale: App.reduced || toggles ? 1 : 1 - 0.012 * push.value
 
     // A new value comes up into its place. One that only tells changes too often for that.
     onValueChanged: if (set && !told && value !== "") { fresh.snap(0.25); fresh.to = 1; }
@@ -81,7 +81,12 @@ Press {
                 anchors.verticalCenter: parent.verticalCenter
             }
             Words { visible: text !== ""; text: entry.note; size: Theme.caption; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }
-            Toggle { visible: entry.toggles; on: entry.on; anchors.verticalCenter: parent.verticalCenter }
+            Toggle {
+                visible: entry.toggles
+                on: entry.on
+                anchors.verticalCenter: parent.verticalCenter
+                scale: App.reduced ? 1 : 1 - 0.06 * push.value
+            }
             Icon { visible: entry.chevron || entry.picks; name: entry.picks ? "caret-down" : "caret-right"; size: 22; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }
         }
     }

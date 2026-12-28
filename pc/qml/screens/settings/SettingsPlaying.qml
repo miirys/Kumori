@@ -21,7 +21,7 @@ PanePage {
     }
     Group {
         title: "Session"
-        Entry { title: "Save Game Settings"; enabled: page.keeps; detail: enabled ? "Graphics changes you make in a game are there next time" : (App.model.plan, App.player.lockedNote()); toggles: true; on: enabled && page.s.saveGameSettings; onClicked: page.s.saveGameSettings = !page.s.saveGameSettings }
+        Entry { title: "Save Game Settings"; enabled: page.keeps; detail: page.keeps ? "Graphics changes you make in a game are there next time" : (App.model.plan, App.player.lockedNote()); toggles: true; on: page.keeps && page.s.saveGameSettings; onClicked: page.s.saveGameSettings = !page.s.saveGameSettings }
         Entry {
             title: "End Idle Sessions"; detail: "Ends a game you have left alone, to save playtime"; value: page.s.idleMinutes > 0 ? "After " + Name.minutes(page.s.idleMinutes) : "Off"; picks: true
             onClicked: page.host.choose(title, [0, 5, 15, 30, 60].map(n => ({ value: n, text: Name.minutes(n), note: n === 30 ? "Default" : "" })), () => page.s.idleMinutes, v => page.s.idleMinutes = v)
