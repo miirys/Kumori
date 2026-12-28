@@ -182,7 +182,7 @@ Item {
                         x: stats.pad
                         y: 42 - rate.height / 2 + rate.baselineOffset - baselineOffset // on one line with the rate, also when it is made to fit
                         width: long ? stats.column(2) - stats.pad - 20 : stats.cols[0] + 20
-                        opacity: all.part(0)
+                        opacity: all.part(2) // the rate has gone past by then
                         text: App.player.rig || "GeForce NOW"
                         size: 38
                         weight: Font.Bold
@@ -195,14 +195,14 @@ Item {
                         width: stats.cols[1]
                         height: 32
                         visible: !rig.long
-                        opacity: all.part(1)
+                        opacity: all.part(6)
                         player: App.player
                         pixel: 1 / Theme.density
                     }
                     Item {
                         width: parent.width
                         y: 82
-                        opacity: all.part(1)
+                        opacity: all.part(3)
                         Note { x: stats.pad; width: stats.cols[0] + 20; visible: stats.trouble === ""; text: rig.long ? App.player.region || stats.route : stats.place }
                         Note { x: stats.column(1); width: stats.cols[1]; visible: stats.trouble === ""; text: !rig.long ? "Frame Time" : App.player.region ? stats.route : "" }
                         Note { x: stats.column(2); width: stats.cols[2]; visible: stats.trouble === ""; horizontalAlignment: Text.AlignRight; text: App.player.playedFor }
@@ -211,7 +211,7 @@ Item {
 
                     Facts {
                         at: 0
-                        turn: 2
+                        turn: 3
                         title: "Network"
                         Fact { name: "Latency"; value: stats.n(stats.s.rttMs, 0, " ms"); level: stats.latency }
                         Fact { name: "Jitter"; value: stats.n(stats.s.jitterMs, 1, " ms") }
@@ -220,7 +220,7 @@ Item {
                     }
                     Facts {
                         at: 1
-                        turn: 3
+                        turn: 4
                         title: "Picture"
                         Fact { name: "Resolution"; value: stats.s.width > 0 ? stats.s.width + " \u00d7 " + stats.s.height : "\u2013" }
                         Fact { name: "Codec"; value: stats.s.codec || "\u2013" }
@@ -229,7 +229,7 @@ Item {
                     }
                     Facts {
                         at: 2
-                        turn: 4
+                        turn: 5
                         title: "This Computer"
                         Fact { name: "Decoder"; value: stats.s.decoder || "\u2013" }
                         Fact { name: "Decoding"; value: stats.n(stats.s.decodeMs, 1, " ms"); level: stats.decode }
@@ -244,13 +244,13 @@ Item {
                             readonly property var about: App.player.dlss[index] ?? ({})
                             at: index
                             y: stats.begins + 5 * stats.step + 12
-                            turn: 5
+                            turn: 6
                             title: about.name ?? ""
                             Words { width: parent.width; height: stats.step; text: setting.about.value ?? ""; size: 19; weight: Font.DemiBold }
                         }
                     }
                     // One after another as the glass opens, and all at once when it closes.
-                    function part(turn) { return Math.max(0, Math.min(1, stats.large ? 2.4 * bloom.value - 0.7 - 0.14 * turn : 1.8 * bloom.value - 0.8)); }
+                    function part(turn) { return Math.max(0, Math.min(1, stats.large ? 2.6 * bloom.value - 0.75 - 0.14 * turn : 1.8 * bloom.value - 0.8)); }
                 }
             }
         }
