@@ -14,6 +14,11 @@ PanePage {
     readonly property var none: ({ id: "", title: "", time: "", when: "", art: "", parts: [], count: 0, share: 0 })
     readonly property string list: App.model.accountHistory
     Component.onCompleted: App.model.readAccountHistory()
+    // NVIDIA's list can take its time, or never come. After a while what there is has to do.
+    property bool waited: false
+    readonly property bool waits: list === "reading" || !App.model.historyChecked
+    onWaitsChanged: waited = false
+    Timer { interval: 10000; running: page.waits && !page.waited; onTriggered: page.waited = true }
     readonly property var days: App.model.playedDays
     // Whole days, until there are enough rows for a page.
     readonly property var dayPages: {
@@ -76,17 +81,6 @@ PanePage {
             }
         }
     }
-    Group {
-        visible: page.list !== "none" && page.list !== "ok"
-        Entry {
-            title: "NVIDIA Playtime"
-            detail: page.list === "error" ? "Can\u2019t reach NVIDIA" : ""
-            value: ({ "sign-in": "Sign In", "reading": "Loading\u2026", "error": "Try Again" })[page.list] ?? ""
-            chevron: page.list === "sign-in" || page.list === "error"
-            told: !chevron
-            onClicked: signing.active = true
-        }
-    }
     Loader {
         id: signing
         parent: Nav.scopeRoot
@@ -106,10 +100,11 @@ PanePage {
     }
     Group {
         visible: page.all.length === 0
-        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: App.model.historyChecked ? "No playtime yet" : "Loading your play history\u2026"; color: Theme.secondary }
+        Words { x: 28; height: 80; verticalAlignment: Text.AlignVCenter; text: page.waits && !page.waited ? "Loading your play history\u2026" : App.model.historyChecked ? "No playtime yet" : "No playtime on this PC yet"; color: Theme.secondary }
     }
-    // The days or the games, a page of them at a time. The next page takes the place of the last one
-    // the way the tabs do it, and what is below makes room.
+    // The days or the games, a page of them at a time. The rows of the last page go off to one side, and
+    // those of the next come in from the other, one after the other. The surfaces they lie on stay and
+    // stretch to fit, and what is below makes room.
     Item {
         id: stage
         visible: page.all.length > 0
@@ -118,20 +113,22 @@ PanePage {
         property Item now: null
         property Item next: null  // still being made
         property bool turning: false
+        property bool paged: false // with the list that is there now, and not a moment before it
+        readonly property real slow: 1.6 // against a page of Settings: there is less to see, so it can take its time
         readonly property Item lays: now?.rows ?? null
-        readonly property real goal: now ? now.height : 0
-        readonly property string view: page.byGame + " " + page.now
+        readonly property real goal: lays ? lays.height + (paged ? 40 + 64 : 0) : 0
+        readonly property string view: page.byGame + " " + page.now + " " + page.pages
         onViewChanged: Qt.callLater(show)
         Component.onCompleted: show()
         onGoalChanged: if (turning) tall.to = goal; else tall.snap(goal)
-        Spring { id: tall; response: App.reduced ? 0.09 : 0.42; damping: 1; near: 0.3; onMovingChanged: if (!moving) stage.turning = false }
+        Spring { id: tall; response: App.reduced ? 0.09 : 0.42 * stage.slow; damping: 1; near: 0.3; onMovingChanged: if (!moving) stage.turning = false }
         Timer { id: soon; interval: 400; onTriggered: stage.prepare() }
 
         // The one that can be had for something else: gone, or else the furthest on its way out.
-        function free() { return [one, two, three].filter(l => l !== now && l !== next).sort((a, b) => a.carry.here - b.carry.here)[0]; }
+        function free() { return [one, two, three].filter(l => l !== now && l !== next).sort((a, b) => a.here - b.here)[0]; }
         function find(byGame, n) { return [one, two, three].find(l => l.byGame === byGame && l.n === n); }
         function show() {
-            if (now && now.byGame === page.byGame && now.n === page.now) { next = null; return; }
+            if (now && now.byGame === page.byGame && now.n === page.now) { next = null; paged = page.pages > 1; return; }
             next = find(page.byGame, page.now) ?? null;
             if (!next) { const leaf = free(); next = leaf; leaf.put(page.byGame, page.now); }
             if (next && next.ready) swap();
@@ -140,12 +137,11 @@ PanePage {
             const old = now, leaf = next;
             next = null;
             turning = !!old;
+            paged = page.pages > 1;
             now = leaf;
-            if (old) {
-                const by = old.byGame !== leaf.byGame ? leaf.byGame ? 1 : -1 : leaf.n > old.n ? 1 : -1;
-                old.carry.leave(-72 * by, 0, App.reduced ? 0.12 : 0.26);
-                leaf.carry.arrive(96 * by, 0, 0.32, 0.42);
-            } else leaf.carry.put(0, 0, 0);
+            const by = !old ? 0 : old.byGame !== leaf.byGame ? leaf.byGame ? 1 : -1 : leaf.n > old.n ? 1 : -1;
+            leaf.come(120 * by, old);
+            if (old) old.go(-72 * by);
             soon.restart();
         }
         // The other tab is made ahead, so that it is there at once.
@@ -153,17 +149,44 @@ PanePage {
             const n = page.byGame ? page.at1 : page.at2;
             if (!next && !find(!page.byGame, n)) free().put(!page.byGame, n);
         }
+        Folds { id: sheets; slow: stage.slow }
         Leaf { id: one }
         Leaf { id: two }
         Leaf { id: three }
+        // It hangs from the end of the list, and goes when one page is all there is.
+        Row {
+            property string at
+            Binding on at { when: page.pages > 1; value: (page.now + 1) + " of " + page.pages; restoreMode: Binding.RestoreNone }
+            y: tall.value - height
+            z: 1
+            visible: turns.value > 0
+            opacity: turns.value
+            enabled: stage.paged
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 22
+            Spring { id: turns; to: stage.paged ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.5 : 0.24; damping: 1; near: 0.004 }
+            Action { icon: "caret-left"; label: "Previous page"; height: 64; landing: page.now >= page.pages - 1; opacity: page.now === 0 ? 0.4 : 1; onClicked: page.turn(-1) }
+            Words { width: 140; height: 64; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: parent.at; weight: Font.DemiBold; color: Theme.secondary }
+            Action { icon: "caret-right"; label: "Next page"; height: 64; landing: page.now < page.pages - 1; opacity: page.now >= page.pages - 1 ? 0.4 : 1; onClicked: page.turn(1) }
+        }
     }
-    Row {
-        visible: page.pages > 1
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 22
-        Action { icon: "caret-left"; label: "Previous page"; height: 64; landing: page.now >= page.pages - 1; opacity: page.now === 0 ? 0.4 : 1; onClicked: page.turn(-1) }
-        Words { width: 140; height: 64; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: (page.now + 1) + " of " + page.pages; weight: Font.DemiBold; color: Theme.secondary }
-        Action { icon: "caret-right"; label: "Next page"; height: 64; landing: page.now < page.pages - 1; opacity: page.now >= page.pages - 1 ? 0.4 : 1; onClicked: page.turn(1) }
+    // The account's own list, once it is needed to say something about it.
+    Group {
+        visible: account.about !== undefined
+        Entry {
+            id: account
+            readonly property var about: ({
+                "sign-in": ["NVIDIA Playtime", "Adds what you played on other devices", "Sign In"],
+                "expired": ["Your NVIDIA sign-in has expired", "", "Sign In"],
+                "error": ["NVIDIA Playtime", "Can\u2019t reach NVIDIA", "Try Again"],
+                "reading": page.waited ? ["NVIDIA Playtime", "NVIDIA hasn\u2019t answered yet", "Try Again"] : undefined
+            })[page.list]
+            title: about?.[0] ?? ""
+            detail: about?.[1] ?? ""
+            value: about?.[2] ?? ""
+            chevron: true
+            onClicked: signing.active = true
+        }
     }
 
     component Leaf: Item {
@@ -172,22 +195,51 @@ PanePage {
         property int n: -1
         readonly property bool ready: loader.status === Loader.Ready
         readonly property Item rows: loader.item
-        property alias carry: carry
+        readonly property real here: hold.here
         readonly property real room: Math.round(120 * Theme.density) / Theme.density
         function put(what, which) { n = -1; byGame = what; loader.asynchronous = !!stage.now; n = which; }
         onReadyChanged: if (ready && stage.next === leaf) stage.swap()
+
+        // As Folds and Cascade know a page.
+        readonly property real at: 0
+        property bool carried: false
+        readonly property var parts: carried && rows ? page.measure(rows, 0) : { ends: [], faces: [] }
+        property bool coming: false
+        property point from
+        property real span: 0 // as tall as the page before it, while its surfaces may still be
+        readonly property bool readable: hold.here > 0.75 && (!coming || since.time > 0.2)
+        readonly property bool busy: coming || hold.moving || stage.now === leaf && sheets.moving && !App.reduced
+        onBusyChanged: { carried = busy; if (!busy) span = 0; }
+        Clock { id: since; end: App.reduced ? 0.1 : 1.3; onDone: leaf.coming = false }
+        function come(x, old) {
+            if (!old) { hold.put(0, 0, 0); sheets.page = leaf; return; }
+            const seen = hold.shown && hold.here < 1; // turned round before it was gone
+            span = Math.max(rows.height, old.rows.height, tall.value);
+            sheets.go(leaf, x, 0);
+            if (seen) { hold.arrive(x, 0, 0.36, 0.5); return; }
+            hold.put(0, 0, 0);
+            from = Qt.point(App.reduced ? 0 : x, 0);
+            // The old rows set off first. Going through the pages quickly there is always something to read.
+            since.start(App.reduced ? 0 : old.readable ? -0.03 : 0.06);
+            coming = true;
+        }
+        function go(x) { hold.leave(x, 0, App.reduced ? 0.12 : coming && !readable ? 0.2 : 0.36); }
+
         x: -room
         width: stage.width + 2 * room
-        height: loader.item ? loader.item.height : 0
+        height: Math.max(span, rows ? rows.height : 0)
         z: stage.now === leaf ? 0 : -1
         enabled: stage.now === leaf
-        visible: enabled || carry.shown
-        layer.enabled: carry.moving && visible
+        visible: enabled || hold.shown
+        layer.enabled: busy && visible
         layer.smooth: true
         layer.mipmap: App.rich && !App.reduced
         layer.textureSize: Theme.pixels(width, height)
-        layer.effect: Turn { carry: leaf.carry }
-        Carry { id: carry; deep: 0.025; soft: 9; Component.onCompleted: put(0, 0, 1) }
+        layer.effect: Cascade {
+            carry: hold; folds: sheets; leaving: stage.now !== leaf; room: leaf.room; slow: stage.slow
+            parts: leaf.parts; time: leaf.coming ? since.time : 1e3; from: leaf.from
+        }
+        Carry { id: hold; deep: 0.025; soft: 9; Component.onCompleted: put(0, 0, 1) }
         Loader {
             id: loader
             x: leaf.room
@@ -224,7 +276,7 @@ PanePage {
                         Line {
                             id: line
                             about: unit.about
-                            says: unit.several ? page.count(unit.about.parts.length) + ", " + unit.about.when : unit.about.when
+                            says: unit.several ? page.count(unit.about.parts.length) : unit.about.when
                             mark: unit.several ? "caret-down" : unit.game.valid ? "caret-right" : ""
                             told: !mark
                             turned: fold.value

@@ -8,15 +8,16 @@ import Kumori
 Item {
     id: folds
     property Item page: null // whose they are
+    property real slow: 1
     readonly property var lies: page && page.carried ? page.parts.faces : null
     onLiesChanged: if (lies) aim()
 
     component End: Spring { near: 0.05 }
     readonly property list<Spring> tops: [End {}, End {}, End {}, End {}, End {}, End {}, End {}, End {}]
     readonly property list<Spring> bottoms: [End {}, End {}, End {}, End {}, End {}, End {}, End {}, End {}]
-    Spring { id: dx; to: 0; response: 0.36; damping: 0.9; near: 0.05 }
-    Spring { id: dy; to: 0; response: 0.36; damping: 0.9; near: 0.05 }
-    Spring { id: fresh; to: 0; response: 0.5; damping: 1; near: 0.002; onValueChanged: folds.draw() }
+    Spring { id: dx; to: 0; response: 0.36 * folds.slow; damping: 0.9; near: 0.05 }
+    Spring { id: dy; to: 0; response: 0.36 * folds.slow; damping: 0.9; near: 0.05 }
+    Spring { id: fresh; to: 0; response: 0.5 * folds.slow; damping: 1; near: 0.002; onValueChanged: folds.draw() }
     readonly property point drift: Qt.point(dx.value, dy.value)
     readonly property real melt: fresh.value
     readonly property bool moving: fresh.moving // the last to come to rest
@@ -35,8 +36,8 @@ Item {
     function aim() {
         for (let i = 0; i < 8; i++) {
             const [top, bottom] = face(lies, i);
-            tops[i].response = 0.29 + 0.012 * i; tops[i].damping = 0.92;
-            bottoms[i].response = 0.33 + 0.014 * i; bottoms[i].damping = 0.84;
+            tops[i].response = slow * (0.29 + 0.012 * i); tops[i].damping = 0.92;
+            bottoms[i].response = slow * (0.33 + 0.014 * i); bottoms[i].damping = 0.84;
             tops[i].to = top;
             bottoms[i].to = bottom;
         }

@@ -16,8 +16,8 @@ Page {
     // Where one of its rows ends and the next begins, and where the surfaces they lie on do, from the
     // top of the page. Only worked out while it is on its way.
     property bool carried: false
-    readonly property var parts: carried ? measure() : { ends: [], faces: [] }
-    function measure() {
+    readonly property var parts: carried ? measure(list, topSpace) : { ends: [], faces: [] }
+    function measure(list, topSpace) {
         const ends = [], faces = [];
         let end = -1;
         const row = (y, height) => { if (end >= 0) ends.push((end + y) / 2); end = y + height; };

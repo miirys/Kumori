@@ -14,14 +14,15 @@ ShaderEffect {
     property real room: 0
     property real lead: 0
     property point from
+    property real slow: 1 // how much more time it takes than a page of Settings
     readonly property vector3d first: carry.first
     readonly property vector3d last: carry.last
     readonly property real density: Theme.density
     readonly property real deep: App.reduced ? 0 : carry.deep
     readonly property real soft: App.reduced || !App.rich ? 0 : carry.soft
-    readonly property real pace: App.reduced ? 60 : 17
+    readonly property real pace: App.reduced ? 60 : 17 / slow
     // However many there are, the last one sets off soon enough.
-    readonly property real lag: App.reduced ? 0 : Math.min(0.022, 0.15 / Math.max(1, parts.ends.filter(y => y > at && y < at + height).length))
+    readonly property real lag: App.reduced ? 0 : slow * Math.min(0.022, 0.15 / Math.max(1, parts.ends.filter(y => y > at && y < at + height).length))
     readonly property size size: Qt.size(width, height)
     readonly property real bare: leaving ? 1 : 0
     readonly property real foot: parts.foot ?? 1e5
