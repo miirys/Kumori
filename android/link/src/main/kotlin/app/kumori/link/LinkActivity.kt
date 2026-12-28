@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -38,7 +39,7 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
     /** What [screen] was built for. Text sizes are fixed when it is built. */
     private var builtFor = Triple(0f, 0f, 0)
 
-    private fun scale() = resources.configuration.let { Triple(resources.displayMetrics.density, it.fontScale, it.screenHeightDp) }
+    private fun scale() = resources.configuration.let { Triple(resources.displayMetrics.density, it.fontScale, minOf(it.screenHeightDp, it.screenWidthDp)) }
 
     /**
      * Held for everything that touches [pads]: the USB driver reads its pads on threads of their
@@ -114,7 +115,22 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
         Look.load(this)
         builtFor = scale()
         screen = LinkScreen(LinkScreen.fit(this))
+        screen.onStep = ::settings
+        screen.onRest = ::dim
         setContentView(screen)
+    }
+
+    /** Android's own page for what the screen asks for, or all of its settings where it has none. */
+    private fun settings(page: String) {
+        val wanted = if (page == "wifi") Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_BLUETOOTH_SETTINGS
+        for (action in listOf(wanted, Settings.ACTION_SETTINGS)) {
+            if (runCatching { startActivity(Intent(action)) }.isSuccess) return
+        }
+    }
+
+    /** A phone's backlight goes down with the picture. A TV has none of its own to turn down. */
+    private fun dim(dark: Boolean) {
+        window.attributes = window.attributes.apply { screenBrightness = if (dark) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
     }
 
     /**

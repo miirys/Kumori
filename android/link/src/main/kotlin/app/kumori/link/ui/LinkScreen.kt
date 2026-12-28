@@ -1,6 +1,5 @@
 package app.kumori.link.ui
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -8,16 +7,12 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
-import android.graphics.text.LineBreaker
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Choreographer
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.PathInterpolator
-import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import app.kumori.link.BuildConfig
 import app.kumori.link.Link
@@ -26,100 +21,270 @@ import app.kumori.link.Pad
 import app.kumori.link.PadView
 import app.kumori.link.Relay
 import app.kumori.link.plain
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-fun View.dp(v: Float) = Look.dp(context, v)
-fun View.dpi(v: Float) = Look.dp(context, v).toInt()
-
-/** One line of text that can change with a short cross-fade. */
+/** Words that change softly: the old ones go, the new ones rise into their place. */
 @SuppressLint("AppCompatCustomView", "ViewConstructor")
-class Label(context: Context, size: Float, color: Int, bold: Boolean = false) : TextView(context) {
+class Words(context: Context, size: Float, color: Int, face: android.graphics.Typeface = Look.medium, lines: Int = 1) : TextView(context) {
+    private val shown = Spring(1f, 0.34f, 1f)
+    /** What it says, or is on its way to saying. */
+    private var wanted = ""
+
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
         setTextColor(color)
-        typeface = if (bold) Look.bold else Look.regular
+        typeface = face
         includeFontPadding = false
-        isSingleLine = true
+        maxLines = lines
         ellipsize = TextUtils.TruncateAt.END
     }
 
-    /** What the label says, or is on its way to saying. */
-    private var wanted = ""
-
+    /** Compared with where it is going, not with what is on screen: going back halfway goes back. */
     fun say(value: String) {
-        // Compared with where the fade is going, not with what is on screen: the same text
-        // asked for twice must not start the fade over, and going back halfway must go back.
         if (wanted == value) return
         wanted = value
-        animate().cancel()
-        if (!Look.motion || !isLaidOut) { text = value; alpha = 1f; return }
-        animate().alpha(0f).setDuration(120).withEndAction {
-            text = wanted
-            animate().alpha(1f).setDuration(220).setInterpolator(DecelerateInterpolator()).start()
-        }.start()
+        if (!Look.motion || !isLaidOut || text.isEmpty()) { put(); shown.snap(if (Look.motion && isLaidOut && value.isNotEmpty()) 0f else 1f); shown.to = 1f; look(); return }
+        shown.response = 0.18f
+        shown.to = if (text.toString() == value) 1f else 0f
+    }
+
+    /** Says it at once. For a number that only counts. */
+    fun now(value: String) { if (value != wanted) { wanted = value; if (shown.to == 1f) put() } }
+
+    /** How much of it is to be seen, and how far it is from its place, for whoever holds it. */
+    var dim = 1f
+        set(v) { if (field != v) { field = v; look() } }
+    var slide = 0f
+        set(v) { if (field != v) { field = v; look() } }
+
+    private fun put() { text = wanted; visibility = if (wanted.isEmpty()) GONE else VISIBLE }
+
+    fun step(dt: Float): Boolean {
+        val moving = shown.step(dt)
+        if (shown.to == 0f && shown.value < 0.04f) { put(); shown.response = 0.42f; shown.to = 1f }
+        if (moving) look()
+        return moving || shown.moving
+    }
+
+    private fun look() {
+        alpha = shown.value.coerceIn(0f, 1f) * dim
+        translationY = slide + if (shown.to == 1f) (1 - shown.value) * dp(7f) else 0f
+    }
+}
+
+/** The one thing to do about what the words say. A white platter once it has focus. */
+@SuppressLint("AppCompatCustomView", "ViewConstructor")
+class Step(context: Context) : TextView(context) {
+    private val on = Spring(0f, 0.28f, 1f)
+    private val rise = Spring(0f, 0.42f, 0.7f)
+    private val back = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF()
+
+    init {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        typeface = Look.bold
+        includeFontPadding = false
+        gravity = android.view.Gravity.CENTER
+        setPadding(dpi(20f), dpi(11f), dpi(20f), dpi(11f))
+        minHeight = dpi(40f)
+        isFocusable = true
+        isClickable = true
+        defaultFocusHighlightEnabled(false)
+        visibility = GONE
+    }
+
+    private fun defaultFocusHighlightEnabled(on: Boolean) { if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = on }
+
+    fun step(dt: Float): Boolean {
+        val focus = isFocused || isPressed
+        on.to = if (focus) 1f else 0f
+        rise.to = if (isPressed) 0f else on.to
+        val a = on.step(dt); val b = rise.step(dt)
+        if (a || b) { scaleX = 1 + 0.045f * rise.value; scaleY = scaleX; setTextColor(Look.mix(Look.primary, Look.ink, on.value)); invalidate() }
+        return a || b || on.moving || rise.moving
+    }
+
+    override fun drawableStateChanged() { super.drawableStateChanged(); (parent?.parent?.parent as? LinkScreen)?.wake() }
+
+    override fun onDraw(c: Canvas) {
+        r.set(0f, 0f, width.toFloat(), height.toFloat())
+        back.color = Look.mix(0x1AFFFFFF, Look.platter, on.value)
+        c.drawRoundRect(r, height / 2f, height / 2f, back)
+        super.onDraw(c)
     }
 }
 
 /**
- * Everything on screen. The activity hands it controllers and connection readings; it never
- * touches input or the network itself.
+ * Who is playing: one row for each controller on one quiet surface. A lighter patch marks the one
+ * that is drawn, and slides when that changes, its leading edge first.
+ */
+@SuppressLint("ViewConstructor")
+class Players(context: Context) : ViewGroup(context) {
+    private class Row(val number: Words, val name: Words)
+
+    private val rows = ArrayList<Row>()
+    private var ids = listOf<Pair<Int, Int>>()
+    private var names = listOf<String>()
+    private var at = -1
+    private val top = Spring(0f, 0.3f, 0.86f, near = 0.3f); private val foot = Spring(0f, 0.3f, 0.86f, near = 0.3f)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF()
+    private var rowHeight = 0
+
+    init { setWillNotDraw(false); visibility = GONE }
+
+    /** Says whether the rows are others than before. */
+    fun set(pads: List<Pad>): Boolean {
+        val now = pads.map { it.deviceId to it.slot }; val called = pads.map { short(it.name) }
+        if (now == ids && called == names) return false
+        ids = now; names = called
+        removeAllViews(); rows.clear()
+        for ((i, p) in pads.withIndex()) {
+            val row = Row(Words(context, 15f, Look.tertiary, Look.bold), Words(context, 15f, Look.secondary))
+            row.number.say("${p.slot + 1}"); row.name.say(called[i])
+            row.name.contentDescription = "Player ${p.slot + 1}, ${called[i]}"
+            row.number.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(row.number); addView(row.name); rows += row
+        }
+        visibility = if (pads.isEmpty()) GONE else VISIBLE
+        at = -1
+        requestLayout()
+        return true
+    }
+
+    fun select(id: Int?) {
+        val i = ids.indexOfFirst { it.first == id }
+        if (i == at) return
+        val from = at
+        at = i
+        for ((k, row) in rows.withIndex()) {
+            row.number.setTextColor(if (k == i) Look.primary else Look.tertiary)
+            row.name.setTextColor(if (k == i) Look.primary else Look.secondary)
+        }
+        if (i < 0) return
+        top.response = if (i < from) 0.26f else 0.42f; foot.response = if (i < from) 0.42f else 0.26f
+        if (from < 0 || rowHeight == 0) land() else { top.to = (i * rowHeight).toFloat(); foot.to = top.to + rowHeight }
+    }
+
+    private fun land() { top.snap((max(at, 0) * rowHeight).toFloat()); foot.snap(top.value + rowHeight); invalidate() }
+
+    fun step(dt: Float): Boolean {
+        val a = top.step(dt); val b = foot.step(dt)
+        if (a || b) invalidate()
+        return a || b
+    }
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        val w = MeasureSpec.getSize(wSpec)
+        rowHeight = dpi(38f)
+        for (row in rows) {
+            row.number.measure(0, 0)
+            row.name.measure(MeasureSpec.makeMeasureSpec(w - dpi(58f), MeasureSpec.AT_MOST), 0)
+            rowHeight = max(rowHeight, row.name.measuredHeight + dpi(18f))
+        }
+        setMeasuredDimension(w, rowHeight * rows.size)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for ((i, row) in rows.withIndex()) {
+            fun put(v: View, x: Int) { val y = i * rowHeight + (rowHeight - v.measuredHeight) / 2; v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight) }
+            put(row.number, dpi(16f)); put(row.name, dpi(42f))
+        }
+        if (!top.moving && !foot.moving) land()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val rad = dp(12f)
+        r.set(0f, 0f, width.toFloat(), height.toFloat())
+        paint.color = Look.grouped
+        c.drawRoundRect(r, rad, rad, paint)
+        if (at < 0 || rows.size < 2) return
+        r.set(0f, min(top.value, foot.value), width.toFloat(), max(top.value, foot.value))
+        paint.color = Look.chosen
+        c.drawRoundRect(r, rad, rad, paint)
+    }
+
+    companion object {
+        private val filler = Regex("\\(USB\\)|\\b(wireless|controller|gamepad)\\b", RegexOption.IGNORE_CASE)
+
+        /** "Xbox Wireless Controller (USB)" is "Xbox", "8BitDo Ultimate 2C Wireless Controller" is "8BitDo Ultimate 2C". */
+        fun short(name: String): String = when (val s = name.replace(filler, " ").trim().replace(Regex("\\s+"), " ")) {
+            "" -> "Controller"
+            // Nintendo's says nothing without the rest of its name.
+            "Pro" -> "Pro Controller"
+            else -> s
+        }
+    }
+}
+
+/**
+ * Everything on screen. The activity hands it the controllers there are and what the connection is
+ * doing; it never touches input or the network itself.
  *
- * One controller at a time, large, under a light, with its name above it, the way Apple shows
- * a product. With more than one, a glass switcher along the bottom shows who's playing, and
- * the stage follows whoever plays. The connection sits in a glass capsule in the top corner.
- * Instructions appear only while something needs doing.
+ * On the left edge what is going on, in one line, what to do about it, and who is playing. Beside
+ * it, or above it on a phone held upright, the controller last picked up, as it is held right now.
+ *
+ * Once somebody plays there is nothing here to look at, so after a while all of it goes dark: an
+ * OLED screen keeps no picture, and the box has its time for the controllers.
  */
 @SuppressLint("ViewConstructor")
 class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCallback {
-    private val stage = StageView(context)
+    private val ambient = AmbientView(context)
     private val pad = PadView(context)
-    private val reflection = Reflection(context, pad)
-    private val title = Label(context, 30f, Look.primary, bold = true).apply { gravity = Gravity.CENTER; letterSpacing = -0.015f }
-    private val subtitle = Label(context, 17f, Look.secondary).apply { gravity = Gravity.CENTER }
-    private val hint = Label(context, 15f, Look.tertiary).apply {
-        // Long, and with large text too long for one line. It ends with the name to look for.
-        gravity = Gravity.CENTER; isSingleLine = false; maxLines = 2
-        breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
-    }
-    private val status = StatusPill(context, stage)
-    private val switcher = PlayerSwitcher(context, stage)
+    private val name = Words(context, 13f, Look.tertiary, Look.bold)
+    private val title = Words(context, 34f, Look.primary, Look.display, lines = 3).apply { letterSpacing = -0.018f }
+    private val body = Words(context, 15f, Look.secondary, lines = 6).apply { setLineSpacing(0f, 1.22f) }
+    private val step = Step(context)
+    private val players = Players(context)
+    private val column = Column(context)
+    private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; isFocusable = false; clipChildren = false; clipToPadding = false; overScrollMode = OVER_SCROLL_NEVER }
+    private val quiet = Words(context, 13f, Look.tertiary)
 
-    private val pads = LinkedHashMap<Int, Pad>()
-    /** Each controller's buttons the last time it was shown, to tell a new press from a held one. */
-    private val held = HashMap<Int, Int>()
+    /** What the activity does when the button is pressed: "wifi" or "bluetooth". */
+    var onStep: (String) -> Unit = {}
+    /** The screen goes dark, or comes back. */
+    var onRest: (Boolean) -> Unit = {}
+
+    private var pads = listOf<Pad>()
     private var shown: Pad? = null
-    private var focused = true
-    private var connected = false
+    /** Each controller's buttons a frame ago, to tell a new press from a held one. */
+    private val held = HashMap<Int, Int>()
+    private var stats = Relay.Stats()
     private var ip: String? = null
-    private var announced: String? = null
+    private var focused = true
     private var infoUntil = 0L
-    /** The most room the hint has needed. Kept, so the controller doesn't grow when it fades out. */
-    private var hintRoom = 0
+    private var action = ""
 
-    // Motion.
-    private var tiltX = 0f; private var tiltY = 0f; private var lift = 0f
-    private var energy = 0f
+    private val turnX = Spring(0f, 0.5f, 0.8f); private val turnY = Spring(0f, 0.5f, 0.8f)
+    private val swap = Spring(1f, 0.3f, 1f)
+    private val dark = Spring(0f, 0.9f, 1f)
     private var lastFrame = 0L
-    /** When the controller on stage was last used at all. */
-    private var lastInput = System.nanoTime() - 10_000_000_000L
-    private var frame = 0
+    /** When the controller on show was last used, and when somebody last did something here. */
+    private var lastInput = 0L
+    private var lastTouch = SystemClock.uptimeMillis()
+    private val born = System.nanoTime()
     private var visible = false
     private var running = false
-    private var swapping = false
-    private val born = System.nanoTime()
+
+    /** Nothing is being drawn. Read by the threads that read controllers. */
+    @Volatile var asleep = true; private set
+    private var resting = false
 
     init {
-        addView(stage); addView(reflection); addView(pad)
-        addView(title); addView(subtitle); addView(hint); addView(status); addView(switcher)
+        isFocusable = false
+        for (v in listOf(title, body, step, players)) column.addView(v)
+        scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        for (v in listOf(ambient, pad, scroll, name, quiet)) addView(v)
         clipChildren = false
-        switcher.visibility = View.GONE
-        pad.cameraDistance = 14000f * resources.displayMetrics.density
-        reflection.cameraDistance = pad.cameraDistance
-        refreshTitle()
+        setBackgroundColor(Look.canvas)
+        pad.cameraDistance = 9000f * resources.displayMetrics.density
+        quiet.dim = 0f
+        step.setOnClickListener { onStep(action) }
+        setOnClickListener { info() }
+        column.setOnClickListener { info() }
+        refresh()
     }
 
     // Layout.
@@ -127,193 +292,182 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec); val h = MeasureSpec.getSize(hSpec)
         setMeasuredDimension(w, h)
-        fun exact(v: View, cw: Int, ch: Int) = v.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY))
-        fun loose(v: View, maxW: Int) = v.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST))
-        exact(stage, w, h)
-        val wide = w - dpi(112f)
-        loose(status, w / 2)
-        loose(title, wide); loose(subtitle, wide); loose(hint, wide); loose(switcher, wide)
-        // The controller gets the room between the text above it and the hint and switcher
-        // below, whether those show right now or not.
-        hintRoom = maxOf(hintRoom, hint.measuredHeight)
-        val above = dpi(34f + 14f + 8f + 22f) + status.measuredHeight + title.measuredHeight + subtitle.measuredHeight
-        val below = dpi(30f + 18f) + switcher.height() + hintRoom
-        val ph = min(min(h * 0.46f, w * 0.42f * 74f / 102f), (h - above - below).coerceAtLeast(0) / PadView.STANDS_AT).toInt()
-        val pw = (ph * 102f / 74f).toInt()
-        exact(pad, pw, ph); exact(reflection, pw, ph)
+        fun exact(v: View, a: Int, b: Int) = v.measure(MeasureSpec.makeMeasureSpec(a, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(b, MeasureSpec.EXACTLY))
+        val sx = dpi(Look.SAFE_X); val sy = dpi(Look.SAFE_Y)
+        exact(ambient, w, h)
+        name.measure(MeasureSpec.makeMeasureSpec(w - 2 * sx, MeasureSpec.AT_MOST), 0)
+        quiet.measure(MeasureSpec.makeMeasureSpec(w - 2 * sx, MeasureSpec.AT_MOST), 0)
+        val top = sy + name.measuredHeight + dpi(16f)
+        if (h > w) {
+            val pw = min(w - sx, dpi(560f)); val ph = min((pw / PadView.ASPECT).toInt(), (h * 0.42f).toInt())
+            exact(pad, (ph * PadView.ASPECT).toInt(), ph)
+            exact(scroll, min(w - 2 * sx, dpi(560f)), h - top - ph - dpi(28f) - sy)
+        } else {
+            val cw = min((w * 0.38f).toInt(), dpi(460f))
+            val pw = min(w - cw - 2 * sx - dpi(28f), ((h - 2 * sy) * 0.86f * PadView.ASPECT).toInt())
+            exact(pad, pw, (pw / PadView.ASPECT).toInt())
+            exact(scroll, cw, h - top - sy)
+        }
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val w = r - l; val h = b - t
-        val sx = dpi(56f); val top = dpi(34f)
-        fun place(v: View, x: Int, y: Int) = v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight)
-        place(stage, 0, 0)
-        place(status, w - sx - status.measuredWidth, top)
-        val ty = top + status.measuredHeight + dpi(14f)
-        place(title, (w - title.measuredWidth) / 2, ty)
-        place(subtitle, (w - subtitle.measuredWidth) / 2, ty + title.measuredHeight + dpi(8f))
-        val py = subtitle.bottom + dpi(22f)
-        place(pad, (w - pad.measuredWidth) / 2, py)
-        // The reflection is the controller flipped about the line where it meets the floor.
-        val floor = py + pad.floorY
-        place(reflection, pad.left, (2 * floor - pad.bottom).toInt())
-        reflection.pivotY = 0f
-        if (abs(stage.horizon - floor / h) > 0.001f) {
-            stage.horizon = floor / h
-            status.invalidate(); switcher.invalidate()
+        val sx = dpi(Look.SAFE_X); val sy = dpi(Look.SAFE_Y)
+        fun put(v: View, x: Int, y: Int) = v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight)
+        put(ambient, 0, 0)
+        put(name, sx, sy)
+        val top = sy + name.measuredHeight + dpi(16f)
+        if (h > w) {
+            put(pad, (w - pad.measuredWidth) / 2, top)
+            put(scroll, sx, top + pad.measuredHeight + dpi(28f))
+        } else {
+            val x = sx + scroll.measuredWidth + dpi(28f)
+            put(pad, x + (w - sx - x - pad.measuredWidth) / 2, (h - pad.measuredHeight) / 2)
+            put(scroll, sx, top)
         }
-        val bottom = h - dpi(30f)
-        place(switcher, (w - switcher.measuredWidth) / 2, bottom - switcher.measuredHeight)
-        val hy = if (switcher.visibility == View.VISIBLE) switcher.top - dpi(18f) - hint.measuredHeight else bottom - hint.measuredHeight - dpi(6f)
-        place(hint, (w - hint.measuredWidth) / 2, hy)
+        placeQuiet()
     }
 
-    // What's shown.
-
-    /** Adds the pad the first time, then shows its latest state. */
-    fun show(p: Pad, focused: Boolean) {
-        val fresh = pads.put(p.deviceId, p) == null
-        if (fresh) {
-            switcher.set(pads.values.sortedBy { it.slot })
-            refreshSwitcher()
-        }
-        setFocused(focused)
-        val pressed = p.buttons and (held.put(p.deviceId, p.buttons) ?: 0).inv() != 0
-        // The stage follows whoever plays. While two people play at once it stays with the one
-        // it has until they stop: going back and forth with every press showed neither.
-        val idle = System.nanoTime() - lastInput > 1_500_000_000L
-        if (shown == null || (shown !== p && pressed && idle)) swap(p)
-        if (shown === p) {
-            if (pad.pressedSinceLast()) energy = min(1f, energy + 0.35f)
-            if (pressed || !p.resting) lastInput = System.nanoTime()
-        }
-        wake()
+    /** The one line left in the dark moves from time to time, so no part of the screen wears out. */
+    private fun placeQuiet() {
+        val n = (SystemClock.uptimeMillis() / QUIET_MOVES_MS).toInt()
+        val roomX = width - quiet.measuredWidth - 2 * dpi(Look.SAFE_X); val roomY = height - quiet.measuredHeight - 2 * dpi(Look.SAFE_Y)
+        val x = dpi(Look.SAFE_X) + max(0, roomX) * (n * 37 % 100) / 100; val y = dpi(Look.SAFE_Y) + max(0, roomY) * (n * 61 % 100) / 100
+        quiet.layout(x, y, x + quiet.measuredWidth, y + quiet.measuredHeight)
     }
 
-    fun remove(deviceId: Int) {
-        val gone = pads.remove(deviceId) ?: return
-        held.remove(deviceId)
-        switcher.set(pads.values.sortedBy { it.slot })
-        refreshSwitcher()
-        if (shown === gone) swap(pads.values.minByOrNull { it.slot })
+    // What there is to show.
+
+    /** The controllers there are now, by player. */
+    fun pads(now: List<Pad>) {
+        val came = now.any { p -> pads.none { it === p } } || now.size < pads.size
+        pads = now
+        held.keys.retainAll(now.map { it.deviceId }.toSet())
+        players.set(now)
+        if (shown == null || shown !in now) show(now.firstOrNull())
+        players.select(shown?.deviceId)
+        refresh()
+        if (came) touched() else wake()
     }
 
-    private fun refreshSwitcher() {
-        val want = pads.size > 1
-        if (want == (switcher.visibility == View.VISIBLE)) return
-        switcher.visibility = if (want) View.VISIBLE else View.GONE
-        switcher.animate().cancel()
-        switcher.alpha = 1f; switcher.translationY = 0f
-        if (want && Look.motion) {
-            switcher.alpha = 0f; switcher.translationY = dp(14f)
-            switcher.animate().alpha(1f).translationY(0f).setDuration(380).setInterpolator(DecelerateInterpolator()).start()
-        }
-        requestLayout()
-    }
-
-    /** Puts [p] on the stage, fading the last one out and this one in. */
-    private fun swap(p: Pad?) {
+    private fun show(p: Pad?) {
         if (shown === p) return
         shown = p
-        switcher.select(p?.deviceId)
-        refreshTitle()
-        pad.animate().cancel()
-        wake()
-        if (!Look.motion || !isLaidOut) { pad.pad = p; settle(); return }
-        swapping = true
-        pad.animate().alpha(0f).scaleX(0.97f).scaleY(0.97f).setDuration(140).withEndAction {
-            pad.pad = shown
-            pad.animate().alpha(padAlpha()).scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
-                .withEndAction(::settle).start()
-        }.start()
-    }
-
-    private fun settle() {
-        swapping = false
-        pad.scaleX = 1f; pad.scaleY = 1f
-        pad.alpha = padAlpha()
+        lastInput = SystemClock.uptimeMillis()
+        players.select(p?.deviceId)
+        if (!Look.motion || !isLaidOut || pad.pad == null) { pad.pad = p; swap.snap(1f) } else { swap.response = 0.16f; swap.to = 0f }
         wake()
     }
 
-    private val paused get() = !focused && shown?.usb == false
-    private fun padAlpha() = if (paused) 0.45f else 1f
+    fun status(s: Relay.Stats, ip: String?, focused: Boolean) {
+        val before = situation()
+        stats = s; this.ip = ip; this.focused = focused
+        if (situation() != before) touched()
+        refresh()
+    }
 
-    private fun setFocused(now: Boolean) {
-        if (focused == now) return
-        focused = now
-        refreshTitle()
-        if (!swapping) pad.alpha = padAlpha()
+    private enum class Now { NO_NETWORK, HIDDEN, PAUSED, LOST, WAITING, NO_PAD, SLOW, READY }
+
+    private fun situation() = when {
+        ip == null -> Now.NO_NETWORK
+        !focused && pads.any { !it.usb } -> Now.PAUSED
+        !stats.connected -> if (stats.hidden) Now.HIDDEN else if (stats.missing != null) Now.LOST else Now.WAITING
+        pads.isEmpty() -> Now.NO_PAD
+        (stats.rttMs ?: 0.0) > 40 -> Now.SLOW
+        else -> Now.READY
+    }
+
+    private fun refresh() {
+        val tv = stats.subscriberName ?: "Apple TV"
+        val delay = stats.rttMs?.let { (if (it < 10) "%.1f ms" else "%.0f ms").plain(it) }
+        val now = situation()
+        val (head, words) = when (now) {
+            Now.NO_NETWORK -> "No network" to "Connect this device to the same Wi-Fi or router as your Apple TV."
+            Now.HIDDEN -> "Apple TV can\u2019t find this device" to "Turn Wi-Fi off and on again. Kumori Link keeps trying by itself."
+            Now.PAUSED -> "Paused" to "Your controllers work again once Kumori Link is in front."
+            Now.LOST -> "Lost ${stats.missing}" to "Open Kumori on it and it connects again by itself."
+            Now.WAITING -> "Waiting for Apple TV" to "On Apple TV, open Kumori and go to Settings, then Controllers. Choose \u201C${stats.announced ?: Link.name}\u201D."
+            Now.NO_PAD -> "Connect a controller" to "Pair one over Bluetooth or plug it in. If it is on already, press any button."
+            Now.SLOW -> "Slow connection" to "$tv answers in $delay. Move closer to the router, or use a cable."
+            Now.READY -> "Connected to $tv" to (delay?.let { "Answers in $it" } ?: "")
+        }
+        title.say(head)
+        // A number that changes is no new sentence.
+        if (now == Now.READY && body.text.startsWith("Answers in ") && words.isNotEmpty()) body.now(words) else body.say(words)
+        action = when (now) { Now.NO_NETWORK, Now.HIDDEN -> "wifi"; Now.NO_PAD -> "bluetooth"; else -> "" }
+        val label = when (action) { "wifi" -> "Wi-Fi settings"; "bluetooth" -> "Bluetooth settings"; else -> "" }
+        val show = label.isNotEmpty()
+        if (show) step.text = label
+        if (show != (step.visibility == VISIBLE)) {
+            step.visibility = if (show) VISIBLE else GONE
+            if (show && !isInTouchMode) step.requestFocus()
+        }
+        quiet.say("Connected to $tv")
+        val info = SystemClock.uptimeMillis() < infoUntil
+        name.say(if (!info) "Kumori Link" else "Kumori Link ${BuildConfig.VERSION_NAME}" + (ip?.let { ", log at http://$it:${LogServer.PORT}" } ?: ""))
         wake()
     }
 
-    private fun refreshTitle() {
-        val p = shown
-        title.say(if (p == null) "No Controller" else p.name.trim().ifEmpty { "Controller" })
-        subtitle.say(when {
-            p == null -> "Turn on a controller, or press any of its buttons."
-            paused -> "Player ${p.slot + 1}, paused"
-            else -> "Player ${p.slot + 1}"
-        })
-    }
+    private val endInfo = Runnable { refresh() }
 
-    private val endInfo = Runnable { refreshHint() }
-
-    /** Shows the version and the log page address for a few seconds. Menu on the remote, or a tap. */
+    /** Shows the version and the log page's address for a few seconds. Menu on the remote, or a tap. */
     fun info() {
+        touched()
         infoUntil = SystemClock.uptimeMillis() + INFO_MS
-        refreshHint()
+        refresh()
         removeCallbacks(endInfo)
         postDelayed(endInfo, INFO_MS)
     }
 
-    /** The connection, from the relay's latest reading. */
-    fun status(s: Relay.Stats, ip: String?, focused: Boolean) {
-        this.ip = ip
-        announced = s.announced
-        setFocused(focused)
-        connected = s.connected && ip != null
-        when {
-            ip == null -> status.set("No Network", null, false)
-            !focused -> status.set("Paused", null, false)
-            s.connected -> status.set(s.subscriberName ?: "Apple TV",
-                s.rttMs?.let { (if (it < 10) "%.1f ms" else "%.0f ms").plain(it) }, true)
-            else -> status.set("Not Connected", null, false)
-        }
-        refreshHint()
+    // Dark.
+
+    /** Somebody is at the screen, or something changed that they should see. */
+    fun touched() {
+        lastTouch = SystemClock.uptimeMillis()
+        if (resting) { resting = false; removeCallbacks(moveQuiet); onRest(false) }
+        wake()
     }
 
-    private fun refreshHint() = hint.say(when {
-        SystemClock.uptimeMillis() < infoUntil -> "Kumori Link ${BuildConfig.VERSION_NAME}" + (ip?.let { ". Logs at http://$it:${LogServer.PORT}" } ?: "")
-        ip == null -> "Connect this box to the same network as your Apple TV."
-        !connected -> "On Apple TV, open Kumori, go to Settings, then Controllers, and choose “${announced ?: Link.name}”."
-        else -> ""
-    })
+    private val moveQuiet = object : Runnable { override fun run() { placeQuiet(); postDelayed(this, QUIET_MOVES_MS) } }
+    private val lookAgain = Runnable { wake() }
 
-    // Motion: one frame callback moves the controller, its light and its reflection together.
-    // It runs only while the screen can be seen.
+    /** Dark for as long as somebody plays and nobody looks. */
+    private fun maybeRest() {
+        if (resting || situation() != Now.READY || SystemClock.uptimeMillis() - lastTouch < REST_MS) return
+        resting = true
+        onRest(true)
+        postDelayed(moveQuiet, QUIET_MOVES_MS)
+    }
+
+    // Motion: one callback a frame moves everything, and only while there is something to move.
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        visible = visibility == View.VISIBLE
-        if (visible) { Look.readMotion(context); wake() } else sleep()
+        visible = visibility == VISIBLE
+        if (visible) { Look.readMotion(context); touched() } else sleep()
     }
 
     override fun onDetachedFromWindow() {
         visible = false
         sleep()
-        removeCallbacks(endInfo)
+        for (r in listOf(endInfo, moveQuiet, lookAgain, wakeNow)) removeCallbacks(r)
         super.onDetachedFromWindow()
     }
 
-    private fun wake() {
+    private val wakeNow = Runnable { if (!resting) wake() }
+
+    /** From any thread: a controller did something while nothing was drawn. In the dark that changes nothing. */
+    fun wakeSoon() { if (!resting) post(wakeNow) }
+
+    internal fun wake() {
         if (!visible || running) return
-        running = true
+        running = true; asleep = false
         lastFrame = 0
         Choreographer.getInstance().postFrameCallback(this)
     }
 
     private fun sleep() {
-        running = false
+        running = false; asleep = true
         Choreographer.getInstance().removeFrameCallback(this)
     }
 
@@ -321,264 +475,123 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
         if (!running) return
         val dt = if (lastFrame == 0L) 0.016f else ((now - lastFrame) / 1e9f).coerceIn(0f, 0.1f)
         lastFrame = now
-        frame++
-        val motion = Look.motion
-        val moving = pad.step(dt)
+        val time = SystemClock.uptimeMillis()
+        maybeRest()
 
-        // Left alone for a few seconds, the controller turns slowly under the light. A stick
-        // held still sends nothing new, but it isn't left alone.
-        if (shown?.resting == false) lastInput = now
-        val t = (now - born) / 1e9f
-        val rest = if (shown == null) 1f else ((now - lastInput) / 1e9f - 3f).coerceIn(0f, 1.5f) / 1.5f
-        if (motion) {
-            val ty = pad.leftX * 10f * (1f - rest) + rest * 7f * sin(t * 0.42f)
-            val tx = -pad.leftY * 7f * (1f - rest) + rest * 3f * sin(t * 0.29f + 1.1f)
-            val ly = rest * dp(4f) * sin(t * 0.7f)
-            val k = 1f - exp(-dt / 0.14f)
-            tiltY += (ty - tiltY) * k; tiltX += (tx - tiltX) * k; lift += (ly - lift) * k
-            energy *= exp(-dt / 0.6f)
-            if (energy < 0.005f) energy = 0f
-        } else {
-            tiltY = 0f; tiltX = 0f; lift = 0f; energy = 0f
+        // The controller last picked up is on show. While two people play it stays with the one it
+        // has until they stop: going back and forth with every press showed neither.
+        for (i in pads.indices) {
+            val p = pads[i]
+            val b = p.buttons or p.touched
+            val pressed = b and (held.put(p.deviceId, b) ?: 0).inv() != 0
+            if (p === shown) { if (pressed || !p.resting) lastInput = time }
+            else { p.touched = 0; if (pressed && time - lastInput > 1500) show(p) }
         }
-        stage.energy = energy
 
-        pad.rotationY = tiltY; pad.rotationX = tiltX; pad.translationY = -lift
-        reflection.rotationY = tiltY; reflection.rotationX = -tiltX; reflection.translationY = lift
-        reflection.scaleX = pad.scaleX; reflection.scaleY = pad.scaleY; reflection.alpha = pad.alpha
-        // Turning costs next to nothing; drawing the controller, its reflection and the glass
-        // again does. The light on them drifts too slowly while idle to need that every frame.
-        if (moving || rest == 0f || frame % 4 == 0) light(moving)
+        var moving = pad.step(dt)
+        if (moving) pad.invalidate()
+        if (swap.moving) {
+            swap.step(dt); moving = true
+            if (swap.to == 0f && swap.value < 0.04f) { pad.pad = shown; pad.step(0f); swap.response = 0.5f; swap.to = 1f }
+        }
 
-        // Without motion there is nothing to do until the next press.
-        if (motion || moving || swapping) Choreographer.getInstance().postFrameCallback(this) else running = false
-    }
+        // It leans the way it is played. Left alone it turns slowly.
+        val idle = if (!Look.motion || resting) 0f else ((time - lastInput - 2500) / 1500f).coerceIn(0f, 1f)
+        val t = (now - born) / 1e9f
+        turnY.to = if (!Look.motion) 0f else pad.leanX * 0.8f + pad.pulled * 0.35f + idle * 0.55f * sin(t * 0.45f)
+        turnX.to = if (!Look.motion) 0f else -pad.leanY * 0.6f + idle * 0.35f * sin(t * 0.31f + 1.1f)
+        val leaning = turnX.step(dt) or turnY.step(dt)
+        if (leaning) {
+            pad.rotationY = turnY.value * 15f; pad.rotationX = turnX.value * 11f
+            // The light on it and the sticks' depth follow. Too little to see is not drawn.
+            if (kotlin.math.abs(pad.turnX - turnX.value) + kotlin.math.abs(pad.turnY - turnY.value) > 0.012f) { pad.turnX = turnX.value; pad.turnY = turnY.value; pad.invalidate() }
+            ambient.translationX = (-turnY.value * width * 0.02f).coerceIn(-width * 0.05f, width * 0.05f)
+            ambient.translationY = (turnX.value * height * 0.02f).coerceIn(-height * 0.05f, height * 0.05f)
+        }
 
-    private fun light(redraw: Boolean) {
-        val x = tiltY / 10f; val y = tiltX / 7f
-        if (!redraw && abs(x - pad.lightX) + abs(y - pad.lightY) < 0.002f) return
-        pad.lightX = x; pad.lightY = y
-        Lighting.angle = -90f - tiltY * 4f
-        pad.invalidate(); reflection.invalidate()
+        for (w in arrayOf(name, title, body, quiet)) if (w.step(dt)) moving = true
+        if (step.step(dt)) moving = true
+        if (players.step(dt)) moving = true
+        if (column.step(dt)) moving = true
+
+        dark.to = if (resting) 1f else 0f
+        dark.response = if (resting) 1.6f else 0.4f
+        if (dark.step(dt)) moving = true
+        val light = 1 - dark.value.coerceIn(0f, 1f)
+        ambient.alpha = light; scroll.alpha = light; name.dim = light
+        pad.alpha = light * swap.value.coerceIn(0f, 1f) * (if (situation() == Now.PAUSED) 0.4f else 1f)
+        pad.scaleX = 0.96f + 0.04f * swap.value; pad.scaleY = pad.scaleX
+        quiet.dim = dark.value.coerceIn(0f, 1f) * 0.6f
+
+        if (moving || leaning || idle > 0f) { Choreographer.getInstance().postFrameCallback(this); return }
+        // Nothing moves until the next press, or until it is time to turn or to go dark.
+        sleep()
+        removeCallbacks(lookAgain)
+        if (resting) return
+        val turns = if (Look.motion) lastInput + 2510 - time else NEVER
+        val rests = if (situation() == Now.READY) lastTouch + REST_MS - time else NEVER
+        val next = min(if (turns > 0) turns else NEVER, max(rests, 1L))
+        if (next != NEVER) postDelayed(lookAgain, next)
     }
 
     companion object {
         private const val INFO_MS = 8000L
-        /** The height everything here is laid out for: a TV's. */
+        const val REST_MS = 60_000L
+        private const val QUIET_MOVES_MS = 60_000L
+        private const val NEVER = Long.MAX_VALUE
+        /** The shorter side everything here is laid out for: a TV's. */
         private const val TV_HEIGHT = 540f
 
-        /** [context], with everything smaller on a screen with less height than a TV, like a phone's. */
+        /** [context], with everything smaller on a screen with less room than a TV, like a phone's. */
         fun fit(context: Context): Context {
             val c = context.resources.configuration
-            val scale = min(1f, c.screenHeightDp / TV_HEIGHT)
-            if (scale > 0.9f) return context
+            val scale = (min(c.screenHeightDp, c.screenWidthDp) / TV_HEIGHT).coerceIn(0.72f, 1.3f)
+            if (scale > 0.9f && scale < 1.1f) return context
             return context.createConfigurationContext(Configuration(c).apply { densityDpi = (c.densityDpi * scale).toInt() })
         }
     }
 }
 
-/** The small Apple TV mark beside the connection status. */
-class TvGlyph(context: Context) : View(context) {
-    var on = false
-        set(v) { if (field != v) { field = v; invalidate() } }
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val r = RectF()
+/** The words and rows, one under another, in the middle of the height there is. What moves up or down does so on a spring. */
+@SuppressLint("ViewConstructor")
+private class Column(context: Context) : ViewGroup(context) {
+    private val slides = HashMap<View, Spring>()
 
-    override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        p.color = if (on) Look.primary else Look.tertiary
-        p.strokeWidth = dp(1.6f)
-        r.set(p.strokeWidth, h * 0.12f, w - p.strokeWidth, h * 0.72f)
-        c.drawRoundRect(r, dp(2.5f), dp(2.5f), p)
-        c.drawLine(w * 0.32f, h * 0.9f, w * 0.68f, h * 0.9f, p)
-    }
-}
+    init { clipChildren = false }
 
-/** The connection, top right: the Apple TV mark, its name and the delay, on glass. */
-class StatusPill(context: Context, stage: StageView) : GlassCapsule(context, stage) {
-    private val glyph = TvGlyph(context)
-    private val name = Label(context, 16f, Look.primary, bold = true).apply { maxWidth = (textSize * 15f).toInt() }
-    // Digits of one width, so the glass doesn't twitch with every reading.
-    private val delay = Label(context, 16f, Look.tertiary).apply { fontFeatureSettings = "tnum" }
-    private val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-
-    init {
-        row.addView(glyph, LinearLayout.LayoutParams(dpi(20f), dpi(18f)).apply { marginEnd = dpi(10f) })
-        row.addView(name)
-        row.addView(delay, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(8f) })
-        addView(row, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
-        setPadding(dpi(18f), 0, dpi(20f), 0)
-        minimumHeight = dpi(46f)
-    }
+    private fun gap(v: View) = dpi(when (v) { is Players -> 26f; is Step -> 22f; else -> 10f })
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
-        super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(dpi(46f), MeasureSpec.EXACTLY))
-    }
-
-    fun set(label: String, ms: String?, on: Boolean) {
-        glyph.on = on
-        name.setTextColor(if (on) Look.primary else Look.secondary)
-        if (name.text.toString() != label || (delay.visibility == View.VISIBLE) != (ms != null)) morph()
-        if (name.text.toString() != label) name.text = label
-        if (ms == null) delay.visibility = View.GONE else {
-            delay.visibility = View.VISIBLE
-            if (delay.text.toString() != ms) delay.text = ms
+        val w = MeasureSpec.getSize(wSpec)
+        var h = 0
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            if (v.visibility == GONE) continue
+            v.measure(if (v is Players) MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY) else MeasureSpec.makeMeasureSpec(w, MeasureSpec.AT_MOST), 0)
+            h += v.measuredHeight + if (h > 0) gap(v) else 0
         }
-    }
-
-    private var anim: ValueAnimator? = null
-    /** The width it had, on screen, when the text changed. Negative when there is nothing to stretch from. */
-    private var fromW = -1f
-
-    private fun morph() { if (Look.motion && isLaidOut) fromW = width * scaleX }
-
-    /**
-     * When the text changes width, the glass stretches to it rather than jumping. The text
-     * itself keeps its shape and fades in as the glass makes room.
-     */
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        val from = fromW
-        fromW = -1f
-        val to = (r - l).toFloat()
-        if (from <= 0f || to <= 0f || from == to) return
-        anim?.cancel()
-        pivotX = to
-        row.pivotX = row.width.toFloat()
-        fun stretch(s: Float) { scaleX = s; row.scaleX = 1f / s }
-        stretch(from / to)
-        row.alpha = 0f
-        anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 420
-            val ease = PathInterpolator(0.3f, 1.25f, 0.4f, 1f)
-            addUpdateListener {
-                val f = it.animatedFraction
-                stretch(from / to + (1f - from / to) * ease.getInterpolation(f))
-                row.alpha = f
-            }
-            start()
-        }
-    }
-
-    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
-}
-
-/**
- * Who's playing, along the bottom, once there's more than one controller. The current one sits
- * under a brighter drop of glass that slides across when the stage moves to another player,
- * stretching a little on the way.
- */
-class PlayerSwitcher(context: Context, stage: StageView) : GlassCapsule(context, stage) {
-    private val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    private val ids = ArrayList<Int>()
-    private var selected: Int? = null
-    private var dropL = 0f; private var dropR = 0f
-    private var anim: ValueAnimator? = null
-    private val drop = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val r = RectF()
-
-    init {
-        addView(row, LayoutParams(-2, -1))
-        setPadding(dpi(6f), dpi(6f), dpi(6f), dpi(6f))
-    }
-
-    /** Its height, also while it isn't there. */
-    fun height() = dpi(54f)
-
-    override fun onMeasure(wSpec: Int, hSpec: Int) {
-        super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(height(), MeasureSpec.EXACTLY))
-    }
-
-    fun set(list: List<Pad>) {
-        row.removeAllViews(); ids.clear()
-        // Two words of each name, or one when four long ones would leave the last no room.
-        val room = resources.displayMetrics.widthPixels - dpi(112f + 12f)
-        var names = list.map { short(it.name, 2) }
-        if (names.sumOf { width(it) } > room) names = list.map { short(it.name, 1) }
-        for ((i, p) in list.withIndex()) {
-            ids += p.deviceId
-            val seg = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(18f), 0, dpi(20f), 0) }
-            seg.addView(Label(context, 15f, Look.primary, bold = true).apply { text = "${p.slot + 1}" }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(9f) })
-            seg.addView(Label(context, 15f, Look.secondary).apply { text = names[i]; maxWidth = longest(textSize) })
-            row.addView(seg, LinearLayout.LayoutParams(-2, -1))
-        }
-        // The names move, so the drop goes straight to its place once they are laid out.
-        anim?.cancel()
-        requestLayout()
-    }
-
-    private fun longest(textSize: Float) = (textSize * 9.5f).toInt()
-
-    /** The room one player takes: the number, the name and the space around them. */
-    private fun width(name: String): Int {
-        val number = Label(context, 15f, Look.primary, bold = true).paint
-        val text = Label(context, 15f, Look.secondary).paint
-        return dpi(18f + 9f + 20f) + ceil(number.measureText("4")).toInt() + min(ceil(text.measureText(name)).toInt(), longest(text.textSize))
-    }
-
-    /** "Xbox Wireless Controller (USB)" is "Xbox", "8BitDo Ultimate 2.4G" is "8BitDo Ultimate". */
-    private fun short(name: String, most: Int): String {
-        val words = name.replace(filler, " ").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        return when (val s = words.take(most).joinToString(" ")) {
-            "" -> "Controller"
-            // Nintendo's says nothing without the rest of its name.
-            "Pro" -> "Pro Controller"
-            else -> s
-        }
-    }
-    private val filler = Regex("\\(USB\\)|\\b(wireless|controller|gamepad)\\b", RegexOption.IGNORE_CASE)
-
-    fun select(id: Int?) {
-        selected = id
-        place(true)
-    }
-
-    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
-
-    private fun place(animate: Boolean) {
-        val i = ids.indexOf(selected)
-        for (k in 0 until row.childCount) {
-            val seg = row.getChildAt(k) as LinearLayout
-            (seg.getChildAt(1) as TextView).setTextColor(if (k == i) Look.primary else Look.tertiary)
-            (seg.getChildAt(0) as TextView).setTextColor(if (k == i) Look.primary else Look.tertiary)
-        }
-        val seg = row.getChildAt(i) ?: return
-        // Not laid out yet: [onLayout] places the drop.
-        if (animate && isLayoutRequested) return
-        val toL = row.left + seg.left.toFloat(); val toR = row.left + seg.right.toFloat()
-        anim?.cancel()
-        if (!animate || !Look.motion || dropR <= dropL) { dropL = toL; dropR = toR; invalidate(); return }
-        val fromL = dropL; val fromR = dropR
-        val right = toL > fromL
-        anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 460
-            interpolator = DecelerateInterpolator(1.6f)
-            addUpdateListener {
-                val f = it.animatedValue as Float
-                // The leading edge goes first and the trailing edge follows, so the drop
-                // stretches as it moves and gathers up when it arrives.
-                val lead = 1f - (1f - f) * (1f - f)
-                val trail = f * f * (3f - 2f * f)
-                if (right) { dropR = fromR + (toR - fromR) * lead; dropL = fromL + (toL - fromL) * trail }
-                else { dropL = fromL + (toL - fromL) * lead; dropR = fromR + (toR - fromR) * trail }
-                invalidate()
-            }
-            start()
-        }
+        setMeasuredDimension(w, resolveSize(h, hSpec).coerceAtLeast(h))
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        if (anim?.isRunning != true) place(false)
+        val seen = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
+        var y = (b - t - seen.sumOf { it.measuredHeight } - seen.drop(1).sumOf(::gap)) / 2
+        for ((i, v) in seen.withIndex()) {
+            if (i > 0) y += gap(v)
+            val slide = slides.getOrPut(v) { Spring(0f, 0.5f, 0.9f, near = 0.3f) }
+            if (Look.motion && v.isLaidOut && v.height > 0 && v.top != y) slide.value += v.top - y
+            v.layout(0, y, v.measuredWidth, y + v.measuredHeight)
+            y += v.measuredHeight
+        }
+        for (v in slides.keys) if (v.visibility == GONE) slides[v]!!.snap(0f)
+        (parent?.parent as? LinkScreen)?.wake()
     }
 
-    override fun dispatchDraw(c: Canvas) {
-        if (dropR > dropL) {
-            r.set(dropL, paddingTop.toFloat(), dropR, (height - paddingBottom).toFloat())
-            val rad = r.height() / 2
-            drop.color = 0x26FFFFFF
-            c.drawRoundRect(r, rad, rad, drop)
-        }
-        super.dispatchDraw(c)
+    fun step(dt: Float): Boolean {
+        var moving = false
+        for ((v, s) in slides) if (s.moving) { s.step(dt); moving = true; v.offset(s.value) }
+        return moving
     }
+
+    private fun View.offset(y: Float) { if (this is Words) slide = y else translationY = y }
 }
