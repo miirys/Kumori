@@ -107,7 +107,7 @@ void ShelfList::set(const QList<Shelf>& shelves)
 // ---- Start and sign-in ----
 
 AppModel::AppModel(Settings* settings, QObject* parent)
-    : QObject(parent), m_settings(settings), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
+    : QObject(parent), m_settings(settings), m_stores(new GameStores(this)), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
 {
     connect(&m_distances, &RegionPing::changed, this, [this] { if (!m_distances.running()) emit regionsChanged(); });
     m_planAgain.setSingleShot(true);
@@ -275,6 +275,7 @@ void AppModel::endSignIn(const QString& note, bool)
     m_note = note;
     m_noteExplains = !note.isEmpty();
     m_vpc.clear();
+    m_stores->reset();
     m_tokens = {};
     secrets::save({});
     m_signedIn = m_loaded = m_loading = m_historyChecked = false;
@@ -628,13 +629,13 @@ QCoro::Task<void> AppModel::refreshMembership()
     }
 }
 
-QCoro::Task<void> AppModel::refreshLibrary()
+QCoro::Task<void> AppModel::refreshLibrary(bool mayBeEmpty)
 {
     if (m_fixtures || !m_loaded || m_vpc.isEmpty()) co_return;
     const int epoch = m_epoch;
     try {
         const auto games = co_await nvidia::library(co_await serviceToken(), m_vpc);
-        if (epoch == m_epoch && !games.isEmpty()) setLibrary(games);
+        if (epoch == m_epoch && (mayBeEmpty || !games.isEmpty())) setLibrary(games);
     } catch (const ApiError&) {
     }
 }
@@ -653,6 +654,7 @@ QCoro::Task<void> AppModel::comeBack()
     co_await refreshSessions();
     // One who has just joined on NVIDIA's website comes back to a plan.
     if (m_plan != plan::State::Known || !m_membershipAt.isValid() || m_membershipAt.secsTo(now()) > 600) co_await refreshMembership();
+    if (m_stores->state() == u"ready") m_stores->read();
     if (m_libraryAt.secsTo(now()) > 1800) co_await refreshLibrary();
 }
 

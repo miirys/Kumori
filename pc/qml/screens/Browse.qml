@@ -68,7 +68,8 @@ Item {
 
     Connections {
         target: Nav
-        function onGoTo(place) { if (place === "tabs") tabs.enter(); else browse.choose(["home", "library", "search", "settings"].indexOf(place), true); }
+        // "settings/stores" opens a page of Settings.
+        function onGoTo(place) { const at = place.split("/"); if (place === "tabs") tabs.enter(); else browse.choose(["home", "library", "search", "settings"].indexOf(at[0]), true, false, at[1]); }
         function onOpenGame(game, source) { browse.open(game, source); }
     }
 

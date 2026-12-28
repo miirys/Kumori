@@ -203,7 +203,7 @@ if(BUILD_TESTING)
     add_test(NAME filters COMMAND filters_test)
     # What a plan allows, and the other answers about an account.
     add_executable(account_test tests/account_test.cpp src/core/Http.cpp src/gfn/Launch.cpp src/gfn/Models.cpp src/gfn/Models.h src/gfn/Nvidia.cpp src/gfn/Plan.cpp
-        src/gfn/Ads.cpp)
+        src/gfn/Ads.cpp src/gfn/Stores.cpp src/app/StoreSignIn.cpp src/app/StoreSignIn.h)
     target_include_directories(account_test PRIVATE src)
     target_link_libraries(account_test PRIVATE Qt6::Test Qt6::Qml Qt6::Network QCoro::Core QCoro::Network)
     add_test(NAME account COMMAND account_test)

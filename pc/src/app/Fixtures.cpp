@@ -98,6 +98,38 @@ static QList<Shelf> manyShelves()
     return out;
 }
 
+static QList<stores::Link> links(bool connected, bool troubled)
+{
+    using L = stores::Link;
+    const auto now = QDateTime::currentDateTimeUtc();
+    QList<L> out;
+    for (const char* code : {"STEAM", "EPIC", "UPLAY", "XBOX", "BATTLENET", "GOG", "GAIJIN"}) {
+        L l;
+        l.code = QString::fromLatin1(code);
+        l.name = stores::label(l.code);
+        l.links = true;
+        l.syncs = l.code != u"EPIC";
+        out << l;
+    }
+    if (!connected) return out;
+    const auto on = [&](int i, const QString& account, int games, int hours) {
+        out[i].state = L::State::Connected;
+        out[i].account = account;
+        out[i].games = games;
+        out[i].sync = L::Sync::Done;
+        out[i].synced = now.addSecs(-3600ll * hours);
+    };
+    on(0, u"skytester"_s, 8, 1);
+    on(1, u"Sky Tester"_s, 3, 30);
+    out[1].synced = {};
+    on(2, u"SkyT"_s, 1, 90);
+    if (!troubled) return out;
+    out[2].state = L::State::Expired;
+    on(3, u"SkyTester"_s, 0, 900);
+    out[3].sync = L::Sync::Private;
+    return out;
+}
+
 QList<PlayedSession> sessions()
 {
     QList<PlayedSession> out;
@@ -151,6 +183,8 @@ void AppModel::useFixtures(const QString& state)
             setLibrary(many ? fixtures::manyGames() : fixtures::games());
             m_history = PlayHistory::of(fixtures::sessions());
         }
+        // "stores" has one of each kind, "nostores" has none connected.
+        m_stores->showFixture(u"ready"_s, fixtures::links(state != u"nostores" && state != u"empty", state == u"stores"));
         m_historyChecked = true;
         m_accountHistory = state == u"many" ? u"sign-in"_s : state == u"expired" ? state : u"ok"_s;
     }

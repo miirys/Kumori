@@ -1,8 +1,12 @@
 // What NVIDIA says about an account, and what Kumori makes of it. Nothing here asks NVIDIA.
 
 #include "gfn/Ads.h"
+#include "app/StoreSignIn.h"
 #include "gfn/Plan.h"
+#include "gfn/Stores.h"
 
+#include <QSignalSpy>
+#include <QTcpSocket>
 #include <QTest>
 
 using namespace kumori;
@@ -91,6 +95,80 @@ private slots:
         QVERIFY(plan::refused(plan::State::Unknown, {}, true).contains(u"couldn\u2019t read"));
         QVERIFY(plan::refused(plan::State::Known, u"Free"_s, true).contains(u"won\u2019t help"));
         QVERIFY(!plan::refused(plan::State::Known, u"Free"_s, false).contains(u"won\u2019t help"));
+    }
+
+    void storesOfAnAccount()
+    {
+        using L = stores::Link;
+        const auto all = stores::links(json("{'appStoreDefinitions':["
+            "{'store':'XBOX','sortOrder':3,'accountLinkingMetadata':{'isSupported':true},'features':[{'__typename':'AccountLinkingSso','supported':true},{'__typename':'AccountGamesSyncing','supported':true}]},"
+            "{'store':'EPIC','sortOrder':1,'features':[{'__typename':'AccountLinkingSso','supported':true},{'__typename':'AccountGamesSyncing','supported':false}]},"
+            "{'store':'EA_APP','sortOrder':2,'features':[]},{'store':'NONE','sortOrder':0}],"
+            "'userAccount':{'storesData':["
+            "{'store':'EPIC','accountLinkingData':null},"
+            "{'store':'XBOX','accountLinkingData':{'userDisplayName':'Someone','expiresIn':'-86400','accountSyncingData':{'totalNumberOfSyncedGfnGames':12,'syncState':'SYNC_SUCCESS','syncDate':'2026-12-01T10:00:00.000Z'}}},"
+            "{'store':'STEAM','accountLinkingData':{'expiresIn':'-1','accountSyncingData':{'syncState':'SYNC_DENIED'}}}]}}"));
+        QCOMPARE(all.size(), 3);
+        QCOMPARE(all[0].code, u"EPIC"_s);
+        QVERIFY(all[0].state == L::State::Connected && all[0].links && !all[0].syncs && !all[0].games);
+        QVERIFY(all[1].state == L::State::Expired && all[1].syncs && all[1].account == u"Someone" && all[1].games == 12 && all[1].synced.isValid());
+        QVERIFY(all[2].code == u"STEAM" && all[2].state == L::State::Connected && all[2].sync == L::Sync::Private);
+        QVERIFY(stores::links(json("{}")).isEmpty());
+    }
+    void returnsFromAStore()
+    {
+        const auto r = [](const char* line) { return stores::returned(QByteArray(line) + "\r\nHost: localhost\r\n\r\n", u"EPIC"_s); };
+        QVERIFY(r("GET /?platform=EPIC&expires_in=100 HTTP/1.1").meant);
+        QVERIFY(!r("GET /?platform=EPIC&expires_in=100 HTTP/1.1").failed);
+        QVERIFY(r("GET /?platform=epic&error=denied HTTP/1.1").failed);
+        QVERIFY(!r("GET /?platform=XBOX HTTP/1.1").meant);
+        QVERIFY(!r("GET /favicon.ico HTTP/1.1").meant);
+        QVERIFY(!r("POST /?platform=EPIC HTTP/1.1").meant);
+        QVERIFY(!r("GET http://elsewhere.example/?platform=EPIC HTTP/1.1").meant);
+        QVERIFY(!r("").meant);
+        QCOMPARE(stores::closingPage(u"EPIC"_s, true).toString(), u"https://static-als.nvidia.com/result?platform=EPIC&ui_locales=en_US&error=accountlink_fail"_s);
+    }
+    void waitsForTheBrowser()
+    {
+        StoreSignIn s(u"EPIC"_s);
+        QVERIFY(s.listen({0}));
+        const auto port = QUrl(s.address()).port();
+        QCOMPARE(QUrl(s.address()).host(), u"localhost"_s);
+        QSignalSpy done(&s, &StoreSignIn::done);
+        const auto ask = [&](const QByteArray& path, bool inTwo = false) {
+            QTcpSocket c;
+            c.connectToHost(QHostAddress::LocalHost, quint16(port));
+            if (!c.waitForConnected(1000)) return QByteArray("refused");
+            const QByteArray all = "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            c.write(inTwo ? all.first(9) : all);
+            if (inTwo) {
+                QTest::qWait(50);
+                c.write(all.sliced(9));
+            }
+            QTest::qWaitFor([&] { return c.state() == QAbstractSocket::UnconnectedState; }, 2000);
+            return c.readAll();
+        };
+        QVERIFY(ask("/favicon.ico").startsWith("HTTP/1.1 204"));
+        QVERIFY(ask("/?platform=XBOX").startsWith("HTTP/1.1 204"));
+        QVERIFY(done.isEmpty());
+        const auto page = ask("/?platform=EPIC&display_name=x%0d%0aSet-Cookie:%20a", true);
+        QVERIFY(page.startsWith("HTTP/1.1 302"));
+        QVERIFY(page.contains("Location: https://static-als.nvidia.com/result?platform=EPIC&ui_locales=en_US\r\n"));
+        QVERIFY(!page.contains("Set-Cookie"));
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(done[0][0].toBool(), true);
+        QCOMPARE(ask("/?platform=EPIC"), "refused"); // closed again
+    }
+    void givesUpOnTheBrowser()
+    {
+        StoreSignIn s(u"EPIC"_s, nullptr, std::chrono::milliseconds(50));
+        QSignalSpy late(&s, &StoreSignIn::tooLate);
+        QVERIFY(s.listen({0}));
+        const auto port = QUrl(s.address()).port();
+        QVERIFY(late.wait(1000));
+        QTcpSocket c;
+        c.connectToHost(QHostAddress::LocalHost, quint16(port));
+        QVERIFY(!c.waitForConnected(500));
     }
 
     void adsOfASession()

@@ -16,6 +16,7 @@ Item {
         { id: "keyboard", title: "Mouse and Keyboard", icon: "keyboard", url: "SettingsKeyboard.qml" },
         { id: "appearance", title: "Appearance", icon: "palette", url: "SettingsAppearance.qml", apart: true },
         { id: "playtime", title: "Playtime", icon: "timer", url: "SettingsPlaytime.qml" },
+        { id: "stores", title: "Game Stores", icon: "storefront", url: "SettingsStores.qml" },
         { id: "about", title: "About", icon: "info", url: "SettingsAbout.qml" },
         { id: "account", title: "Account", icon: "user-circle", url: "SettingsAccount.qml", foot: true }
     ]

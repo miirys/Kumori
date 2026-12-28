@@ -61,6 +61,8 @@ QCoro::Task<Poll> pollSignIn(DeviceChallenge challenge);
 QCoro::Task<Tokens> withClientToken(Tokens tokens);
 QCoro::Task<Tokens> renew(Tokens tokens, QString userId);
 
+// Asks the catalogue, and gives back its `data`.
+QCoro::Task<J> ask(QString token, QString query, QJsonObject variables);
 QCoro::Task<ServerInfo> serverInfo(QString streamingBase, QString token);
 QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId);
 QCoro::Task<QList<Game>> library(QString token, QString vpcId);

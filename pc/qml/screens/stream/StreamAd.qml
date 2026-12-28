@@ -9,9 +9,9 @@ FocusScope {
     property real strength: 1
     readonly property var ads: App.player.ads
     // As it last was, on its way out.
-    property int left: 0
+    property int remains: 0
     property bool held: false
-    function read() { if (ads.showing) { left = ads.left; held = ads.held; } }
+    function read() { if (ads.showing) { remains = ads.left; held = ads.held; } }
     Component.onCompleted: read()
     Connections {
         target: ad.ads
@@ -66,7 +66,7 @@ FocusScope {
     }
     Words {
         anchors.verticalCenter: sound.verticalCenter
-        text: (ad.left > 1 ? "Ad, " + ad.left + " seconds left" : ad.left === 1 ? "Ad, 1 second left" : "Ad") + (ad.held ? ". The queue is paused until it ends" : "")
+        text: (ad.remains > 1 ? "Ad, " + ad.remains + " seconds left" : ad.remains === 1 ? "Ad, 1 second left" : "Ad") + (ad.held ? ". The queue is paused until it ends" : "")
         size: Theme.caption
         color: Theme.secondary
     }

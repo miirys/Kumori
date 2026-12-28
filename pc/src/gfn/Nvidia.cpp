@@ -297,7 +297,7 @@ static QCoro::Task<J> askOnce(QString token, QString text, QJsonObject variables
     co_return j["data"];
 }
 
-static QCoro::Task<J> ask(QString token, QString text, QJsonObject variables)
+QCoro::Task<J> ask(QString token, QString text, QJsonObject variables)
 {
     try {
         co_return co_await askOnce(token, text, variables);

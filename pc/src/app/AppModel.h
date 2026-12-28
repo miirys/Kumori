@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/GameStores.h"
 #include "app/RegionPing.h"
 #include "core/Settings.h"
 #include "gfn/Models.h"
@@ -124,6 +125,7 @@ class AppModel : public QObject {
     Q_PROPERTY(kumori::GameList* results READ results CONSTANT)
     Q_PROPERTY(QString searchState READ searchState NOTIFY searchChanged)
 
+    Q_PROPERTY(kumori::GameStores* stores READ stores CONSTANT)
     Q_PROPERTY(QVariantList regions READ regions NOTIFY regionsChanged)
     Q_PROPERTY(QStringList running READ running NOTIFY sessionsChanged)
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
@@ -173,6 +175,7 @@ public:
     GameList* results() { return &m_results; }
     bool empty() const { return m_library.isEmpty() && m_shelves.isEmpty() && m_sessions.isEmpty(); }
     QString searchState() const { return m_searchState; }
+    GameStores* stores() const { return m_stores; }
     QVariantList regions() const;
     QStringList running() const;
     QVariantList playedGames() const;
@@ -211,7 +214,8 @@ public:
     // when the server cannot be reached.
     QCoro::Task<std::optional<int>> askAbout(QString sessionId);
     QCoro::Task<void> refreshMembership();
-    QCoro::Task<void> refreshLibrary();
+    // An answer without games is only believed after something was changed that could be the reason.
+    QCoro::Task<void> refreshLibrary(bool mayBeEmpty = false);
     const QList<ActiveSession>& sessions() const { return m_sessions; }
     std::optional<ActiveSession> sessionFor(const Game& g) const;
     std::optional<ActiveSession> listed(const QString& id) const;
@@ -269,6 +273,7 @@ private:
     Game featured() const;
 
     Settings* m_settings;
+    GameStores* m_stores;
     QString m_deviceId;
     bool m_signedIn = false, m_starting = true, m_loaded = false, m_loading = false, m_fixtures = false;
     QString m_problem;
