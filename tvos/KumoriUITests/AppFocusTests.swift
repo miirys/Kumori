@@ -455,6 +455,9 @@ final class AppFocusTests: XCTestCase {
             while stayed < 2, Date() < end {
                 let now = focused(app)
                 if now.hasPrefix("detail-") { closePage() }
+                // Asked while the page was already going, that was a Back too many, and it goes
+                // to the tab bar, as it should.
+                if now.hasSuffix(" Library") { FixtureHarness.press(.down) }
                 stayed = now.hasPrefix("lockup-") ? stayed + 1 : 0
                 Thread.sleep(forTimeInterval: 0.3)
             }
