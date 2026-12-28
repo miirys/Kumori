@@ -11,7 +11,9 @@ Item {
     property int revision: 0
     readonly property int turns: app.banners.count
     readonly property var hero: { revision; return app.banners.at(turn); }
-    readonly property bool heroRunning: { app.running; return turn === 0 ? app.heroRunning : hero.valid && app.isRunning(hero); }
+    readonly property bool heroRunning: { app.running; return hero.valid && app.isRunning(hero); }
+    // Something goes on in the cloud that is not in the catalogue. All there is to do about it is to end it.
+    readonly property bool elsewhere: { app.running; revision; const first = app.banners.at(0); return app.heroRunning && !(first.valid && app.isRunning(first)); }
     Connections {
         target: home.app.banners
         // The same game stays up when the list is read again, unless one has started.
@@ -153,9 +155,10 @@ Item {
                 // The page's name at three quarters of its size, and otherwise the same.
                 Words {
                     id: name
+                    visible: words.said.valid
                     opacity: banner.taken
                     width: Math.min(1300, view.width - 2 * Theme.safeX) * 0.76
-                    text: words.said.valid ? words.said.title : "A game on another device"
+                    text: words.said.title
                     size: Theme.hero
                     weight: Font.Bold
                     font.letterSpacing: -1.9
@@ -174,10 +177,10 @@ Item {
                     topPadding: Theme.small
                     Action {
                         id: play
-                        under: Nav.ground; over: copy
-                        enabled: home.hero.valid
-                        opacity: banner.taken * (enabled ? 1 : 0.38)
                         main: true
+                        under: Nav.ground; over: copy
+                        visible: home.hero.valid
+                        opacity: banner.taken
                         landing: true
                         icon: "play"
                         text: home.heroRunning ? "Resume" : "Play"
@@ -206,14 +209,43 @@ Item {
                         onClicked: {
                             if (!banner.sure()) return;
                             const game = home.hero;
-                            const target = game.valid ? game : home.app.bannerToEnd();
-                            Nav.ask(game.valid ? game.title : "this game", () => App.player.quitRunning(target));
+                            Nav.ask(game.title, () => App.player.quitRunning(game));
                         }
                         Keys.onRightPressed: banner.go(1)
                     }
                 }
             }
 
+            Glass {
+                visible: home.elsewhere && opacity > 0
+                opacity: banner.aside
+                x: Theme.safeX
+                y: 140
+                width: note.width + 28 + 8
+                height: 72
+                radius: height / 2
+                under: Nav.ground; over: copy
+                open: 0.3; most: 0.36; lift: 0.05
+                Row {
+                    id: note
+                    x: 28
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 14
+                    Icon { name: "monitor"; size: 30; anchors.verticalCenter: parent.verticalCenter }
+                    Words { text: "A game is running on another device"; size: Theme.caption; weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    Item { width: 10; height: 1 }
+                    Action {
+                        under: Nav.ground; over: copy
+                        text: "End Game"
+                        textSize: Theme.caption
+                        danger: true
+                        height: 56
+                        inset: 26
+                        onActiveFocusChanged: if (activeFocus) banner.show()
+                        onClicked: { const target = home.app.bannerToEnd(); Nav.ask("this game", () => App.player.quitRunning(target)); }
+                    }
+                }
+            }
             Row {
                 id: dots
                 anchors.horizontalCenter: parent.horizontalCenter
