@@ -60,7 +60,7 @@ Fold {
         Accessible.checked: filter.on
         onClicked: App.filters.setFilterOn(filter.kind.id, !filter.on)
         Keys.onLeftPressed: row.forceActiveFocus(Qt.OtherFocusReason)
-        Toggle { x: parent.width - 28 - width; anchors.verticalCenter: parent.verticalCenter; on: filter.on }
+        Toggle { x: parent.width - 28 - width; anchors.verticalCenter: parent.verticalCenter; on: filter.on; held: knob.pressed }
     }
     Fold {
         id: inner
