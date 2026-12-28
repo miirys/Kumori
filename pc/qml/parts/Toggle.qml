@@ -16,13 +16,12 @@ Rectangle {
     readonly property real turned: { const k = Math.max(0, Math.min(1, (at.value - 0.3) / 0.4)); return k * k * (3 - 2 * k); }
     property bool ready: false
     Component.onCompleted: { at.snap(on ? 1 : 0); ready = true; }
-    Rectangle {
-        x: 4 + (parent.width - width - 8) * at.value
-        anchors.verticalCenter: parent.verticalCenter
-        width: 34
-        height: 34
-        radius: 17
-        scale: 1 - 0.07 * push.value
-        color: Theme.mix(Qt.rgba(1, 1, 1, 0.92), Qt.rgba(0.1, 0.1, 0.1, 1), toggle.turned)
+    ShaderEffect {
+        anchors.fill: parent
+        fragmentShader: "qrc:/shaders/knob.frag.qsb"
+        readonly property real radius: 17 * (1 - 0.07 * push.value)
+        readonly property real along: 21 + (toggle.width - 42) * at.value
+        readonly property real turned: toggle.turned
+        readonly property size size: Qt.size(width, height)
     }
 }
