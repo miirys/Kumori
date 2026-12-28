@@ -304,12 +304,12 @@ Item {
         barWidth: 22
         current: now && overlay.now
         enabled: now
-        visible: now
-        Spring { id: how; to: step.now ? 1 : 0; response: 0.25; damping: 1 }
-        opacity: how.value
+        visible: now || opacity > 0.004
+        Spring { id: how; to: step.now ? 1 : 0; response: App.reduced ? 0.09 : step.now ? 0.36 : 0.14; damping: 1 }
+        opacity: now ? Math.max(0, how.value * 1.5 - 0.5) : how.value
         // Further in lies to the right.
         readonly property int side: deep > (now ? overlay.was : overlay.depth) ? 1 : -1
-        transform: Translate { x: App.reduced ? 0 : step.side * 12 * (1 - how.value) }
+        transform: Translate { x: App.reduced ? 0 : step.side * 28 * (1 - how.value) }
 
         clip: most > 0.5 // or its rows could be pointed at where they can't be seen
         layer.enabled: most > 0.5 || opacity < 1 && opacity > 0

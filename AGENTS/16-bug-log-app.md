@@ -4,6 +4,12 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### Pressing a switch on PC moved the whole row
+- Symptom: the label and switch jumped toward each other.
+- Cause: the row scaled around its centre on press.
+- Fix: apply press feedback to the switch alone.
+- Avoid: check the label position during the press, before release.
+
 ### Continuous vibration stopped early on PC
 - Symptom: a wireless controller could go quiet with continuous vibration on.
 - Cause: the switch only armed the next press. SDL also coalesced identical requests for longer than a motor pulse.
@@ -12,8 +18,8 @@ The second half of the bug log: the interface, the account, library and settings
 
 ### Stream settings showed through the Game tab on PC
 - Symptom: a clipped Stream page said "Not in your plan" on Ultimate while the lower drawer lagged behind.
-- Cause: the old page kept drawing after it lost input. Its children took the disabled state for a plan restriction. The drawer followed a second spring.
-- Fix: draw the active page alone, read eligibility directly and size both surfaces together.
+- Cause: the old page kept drawing after it lost input. Its children took the disabled state for a plan restriction. The extra line changed the page height during the transition.
+- Fix: read eligibility directly so the outgoing page keeps its height during the 2.0 slide.
 - Avoid: replay rapid tab changes and check the frames in between.
 
 ### A light bar stuck out of the controller trigger on PC

@@ -144,9 +144,10 @@ FocusScope {
 
         // The page drops out of the bar, and what is under it out of the page.
         Spring { id: drop; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.5 : 0.24; damping: menu.shown && !App.reduced ? 0.8 : 1 }
-        Spring { id: tall; to: body.wanted; response: App.reduced ? 0.09 : 0.26; damping: 1; bounded: true; near: 0.05 }
-        Spring { id: long; to: foot.wanted; response: App.reduced ? 0.09 : 0.26; damping: 1; bounded: true; near: 0.05 }
-        Component.onCompleted: { drop.snap(0); tall.snap(body.wanted); long.snap(foot.wanted); }
+        Spring { id: bud; to: menu.shown && foot.wanted > 0 ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.46 : 0.26; damping: to && !App.reduced ? 0.8 : 1 }
+        Spring { id: tall; to: body.wanted; response: App.reduced ? 0.09 : 0.36; damping: 0.86; near: 0.05 }
+        Spring { id: long; to: foot.wanted > 0 ? foot.wanted : foot.last; response: App.reduced ? 0.09 : 0.36; damping: 0.86; near: 0.05 }
+        Component.onCompleted: { drop.snap(0); bud.snap(0); tall.snap(body.wanted); long.snap(foot.wanted); }
 
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } // a press between its rows is not one outside it
         Glass {
@@ -164,8 +165,8 @@ FocusScope {
             corners: Qt.point(menu.corner, menu.corner)
             shapeA: Qt.vector4d(0, 0, width, bar.height)
             shapeB: Qt.vector4d(0, body.y, width, body.height)
-            shapeC: Qt.vector4d(0, foot.y - foot.overlap, foot.visible ? width : 0, foot.height + foot.overlap)
-            melt: Qt.point(70 * Math.max(0, 1 - drop.value), 48 * foot.part * (1 - foot.part)) // gone, it leaves no mark in the page
+            shapeC: Qt.vector4d(0, foot.y, width, foot.height)
+            melt: Qt.point(70 * Math.max(0, 1 - drop.value), 70 * Math.max(0, 1 - bud.value) * Math.min(1, 8 * Math.max(0, bud.value))) // gone, it leaves no mark in the page
         }
 
         // ---- The pages' icons ----
@@ -183,6 +184,7 @@ FocusScope {
                 id: icons
                 x: 8
                 y: 8
+                property int last: 0 // the page before this one
                 Repeater {
                     id: tabs
                     property int made: 0
@@ -220,7 +222,7 @@ FocusScope {
             width: parent.width
             height: Math.max(0, tall.value * Math.min(1, 0.2 + 0.8 * drop.value))
             opacity: Math.max(0, Math.min(1, drop.value * 2 - 0.9))
-            clip: true
+            clip: tall.moving || drop.moving
             Keys.onPressed: e => { if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) e.accepted = true; }
             Repeater {
                 id: leaves
@@ -236,14 +238,16 @@ FocusScope {
                     asynchronous: index !== menu.at
                     onLoaded: leaves.made++
                     enabled: now
-                    // The outgoing page must never draw inside the next page's glass.
-                    visible: now
-                    opacity: arrival.value
-                    transform: Translate { y: App.reduced ? 0 : 8 * (1 - arrival.value) }
+                    // The old page is gone before the next can be read through it.
+                    Spring { id: how; to: leaf.now ? 1 : 0; response: App.reduced ? 0.09 : leaf.now ? 0.36 : 0.14; damping: 1 }
+                    opacity: leaf.now ? Math.max(0, how.value * 1.5 - 0.5) : how.value
+                    visible: leaf.now || opacity > 0.004
+                    transform: Translate { x: App.reduced ? 0 : (leaf.index > menu.at || leaf.now && leaf.index > leaf.from ? 1 : -1) * 28 * (1 - how.value) }
+                    property int from: 0
+                    onNowChanged: if (now) from = icons.last
                     sourceComponent: menu.pages[index].body
                 }
             }
-            Highlight { opacity: arrival.value }
         }
 
         // ---- The ways out, or a picture that was chosen and waits ----
@@ -251,24 +255,22 @@ FocusScope {
             id: foot
             readonly property real ways: menu.at === 0 ? outs.height : 0
             readonly property real wanted: menu.waits ? 96 : ways ? ways + 24 : 0
-            readonly property real part: Math.min(1, height / 96)
-            // Fold the last curved edge into the page as the drawer closes.
-            readonly property real overlap: Math.max(0, 2 * menu.corner - height)
-            y: body.y + body.height + menu.apart * part
+            property real last: 0
+            onWantedChanged: if (wanted > 0) last = wanted
+            y: body.y + body.height + menu.apart * Math.min(1, bud.value) - (1 - bud.value) * 90
             width: parent.width
-            height: Math.max(0, long.value * Math.min(1, drop.value))
-            opacity: body.opacity * part
-            visible: height > 0
-            clip: true
-            // Bring each label in only once the glass has room for it.
-            function reveal(row) { return Math.max(0, Math.min(1, (height - row.y - row.height + 6) / 18)); }
+            height: Math.max(0, long.value * bud.value)
+            opacity: Math.max(0, Math.min(1, bud.value * 2 - 0.9))
+            visible: bud.value > 0.01
+            clip: long.moving || bud.moving
             Keys.onPressed: e => { if (e.key === Qt.Key_Left || e.key === Qt.Key_Right) e.accepted = true; }
             Action {
                 id: go
                 x: 12; y: 12
                 width: parent.width - 24
-                opacity: foot.reveal(go)
-                visible: menu.waits
+                visible: opacity > 0.004
+                opacity: menu.waits ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
                 enabled: menu.waits
                 bright: true
                 text: menu.restaged ? "Switch to " + menu.picked : "Reconnect at " + (menu.mbps ? menu.mbps + " Mbps" : "automatic bitrate")
@@ -281,26 +283,17 @@ FocusScope {
                 y: 12
                 width: parent.width - 24
                 enabled: menu.at === 0
-                visible: menu.at === 0
-                Line { opacity: foot.reveal(this); icon: "sign-out-bold"; title: "Leave Game Running"; onClicked: App.player.leave() }
-                Line { opacity: foot.reveal(this); icon: "x"; title: "End Game"; danger: true; onClicked: menu.askEnd() }
+                visible: opacity > 0.004
+                opacity: menu.at === 0 ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                Line { icon: "sign-out-bold"; title: "Leave Game Running"; onClicked: App.player.leave() }
+                Line { icon: "x"; title: "End Game"; danger: true; onClicked: menu.askEnd() }
             }
-            Highlight {}
         }
+        // The one highlight of all its rows, on either glass.
+        Glide { opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
     }
-    Spring { id: arrival; to: 1; response: 0.24; damping: 1; bounded: true }
-    onAtChanged: if (shown) {
-        arrival.snap(0);
-        arrival.to = 1;
-    }
-
-    component Highlight: Glide {
-        visible: !!row && row.visible && row.enabled
-        past: 24
-        inset: 0
-        radius: menu.corner - 12
-        strength: 0.13
-    }
+    onAtChanged: Qt.callLater(() => icons.last = at)
 
     // ---- Game ----
     component Leaf: Column { width: parent ? parent.width : 0 }
