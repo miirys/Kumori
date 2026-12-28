@@ -218,6 +218,7 @@ struct StreamMenu: View {
                 case .overlay: StreamOverlayTab(filters: player.filters, page: $overlayPage, focus: $focus, land: land)
                 }
             }
+            .tvPlatterList(lift: 1.025)
             // Room for the row with focus to come closer without being cut off.
             .padding(20)
             // And for the last row to stand clear of the soft edge.

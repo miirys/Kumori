@@ -211,14 +211,11 @@ private struct PlaytimeTabStyle: ButtonStyle {
                 .padding(.horizontal, 36)
                 .frame(minWidth: 210, minHeight: 60)
                 .background {
-                    ZStack {
-                        if chosen { shape.fill(Color.white.opacity(0.14)).matchedGeometryEffect(id: "chosen", in: glide) }
-                        shape.fill(TVColor.platter).opacity(focused ? 1 : 0)
-                            .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 26 : 0, y: lifted ? 14 : 0)
-                    }
+                    if chosen { shape.fill(Color.white.opacity(0.14)).matchedGeometryEffect(id: "chosen", in: glide) }
                 }
                 .contentShape(shape)
-                .scaleEffect(lifted ? (configuration.isPressed ? 1 : 1.05) : 1)
+                .scaleEffect(lifted ? (configuration.isPressed ? 1 : 1.03) : 1)
+                .tvPlatterRow(focused, radius: 22, pressed: configuration.isPressed)
                 .zIndex(focused ? 1 : 0)
                 .animation(reduced ? TVMotion.reducedFade : TVMotion.lift, value: focused)
                 .animation(reduced ? nil : .spring(duration: 0.2, bounce: 0), value: configuration.isPressed)

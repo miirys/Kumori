@@ -66,6 +66,7 @@ struct SettingsView: View {
                         foot
                     }
                     .frame(minHeight: geo.size.height, alignment: .top)
+                    .tvPlatterList(lift: 1.05)
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
@@ -488,13 +489,11 @@ private struct SettingsRailStyle: ButtonStyle {
                             shape.fill(Color.white.opacity(0.12))
                                 .matchedGeometryEffect(id: "selection", in: glide)
                         }
-                        shape.fill(TVColor.platter)
-                            .opacity(focused ? 1 : 0)
-                            .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 26 : 0, y: lifted ? 14 : 0)
                     }
                 }
                 .contentShape(shape)
                 .scaleEffect(lifted ? (configuration.isPressed ? 1.0 : 1.05) : 1)
+                .tvPlatterRow(focused, radius: SettingsMetrics.railRadius, pressed: configuration.isPressed)
                 .zIndex(focused ? 1 : 0)
                 .animation(reduced ? TVMotion.reducedFade : TVMotion.lift, value: focused)
                 .animation(reduced ? nil : .spring(duration: 0.2, bounce: 0), value: configuration.isPressed)
@@ -528,6 +527,7 @@ struct SettingsPage<Content: View>: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .tvPlatterList()
                 .padding(.horizontal, SettingsMetrics.paneInsetX)
                 .padding(.top, SettingsMetrics.paneInsetTop)
                 // Clear of where the page fades out.
@@ -725,7 +725,7 @@ private struct SettingsFoldingSurface: View {
 /// text stays on the column's text edge. Under focus, a light platter lifts out past that
 /// edge on both sides with a soft shadow under it, the whole row grows a little, and the
 /// text turns dark with the platter. The row losing focus settles back on the same spring,
-/// so focus travels down a page as one continuous motion. A press pushes the row in.
+/// so focus travels down a page as one continuous motion, with one platter that goes along (`TVGlide`). A press pushes the row in.
 struct SettingsRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         SettingsRowBody(configuration: configuration)
@@ -734,6 +734,7 @@ struct SettingsRowStyle: ButtonStyle {
 
 private struct SettingsRowBody: View {
     let configuration: ButtonStyleConfiguration
+    @Environment(\.tvPlatterGlides) private var glides
     @Environment(\.isFocused) private var focused
     @Environment(\.isEnabled) private var enabled
     @Environment(\.tvReduceMotion) private var reduced
@@ -752,12 +753,15 @@ private struct SettingsRowBody: View {
             .frame(maxWidth: .infinity, minHeight: SettingsMetrics.rowHeight, alignment: .leading)
             .padding(.horizontal, SettingsMetrics.platterOutset)
             .background {
-                shape.fill(TVColor.platter)
-                    .opacity(focused ? 1 : 0)
-                    .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 26 : 0, y: lifted ? 14 : 0)
+                if !glides {
+                    shape.fill(TVColor.platter)
+                        .opacity(focused ? 1 : 0)
+                        .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 26 : 0, y: lifted ? 14 : 0)
+                }
             }
             .contentShape(shape)
             .scaleEffect(lifted ? (configuration.isPressed ? 1.0 : 1.03) : 1)
+            .tvPlatterRow(focused, radius: SettingsMetrics.radius, pressed: configuration.isPressed)
             // The platter reaches past the text edge; the text stays on it.
             .padding(.horizontal, -SettingsMetrics.platterOutset)
             .zIndex(focused ? 1 : 0)

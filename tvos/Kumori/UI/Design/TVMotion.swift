@@ -28,6 +28,8 @@ enum TVMotion {
     /// A row or button lifting under focus: a little overshoot, then settled, like the
     /// system's focus lift.
     static let lift = Animation.spring(duration: 0.44, bounce: 0.16)
+    /// A list's platter going from one row to the next.
+    static let glide = Animation.spring(response: 0.3, dampingFraction: 0.86)
     /// A Settings page replacing another on the pane: unhurried, and settling slowly at the
     /// end rather than stopping.
     static let settingsPage = Animation.spring(duration: 0.72, bounce: 0)
