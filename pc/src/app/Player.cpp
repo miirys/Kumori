@@ -426,6 +426,12 @@ QString Player::rig() const
     return rigName(m_session.gpu);
 }
 
+QString Player::region() const
+{
+    for (const auto& r : m_app->regions()) if (const auto about = r.toMap(); !m_place.isEmpty() && about[u"url"_s] == m_place) return about[u"name"_s].toString();
+    return {};
+}
+
 QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest ask, QList<Mode> modes)
 {
     const QStringList places = m_app->places();
@@ -448,6 +454,7 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
                 throw Cancelled();
             }
             m_route = ask.route;
+            m_place = places[at];
             m_asked = ask.mode;
             m_fresh = true;
             note(u"accepted"_s);
@@ -592,7 +599,10 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
 
 void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead)
 {
-    if (!m_resumed || m_resumed->sessionId != a.sessionId) m_reflex = m_settings->reflex();
+    if (!m_resumed || m_resumed->sessionId != a.sessionId) {
+        m_reflex = m_settings->reflex();
+        if (m_session.id != a.sessionId) m_place.clear();
+    }
     m_resumed = a;
     m_pickedUp = true;
     if (!m_waysTried) m_way = m_settings->value("nativeWay").toInt() % EngineConfig::Ways;
@@ -828,6 +838,8 @@ void Player::tick()
     s.refreshHz = m_displayHz;
     s.framesShown = m_feed->presented();
     s.framesDropped = m_feed->dropped();
+    s.ageMs = m_feed->ageMs();
+    if (const double longest = m_feed->pace().first.longest(); longest > 0) s.longestMs = longest;
     if (m_lastPresentedAt > 0 && now > m_lastPresentedAt) s.shownFps = std::max<qint64>(0, s.framesShown - m_lastPresented) / (now - m_lastPresentedAt);
     m_lastPresented = s.framesShown;
     m_lastPresentedAt = now;
@@ -1486,6 +1498,9 @@ void Player::showFixture(Phase phase, const QString& message, int queue, const G
     m_game = g;
     m_stats = s;
     m_session.gpu = phase == Phase::Live ? u"4080h / L40S"_s : QString();
+    m_session.dlss = phase == Phase::Live ? QJsonObject{{u"srModel"_s, 12}, {u"rrModel"_s, 5}, {u"fgModel"_s, 3}} : QJsonObject();
+    m_dlssState = phase == Phase::Live ? QJsonObject{{u"srOverrideActive"_s, true}, {u"rrOverrideActive"_s, false}, {u"fgOverrideActive"_s, true}, {u"fgCurrentMultiplier"_s, 4}} : QJsonObject();
+    m_place = m_app->place();
     m_asked = {s.width, s.height, s.targetFps};
     m_phase = phase;
     m_message = message;

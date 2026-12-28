@@ -147,7 +147,7 @@ public:
         {
             std::scoped_lock hold(m_lock);
             const auto now = Clock::now();
-            m_drawn.picture(now);
+            if (const double step = m_drawn.picture(now); step > 0) m_trace.step(now, step);
             const auto ms = [now](Clock::time_point since) { return std::chrono::duration<double, std::milli>(now - since).count(); };
             if (m_taken.offered != Clock::time_point{}) {
                 const double waited = ms(m_taken.offered);
@@ -155,7 +155,11 @@ public:
                 // The rig paces the game by this one, and must not slow it down for a busy desktop.
                 if (!m_away && now - m_backAt >= Settling) m_waitMs = m_waitMs.load() * 0.7 + waited * 0.3;
             }
-            if (m_taken.came != Clock::time_point{}) m_ages.add(ms(m_taken.came));
+            if (m_taken.came != Clock::time_point{}) {
+                const double age = ms(m_taken.came);
+                m_ages.add(age);
+                m_ageMs = m_ageMs < 0 ? age : m_ageMs * 0.95 + age * 0.05;
+            }
             m_taken = {};
             if (m_presented++ == 0) first = std::exchange(m_first, nullptr);
         }
@@ -178,6 +182,8 @@ public:
         m_drawn.reset();
         m_waits = m_ages = {};
         m_waitMs = 0;
+        m_ageMs = -1;
+        m_trace = {};
         m_taken = {};
         ++m_generation;
         if (m_wake) m_wake();
@@ -198,6 +204,19 @@ public:
     {
         std::scoped_lock hold(m_lock);
         return {m_waits.take(), m_ages.take()};
+    }
+    // The same from a picture's first packet, or -1 where nobody said when that came.
+    double ageMs() const
+    {
+        std::scoped_lock hold(m_lock);
+        return m_ageMs;
+    }
+    // How long each picture took to follow the one before, lately, and how long it should.
+    std::pair<Trace, double> pace(Clock::time_point now = Clock::now())
+    {
+        std::scoped_lock hold(m_lock);
+        m_trace.advance(now);
+        return {m_trace, m_drawn.askedMs()};
     }
     // Changes when a new stream starts, so the window forgets the old picture.
     int generation() const { return m_generation.load(); }
@@ -220,7 +239,9 @@ private:
     std::function<void()> m_wake, m_tell, m_first;
     std::atomic<qint64> m_presented{0}, m_dropped{0};
     std::atomic<int> m_generation{0}, m_refused{0};
+    double m_ageMs = -1;
     Evenness m_came, m_drawn;
+    Trace m_trace;
 };
 
 } // namespace kumori

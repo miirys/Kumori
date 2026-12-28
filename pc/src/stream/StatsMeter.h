@@ -31,6 +31,8 @@ public:
         s.jitterMs = t.jitterMs;
         s.decodeMs = d.milliseconds;
         s.decoder = d.way;
+        s.bits = d.bits;
+        s.hdr = d.hdr;
         s.packetsReceived = t.packets;
         s.packetsLost = t.lost;
         s.framesDecoded = d.decoded;
