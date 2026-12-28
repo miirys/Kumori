@@ -71,6 +71,13 @@ final class KumoriLink: ObservableObject {
     private var session = UInt32.random(in: 1...UInt32.max)
     private var lastHeard = Date.distantPast
     private var fresh = LinkFreshness()
+    private var presses = LinkPresses()
+    /// Each controller as its newest packet has it. `reports` is behind it by a few milliseconds
+    /// while lost button presses are made up for.
+    private var latest: [Int: PadReport] = [:]
+    /// The slots catching up, each with a number that tells one run from the next.
+    private var catchingUp: [Int: Int] = [:]
+    private var run = 0
     private var pingId: UInt32 = 0
     private var pings: [UInt32: UInt64] = [:]
 
@@ -288,6 +295,9 @@ final class KumoriLink: ObservableObject {
         }
         for slot in fresh.stale(at: now) where reports[slot] != nil && reports[slot] != .neutral {
             Self.log.notice("controller \(slot) went quiet, let go")
+            catchingUp[slot] = nil
+            presses.release(slot)
+            latest[slot] = .neutral
             reports[slot] = .neutral
             onReport?(slot, .neutral)
             navigate(slot, .neutral, before: .neutral)
@@ -299,6 +309,9 @@ final class KumoriLink: ObservableObject {
     private func drop(_ slot: Int) {
         let wasLead = slot == reports.keys.min()
         fresh.forget(slot)
+        presses.forget(slot)
+        latest[slot] = nil
+        catchingUp[slot] = nil
         guard reports.removeValue(forKey: slot) != nil else { return }
         onReport?(slot, nil)
         guard wasLead else { return }
@@ -315,6 +328,9 @@ final class KumoriLink: ObservableObject {
         for slot in reports.keys.sorted() { onReport?(slot, nil) }
         if !reports.isEmpty { LinkNavigator.shared.reset() }
         reports = [:]
+        latest = [:]
+        catchingUp = [:]
+        presses.reset()
         fresh.reset()
         if controllers != 0 { controllers = 0 }
     }
@@ -388,14 +404,13 @@ final class KumoriLink: ObservableObject {
                 buttons: buttons, lt: lt, rt: rt,
                 lx: left.x, ly: left.y, rx: right.x, ry: right.y
             )
-            if reports[slot] == report { return }
-            // What was held before this report. When this very report opened the menu, all of
-            // it belongs to that press.
-            let owned = gameOwnsInput()
-            let before = owned ? report : reports[slot] ?? report
-            reports[slot] = report
-            onReport?(slot, report)
-            navigate(slot, report, before: before)
+            latest[slot] = report
+            if presses.take(slot: slot, buttons: buttons, change: LinkPresses.Change(packet: b)), catchingUp[slot] == nil {
+                run += 1
+                catchingUp[slot] = run
+                step(slot, run)
+            }
+            give(slot)
         case 4: // PING: echo it
             var p = Self.packet(5)
             p.append(contentsOf: b[4...])
@@ -412,6 +427,31 @@ final class KumoriLink: ObservableObject {
             dropAll()
         default:
             break
+        }
+    }
+
+    /// Hands on a controller as it is now, with the buttons whose turn it is: a press that was
+    /// lost on the way comes first, and sticks and triggers wait for none of it.
+    private func give(_ slot: Int) {
+        guard var report = latest[slot] else { return }
+        report.buttons = presses.shown(slot: slot) ?? report.buttons
+        if reports[slot] == report { return }
+        // What was held before this report. When this very report opened the menu, all of
+        // it belongs to that press.
+        let owned = gameOwnsInput()
+        let before = owned ? report : reports[slot] ?? report
+        reports[slot] = report
+        onReport?(slot, report)
+        navigate(slot, report, before: before)
+    }
+
+    private func step(_ slot: Int, _ mine: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + LinkPresses.hold) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.catchingUp[slot] == mine else { return }
+                if self.presses.next(slot: slot) { self.step(slot, mine) } else { self.catchingUp[slot] = nil }
+                self.give(slot)
+            }
         }
     }
 

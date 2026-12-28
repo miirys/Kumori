@@ -8,6 +8,7 @@ import SwiftUI
 struct StreamStatsPanel: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var settings: Settings
+    @ObservedObject private var link = KumoriLink.shared
     @Environment(\.tvReduceMotion) private var reduced
 
     private var s: StreamStats { player.stats }
@@ -33,6 +34,7 @@ struct StreamStatsPanel: View {
         let height = large ? listHeight : StatsFace.lineHeight
         let radius: CGFloat = large ? 34 : 30
         StatsFace(bloom: large ? 1 : 0, opening: large, stats: s, target: target, trouble: t, rig: player.rig, dlss: player.dlss,
+                  link: link.status == .connected ? .some(link.roundTripMs) : nil,
                   listWidth: full, reduced: reduced, lineWidth: $lineWidth, listHeight: $listHeight)
             .animation(reduced ? TVMotion.reducedFade : .spring(response: 0.36, dampingFraction: 1), value: large)
             .frame(height: height, alignment: .top)
@@ -72,6 +74,8 @@ private struct StatsFace: View, Animatable {
     let trouble: StreamTrouble
     let rig: String?
     let dlss: [DlssLine]
+    /// The way to the Kumori Link box and back, while there is one.
+    let link: Double??
     let listWidth: CGFloat
     let reduced: Bool
     @Binding var lineWidth: CGFloat
@@ -162,6 +166,7 @@ private struct StatsFace: View, Animatable {
             // How it feels.
             fact(0, "Latency", number(stats.rttMs, " ms"), t.latency)
             fact(0, "Packet Loss", StreamTrouble.loss(stats.lossPct) ?? "--", t.loss)
+            if let link { fact(1, "Kumori Link", link.map { String(format: "%.1f ms", $0) } ?? "--") }
             if t.decode > .fine { fact(1, "Decoding", number(stats.decodeMs, " ms"), t.decode) }
             Color.clear.frame(height: 16)
             // What it is.
