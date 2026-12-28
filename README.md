@@ -21,12 +21,15 @@ On Apple TV:
 
 - Plays your GeForce NOW library with a controller or the Siri Remote
 - Streams at up to 4K at 60 fps, or 1440p at 120 fps, depending on your membership and TV
+- Stream modes, profiles of your own and every DLSS preset
 - Shows your playtime, and can end a session you walked away from
 - Takes controllers plugged into an Android box, through Kumori Link
 
 On Linux and Windows:
 
 - Mouse and keyboard, or a controller for all of it, with larger tiles on a television
+- Stream modes, profiles of your own, every DLSS preset, and HDR where the display has it
+- Your playtime by day and by game
 - Game filters over the stream, such as sharpening and colour, with profiles you can share as text
 - Keeps the graphics settings you change in a game, or starts from NVIDIA's each time
 - A mouse pointer drawn on your own computer, so it moves without stream delay
