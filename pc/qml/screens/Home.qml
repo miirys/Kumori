@@ -177,6 +177,7 @@ Item {
                         under: Nav.ground; over: copy
                         enabled: home.hero.valid
                         opacity: banner.taken * (enabled ? 1 : 0.38)
+                        main: true
                         landing: true
                         icon: "play"
                         text: home.heroRunning ? "Resume" : "Play"

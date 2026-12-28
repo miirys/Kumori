@@ -317,6 +317,7 @@ Item {
                                 }
                                 Action {
                                     id: play
+                                    main: true
                                     readonly property real full: Math.max(190, implicitWidth)
                                     z: lit ? 5 : 3
                                     landing: true
