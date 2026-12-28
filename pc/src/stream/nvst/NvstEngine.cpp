@@ -166,7 +166,7 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
     };
     e.failed = [this, here](const char* why) {
         here([this, detail = QString::fromUtf8(why)] {
-            fail(m_live ? u"The connection to the rig was lost."_s : u"Couldn\u2019t set up the stream. Try again."_s, detail);
+            fail(m_live ? u"The connection to the rig was lost. Check your network and try again."_s : u"Couldn\u2019t set up the stream. Try again."_s, detail);
         });
     };
     return std::make_unique<NvstRun>(m_config, m_codec, std::move(e));
@@ -419,7 +419,7 @@ void NvstEngine::watch()
     if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : 4000)) {
         const auto& h = m_run->video().heard();
         const auto c = m_run->video().counters();
-        fail(u"The rig started the stream, but no video arrived."_s,
+        fail(u"The rig started the stream, but no video arrived. Your network may be blocking it."_s,
              u"no picture: %1 media, %2 locked, %3 read, %4 replies, %5 asks, %6 other, %7 from elsewhere, proof %8, PLAY %9, control %10, "
               "%11 sent, %12 not sent, %13 sounds, %14 replies and %15 pictures' packets on the other socket, %16"_s
                  .arg(h.media.load()).arg(h.locked.load()).arg(c.packets).arg(h.replies.load()).arg(h.asks.load()).arg(h.other.load()).arg(h.strangers.load())
@@ -427,7 +427,7 @@ void NvstEngine::watch()
                  .arg(h.sent.load()).arg(h.unsent.load()).arg(m_run->bundle().sounds()).arg(m_run->bundle().replies()).arg(h.shared.load()).arg(m_shape));
     } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
-        fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);
+        fail(control ? u"Video stopped arriving from the rig. Check your network and try again."_s : u"The rig\u2019s control channel didn\u2019t connect. Try again."_s, control ? u"no pictures"_s : u"no control channel"_s);
     } else if (quiet >= 1000 && (m_live || m_config.way == EngineConfig::AppleTv || m_run->video().counters().packets)) {
         m_run->askForKeyframe();
     }

@@ -367,7 +367,7 @@ void WebRtcEngine::answer(const QString& raw)
                     m_connected = true;
                     emit progress(u"Starting the video"_s);
                 } else if (s == State::Failed || (s == State::Closed && m_connected)) {
-                    fail(m_connected ? u"The connection to the rig was lost."_s : u"No video arrived from the rig. Your network may be blocking the stream."_s,
+                    fail(m_connected ? u"The connection to the rig was lost. Check your network and try again."_s : u"No video arrived from the rig. Your network may be blocking the stream."_s,
                          m_connected ? u"connection lost"_s : u"no way through"_s);
                 }
             }, Qt::QueuedConnection);

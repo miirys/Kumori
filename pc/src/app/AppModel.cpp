@@ -239,7 +239,7 @@ QCoro::Task<void> AppModel::signIn(int run)
                 co_return;
             }
         } catch (const ApiError& e) {
-            trouble = e.code() > 0 ? u"NVIDIA answered with error %1. Trying again."_s.arg(e.code()) : u"Couldn\u2019t reach NVIDIA. Trying again."_s;
+            trouble = e.code() > 0 ? u"NVIDIA answered with error %1. Trying again."_s.arg(e.code()) : e.message();
         }
         if (over()) co_return;
         if (!trouble.isEmpty()) {
