@@ -482,6 +482,8 @@ private:
             set(EGL_DMA_BUF_PLANE0_FD_EXT, object.fd);
             set(EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGLint(p.offset));
             set(EGL_DMA_BUF_PLANE0_PITCH_EXT, EGLint(p.pitch));
+            // Laid out in tiles and no way to say so: it would be drawn as noise.
+            if (!modifiers && object.format_modifier != DRM_FORMAT_MOD_INVALID && object.format_modifier != DRM_FORMAT_MOD_LINEAR) return false;
             if (object.format_modifier != DRM_FORMAT_MOD_INVALID && modifiers) {
                 set(EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGLint(object.format_modifier & 0xffffffff));
                 set(EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, EGLint(object.format_modifier >> 32));
