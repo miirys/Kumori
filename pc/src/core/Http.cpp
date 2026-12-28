@@ -60,8 +60,14 @@ QCoro::Task<HttpAnswer> send(HttpRequest request)
         case QNetworkReply::TemporaryNetworkFailureError:
         case QNetworkReply::UnknownNetworkError:
             throw NetworkError(QStringLiteral("Kumori couldn\u2019t reach NVIDIA. Check your connection and try again."), true);
-        default:
+        case QNetworkReply::TimeoutError:
+        case QNetworkReply::OperationCanceledError:
             throw NetworkError(QStringLiteral("NVIDIA took too long to answer. Check your connection and try again."), false);
+        // Most often a clock that is years off, for which every certificate is out of date.
+        case QNetworkReply::SslHandshakeFailedError:
+            throw NetworkError(QStringLiteral("Kumori couldn\u2019t connect to NVIDIA securely. Check this computer\u2019s date and time, then try again."), false);
+        default:
+            throw NetworkError(QStringLiteral("Kumori couldn\u2019t reach NVIDIA. Check your connection and try again."), false);
         }
     }
     co_return HttpAnswer{code, J::parse(reply->readAll())};

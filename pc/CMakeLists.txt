@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Kumori VERSION 1.7.0 LANGUAGES CXX)
+project(Kumori VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -231,6 +231,11 @@ if(BUILD_TESTING)
         add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
         target_link_libraries(${name} PRIVATE transports)
     endforeach()
+    if(UNIX AND NOT APPLE)
+        add_executable(chip EXCLUDE_FROM_ALL tests/chip.cpp)
+        target_link_libraries(chip PRIVATE transports ${CMAKE_DL_LIBS})
+        set_target_properties(chip PROPERTIES ENABLE_EXPORTS TRUE) # so that FFmpeg finds its functions
+    endif()
     # Going back to a running game, against pretend session services.
     add_executable(session_test EXCLUDE_FROM_ALL tests/session_test.cpp)
     target_link_libraries(session_test PRIVATE transports Qt6::Test)

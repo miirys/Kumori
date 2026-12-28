@@ -125,7 +125,7 @@ QCoro::Task<DeviceChallenge> startSignIn(Provider provider, QString deviceId)
                          {u"display_name"_s, u"Kumori"_s}, {u"idp_id"_s, provider.idpId}});
     const J j = co_await http::json(r);
     DeviceChallenge c{j["device_code"].string(), j["user_code"].string(), j["verification_uri"].string(), j["verification_uri_complete"].string()};
-    if (c.deviceCode.isEmpty() || c.userCode.isEmpty() || c.uri.isEmpty()) throw ApiError(u"NVIDIA\u2019s sign-in service sent no code."_s);
+    if (c.deviceCode.isEmpty() || c.userCode.isEmpty() || c.uri.isEmpty()) throw ApiError(u"NVIDIA\u2019s sign-in service sent no code. Try again."_s);
     if (c.uriComplete.isEmpty()) c.uriComplete = c.uri;
     c.interval = int(std::clamp<qint64>(j["interval"].integer().value_or(5), 1, 60));
     c.expiresAt = QDateTime::currentDateTimeUtc().addSecs(std::clamp<qint64>(j["expires_in"].integer().value_or(600), 60, 3600));
@@ -169,7 +169,7 @@ QCoro::Task<Poll> pollSignIn(DeviceChallenge challenge)
         throw ApiError(u"Sign-in failed (%1)."_s.arg(a.code), a.code);
     }
     const auto t = tokensFrom(a.json, nullptr);
-    if (!t) throw ApiError(u"NVIDIA\u2019s sign-in service sent no token."_s);
+    if (!t) throw ApiError(u"NVIDIA\u2019s sign-in service sent no token. Try again."_s);
     co_return Poll{Poll::Done, *t};
 }
 
@@ -179,7 +179,7 @@ QCoro::Task<Tokens> withClientToken(Tokens tokens)
     r.header("Authorization", u"Bearer "_s + tokens.access).header("Origin", u"https://nvfile"_s).header("Accept", anyJson).header("User-Agent", appUA);
     const J j = co_await http::json(r);
     const QString c = j["client_token"].string();
-    if (c.isEmpty()) throw ApiError(u"NVIDIA\u2019s sign-in service sent no client token."_s);
+    if (c.isEmpty()) throw ApiError(u"NVIDIA\u2019s sign-in service sent no client token. Try again."_s);
     tokens.client = c;
     co_return tokens;
 }

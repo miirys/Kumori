@@ -13,10 +13,17 @@ in
       defaultText = lib.literalExpression "kumori.packages.\${system}.default";
       description = "The Kumori package to use.";
     };
+    accountPlaytime = lib.mkEnableOption "" // {
+      description = ''
+        Whether Settings, Playtime can also show what was played on other devices. It is read from
+        NVIDIA's own page after a sign-in there, which takes a web engine of some hundred megabytes.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
+    services.dbus.packages = lib.optional cfg.accountPlaytime self.packages.${pkgs.stdenv.hostPlatform.system}.account;
     hardware.graphics = {
       enable = lib.mkDefault true;
       # Video decoding on Intel graphics: the first driver is for Broadwell and later, the second

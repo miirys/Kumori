@@ -308,7 +308,7 @@ Item {
         property string icon
         width: 68
         height: 68
-        y: Math.round(banner.height * 0.5)
+        y: Math.round(Math.min(banner.height * 0.5, banner.height - 440)) // above a name of two lines, on small screens too
         activeFocusOnTab: false
         followsPointer: false
         enabled: home.turns > 1 && !banner.opening

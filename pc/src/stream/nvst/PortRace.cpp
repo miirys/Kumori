@@ -67,11 +67,11 @@ std::unique_ptr<Udp> PortRace::take()
     m_quit = true;
     if (m_thread.joinable()) m_thread.join();
     if (m_runners.empty()) return nullptr;
-    const auto best = std::ranges::min_element(m_runners, {}, [](const Runner& r) { return std::tuple(r.far < 0, r.far, r.near < 0, r.near); });
+    const auto best = std::ranges::min_element(m_runners, {}, [](const Runner& r) { return std::tuple(r.atFar < 0, r.atFar, r.atNear < 0, r.atNear); });
     const auto told = [](double ms) { return ms < 0 ? QByteArray("-") : QByteArray::number(ms, 'f', 1); };
     m_told = QByteArray::number(m_runners.size()) + " ports, ms to hop " + QByteArray::number(m_near) + " and " + QByteArray::number(m_far) + ':';
-    for (const auto& r : m_runners) m_told += ' ' + told(r.near) + (r.far < 0 ? QByteArray() : '/' + told(r.far));
-    m_told += " | took number " + QByteArray::number(best - m_runners.begin() + 1) + " by " + (best->far >= 0 ? "hop " + QByteArray::number(m_far) : best->near >= 0 ? "hop " + QByteArray::number(m_near) : QByteArray("chance")) + ", " + told(best->near) + " and " + told(best->far);
+    for (const auto& r : m_runners) m_told += ' ' + told(r.atNear) + (r.atFar < 0 ? QByteArray() : '/' + told(r.atFar));
+    m_told += " | took number " + QByteArray::number(best - m_runners.begin() + 1) + " by " + (best->atFar >= 0 ? "hop " + QByteArray::number(m_far) : best->atNear >= 0 ? "hop " + QByteArray::number(m_near) : QByteArray("chance")) + ", " + told(best->atNear) + " and " + told(best->atFar);
     auto chosen = std::move(best->socket);
     m_runners.clear();
     chosen->limitHops(0);
@@ -172,14 +172,14 @@ void PortRace::run()
     if (hops.empty()) return;
 
     // The near one is two routers closer, where that one answers, or else the next that does.
-    const auto answered = [this] { return std::size_t(std::ranges::count_if(m_runners, [](const Runner& r) { return r.near >= 0; })); };
-    for (const int near : hops) {
-        if (near > hops.front() - 2 && hops.back() <= hops.front() - 2) continue;
-        m_near = near;
+    const auto answered = [this] { return std::size_t(std::ranges::count_if(m_runners, [](const Runner& r) { return r.atNear >= 0; })); };
+    for (const int hop : hops) {
+        if (hop > hops.front() - 2 && hops.back() <= hops.front() - 2) continue;
+        m_near = hop;
         std::vector<Lane> lanes;
         for (auto& r : m_runners) {
-            r.near = -1;
-            lanes.push_back({r.socket.get(), near, &r.near});
+            r.atNear = -1;
+            lanes.push_back({r.socket.get(), hop, &r.atNear});
         }
         race(std::move(lanes), {lanes.size(), 0ms, Round});
         if (m_quit) return;
@@ -192,20 +192,20 @@ void PortRace::run()
     }
 
     std::vector<Runner*> close;
-    for (auto& r : m_runners) if (r.near >= 0) close.push_back(&r);
-    std::ranges::sort(close, {}, &Runner::near);
-    const double least = close.front()->near;
-    std::erase_if(close, [least](const Runner* r) { return r->near > least + Close; });
-    for (const int far : hops) {
-        if (far <= m_near || m_quit) break;
-        m_far = far;
+    for (auto& r : m_runners) if (r.atNear >= 0) close.push_back(&r);
+    std::ranges::sort(close, {}, &Runner::atNear);
+    const double least = close.front()->atNear;
+    std::erase_if(close, [least](const Runner* r) { return r->atNear > least + Close; });
+    for (const int hop : hops) {
+        if (hop <= m_near || m_quit) break;
+        m_far = hop;
         // Whoever is not heard from is asked once more.
-        for (int time = 0; time < 2 && !m_quit && std::ranges::none_of(close, [least](const Runner* r) { return r->far >= 0 && r->far <= least + 0.5; }); ++time) {
+        for (int time = 0; time < 2 && !m_quit && std::ranges::none_of(close, [least](const Runner* r) { return r->atFar >= 0 && r->atFar <= least + 0.5; }); ++time) {
             std::vector<Lane> lanes;
-            for (auto* r : close) if (r->far < 0) lanes.push_back({r->socket.get(), far, &r->far});
+            for (auto* r : close) if (r->atFar < 0) lanes.push_back({r->socket.get(), hop, &r->atFar});
             if (!lanes.empty()) race(std::move(lanes), {Few, 10ms, Round, false, least + 0.5}); // no way is shorter than to the near one
         }
-        if (std::ranges::any_of(close, [](const Runner* r) { return r->far >= 0; })) break;
+        if (std::ranges::any_of(close, [](const Runner* r) { return r->atFar >= 0; })) break;
     }
 }
 

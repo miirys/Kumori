@@ -32,7 +32,7 @@ public:
 private:
     struct Runner {
         std::unique_ptr<Udp> socket;
-        double near = -1, far = -1; // milliseconds to either router and back, or -1 without an answer
+        double atNear = -1, atFar = -1; // milliseconds to either router and back, or -1 without an answer
     };
     void run();
     Peer m_rig;

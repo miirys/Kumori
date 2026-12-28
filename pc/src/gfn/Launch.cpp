@@ -217,7 +217,7 @@ QString sessionMessage(int code, int http, const QString& unified)
     case 24: case 56: return u"GeForce NOW is under maintenance. Try again later."_s;
     case 25: case 48: return u"GeForce NOW isn\u2019t available right now. Try again later."_s;
     case 26: case 27: case 28: return u"Steam needs you to sign in again. Launch the game once on another device to fix it."_s;
-    case 29: return u"Your Steam profile is private, so your games can\u2019t be checked."_s;
+    case 29: return u"Your Steam profile is private, so your games can\u2019t be checked. Make your game details public on Steam and try again."_s;
     case 30: case 31: case 32: case 33: case 45: case 52: case 53: case 63: return u"GeForce NOW isn\u2019t available in your region."_s;
     case 34: return u"This session can\u2019t be resumed right now."_s;
     case 35: return u"Verify your email address with NVIDIA first."_s;
