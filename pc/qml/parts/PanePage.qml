@@ -11,6 +11,7 @@ Page {
     topSpace: 140
     headroom: 170
     bottomSpace: 80
+    aside: barWidth
 
     // Where one of its rows ends and the next begins, and where the surfaces they lie on do, from the
     // top of the page. Only worked out while it is on its way.

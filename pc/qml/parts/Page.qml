@@ -13,6 +13,7 @@ Item {
     property real bottomSpace: Theme.safeY
     property real spacing: 0
     property real barWidth: 36
+    property real aside: 0 // how far outside its right edge the bar goes, for a page with rows all the way to it
     property real headroom: 150 // kept clear at the top for the tab bar when focus moves
     readonly property real most: Math.max(0, contentHeight - height)
     readonly property alias at: scroll.value
@@ -52,8 +53,8 @@ Item {
         scrollTo(y, response);
     }
     function whole(y) { return Math.min(Math.round(y * Theme.density), Math.floor(most * Theme.density)) / Theme.density; }
-    function jump(y) { scroll.snap(Math.max(0, Math.min(most, y))); }
     function halt() { jump(whole(scroll.value)); }
+    function jump(y) { scroll.snap(Math.max(0, Math.min(most, y))); }
     // Brings something fully on screen, with room around it.
     function reveal(item, above, below) {
         const y = item.mapToItem(column, 0, 0).y + column.y;
@@ -111,6 +112,7 @@ Item {
         anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
         anchors.topMargin: 24
         anchors.bottomMargin: 24
+        anchors.rightMargin: -page.aside
         width: page.barWidth
         z: 50
         readonly property real grip: Math.max(80, height * page.height / Math.max(1, page.contentHeight))
