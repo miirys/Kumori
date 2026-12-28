@@ -1,5 +1,7 @@
 #include "gfn/Nvidia.h"
 
+#include "gfn/Plan.h"
+
 #include <QTimeZone>
 #include <QSet>
 #include <QUrl>
@@ -264,31 +266,7 @@ QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId)
     HttpRequest r{.url = u"https://mes.geforcenow.com/v4/subscriptions?"_s + q.toString(QUrl::FullyEncoded)};
     accountHeaders(r);
     r.header("Authorization", u"GFNJWT "_s + token).header("Accept", u"application/json"_s);
-    const J j = co_await http::read(r);
-    Membership m;
-    QList<AllowedMode> all, entitled;
-    for (const auto& e : j["features"]["resolutions"].array()) {
-        const AllowedMode a{int(e["widthInPixels"].integer().value_or(0)), int(e["heightInPixels"].integer().value_or(0)), int(e["framesPerSecond"].integer().value_or(0))};
-        if (a.width <= 0 || a.height <= 0 || a.fps <= 0) continue;
-        if (!all.contains(a)) all << a;
-        if (e["isEntitled"].boolean().value_or(true) && !entitled.contains(a)) entitled << a;
-    }
-    // Some accounts list every mode without flags. Then all of them are allowed.
-    m.modes = entitled.isEmpty() ? all : entitled;
-    std::ranges::sort(m.modes, [](const AllowedMode& a, const AllowedMode& b) { return std::tie(a.height, a.fps, a.width) > std::tie(b.height, b.fps, b.width); });
-    for (const auto& f : j["features"]["features"].array()) {
-        if (f["key"].string() != u"SUPPORTED_DLSS_FG_MULTIPLIERS") continue;
-        for (const auto& v : f["setValue"].array()) m.frameMultipliers << v.string().toUpper();
-    }
-    m.tier = tierName(j["membershipTier"].string());
-    if (const auto minutes = j["remainingTimeInMinutes"].number()) m.hoursLeft = *minutes / 60;
-    // The whole month's, or what it is made of. Without either only the hours left are shown.
-    double whole = j["totalTimeInMinutes"].number().value_or(0);
-    if (whole <= 0) for (const char* part : {"allottedTimeInMinutes", "purchasedTimeInMinutes", "rolledOverTimeInMinutes"}) whole += j[part].number().value_or(0);
-    if (whole > 0) m.hoursTotal = whole / 60;
-    for (const auto& e : j["features"]["features"].array()) if (e["key"].string() == u"HDR_ENABLED") m.hdr = e["textValue"].string() == u"true";
-    m.unlimited = j["subType"].string() == u"UNLIMITED";
-    co_return m;
+    co_return plan::parse(co_await http::read(r));
 }
 
 // ---- The catalogue ----
@@ -319,7 +297,7 @@ static QCoro::Task<J> askOnce(QString token, QString text, QJsonObject variables
     co_return j["data"];
 }
 
-static QCoro::Task<J> ask(QString token, QString text, QJsonObject variables)
+QCoro::Task<J> ask(QString token, QString text, QJsonObject variables)
 {
     try {
         co_return co_await askOnce(token, text, variables);
@@ -330,7 +308,7 @@ static QCoro::Task<J> ask(QString token, QString text, QJsonObject variables)
     co_return co_await askOnce(token, text.replace(u" shortDescription"_s, QString()), variables);
 }
 
-static QCoro::Task<QList<Game>> apps(QString token, QString vpcId, QJsonObject filters, QString sort, int pages, int count, QString text = {})
+static QCoro::Task<Found> page(QString token, QString vpcId, QJsonObject filters, QString sort, int count, QString cursor, QString text)
 {
     const bool searching = !text.isEmpty();
     const QString q = uR"(query Apps($vpcId: String!, $locale: String!, $sortString: String!, $fetchCount: Int!, $cursor: String!, %1$filters: AppFilterFields!) {
@@ -339,26 +317,40 @@ static QCoro::Task<QList<Game>> apps(QString token, QString vpcId, QJsonObject f
     items { %3 }
   }
 })"_s.arg(searching ? u"$searchString: String!, "_s : QString(), searching ? u"searchQuery: $searchString, "_s : QString(), appFields);
+    QJsonObject vars{{u"vpcId"_s, vpcId}, {u"locale"_s, u"en_US"_s}, {u"sortString"_s, sort}, {u"fetchCount"_s, count}, {u"cursor"_s, cursor}, {u"filters"_s, filters}};
+    if (searching) vars[u"searchString"_s] = text;
+    const J a = (co_await ask(token, q, vars))["apps"];
+    if (!a.isObject()) throw ApiError(u"GeForce NOW sent an empty answer. Try again."_s);
+    Found out;
+    for (const auto& item : a["items"].array()) if (auto g = Game::from(item)) out.games << *g;
+    out.total = int(a["pageInfo"]["totalCount"].integer().value_or(0));
+    const QString next = a["pageInfo"]["endCursor"].string();
+    if (a["pageInfo"]["hasNextPage"].isTrue() && next != cursor) out.next = next;
+    co_return out;
+}
+
+static QCoro::Task<QList<Game>> apps(QString token, QString vpcId, QJsonObject filters, QString sort, int pages, int count, QString text = {})
+{
     QList<Game> games;
     QSet<QString> seen;
     QString cursor;
-    for (int page = 0; page < pages; ++page) {
-        QJsonObject vars{{u"vpcId"_s, vpcId}, {u"locale"_s, u"en_US"_s}, {u"sortString"_s, sort}, {u"fetchCount"_s, count}, {u"cursor"_s, cursor}, {u"filters"_s, filters}};
-        if (searching) vars[u"searchString"_s] = text;
-        const J a = (co_await ask(token, q, vars))["apps"];
-        if (!a.isObject()) throw ApiError(u"GeForce NOW sent an empty answer. Try again."_s);
-        for (const auto& item : a["items"].array()) {
-            // A list that changes between two pages can hand the same game over twice.
-            if (auto g = Game::from(item); g && !seen.contains(g->id)) {
-                seen.insert(g->id);
-                games << *g;
-            }
+    for (int i = 0; i < pages; ++i) {
+        const Found f = co_await page(token, vpcId, filters, sort, count, cursor, text);
+        // A list that changes between two pages can hand the same game over twice.
+        for (const auto& g : f.games) {
+            if (seen.contains(g.id)) continue;
+            seen.insert(g.id);
+            games << g;
         }
-        const QString next = a["pageInfo"]["endCursor"].string();
-        if (!a["pageInfo"]["hasNextPage"].isTrue() || next.isEmpty() || next == cursor) break;
-        cursor = next;
+        cursor = f.next;
+        if (cursor.isEmpty()) break;
     }
     co_return games;
+}
+
+QCoro::Task<Found> find(QString token, QString vpcId, QString text, QJsonObject filters, QString cursor)
+{
+    return page(token, vpcId, filters, text.isEmpty() ? u"sortName:ASC"_s : u"itemMetadata.relevance:DESC,sortName:ASC"_s, 60, cursor, text);
 }
 
 QCoro::Task<QList<Game>> library(QString token, QString vpcId)
@@ -370,6 +362,13 @@ QCoro::Task<QList<Game>> library(QString token, QString vpcId)
 QCoro::Task<QList<Game>> search(QString token, QString vpcId, QString text)
 {
     return apps(token, vpcId, {}, u"itemMetadata.relevance:DESC,sortName:ASC"_s, 1, 60, text);
+}
+
+QCoro::Task<void> setFavorite(QString token, QString appId, bool on)
+{
+    const QString name = on ? u"addFavoriteApp"_s : u"removeFavoriteApp"_s;
+    const J a = co_await askOnce(token, u"mutation Favorite($appId: String!, $locale: String!) { %1(language: $locale, appId: $appId) { app { id } } }"_s.arg(name), {{u"appId"_s, appId}, {u"locale"_s, u"en_US"_s}});
+    if (!a[name.toUtf8().constData()].isObject()) throw ApiError(u"GeForce NOW sent an empty answer. Try again."_s);
 }
 
 QCoro::Task<QList<Shelf>> shelves(QString token, QString vpcId)

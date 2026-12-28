@@ -7,6 +7,8 @@
 #include <QCoroNetworkReply>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
@@ -14,7 +16,6 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QtConcurrentRun>
-#include <QtEndian>
 
 Q_LOGGING_CATEGORY(discordLog, "kumori.discord")
 
@@ -61,7 +62,7 @@ static QString withoutEdition(const QString& title)
     return unmarked(title).remove(edition);
 }
 
-QString discordApplication(const QByteArray& list, const DiscordClues& clues)
+static QString matchingId(const QJsonArray& all, const DiscordClues& clues)
 {
     const QString title = plain(clues.title), shorter = plain(withoutEdition(clues.title));
     struct Found {
@@ -70,7 +71,6 @@ QString discordApplication(const QByteArray& list, const DiscordClues& clues)
     };
     QList<Found> named, shortNamed, alsoNamed;
     QString byXbox;
-    const auto all = QJsonDocument::fromJson(list).array();
     for (const auto& entry : all) {
         const QJsonObject app = entry.toObject();
         const QString id = app.value(u"id"_s).toString();
@@ -110,188 +110,128 @@ QString discordApplication(const QByteArray& list, const DiscordClues& clues)
     return {};
 }
 
-// ---- Speaking to Discord ----
-
-namespace {
-enum Kind : quint32 { Hello, Frame, Bye, Ping, Pong };
-constexpr int Header = 8;
-constexpr int AgainMs = 15000;
-
-QByteArray compact(const QJsonObject& o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
-
-// Where Discord listens: with the session's other sockets, or in a folder of its own when it comes
-// from Flatpak or Snap. A second Discord takes the next number.
-QStringList usualPlaces()
+QString discordApplication(const QByteArray& list, const DiscordClues& clues)
 {
-    QStringList out;
-#ifdef Q_OS_WIN
-    for (int i = 0; i < 10; ++i) out << u"discord-ipc-%1"_s.arg(i);
-#else
-    QStringList folders;
-    const QString session = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    if (!session.isEmpty()) {
-        folders << session;
-        for (const auto& app : {u"com.discordapp.Discord"_s, u"com.discordapp.DiscordCanary"_s, u"dev.vencord.Vesktop"_s}) folders << session + u"/app/"_s + app;
-        folders << session + u"/.flatpak/dev.vencord.Vesktop/xdg-run"_s << session + u"/snap.discord"_s;
-    }
-    folders << QDir::tempPath();
-    for (const auto& f : folders) for (int i = 0; i < 10; ++i) out << f + u"/discord-ipc-%1"_s.arg(i);
-#endif
-    return out;
+    return matchingId(QJsonDocument::fromJson(list).array(), clues);
 }
-} // namespace
+
+// Names come from the network or the settings. Only allow a relative game path inside
+// the private folder. The program itself always comes from the Kumori installation.
+static bool safeName(const QString& name)
+{
+    static const QRegularExpression part(u"^[a-z0-9_()+-][a-z0-9_. ()+-]*$"_s, QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression reserved(u"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\\.|$)"_s, QRegularExpression::CaseInsensitiveOption);
+    if (name.size() > 180 || !name.endsWith(u".exe", Qt::CaseInsensitive)) return false;
+    for (const auto& s : name.split(u'/')) {
+        if (!part.match(s).hasMatch() || s.contains(u'\n') || s.endsWith(u'.') || s.endsWith(u' ') || reserved.match(s).hasMatch()) return false;
+    }
+    return true;
+}
+
+QString discordExecutable(const QJsonArray& executables)
+{
+    QString best;
+    for (const auto& entry : executables) {
+        const auto exe = entry.toObject();
+        if (exe.value(u"os"_s).toString() != u"win32" || exe.value(u"is_launcher"_s).toBool()) continue;
+        const QString name = exe.value(u"name"_s).toString();
+        if (!safeName(name)) continue;
+        // A shared engine may give many games the same file name. Prefer the full path.
+        if (name.count(u'/') > best.count(u'/') || (name.count(u'/') == best.count(u'/') && name.size() > best.size())) best = name;
+    }
+    return best;
+}
+
+static QString gamePath(const QByteArray& list, const DiscordClues& clues)
+{
+    const auto apps = QJsonDocument::fromJson(list).array();
+    const auto id = matchingId(apps, clues);
+    if (id.isEmpty()) return {};
+    for (const auto& entry : apps) {
+        const auto app = entry.toObject();
+        if (app.value(u"id"_s).toString() == id) return discordExecutable(app.value(u"executables"_s).toArray());
+    }
+    return {};
+}
 
 DiscordPresence::DiscordPresence(Settings* settings, QObject* parent)
-    : QObject(parent), list(u"https://discord.com/api/v10/applications/detectable"_s), places(usualPlaces()), m_settings(settings)
+    : QObject(parent), list(u"https://discord.com/api/v10/applications/detectable"_s), m_settings(settings)
 {
     m_again.setSingleShot(true);
-    m_again.setInterval(AgainMs);
-    connect(&m_again, &QTimer::timeout, this, &DiscordPresence::work);
-    m_patience.setSingleShot(true);
-    m_patience.setInterval(5000);
-    connect(&m_patience, &QTimer::timeout, this, &DiscordPresence::failed);
-    connect(&m_socket, &QLocalSocket::readyRead, this, &DiscordPresence::read);
-    connect(&m_socket, &QLocalSocket::disconnected, this, &DiscordPresence::failed);
+    m_again.setInterval(15000);
+    connect(&m_again, &QTimer::timeout, this, [this] { look(m_run); });
+    connect(&m_helper, &QProcess::errorOccurred, this, [](QProcess::ProcessError error) {
+        qCInfo(discordLog) << "presence helper error" << int(error);
+    });
 }
 
 void DiscordPresence::play(const Game& g, const QDateTime& since)
 {
     if (m_since == since && m_game.id == g.id) return;
     stop();
+    if (!since.isValid() || g.id.isEmpty()) return;
     m_game = g;
     m_since = since;
-    work();
+    look(m_run);
 }
 
 void DiscordPresence::stop()
 {
     ++m_run;
     m_again.stop();
-    close(); // Discord takes the game down with the connection
+    if (m_helper.state() != QProcess::NotRunning) {
+        m_helper.closeWriteChannel();
+        if (!m_helper.waitForFinished(250) && m_helper.state() != QProcess::NotRunning) {
+            m_helper.kill();
+            m_helper.waitForFinished(250);
+        }
+    }
+    m_folder.reset();
     m_game = {};
     m_since = {};
-    m_application.clear();
 }
 
-void DiscordPresence::work()
-{
-    if (m_application.isEmpty()) look(m_run);
-    else open();
-}
-
-// The answer is kept for each game, so the list is only fetched for one that is new here.
 QCoro::Task<void> DiscordPresence::look(int run)
 {
     const QPointer<DiscordPresence> self = this;
-    const QByteArray key = "discord/" + m_game.id.toUtf8();
+    const QByteArray key = "discordPath/" + m_game.id.toUtf8();
     const QVariantList kept = m_settings->value(key.constData()).toList();
-    QString id = kept.value(0).toString();
+    QString name = kept.value(0).toString();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    if (kept.isEmpty() || now - kept.value(1).toLongLong() > (id.isEmpty() ? 3 : 30) * 86400ll) {
+    if (kept.isEmpty() || now - kept.value(1).toLongLong() > (name.isEmpty() ? 3 : 30) * 86400ll) {
         QNetworkRequest r(list);
         r.setTransferTimeout(30000);
         const std::unique_ptr<QNetworkReply> reply(http::manager()->get(r));
         co_await reply.get();
         if (!self || run != m_run) co_return;
         if (reply->error() == QNetworkReply::NoError) {
-            // It is long, so it is read away from the interface.
-            id = co_await QtConcurrent::run(discordApplication, reply->readAll(), DiscordClues::of(m_game));
+            name = co_await QtConcurrent::run(gamePath, reply->readAll(), DiscordClues::of(m_game));
             if (!self || run != m_run) co_return;
-            m_settings->keep(key.constData(), QVariantList{id, now});
-        } else if (id.isEmpty()) {
+            m_settings->keep(key.constData(), QVariantList{name, now});
+        } else if (name.isEmpty()) {
             qCInfo(discordLog) << "no list of games";
             m_again.start();
             co_return;
         }
     }
-    if (id.isEmpty()) {
-        qCInfo(discordLog) << "Discord has no application for this game";
-        co_return;
-    }
-    m_application = id;
-    open();
+    if (!name.isEmpty()) start(name);
 }
 
-void DiscordPresence::open()
+void DiscordPresence::start(const QString& name)
 {
-    for (; m_place < places.size(); ++m_place) {
-        const QString& place = places[m_place];
-#ifndef Q_OS_WIN
-        if (!QFile::exists(place)) continue;
+    if (!safeName(name)) return;
+    QString source = QCoreApplication::applicationDirPath() + u"/kumori-presence"_s;
+#ifdef Q_OS_WIN
+    source += u".exe"_s;
 #endif
-        m_socket.connectToServer(place);
-        if (!m_socket.waitForConnected(200)) {
-            m_socket.abort();
-            continue;
-        }
-        m_patience.start();
-        send(Hello, compact({{u"v"_s, 1}, {u"client_id"_s, m_application}}));
+    m_folder = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/kumori-presence-XXXXXX"_s);
+    if (!m_folder->isValid()) return;
+    const auto path = m_folder->filePath(name);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !QFile::copy(source, path)) {
+        qCInfo(discordLog) << "could not prepare presence helper";
         return;
     }
-    // Discord may be started later.
-    m_place = 0;
-    m_again.start();
-}
-
-void DiscordPresence::close()
-{
-    m_patience.stop();
-    const QSignalBlocker quiet(m_socket);
-    m_socket.abort();
-    m_in.clear();
-    m_place = 0;
-    m_shown = false;
-}
-
-// This one hung up or never answered. Another may be listening further on.
-void DiscordPresence::failed()
-{
-    const int next = m_shown ? 0 : m_place + 1;
-    close();
-    m_place = next;
-    if (next == 0 || next >= places.size()) m_again.start();
-    else open();
-}
-
-void DiscordPresence::send(quint32 kind, const QByteArray& body)
-{
-    QByteArray out(Header, Qt::Uninitialized);
-    qToLittleEndian(kind, out.data());
-    qToLittleEndian(quint32(body.size()), out.data() + 4);
-    m_socket.write(out + body);
-}
-
-void DiscordPresence::read()
-{
-    m_in += m_socket.readAll();
-    while (m_in.size() >= Header) {
-        const auto kind = qFromLittleEndian<quint32>(m_in.constData());
-        const auto size = qFromLittleEndian<quint32>(m_in.constData() + 4);
-        if (size > 1 << 20) return failed();
-        if (m_in.size() - Header < qsizetype(size)) return;
-        const QByteArray body = m_in.mid(Header, size);
-        m_in.remove(0, Header + size);
-        if (kind == Ping) send(Pong, body);
-        if (kind == Bye) {
-            qCInfo(discordLog) << "refused" << J::parse(body)["code"].integer().value_or(0);
-            return failed();
-        }
-        if (kind != Frame) continue;
-        // The rest of an answer is about the player's Discord account and is left alone.
-        const J answer = J::parse(body);
-        const QString event = answer["evt"].string();
-        if (event == u"READY") {
-            m_patience.stop();
-            m_shown = true;
-            send(Frame, compact({{u"cmd"_s, u"SET_ACTIVITY"_s}, {u"nonce"_s, u"1"_s},
-                                 {u"args"_s, QJsonObject{{u"pid"_s, QCoreApplication::applicationPid()},
-                                                         {u"activity"_s, QJsonObject{{u"timestamps"_s, QJsonObject{{u"start"_s, m_since.toMSecsSinceEpoch()}}}}}}}}));
-        } else if (event == u"ERROR") {
-            qCInfo(discordLog) << "not shown" << answer["data"]["code"].integer().value_or(0);
-        } else if (answer["cmd"].string() == u"SET_ACTIVITY") {
-            qCInfo(discordLog) << "shown";
-        }
-    }
+    m_helper.start(path);
 }
 
 } // namespace kumori

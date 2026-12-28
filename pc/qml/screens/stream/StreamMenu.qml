@@ -364,7 +364,7 @@ FocusScope {
                 onClicked: menu.choose(title, Name.options(Name.upscaling), () => menu.s.upscaling, v => menu.s.upscaling = v)
             }
             Note { text: "From the Next Launch" }
-            Line { title: "HUD Sharpness"; toggles: true; on: menu.s.hudSharpness; onClicked: menu.s.hudSharpness = !menu.s.hudSharpness }
+            Line { title: "HUD Sharpness"; enabled: { App.model.plan; App.model.tier; return App.player.finerHudAllowed(); } detail: enabled ? "" : (App.model.plan, App.player.lockedNote()); toggles: true; on: enabled && menu.s.hudSharpness; onClicked: menu.s.hudSharpness = !menu.s.hudSharpness }
             Line { title: "NVIDIA Reflex"; toggles: true; on: menu.s.reflex; onClicked: menu.s.reflex = !menu.s.reflex }
         }
     }
@@ -390,6 +390,7 @@ FocusScope {
             readonly property var speeds: [0.35, 0.5, 0.7, 1, 1.3, 1.6, 2]
             Line { landing: true; title: "Send System Keys"; toggles: true; on: menu.s.keyboardGrab; onClicked: menu.s.keyboardGrab = !menu.s.keyboardGrab }
             Note { text: "Controller" }
+            Line { title: "Mouse Mode"; detail: "Clicking both sticks does this too"; enabled: App.pads.count > 0; toggles: true; on: App.pads.pointer; onClicked: App.pads.pointer = !App.pads.pointer }
             Line { title: "Stick Dead Zone"; value: Name.percent(menu.s.deadZone); picks: true; onClicked: menu.choose(title, [0, 5, 10, 15, 20, 25].map(n => ({ value: n, text: Name.percent(n), note: n === 10 ? "Default" : "" })), () => menu.s.deadZone, v => menu.s.deadZone = v) }
             Line { title: "Vibration"; value: Name.vibration[menu.s.vibration] ?? "Full"; picks: true; onClicked: menu.choose(title, [100, 50, 0].map(n => ({ value: n, text: Name.vibration[n] })), () => menu.s.vibration, v => menu.s.vibration = v) }
             Line {

@@ -1,8 +1,8 @@
 pragma Singleton
 import QtQuick
 
-// Sizes, type and colour. Everything is laid out in points on a stage at least 1920 by 1080,
-// which is then scaled to the window.
+// Sizes, type and colour. Everything is laid out in points on a stage at least 1920 by 1080 on a
+// television and 2743 by 1543 at a desk, which is then scaled to the window.
 QtObject {
     // The stage: how large a point is in the window, and how many points there are.
     property real unit: 1

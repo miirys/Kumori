@@ -32,8 +32,8 @@ tar -xf ffmpeg-9.0.2.tar.xz
     ./configure --prefix="$to" --target-os=mingw64 --arch=x86_64 --cc=clang --cxx=clang++ \
         --ar=llvm-ar --ranlib=llvm-ranlib --nm=llvm-nm --strip=llvm-strip --pkg-config=pkgconf \
         --enable-shared --disable-static --disable-everything --disable-autodetect --disable-programs --disable-doc \
-        --disable-avformat --disable-avfilter --disable-swscale --disable-swresample --disable-avdevice --disable-network \
-        --enable-d3d11va --enable-libdav1d --enable-decoder=h264,hevc,av1,libdav1d --enable-parser=h264,hevc,av1 \
+        --disable-avfilter --disable-swscale --disable-swresample --disable-avdevice --disable-network \
+        --enable-d3d11va --enable-libdav1d --enable-decoder=h264,hevc,av1,libdav1d,aac --enable-parser=h264,hevc,av1,aac --enable-demuxer=mov \
         --enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2,av1_d3d11va,av1_d3d11va2
     make -j"$(nproc)" install
     install -D COPYING.LGPLv2.1 "$deps/share/licenses/ffmpeg/COPYING.LGPLv2.1"

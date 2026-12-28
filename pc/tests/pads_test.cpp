@@ -188,6 +188,36 @@ private slots:
         plug();
     }
 
+    void inputTest()
+    {
+        QSignalSpy keys(m_pads.get(), &Pads::navigate);
+        m_pads->setTesting(true);
+        press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true);
+        QTest::qWait(80);
+        press(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, false);
+        press(SDL_GAMEPAD_BUTTON_EAST, true);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_pads->testing(), 2000);
+        QVERIFY(keys.isEmpty());
+        press(SDL_GAMEPAD_BUTTON_EAST, false);
+        QTest::qWait(80);
+        for (const auto& key : keys) QVERIFY(!key.at(1).toBool());
+    }
+
+    void continuousHaptics()
+    {
+        m_pads->buzz(1, 0, true);
+        QTRY_COMPARE(m_low.load(), 65535);
+        QCOMPARE(m_high.load(), 0);
+        QTest::qWait(820);
+        QCOMPARE(m_low.load(), 65535);
+        m_pads->buzz(0, 1, true);
+        QTRY_COMPARE(m_high.load(), 65535);
+        QCOMPARE(m_low.load(), 0);
+        m_pads->calm();
+        QCOMPARE(m_high.load(), 0);
+        QVERIFY(!m_pads->shaking());
+    }
+
     void vibration()
     {
         m_pads->setFeel(0.1, 0.5);

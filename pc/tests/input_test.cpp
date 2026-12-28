@@ -139,11 +139,13 @@ struct Game {
     std::shared_ptr<Rig> rig = std::make_shared<Rig>();
     std::vector<StreamAction> actions;
     int unknown = 0;
+    std::optional<QPointF> drawn; // a controller's pointer
     InputCore core{screen, {.action = [this](StreamAction a, std::uint32_t) { actions.push_back(a); },
                             .activeChanged = [](bool) {},
                             .relativeChanged = [](bool) {},
                             .activity = [] {},
-                            .unknownPointer = [this](auto) { ++unknown; }},
+                            .unknownPointer = [this](auto) { ++unknown; },
+                            .steered = [this](std::optional<QPointF> at, PointerShape, const PointerImage&) { drawn = at; }},
                    [this] { return now; }};
     InputCore::Clock::time_point now{1h};
 
@@ -183,6 +185,58 @@ class InputTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // Mouse mode on a controller, over a launcher that shows its pointer.
+    void controllerAsMouse()
+    {
+        Game g;
+        g.system(1);
+        g.core.pointerAt({100, 50});
+        g.settle();
+        g.clear();
+        g.core.setSteered(true);
+        QCOMPARE(g.drawn, QPointF(100, 50));
+        QCOMPARE(g.screen.take(), QStringList{"hide"});
+        // The game's pixels are smaller than the window's.
+        g.core.steer(150, 75);
+        g.settle();
+        QCOMPARE(g.drawn, QPointF(200, 100));
+        QVERIFY(g.rig->heard().join(' ').contains("at 150,75"));
+        g.clear();
+        g.core.button(MouseButton::Left, true);
+        g.core.button(MouseButton::Left, false);
+        QVERIFY(g.rig->heard().first().contains("150,75")); // the click says where
+        // It stops at the edge.
+        g.core.steer(9000, -9000);
+        QCOMPARE(g.drawn, QPointF(1380, 50));
+        // A mouse at rest does not take it back, one that moves does.
+        g.core.pointerAt({100.5, 50});
+        QCOMPARE(g.drawn, QPointF(1380, 50));
+        g.core.pointerAt({300, 200});
+        QVERIFY(!g.drawn);
+        // In mouse-look it is bare movement.
+        g.mouseLook();
+        g.clear();
+        g.core.steer(30, 15);
+        g.settle();
+        QCOMPARE(g.rig->heard(), QStringList{"by 30,15"});
+        QVERIFY(!g.drawn);
+    }
+
+    // Without a mouse in the window it starts in the middle.
+    void controllerWithoutMouse()
+    {
+        Game g;
+        g.system(1);
+        g.core.setSteered(true);
+        QCOMPARE(g.drawn, QPointF(740, 410));
+        g.core.setMenuOpen(true);
+        QVERIFY(!g.drawn);
+        g.core.setMenuOpen(false);
+        QCOMPARE(g.drawn, QPointF(740, 410));
+        g.core.setSteered(false);
+        QVERIFY(!g.drawn);
+    }
+
     void channelCursor()
     {
         const auto m = readChannelCursor(span(channelMessage(true, 7, {3, 4}, png(32), QPoint(32768, 65535), 150)));

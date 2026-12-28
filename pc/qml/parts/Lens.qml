@@ -15,7 +15,7 @@ Item {
     property var under: null
     property var over: null
     property real lift: 0.13
-    property vector3d sheen: Qt.vector3d(0, 0, 0) // from a Gleam
+    property vector4d sheen: Qt.vector4d(0, 0, 0, 0) // from a Gleam
     readonly property bool glides: false // no row for a Glide beside it
     readonly property real from: near.value
     readonly property real to: far.value

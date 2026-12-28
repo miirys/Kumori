@@ -50,7 +50,7 @@ static void askDesktop(int process, int thread, int nice)
 #endif
 
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
-    : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>())
+    : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>()), m_ads(new AdBreak(settings, this))
 {
 #ifdef Q_OS_LINUX
     askToHurry = askDesktop;
@@ -70,6 +70,8 @@ Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
         if (m_phase == Phase::Live && !m_menuOpen) setMenuOpen(true);
     });
     connect(m_pads, &Pads::activity, this, &Player::touched);
+    connect(m_app, &AppModel::accountChanged, this, &Player::planChanged);
+    connect(m_settings, &Settings::modeChanged, this, &Player::planChanged);
     connect(m_pads, &Pads::notice, this, [this](const QString& t) { if (m_phase == Phase::Live) emit notice(t); });
 }
 
@@ -87,7 +89,11 @@ void Player::setPhase(Phase p, const QString& message, int queue, int setupMs)
     m_message = message;
     m_queue = queue;
     if (p != Phase::Ended) m_failed = m_takenOver = false;
+    // Quiet and gone before the page is told, as the game may be next on it.
+    if (p != Phase::Queued && p != Phase::Starting) m_ads->stop();
+    const bool waited = std::exchange(m_inLine, p == Phase::Queued);
     emit phaseChanged();
+    if (waited && (p == Phase::Starting || p == Phase::Connecting)) emit queueOver();
 }
 
 // The steps of a launch, for the log and the details on the error page. Only fixed words, sizes
@@ -107,6 +113,7 @@ void Player::setDisplay(QSize pixels, double hz)
     if (auto* screen = m_input ? m_input->screen() : nullptr)
         m_refresh = connect(screen, &QScreen::refreshRateChanged, this, &Player::setRefresh);
     setRefresh(hz);
+    emit planChanged();
 }
 
 void Player::setRefresh(double hz)
@@ -135,25 +142,23 @@ Mode Player::chosen() const
 Mode Player::target()
 {
     if (m_safe) return {1920, 1080, 60};
-    const Mode want = chosen();
-    const auto& plan = m_app->membership();
-    if (!plan || plan->modes.isEmpty()) return want;
-    const auto best = [&](auto shapeFits) -> std::optional<Mode> {
-        std::optional<Mode> out;
-        for (const auto& a : plan->modes) {
-            if (!shapeFits(a) || a.height > want.height || a.fps > want.fps) continue;
-            if (!out || std::pair(a.height, a.fps) > std::pair(out->height, out->fps)) out = Mode{a.width, a.height, a.fps};
-        }
-        return out;
-    };
-    const double shape = double(want.width) / want.height;
-    const auto same = [&](const AllowedMode& a) { return a.height > 0 && std::abs(double(a.width) / a.height - shape) < 0.05; };
-    for (const auto& a : plan->modes) if (same(a) && a.height >= want.height && a.fps >= want.fps) return want;
-    auto got = best(same);
-    if (!got || (want.height > 1080 && got->height < 1080)) got = best([](const AllowedMode& a) { return a.width * 9 == a.height * 16; });
-    if (!got) return want;
-    if (got->height < want.height || got->fps < want.fps) m_pending = u"Your %1membership goes up to %2"_s.arg(plan->tier.isEmpty() ? QString() : plan->tier + u" "_s, modeName(*got));
-    return *got;
+    const Mode want = chosen(), got = plan::fit(m_app->membership(), want);
+    if (got.height >= want.height && got.fps >= want.fps) return got;
+    // Settings says so all the time, so here once is enough for each plan and setting.
+    const QString about = u"%1 %2 %3"_s.arg(m_app->tier()).arg(want.height).arg(want.fps);
+    if (m_app->plan() != plan::State::Known) m_pending = u"Kumori couldn\u2019t read your membership, so you\u2019re playing in %1"_s.arg(modeName(got));
+    else if (m_settings->value("planSaid").toString() != about) {
+        m_settings->keep("planSaid", about);
+        m_pending = u"Your %1membership goes up to %2"_s.arg(m_app->tier().isEmpty() ? QString() : m_app->tier() + u' ', modeName(got));
+    }
+    return got;
+}
+
+QString Player::heldTo() const
+{
+    if (m_app->planState() == u"unknown") return {}; // still being read
+    const Mode want = chosen(), got = plan::fit(m_app->membership(), want);
+    return got.height >= want.height && got.fps >= want.fps ? QString() : modeName(got);
 }
 
 std::shared_ptr<Cloudmatch> Player::newCloud()
@@ -202,34 +207,27 @@ static int fastest(int lines) { return lines > 1440 ? 120 : lines > 1080 ? 240 :
 
 bool Player::modeAllowed(int lines, int fps) const
 {
-    if (fps > fastest(lines)) return false;
-    const auto& m = m_app->membership();
-    if (!m || m->modes.isEmpty()) return true;
-    return std::ranges::any_of(m->modes, [&](const AllowedMode& a) { return a.height >= lines && a.fps >= fps; });
+    return fps <= fastest(lines) && plan::mode(m_app->membership(), lines, fps);
 }
+
+QString Player::lockedNote() const { return m_app->plan() == plan::State::Unknown ? u"Membership unknown"_s : u"Not in your plan"_s; }
 
 QString Player::modeNote(int lines, int fps) const
 {
-    if (fps > fastest(lines)) return fps > 240 ? u"Up to 1080p"_s : u"Up to 1440p"_s;
-    if (!modeAllowed(lines, fps)) return u"Not in your plan"_s;
+    if (!modeAllowed(lines, fps)) {
+        // It may be there with a smaller picture.
+        for (int l : {1440, 1080, 720}) if (l < lines && modeAllowed(l, fps)) return u"Up to %1"_s.arg(linesName(l));
+        return lockedNote();
+    }
     const int hz = int(std::lround(m_displayHz));
     if (fps > hz + 1) return u"Shown at %1 Hz"_s.arg(hz);
     if (m_displaySize.height() < lines) return u"Shown at %1"_s.arg(linesName(m_displaySize.height()));
     return {};
 }
 
-// By the setting's name for a multiplier, such as "x4".
-bool Player::framesAllowed(const QString& frames) const
-{
-    const auto& m = m_app->membership();
-    return !frames.startsWith(u'x') || !m || m->frameMultipliers.isEmpty() || m->frameMultipliers.contains(frames.mid(1) + u'X');
-}
+bool Player::framesAllowed(const QString& frames) const { return plan::frames(m_app->membership(), frames); }
 
-bool Player::hdrAllowed() const
-{
-    const auto& m = m_app->membership();
-    return !m || m->hdr;
-}
+bool Player::hdrAllowed() const { return plan::hdr(m_app->membership()); }
 
 int Player::rateFor(int lines, int fps) const
 {
@@ -260,7 +258,9 @@ QVariantMap Player::modeFor(const Game& g) const
     if (const auto s = m_app->sessionFor(g)) {
         if (const auto known = recall(s->sessionId)) return {{u"lines"_s, linesName(known->second.height)}, {u"fps"_s, known->second.fps}};
     }
-    return {{u"lines"_s, linesName(m_settings->lines())}, {u"fps"_s, m_settings->fps()}};
+    const Mode want = chosen(), got = plan::fit(m_app->membership(), want);
+    if (m_app->planState() == u"unknown" || (got.height >= want.height && got.fps >= want.fps)) return {{u"lines"_s, linesName(m_settings->lines())}, {u"fps"_s, m_settings->fps()}};
+    return {{u"lines"_s, linesName(got.height)}, {u"fps"_s, got.fps}};
 }
 
 // ---- Starting ----
@@ -281,6 +281,7 @@ void Player::begin(const Game& g, Obtain obtain)
 {
     stopEngine();
     if (m_cloud) m_cloud->cancel();
+    m_ads->stop();
     if (m_game != g) {
         m_game = g;
         emit gameChanged();
@@ -323,7 +324,11 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
         detail = u"status %1, http %2"_s.arg(e.statusCode()).arg(e.code());
         // Only an answer from the session service says anything about how the rig was asked for.
         // With the network down, another way in is only a worse picture.
-        another = !e.ended();
+        another = !e.ended() && e.statusCode() != SessionError::BrowserAds;
+        if (plan::refusal(e.statusCode()) && run == m_run) {
+            m_notEntitled = true;
+            words = plan::refused(m_app->plan(), m_app->tier(), m_plainRefused) + u" (Error %1)"_s.arg(e.statusCode());
+        }
         if (e.ended() && run == m_run && m_resumed) {
             // Try Again starts the game afresh instead of asking for the same session.
             m_session = {};
@@ -365,16 +370,22 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
         if (run != m_run) throw Cancelled();
     }
     setPhase(Phase::Starting, u"Requesting a rig"_s);
+    // Without the plan only the least can be asked for, so it is read first where it wasn't.
+    if (m_app->plan() != plan::State::Known) {
+        co_await m_app->refreshMembership();
+        if (run != m_run) throw Cancelled();
+    }
+    m_notEntitled = m_plainRefused = false;
     const Mode t = target();
     const Variant* v = m_settings->variantFor(g);
     LaunchRequest ask;
     ask.appId = v ? v->id : g.id;
     ask.title = g.title;
     ask.accountLinked = v ? v->owned : true;
-    if (!m_safe) ask.dlss = m_settings->dlss();
+    if (!m_safe) ask.dlss = dlssInPlan();
     ask.reflex = m_reflex = m_settings->reflex();
-    ask.saveSettings = m_settings->saveGameSettings();
-    ask.finerHud = m_settings->hudSharpness();
+    ask.saveSettings = m_settings->saveGameSettings() && keepingAllowed();
+    ask.finerHud = m_settings->hudSharpness() && finerHudAllowed();
     ask.audioChannels = speakers();
     ask.controllers = padBitmap(m_pads->connected());
     ask.gamepad = m_pads->leading() && m_pads->connected();
@@ -415,6 +426,12 @@ QString Player::rig() const
     return rigName(m_session.gpu);
 }
 
+QString Player::region() const
+{
+    for (const auto& r : m_app->regions()) if (const auto about = r.toMap(); !m_place.isEmpty() && about[u"url"_s] == m_place) return about[u"name"_s].toString();
+    return {};
+}
+
 QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest ask, QList<Mode> modes)
 {
     const QStringList places = m_app->places();
@@ -437,6 +454,7 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
                 throw Cancelled();
             }
             m_route = ask.route;
+            m_place = places[at];
             m_asked = ask.mode;
             m_fresh = true;
             note(u"accepted"_s);
@@ -461,6 +479,14 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
                 last.reset();
             } else if (!stepsDown(e.refusal())) {
                 throw;
+            } else if (plan::refusal(e.statusCode()) && i + 1 == modes.size() && ask.route == Route::Web) {
+                // The last one. If the game is turned down with nothing on top as well, it is not about the settings.
+                if (!ask.dlss.isDefault() || ask.saveSettings) {
+                    note(u"without extras"_s);
+                    ask.dlss = {};
+                    ask.saveSettings = false;
+                    --i;
+                } else m_plainRefused = ask.mode.height <= plan::Everyone.height && ask.mode.fps <= plan::Everyone.fps;
             } else if (ask.hdr) {
                 // The refusal does not say what it was about, and HDR is worth less than the size.
                 note(u"without HDR"_s);
@@ -475,17 +501,48 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
     throw last ? *last : SessionError(u"GeForce NOW couldn\u2019t start the game."_s);
 }
 
+// Plays what the queue asks for, and tells the service about it as it happens.
+void Player::followAds(const std::shared_ptr<Cloudmatch>& cm, int run, const CloudSession& s)
+{
+    m_ads->onReport = [this, cm, run, s] { reportAds(cm, run, s); };
+    m_ads->follow(s.ads);
+    if (m_ads->unsent()) reportAds(cm, run, s);
+}
+
+QCoro::Task<void> Player::reportAds(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s)
+{
+    if (m_adsBusy) co_return;
+    m_adsBusy = true;
+    while (run == m_run && m_ads->unsent()) {
+        const auto updates = m_ads->take();
+        bool sent = false;
+        try {
+            co_await cm->report(s, updates);
+            sent = true;
+        } catch (const ApiError& e) {
+            if (run == m_run) note(u"ad not reported"_s, u"http %1"_s.arg(e.code()));
+        } catch (const std::exception&) {
+        }
+        if (sent) continue;
+        // In the order they happened, the next time the queue is asked.
+        if (run == m_run) m_ads->giveBack(updates);
+        break;
+    }
+    m_adsBusy = false;
+}
+
 QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s)
 {
     int misses = 0, saidMs = 0;
     while (!s.ready()) {
         if (s.status < 1 || s.status > 3) throw SessionError(u"The session ended before it was ready."_s);
-        if (s.adsRequired) {
+        if (s.ads.required && s.ads.browserOnly) {
             // Left in the queue it would never start, and it would block every other launch.
             m_session = {};
             endForSure(s.id, cm, {s.controlBase});
-            throw SessionError(u"Your membership shows ads in the queue, which this app can\u2019t play. A paid membership skips them."_s);
+            throw SessionError(u"The ads in this queue only play in a web browser. Start the game at play.geforcenow.com, or try again here later."_s, SessionError::BrowserAds);
         }
+        followAds(cm, run, s);
         const int q = s.queuePosition;
         if (s.setupMs != saidMs) note(u"setting up"_s, u"%1 ms to go, by the service"_s.arg(saidMs = s.setupMs));
         if (q > 0) setPhase(Phase::Queued, {}, q);
@@ -503,6 +560,7 @@ QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, in
         if (run != m_run) throw Cancelled();
         m_session = s;
     }
+    m_ads->stop();
     note(u"rig ready"_s, u"%1, %2"_s.arg(s.mode.valid() ? modeName(s.mode) : QString(), s.gpu));
     co_return s;
 }
@@ -530,7 +588,7 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     r.mode = t;
     r.route = m_route;
     r.reflex = m_reflex;
-    r.finerHud = m_settings->hudSharpness();
+    r.finerHud = m_settings->hudSharpness() && finerHudAllowed();
     r.tenBit = m_route == Route::Native && wantsDeep(t);
     r.hdr = m_route == Route::Native && wantsHdr(t);
     r.audioChannels = m_route == Route::Native ? speakers() : 2;
@@ -541,7 +599,10 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
 
 void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead)
 {
-    if (!m_resumed || m_resumed->sessionId != a.sessionId) m_reflex = m_settings->reflex();
+    if (!m_resumed || m_resumed->sessionId != a.sessionId) {
+        m_reflex = m_settings->reflex();
+        if (m_session.id != a.sessionId) m_place.clear();
+    }
     m_resumed = a;
     m_pickedUp = true;
     if (!m_waysTried) m_way = m_settings->value("nativeWay").toInt() % EngineConfig::Ways;
@@ -552,6 +613,9 @@ void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> i
             if (run != m_run) return;
             if (position > 0) setPhase(Phase::Queued, {}, position);
             else setPhase(Phase::Starting, u"Waiting for your session"_s);
+        };
+        cm->onWait = [this, run, to = std::weak_ptr(cm)](const CloudSession& s) {
+            if (const auto cm = to.lock(); cm && run == m_run && !s.ads.browserOnly) followAds(cm, run, s);
         };
         // One this computer started is claimed exactly as it was started. One from elsewhere keeps
         // the mode it runs at: a rig asked to come back at another can fail to. The safe retry asks
@@ -651,7 +715,7 @@ void Player::connectTo(const CloudSession& s)
     m_ticker.start();
     // A session picked up from the list is already running: its rig answers fast or not at all.
     m_dlssState = {};
-    m_dlssAsked = m_claimed ? QJsonObject() : m_settings->dlss().json();
+    m_dlssAsked = m_claimed ? QJsonObject() : dlssInPlan().json();
     if (!s.dlss.isEmpty()) qCInfo(playerLog).noquote() << "DLSS, by the service:" << QJsonDocument(s.dlss).toJson(QJsonDocument::Compact);
     m_watchdog.start(m_resumed && !m_everLive ? 40000 : SignalingPolicy().preOfferMs + 10000);
     emit linkChanged();
@@ -774,6 +838,8 @@ void Player::tick()
     s.refreshHz = m_displayHz;
     s.framesShown = m_feed->presented();
     s.framesDropped = m_feed->dropped();
+    s.ageMs = m_feed->ageMs();
+    if (const double longest = m_feed->pace().first.longest(); longest > 0) s.longestMs = longest;
     if (m_lastPresentedAt > 0 && now > m_lastPresentedAt) s.shownFps = std::max<qint64>(0, s.framesShown - m_lastPresented) / (now - m_lastPresentedAt);
     m_lastPresented = s.framesShown;
     m_lastPresentedAt = now;
@@ -1098,7 +1164,7 @@ void Player::changeStream(int lines, int fps, int mbps)
 
 bool Player::offersSafeMode() const
 {
-    if (m_safe || !m_game.valid() || m_liveSince.isValid()) return false;
+    if (m_safe || !m_game.valid() || m_liveSince.isValid() || m_notEntitled) return false; // it was tried
     return m_settings->lines() != 1080 || m_settings->fps() != 60 || m_settings->codec() != u"h264";
 }
 
@@ -1394,7 +1460,7 @@ void Player::finish()
     m_resumed.reset();
     m_route = Route::Web;
     m_asked = {};
-    m_fresh = m_claimed = m_safe = m_noNative = m_noHdr = m_pickedUp = m_everLive = m_answered = m_restarted = false;
+    m_fresh = m_claimed = m_safe = m_notEntitled = m_plainRefused = m_noNative = m_noHdr = m_pickedUp = m_everLive = m_answered = m_restarted = false;
     m_nativeCeiling = m_waysTried = 0;
     m_pointerDone = false;
     m_codecInstead.clear();
@@ -1432,6 +1498,9 @@ void Player::showFixture(Phase phase, const QString& message, int queue, const G
     m_game = g;
     m_stats = s;
     m_session.gpu = phase == Phase::Live ? u"4080h / L40S"_s : QString();
+    m_session.dlss = phase == Phase::Live ? QJsonObject{{u"srModel"_s, 12}, {u"rrModel"_s, 5}, {u"fgModel"_s, 3}} : QJsonObject();
+    m_dlssState = phase == Phase::Live ? QJsonObject{{u"srOverrideActive"_s, true}, {u"rrOverrideActive"_s, false}, {u"fgOverrideActive"_s, true}, {u"fgCurrentMultiplier"_s, 4}} : QJsonObject();
+    m_place = m_app->place();
     m_asked = {s.width, s.height, s.targetFps};
     m_phase = phase;
     m_message = message;

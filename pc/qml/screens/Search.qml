@@ -8,14 +8,17 @@ Item {
     property alias text: field.text
     readonly property string wanted: field.text.trim()
     readonly property string state_: App.model.searchState
+    readonly property var filters: App.model.searchFilters
     function toTop() { view.scrollTo(0); }
     function first() { field.forceActiveFocus(); }
+    function onward() { if (rows.visible) App.enter(rows); else App.move(Nav.scope, Qt.Key_Down); } // to what was found
 
     Page {
         id: view
         anchors.fill: parent
         current: search.current
         topSpace: 150
+        onAtChanged: if (rows.visible && most > 0 && at > most - 2 * height) App.model.moreResults()
         spacing: Theme.group
 
         // The title is typed straight onto the page, over a line as wide as what it finds.
@@ -50,8 +53,8 @@ Item {
                 onTextChanged: { App.model.search(text); view.jump(0); }
                 onActiveFocusChanged: if (activeFocus) { Nav.column = -1; view.scrollTo(0); }
                 Keys.onEscapePressed: e => { if (text) text = ""; else e.accepted = false; }
-                Keys.onReturnPressed: { if (!App.pad || !letters.first()) App.move(Nav.scope, Qt.Key_Down); }
-                Keys.onEnterPressed: App.move(Nav.scope, Qt.Key_Down)
+                Keys.onReturnPressed: { if (!App.pad || !letters.first()) search.onward(); }
+                Keys.onEnterPressed: search.onward()
                 Words { visible: !field.text && !field.preeditText; text: "Search by title"; size: Theme.title; weight: Font.Bold; font.letterSpacing: -0.8; color: "#80ffffff"; anchors.verticalCenter: parent.verticalCenter }
             }
             Press {
@@ -78,6 +81,7 @@ Item {
             }
         }
 
+        FilterRow { id: chips; filters: search.filters; catalogue: true; onTaken: { Nav.column = -1; view.scrollTo(0); } }
         Letters { id: letters; x: Theme.safeX; width: 900; into: field; plain: true; onActiveFocusChanged: if (activeFocus) view.scrollTo(0) }
 
         Item {
@@ -89,8 +93,9 @@ Item {
                 y: Theme.section
                 anchors.horizontalCenter: parent.horizontalCenter
                 kind: search.state_ === "failed" ? "error" : "empty"
-                title: search.state_ === "failed" ? "Couldn\u2019t reach GeForce NOW" : "No results for \u201c" + search.wanted + "\u201d"
+                title: search.state_ === "failed" ? "Couldn\u2019t reach GeForce NOW" : search.filters.any ? "No games match these filters" : "No results for \u201c" + search.wanted + "\u201d"
                 Action { visible: search.state_ === "failed"; text: "Try Again"; icon: "arrow-clockwise"; onClicked: App.model.search(field.text) }
+                Action { visible: search.state_ === "none" && search.filters.any; text: "Clear Filters"; onClicked: { chips.first(); search.filters.clear(); } }
             }
         }
         Item {
@@ -106,7 +111,15 @@ Item {
             visible: search.state_ === "idle" && App.model.recent.count > 0
             Shelf { id: lately; y: Theme.group; width: parent.width; title: "Recently played"; games: App.model.recent; place: "lately"; page: view }
         }
-        Words { visible: rows.visible; x: Theme.safeX; height: implicitHeight - Theme.medium; topPadding: Theme.group; text: "Games"; size: Theme.shelf; Accessible.role: Accessible.Heading }
+        Row {
+            visible: rows.visible
+            x: Theme.safeX
+            height: implicitHeight - Theme.medium
+            topPadding: Theme.group
+            spacing: Theme.medium
+            Words { id: heading; text: "Games"; size: Theme.shelf; Accessible.role: Accessible.Heading }
+            Words { anchors.baseline: heading.baseline; text: App.model.found.toLocaleString(Qt.locale(), "f", 0); size: Theme.callout - 2; color: Theme.tertiary }
+        }
         GameRows { id: rows; visible: App.model.results.count > 0 && (search.state_ === "found" || search.state_ === "searching"); width: view.width; games: App.model.results; place: "search"; page: view }
     }
 }

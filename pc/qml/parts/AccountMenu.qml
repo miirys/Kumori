@@ -118,7 +118,7 @@ FocusScope {
                     Column {
                         anchors { left: large.right; leftMargin: 18; right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
                         Words { visible: text !== ""; width: parent.width; text: App.model.userName; size: Theme.callout; weight: Font.DemiBold }
-                        Words { visible: text !== ""; width: parent.width; text: App.model.tier; size: Theme.detail; color: Theme.secondary }
+                        Words { visible: text !== ""; width: parent.width; text: App.model.planLine; size: Theme.detail; color: Theme.secondary }
                     }
                 }
                 Item { visible: time.visible; width: 1; height: 24 }

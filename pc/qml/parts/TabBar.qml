@@ -36,7 +36,7 @@ FocusScope {
         inset: bar.inset
         lit: !!tab && tab.lit
         under: strip
-        sheen: Qt.vector3d(gleam.amount, gleam.head, gleam.run)
+        sheen: Qt.vector4d(gleam.amount, gleam.head, gleam.run, 0)
     }
     // The pointer's own patch goes along under the words, and into the drop where they meet.
     Glide { on: App.mouse; other: drop; past: 12; inset: 0; radius: bar.tabRadius; strength: 0.07 }

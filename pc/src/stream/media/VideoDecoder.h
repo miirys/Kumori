@@ -33,6 +33,8 @@ public:
         qint64 decoded = 0, failed = 0;
         double milliseconds = -1; // for the last picture
         QSize size;
+        int bits = 0;
+        bool hdr = false;
         QString way;
     };
 

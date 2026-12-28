@@ -8,6 +8,8 @@ Press {
     property string text
     property string icon
     property bool danger: false  // its words turn red under focus, and not before
+    property bool warns: false   // unless there is nothing else to say so: then they always are
+    property bool main: false    // what its page is for
     property var under: null     // the picture it floats over, and another over that
     property var over: null
     property point nudge: Qt.point(0, 0)
@@ -19,10 +21,10 @@ Press {
     property bool centred: true
     property real minimum: 0
     property real most: 0.4
-    readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, platter.amount)
+    readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, platter.amount)
     Spring { id: shine; to: action.lit ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.56; damping: 1; near: 0.002 }
     // The words are carried along a hair by the highlight coming in, and swing back.
-    Gleam { id: gleam; piece: action; radius: action.height / 2; lit: action.lit && !!action.under; onCame: way => sway.push(52 * way) }
+    Gleam { id: gleam; piece: action; radius: action.height / 2; lit: action.lit && !!action.under; varied: true; main: action.main; steady: action.danger; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
     Spring { id: sway; to: 0; response: 0.5; damping: 0.62; near: 0.02 }
 
     label: text
@@ -34,7 +36,8 @@ Press {
     z: lit ? 1 : 0
 
     // For one that has a scale of its own to add it to.
-    readonly property real rise: App.reduced ? 0 : 0.045 * lift.value - 0.045 * push.value
+    // A wide one grows by no more than a short one does, so it keeps off the edge of what it sits in.
+    readonly property real rise: App.reduced ? 0 : 0.045 * Math.min(1, 260 / width) * (lift.value - push.value)
     scale: 1 + rise
     Spring { id: lift; to: action.lit ? 1 : 0; response: to ? 0.42 : 0.56; damping: to ? 0.7 : 0.94; near: 0.002 }
     Spring { id: push; to: action.pressed && action.lit ? 1 : 0; response: to ? 0.18 : 0.4; damping: to ? 1 : 0.7; near: 0.002 }
@@ -43,8 +46,8 @@ Press {
     Loader {
         anchors.fill: parent
         active: !!action.under
-        sourceComponent: Glass { under: action.under; over: action.over; nudge: action.nudge; radius: action.height / 2; tint: action.over && action.over.edge ? 0.5 : 0; open: 0.3; most: action.danger ? action.most - 0.24 * shine.value : action.most; // red words need it darker
-            soft: 1.2 - 0.5 * shine.value; sheen: Qt.vector3d(gleam.amount, gleam.head, gleam.run)
+        sourceComponent: Glass { under: action.under; over: action.over; nudge: action.nudge; radius: action.height / 2; tint: action.over && action.over.edge ? 0.5 : 0; open: 0.3; most: action.danger ? action.most - 0.24 * (action.warns ? 1 : shine.value) : action.most; // red words need it darker
+            soft: 1.2 - 0.5 * shine.value; sheen: Qt.vector4d(gleam.amount, gleam.head, gleam.run, gleam.lone)
             lift: action.selected ? 0.2 : 0.09; glow: shine.value * (action.danger ? 0.2 : 1); rim: 1 + (action.danger ? 0.5 * shine.value : 0) }
     }
     Platter { id: platter; on: action.lit && !action.under; radius: action.height / 2 }

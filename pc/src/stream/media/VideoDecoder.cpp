@@ -267,8 +267,16 @@ bool VideoDecoder::decode(const AccessUnit& unit)
         if (got == AVERROR(EAGAIN) || got == AVERROR_EOF) break;
         if (got < 0) return false;
         const QSize size(frame->width, frame->height);
-        if (const auto look = std::tuple(int(frame->color_range), int(frame->colorspace), int(frame->color_primaries), int(frame->color_trc), int(frame->chroma_location)); std::exchange(m_look, look) != look)
-            qCInfo(decodeLog) << "pictures of" << size << av_get_pix_fmt_name(frame->hw_frames_ctx ? reinterpret_cast<AVHWFramesContext*>(frame->hw_frames_ctx->data)->sw_format : AVPixelFormat(frame->format)) << "with range" << frame->color_range << "colours" << frame->colorspace << "of" << frame->color_primaries << "light" << frame->color_trc << "chroma at" << frame->chroma_location;
+        if (const auto look = std::tuple(int(frame->color_range), int(frame->colorspace), int(frame->color_primaries), int(frame->color_trc), int(frame->chroma_location)); std::exchange(m_look, look) != look) {
+            const auto kind = frame->hw_frames_ctx ? reinterpret_cast<AVHWFramesContext*>(frame->hw_frames_ctx->data)->sw_format : AVPixelFormat(frame->format);
+            const auto* about = av_pix_fmt_desc_get(kind);
+            {
+                std::scoped_lock hold(m_lock);
+                m_counters.bits = about ? about->comp[0].depth : 0;
+                m_counters.hdr = frame->color_trc == AVCOL_TRC_SMPTE2084 || (frame->color_trc == AVCOL_TRC_UNSPECIFIED && frame->color_primaries == AVCOL_PRI_BT2020);
+            }
+            qCInfo(decodeLog) << "pictures of" << size << av_get_pix_fmt_name(kind) << "with range" << frame->color_range << "colours" << frame->colorspace << "of" << frame->color_primaries << "light" << frame->color_trc << "chroma at" << frame->chroma_location;
+        }
         Stamp stamp;
         if (const auto it = std::ranges::find(m_waiting, frame->pts, &Stamp::frame); it != m_waiting.end()) {
             stamp = *it;

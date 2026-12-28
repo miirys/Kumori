@@ -29,7 +29,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 shapeC;
     vec2 corners;   // the corners of the second and third
     vec2 melt;      // how far the second runs into the first, and the third into the second
-    vec3 sheen;     // the light that runs round the first: how much, where, and how fast
+    vec4 sheen;     // the light that runs round the first: how much, where, how fast, and how much of it is one alone
 };
 layout(binding = 1) uniform sampler2D under;
 layout(binding = 2) uniform sampler2D over;
@@ -84,8 +84,8 @@ vec2 place(vec2 at) { return part.xy + (at / size + 0.5) * part.zw; }
 
 // How much light the edge has here, in three colours: glass splits it a little. There are two of it,
 // always across from each other. On the way they are brighter and drag a soft tail, and at rest they
-// are two quiet patches in opposite corners. Card and glass have the same.
-vec3 glint(vec2 at, vec2 q, float r, float head, float run)
+// are two quiet patches in opposite corners. Card and glass have the same, but here the second can be out.
+vec3 glint(vec2 at, vec2 q, float r, float head, float run, float lone)
 {
     vec2 straight = size * 0.5 - r;
     float quarter = straight.x + straight.y + r * 1.5708;
@@ -93,11 +93,12 @@ vec3 glint(vec2 at, vec2 q, float r, float head, float run)
             : q.x > q.y ? quarter - min(abs(at.y), straight.y) : min(abs(at.x), straight.x);
     if (at.x >= 0.0) l = at.y < 0.0 ? l : 2.0 * quarter - l;
     else l = at.y < 0.0 ? 4.0 * quarter - l : 2.0 * quarter + l;
-    float off = (fract(2.0 * (l / (4.0 * quarter) - head) + 0.5) - 0.5) * 0.5, fast = abs(run);
+    float from = l / (4.0 * quarter) - head, off = (fract(2.0 * from + 0.5) - 0.5) * 0.5, fast = abs(run);
+    float there = 1.0 - lone * smoothstep(0.2, 0.3, abs(fract(from + 0.5) - 0.5));
     // Red a little ahead and blue a little behind, as long as it goes.
     vec3 ahead = (run < 0.0 ? -off : off) + vec3(-0.008, 0.0, 0.008) * fast;
     vec3 wide = mix(vec3(0.055), mix(vec3(0.085), vec3(0.036), step(0.0, ahead)), fast);
-    return mix(0.46, 0.85, fast) * exp(-0.5 * ahead * ahead / (wide * wide));
+    return there * mix(0.46, 0.85, fast) * exp(-0.5 * ahead * ahead / (wide * wide));
 }
 
 void main()
@@ -154,7 +155,7 @@ void main()
 
     if (sheen.x > 0.0 && t > 0.0) {
         float r = min(radius, 0.5 * min(size.x, size.y));
-        vec3 l = glint(at, abs(at) - size * 0.5 + r, r, sheen.y, sheen.z);
+        vec3 l = glint(at, abs(at) - size * 0.5 + r, r, sheen.y, sheen.z, sheen.w);
         float thin = (d + 1.0 + 1.2 * l.g) / (0.7 + 1.3 * l.g);
         c += max(1.0 - c, 0.0) * min(vec3(1.0), 0.95 * l * exp(-thin * thin) + 0.22 * l * wash) * sheen.x;
     }

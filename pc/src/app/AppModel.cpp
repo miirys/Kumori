@@ -28,6 +28,7 @@ using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 static Q_LOGGING_CATEGORY(playtimeLog, "kumori.playtime")
+static Q_LOGGING_CATEGORY(accountLog, "kumori.account")
 
 static QDateTime now() { return QDateTime::currentDateTimeUtc(); }
 
@@ -46,6 +47,23 @@ void GameList::set(const QList<Game>& games)
     m_games = games;
     endResetModel();
     if (before != m_games.size()) emit countChanged();
+}
+
+void GameList::add(const QList<Game>& games)
+{
+    QSet<QString> had;
+    for (const auto& g : m_games) had << g.id;
+    QList<Game> fresh;
+    for (const auto& g : games) {
+        if (had.contains(g.id)) continue;
+        had << g.id;
+        fresh << g;
+    }
+    if (fresh.isEmpty()) return;
+    beginInsertRows({}, int(m_games.size()), int(m_games.size() + fresh.size()) - 1);
+    m_games += fresh;
+    endInsertRows();
+    emit countChanged();
 }
 
 void Places::setCount(int count)
@@ -106,9 +124,15 @@ void ShelfList::set(const QList<Shelf>& shelves)
 // ---- Start and sign-in ----
 
 AppModel::AppModel(Settings* settings, QObject* parent)
-    : QObject(parent), m_settings(settings), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
+    : QObject(parent), m_settings(settings), m_stores(new GameStores(this)), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
 {
     connect(&m_distances, &RegionPing::changed, this, [this] { if (!m_distances.running()) emit regionsChanged(); });
+    m_planAgain.setSingleShot(true);
+    connect(&m_planAgain, &QTimer::timeout, this, &AppModel::readMembership);
+    m_searchFilters.offerAll();
+    connect(&m_libraryFilters, &GameFilters::changed, this, &AppModel::sift);
+    connect(&m_searchFilters, &GameFilters::changed, this, [this] { searchAgain(60ms); });
+    connect(settings, &Settings::changed, this, [this] { if (m_sort != m_settings->librarySort()) sift(); });
 }
 
 QString AppModel::signInAddress() const { return QString(m_challenge.uri).remove(u"https://"_s); }
@@ -128,22 +152,27 @@ QCoro::Task<void> AppModel::startUp()
         m_profile = Profile::from(t.id.isEmpty() ? t.access : t.id);
         if (!m_profile.valid()) m_profile = Profile::from(t.access);
         if (!m_profile.valid()) m_profile = {t.user, u"Player"_s, {}, false};
-        m_signedIn = true;
-        claimHistory(m_profile.userId);
+        enter();
         emit signedInChanged();
         emit accountChanged();
-        // The saved history can hold a year of sessions. It is read beside the first load.
-        const int epoch = m_epoch;
-        QtConcurrent::run(&PlayHistory::remembered).then(this, [this, epoch](PlayHistory h) {
-            if (epoch != m_epoch) return;
-            if (m_history.sessions.isEmpty()) m_history = std::move(h);
-            m_historyChecked = true;
-            emit historyChanged();
-        });
         co_await reload(m_epoch);
     }
     m_starting = false;
     emit startingChanged();
+}
+
+void AppModel::enter()
+{
+    m_signedIn = true;
+    claimHistory(m_profile.userId);
+    // The saved history can hold a year of sessions. It is read beside the first load.
+    const int epoch = m_epoch;
+    QtConcurrent::run(&PlayHistory::remembered).then(this, [this, epoch](PlayHistory h) {
+        if (epoch != m_epoch) return;
+        if (m_history.sessions.isEmpty()) m_history = std::move(h);
+        m_historyChecked = true;
+        emit historyChanged();
+    });
 }
 
 // The history kept here belongs to one account. Another one signing in starts empty. The account
@@ -156,6 +185,8 @@ void AppModel::claimHistory(const QString& userId)
     if (!last.isEmpty()) {
         PlayHistory::forget();
         m_settings->keep("accountHistory", false);
+        if (m_accountHistory != u"none") m_accountHistory = u"sign-in"_s;
+        emit accountHistoryChanged();
         m_history = {};
         m_settings->keep("streamed", {});
         emit historyChanged();
@@ -224,9 +255,8 @@ QCoro::Task<void> AppModel::signIn(int run)
                 }
                 if (over()) co_return;
                 store(t);
-                claimHistory(m_profile.userId);
                 m_starting = true;
-                m_signedIn = true;
+                enter();
                 m_challenge = {};
                 m_note.clear();
                 m_noteExplains = false;
@@ -266,11 +296,16 @@ void AppModel::endSignIn(const QString& note, bool)
     m_note = note;
     m_noteExplains = !note.isEmpty();
     m_vpc.clear();
+    m_stores->reset();
     m_tokens = {};
     secrets::save({});
     m_signedIn = m_loaded = m_loading = m_historyChecked = false;
     m_profile = {};
     m_membership.reset();
+    m_plan = plan::State::Unknown;
+    m_planFailed = false;
+    m_planTries = 0;
+    m_planAgain.stop();
     m_library.clear();
     m_shelves.clear();
     m_sessions.clear();
@@ -281,6 +316,13 @@ void AppModel::endSignIn(const QString& note, bool)
     m_regions.clear();
     m_challenge = {};
     m_sorted.set({});
+    m_libraryFilters.clear();
+    m_libraryFilters.offer({});
+    m_favorites.clear();
+    m_searchText.clear();
+    m_searchNext.clear();
+    m_searchFilters.clear();
+    m_shown.set({});
     m_results.set({});
     m_searchState = u"idle"_s;
     setProblem({});
@@ -467,7 +509,7 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
     // Side by side. One after another, each would add its own wait to the first screen.
     auto games = nvidia::library(token, m_vpc);
     auto rails = nvidia::shelves(token, m_vpc);
-    auto plan = nvidia::membership(token, m_profile.userId, m_vpc);
+    auto plan = readPlan(token, epoch);
     auto running = refreshSessions();
     const auto library = co_await games;
     std::optional<QList<Shelf>> shelves;
@@ -479,19 +521,72 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
     if (epoch != m_epoch) co_return;
     if (shelves) m_shelves = *shelves;
     setLibrary(library);
-    try {
-        const auto m = co_await plan;
+    co_await plan;
+}
+
+// What the plan includes decides what a game may be asked for, so a failure is told from an account
+// that has none, and is put right as soon as it can be.
+QCoro::Task<void> AppModel::readPlan(QString token, int epoch)
+{
+    for (bool again = false;; again = true) {
+        int code = 0;
+        try {
+            const auto m = co_await nvidia::membership(token, m_profile.userId, m_vpc);
+            if (epoch == m_epoch) setPlan(plan::State::Known, m);
+            co_return;
+        } catch (const ApiError& e) {
+            code = e.code();
+        }
         if (epoch != m_epoch) co_return;
-        m_membership = m;
-        m_membershipAt = now();
-        emit accountChanged();
-    } catch (const ApiError&) {
+        qCInfo(accountLog) << "membership not read, status" << code;
+        if (code == 404) {
+            setPlan(plan::State::None, {});
+            co_return;
+        }
+        if ((code == 401 || code == 403) && !again && m_planTries == 0) {
+            try {
+                token = co_await serviceToken(true);
+                if (epoch != m_epoch) co_return;
+                continue;
+            } catch (const ApiError&) {
+                if (epoch != m_epoch) co_return;
+            }
+        }
+        // What was read before still holds.
+        if (m_plan != plan::State::Known) setPlan(plan::State::Unknown, {}, true);
+        m_planAgain.start(std::chrono::seconds(std::min(300, 5 << std::min(m_planTries++, 6))));
+        co_return;
     }
 }
 
-void AppModel::setLibrary(const QList<Game>& games)
+void AppModel::setPlan(plan::State state, const std::optional<Membership>& m, bool failed)
+{
+    m_plan = state;
+    m_membership = m;
+    m_planFailed = failed;
+    if (!failed) {
+        m_membershipAt = now();
+        m_planTries = 0;
+        m_planAgain.stop();
+    }
+    emit accountChanged();
+}
+
+QString AppModel::planState() const { return m_plan == plan::State::Known ? u"known"_s : m_plan == plan::State::None ? u"none"_s : m_planFailed ? u"failed"_s : u"unknown"_s; }
+
+QString AppModel::planLine() const
+{
+    if (m_plan == plan::State::None) return u"No membership"_s;
+    if (m_planFailed) return u"Membership unavailable"_s;
+    return tier();
+}
+
+void AppModel::openMemberships() { QDesktopServices::openUrl(QUrl(u"https://www.nvidia.com/en-us/geforce-now/memberships/"_s)); }
+
+void AppModel::setLibrary(QList<Game> games)
 {
     m_libraryAt = now();
+    if (!m_favorites.isEmpty()) for (auto& g : games) g.favorite = isFavorite(g);
     if (m_library != games) {
         m_library = games;
         auto sorted = games;
@@ -500,14 +595,54 @@ void AppModel::setLibrary(const QList<Game>& games)
         c.setCaseSensitivity(Qt::CaseInsensitive);
         std::ranges::sort(sorted, [&](const Game& a, const Game& b) { return c.compare(a.title, b.title) < 0; });
         m_sorted.set(sorted);
+        m_libraryFilters.offer(sorted);
+        sift();
     }
     arrange();
 }
 
+void AppModel::setFavorite(const Game& g, bool on)
+{
+    if (!g.valid() || isFavorite(g) == on) return;
+    markFavorite(g, on);
+    if (!m_fixtures) keepFavorite(g, on);
+}
+
+QCoro::Task<void> AppModel::keepFavorite(Game g, bool on)
+{
+    const int epoch = m_epoch;
+    try {
+        co_await nvidia::setFavorite(co_await serviceToken(), g.id, on);
+    } catch (const ApiError& e) {
+        qCInfo(accountLog) << "a favourite wasn't kept" << e.code();
+        if (epoch == m_epoch && isFavorite(g) == on) markFavorite(g, !on);
+    }
+}
+
+void AppModel::markFavorite(const Game& g, bool on)
+{
+    m_favorites[g.id] = on;
+    ++m_favoriteRevision;
+    emit favoritesChanged();
+    const auto at = m_libraryAt;
+    setLibrary(m_library);
+    m_libraryAt = at;
+}
+
+void AppModel::sift()
+{
+    m_sort = m_settings->librarySort();
+    auto games = m_sorted.games();
+    const auto& f = m_libraryFilters.now();
+    if (f.any()) games.removeIf([&](const Game& g) { return !f.lets(g); });
+    // Those never played come last, and stay in order.
+    if (m_sort == u"played") std::ranges::stable_sort(games, [](const QDateTime& a, const QDateTime& b) { return b.isValid() ? a.isValid() && a > b : a.isValid(); }, &Game::lastPlayed);
+    m_shown.set(games);
+}
+
 Game AppModel::featured() const
 {
-    // The player's own games only, never the catalogue's promotions: the one streamed the most
-    // here, then the last one played, then the first in the library.
+    // The player's own games: the one streamed the most here, then the last one played.
     const auto streamed = m_settings->value("streamed").toMap();
     const Game* top = nullptr;
     int most = 0;
@@ -522,14 +657,14 @@ Game AppModel::featured() const
         if (played.isValid() && (!latest || played > latest->lastPlayed())) latest = &g;
     }
     if (top) return *top;
-    if (latest) return *latest;
-    return m_library.isEmpty() ? Game() : m_library.first();
+    return latest ? *latest : Game();
 }
 
 void AppModel::arrange()
 {
-    const Game hero = m_sessions.isEmpty() ? featured() : gameFor(m_sessions.first().appId).value_or(Game());
-    m_hero = hero;
+    // What runs may not be in the catalogue. The banner then goes on with the player's own games, and
+    // there is bannerToEnd() for the session.
+    const Game hero = (m_sessions.isEmpty() ? std::nullopt : gameFor(m_sessions.first().appId)).value_or(featured());
     QList<Shelf> rows;
     Shelf also{u"running"_s, u"Also running"_s, {}};
     for (const auto& s : m_sessions.mid(1)) if (const auto g = gameFor(s.appId)) also.games << *g;
@@ -540,10 +675,26 @@ void AppModel::arrange()
     m_recentList.set(recent.games.mid(0, 12));
     // On Home the game in the banner is not shown twice.
     recent.games.removeIf([&](const Game& g) { return g.id == hero.id; });
-    if (hero.valid() || !m_sessions.isEmpty()) m_banners.set(QList<Game>{hero} + recent.games.mid(0, 5));
-    else m_banners.set({});
+    QList<Game> banners = recent.games.mid(0, 5);
+    if (hero.valid()) banners.prepend(hero);
+    // Nothing has been played yet: what NVIDIA puts first, and without that the library.
+    const auto fill = [&](const QList<Game>& from) {
+        for (const auto& g : from) if (banners.size() < 6 && !g.hero.isEmpty() && std::ranges::find(banners, g.id, &Game::id) == banners.end()) banners << g;
+    };
+    if (banners.isEmpty()) for (const auto& s : m_shelves) fill(s.games);
+    if (banners.isEmpty()) fill(m_library);
+    if (banners.isEmpty()) banners = m_library.mid(0, 1);
+    m_banners.set(banners);
+    m_hero = banners.value(0);
     recent.games = recent.games.mid(0, 12);
     if (!recent.games.isEmpty()) rows << recent;
+    Shelf favorites{u"favorites"_s, u"Favorites"_s, {}};
+    const auto mark = [&](const QList<Game>& from) {
+        for (const auto& g : from) if (isFavorite(g) && std::ranges::find(favorites.games, g.id, &Game::id) == favorites.games.end()) favorites.games << g;
+    };
+    mark(m_sorted.games());
+    for (const auto& s : m_shelves) mark(s.games);
+    if (!favorites.games.isEmpty()) rows << favorites;
     for (auto s : m_shelves) {
         if (s.title.isEmpty()) s.title = u"More to play"_s;
         rows << s;
@@ -557,22 +708,19 @@ QCoro::Task<void> AppModel::refreshMembership()
     if (m_fixtures || !m_profile.valid()) co_return;
     const int epoch = m_epoch;
     try {
-        const auto m = co_await nvidia::membership(co_await serviceToken(), m_profile.userId, m_vpc);
-        if (epoch != m_epoch) co_return;
-        m_membership = m;
-        m_membershipAt = now();
-        emit accountChanged();
+        const QString token = co_await serviceToken();
+        if (epoch == m_epoch) co_await readPlan(token, epoch);
     } catch (const ApiError&) {
     }
 }
 
-QCoro::Task<void> AppModel::refreshLibrary()
+QCoro::Task<void> AppModel::refreshLibrary(bool mayBeEmpty)
 {
     if (m_fixtures || !m_loaded || m_vpc.isEmpty()) co_return;
     const int epoch = m_epoch;
     try {
         const auto games = co_await nvidia::library(co_await serviceToken(), m_vpc);
-        if (epoch == m_epoch && !games.isEmpty()) setLibrary(games);
+        if (epoch == m_epoch && (mayBeEmpty || !games.isEmpty())) setLibrary(games);
     } catch (const ApiError&) {
     }
 }
@@ -589,7 +737,9 @@ QCoro::Task<void> AppModel::comeBack()
         co_return;
     }
     co_await refreshSessions();
-    if (!m_membershipAt.isValid() || m_membershipAt.secsTo(now()) > 600) co_await refreshMembership();
+    // One who has just joined on NVIDIA's website comes back to a plan.
+    if (m_plan != plan::State::Known || !m_membershipAt.isValid() || m_membershipAt.secsTo(now()) > 600) co_await refreshMembership();
+    if (m_stores->state() == u"ready") m_stores->read();
     if (m_libraryAt.secsTo(now()) > 1800) co_await refreshLibrary();
 }
 
@@ -728,33 +878,41 @@ QVariantList AppModel::regions() const
 
 void AppModel::search(const QString& text)
 {
-    const QString t = text.trimmed();
+    m_searchText = text.trimmed();
+    searchAgain(280ms);
+}
+
+void AppModel::searchAgain(std::chrono::milliseconds pause)
+{
     const int run = ++m_searchRun;
-    if (t.isEmpty()) {
+    m_searchNext.clear();
+    if (m_searchText.isEmpty() && !m_searchFilters.any()) {
         m_results.set({});
+        m_found = 0;
         m_searchState = u"idle"_s;
         emit searchChanged();
         return;
     }
     if (m_fixtures) {
         QList<Game> hits;
-        for (const auto& g : m_library) if (g.title.contains(t, Qt::CaseInsensitive)) hits << g;
+        for (const auto& g : m_sorted.games()) if (g.title.contains(m_searchText, Qt::CaseInsensitive) && m_searchFilters.now().lets(g)) hits << g;
         m_results.set(hits);
+        m_found = int(hits.size());
         m_searchState = hits.isEmpty() ? u"none"_s : u"found"_s;
         emit searchChanged();
         return;
     }
-    searchNow(t, run);
+    searchNow(m_searchText, run, pause);
 }
 
-QCoro::Task<void> AppModel::searchNow(QString text, int run)
+QCoro::Task<void> AppModel::searchNow(QString text, int run, std::chrono::milliseconds pause)
 {
     // What was found last stays up while the next answer is on its way.
     if (m_results.count() == 0) {
         m_searchState = u"searching"_s;
         emit searchChanged();
     }
-    co_await QCoro::sleepFor(280ms);
+    co_await QCoro::sleepFor(pause);
     if (run != m_searchRun) co_return;
     QString state;
     try {
@@ -763,10 +921,12 @@ QCoro::Task<void> AppModel::searchNow(QString text, int run)
             const auto info = co_await nvidia::serverInfo(m_base, token);
             m_vpc = info.vpcId;
         }
-        const auto found = co_await nvidia::search(token, m_vpc, text);
+        const auto found = co_await nvidia::find(token, m_vpc, text, m_searchFilters.now().fields());
         if (run != m_searchRun) co_return;
-        m_results.set(found);
-        state = found.isEmpty() ? u"none"_s : u"found"_s;
+        m_results.set(found.games);
+        m_searchNext = found.next;
+        m_found = std::max(found.total, int(found.games.size()));
+        state = found.games.isEmpty() ? u"none"_s : u"found"_s;
     } catch (const ApiError&) {
         state = u"failed"_s;
     }
@@ -774,6 +934,28 @@ QCoro::Task<void> AppModel::searchNow(QString text, int run)
     if (state == u"failed") m_results.set({});
     m_searchState = state;
     emit searchChanged();
+}
+
+void AppModel::moreResults()
+{
+    if (!m_readingMore && !m_searchNext.isEmpty()) moreNow(m_searchRun);
+}
+
+QCoro::Task<void> AppModel::moreNow(int run)
+{
+    m_readingMore = true;
+    try {
+        const auto found = co_await nvidia::find(co_await serviceToken(), m_vpc, m_searchText, m_searchFilters.now().fields(), m_searchNext);
+        if (run == m_searchRun) {
+            m_results.add(found.games);
+            m_searchNext = found.next;
+            if (m_searchNext.isEmpty()) m_found = m_results.count();
+            emit searchChanged();
+        }
+    } catch (const ApiError&) {
+        // Asked for again when the page is scrolled on.
+    }
+    m_readingMore = false;
 }
 
 // ---- Time ----
@@ -847,36 +1029,26 @@ void AppModel::endAccountSignIn()
 {
     if (m_accountHistory == u"ok") return;
     ++m_accountCall; // its answer comes too late
-    m_accountHistory = u"sign-in"_s;
+    m_accountHistory = m_settings->value("accountHistory").toBool() ? u"expired"_s : u"sign-in"_s;
     emit accountHistoryChanged();
 }
 
 void AppModel::askHelper(const QString& display)
 {
-    m_accountHistory = u"reading"_s;
+    // With a list to show already it is read again quietly.
+    const bool quietly = display.isEmpty() && m_accountHistory == u"ok";
+    if (!quietly) m_accountHistory = u"reading"_s;
     emit accountHistoryChanged();
     auto call = QDBusMessage::createMethodCall(u"app.kumori.Kumori.Account"_s, u"/"_s, u"app.kumori.Kumori.Account"_s, display.isEmpty() ? u"Read"_s : u"SignIn"_s);
     if (!display.isEmpty()) call << display;
     const int epoch = m_epoch, serial = ++m_accountCall;
     auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, display.isEmpty() ? 60000 : 20 * 60000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch, serial] {
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch, serial, quietly] {
         w->deleteLater();
         if (epoch != m_epoch || serial != m_accountCall) return;
         const QDBusPendingReply<QString> r = *w;
-        const J j = r.isError() ? J() : J::parse(r.value().toUtf8());
-        const QString state = j["state"].string();
-        const auto list = playtime::parse(j);
-        qCInfo(playtimeLog).noquote() << "account list:" << (r.isError() ? r.error().name() : state) << j["why"].string() << "|" << list.size() << "sessions";
-        if (state == u"ok") {
-            m_settings->keep("accountHistory", true);
-            m_accountHistoryAt = now();
-            m_history = PlayHistory::account(list);
-            m_historyChecked = true;
-            emit historyChanged();
-            findPlayed();
-        }
-        m_accountHistory = state == u"ok" || state == u"sign-in" ? state : u"error"_s;
-        emit accountHistoryChanged();
+        if (r.isError()) qCInfo(playtimeLog).noquote() << "account list:" << r.error().name();
+        heardFromHelper(r.isError() ? J() : J::parse(r.value().toUtf8()), quietly);
     });
 }
 
@@ -898,6 +1070,28 @@ void AppModel::endAccountSignIn() {}
 void AppModel::askHelper(const QString&) {}
 void AppModel::findHelper() {}
 #endif
+
+// A list that was read before stays, whatever comes of reading it again.
+void AppModel::heardFromHelper(const J& j, bool quietly)
+{
+    const QString state = j["state"].string();
+    const auto list = playtime::parse(j);
+    qCInfo(playtimeLog).noquote() << "account list:" << state << j["why"].string() << "|" << list.size() << "sessions";
+    m_accountHistoryAt = now();
+    if (state == u"ok") {
+        m_settings->keep("accountHistory", true);
+        m_history = PlayHistory::account(list);
+        m_historyChecked = true;
+        emit historyChanged();
+        findPlayed();
+        m_accountHistory = state;
+    } else if (state == u"sign-in") {
+        m_accountHistory = m_settings->value("accountHistory").toBool() ? u"expired"_s : state;
+    } else if (!quietly) {
+        m_accountHistory = u"error"_s;
+    }
+    emit accountHistoryChanged();
+}
 
 QString AppModel::playedLine(const Game& g) const
 {

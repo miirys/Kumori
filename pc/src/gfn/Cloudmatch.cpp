@@ -141,6 +141,14 @@ QCoro::Task<CloudSession> Cloudmatch::poll(CloudSession session)
     co_return next;
 }
 
+QCoro::Task<void> Cloudmatch::report(CloudSession session, QList<AdUpdate> updates)
+{
+    const auto self = shared_from_this();
+    auto req = request(session.controlBase + u"/v2/session/"_s + session.id, "PUT", co_await m_token(false), m_route, true);
+    req.body = QJsonDocument(adBody(updates)).toJson(QJsonDocument::Compact);
+    co_await send(std::move(req));
+}
+
 LaunchRequest Cloudmatch::adopting(LaunchRequest r, const CloudSession& s, bool allowNative)
 {
     if (s.mode.width <= 0 || s.mode.height <= 0) return r;
@@ -204,6 +212,7 @@ QCoro::Task<CloudSession> Cloudmatch::claim(ActiveSession active, LaunchRequest 
     int misses = 0;
     while (current && current->status == 1) {
         if (onQueue) onQueue(current->queuePosition);
+        if (onWait) onWait(*current);
         co_await pause(current->queuePosition > 10 ? 4000 : 1500);
         try {
             current = co_await get(bases.first(), active.sessionId);
@@ -409,7 +418,7 @@ CloudSession Cloudmatch::parse(const J& j, const QString& base)
     out.hdr = s["monitorSettings"].at(0)["sdrHdrMode"].integer().value_or(0) == 1;
     const J monitor = out.modeFromServer ? s["monitorSettings"].at(0) : s["sessionRequestData"]["clientRequestMonitorSettings"].at(0);
     out.mode = {int(monitor["widthInPixels"].integer().value_or(0)), int(monitor["heightInPixels"].integer().value_or(0)), int(monitor["framesPerSecond"].integer().value_or(0))};
-    out.adsRequired = s["sessionAdsRequired"].isTrue() || s["isAdsRequired"].isTrue();
+    out.ads = QueueAds::from(s);
     // Never rewritten and never guessed: the native receiver connects to exactly what is listed.
     out.nativeEndpoints = nativeEndpoints(s["connectionInfo"], out.serverHost.isEmpty() ? control : out.serverHost);
     return out;

@@ -4,6 +4,12 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### Controller tests could keep running after changing tabs on PC
+- Symptom: the controller could keep vibrating or stop moving the menus on another tab.
+- Cause: a settings page can stay alive while another tab is open.
+- Fix: stop testing when the pane or its host leaves the foreground.
+- Avoid: check a tab change as well as Back. Destruction alone misses a hidden page.
+
 ### Home jumped and the game page ended up shrunken with black borders
 - Symptom: opening or closing a game page made the screen jump; the page sometimes stopped at about two thirds size with rounded corners and black borders.
 - Cause: Home was scaled behind the page, and the motion had two frame drivers and no backstop.

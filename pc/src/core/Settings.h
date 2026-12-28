@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QObject>
 #include <QSettings>
+#include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -34,6 +35,7 @@ class Settings : public QObject {
     Q_PROPERTY(int idleMinutes READ idleMinutes WRITE setIdleMinutes NOTIFY changed)
     Q_PROPERTY(QString audioLayout READ audioLayout WRITE setAudioLayout NOTIFY changed)
     Q_PROPERTY(double mouseSpeed READ mouseSpeed WRITE setMouseSpeed NOTIFY changed)
+    Q_PROPERTY(bool menuHaptics READ menuHaptics WRITE setMenuHaptics NOTIFY changed)
     Q_PROPERTY(bool keyboardGrab READ keyboardGrab WRITE setKeyboardGrab NOTIFY changed)
     Q_PROPERTY(QString dlssModel READ dlssModel WRITE setDlssModel NOTIFY changed)
     Q_PROPERTY(QString dlssQuality READ dlssQuality WRITE setDlssQuality NOTIFY changed)
@@ -53,6 +55,8 @@ class Settings : public QObject {
     Q_PROPERTY(QStringList streamProfiles READ streamProfiles NOTIFY streamModeChanged)
     // Goes up when a game's store is changed.
     Q_PROPERTY(int storeRevision READ storeRevision NOTIFY changed)
+    // "title" or "played".
+    Q_PROPERTY(QString librarySort READ librarySort WRITE setLibrarySort NOTIFY changed)
     Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
     // The background takes after the game last looked at.
     Q_PROPERTY(bool dynamicBackground READ dynamicBackground WRITE setDynamicBackground NOTIFY changed)
@@ -85,6 +89,7 @@ public:
     int idleMinutes() const { return value("idleMinutes", 30).toInt(); }
     QString audioLayout() const { return value("audioLayout", QStringLiteral("auto")).toString(); }
     double mouseSpeed() const { return value("mouseSpeed", 1.0).toDouble(); }
+    bool menuHaptics() const { return value("menuHaptics", true).toBool(); }
     bool keyboardGrab() const { return value("keyboardGrab", false).toBool(); }
     QString dlssModel() const { return value("dlssModel", QStringLiteral("game")).toString(); }
     QString dlssQuality() const { return value("dlssQuality", QStringLiteral("game")).toString(); }
@@ -110,6 +115,7 @@ public:
     QString statsCorner() const { return value("statsCorner", QStringLiteral("topRight")).toString(); }
     int deadZone() const { return value("deadZone", 10).toInt(); }
     int vibration() const { return value("vibration", 100).toInt(); }
+    QString librarySort() const { return value("librarySort", QStringLiteral("title")).toString(); }
     bool reduceMotion() const { return value("reduceMotion", false).toBool(); }
     bool dynamicBackground() const { return value("dynamicBackground", true).toBool(); }
 
@@ -129,6 +135,7 @@ public:
     void setIdleMinutes(int v) { set("idleMinutes", v); }
     void setAudioLayout(const QString& v) { set("audioLayout", v); }
     void setMouseSpeed(double v) { set("mouseSpeed", v); }
+    void setMenuHaptics(bool v) { set("menuHaptics", v); }
     void setKeyboardGrab(bool v) { set("keyboardGrab", v); }
     void setDlssModel(const QString& v) { set("dlssModel", v); }
     void setDlssQuality(const QString& v);
@@ -137,6 +144,7 @@ public:
     void setDlssFramesModel(const QString& v);
     void setDlssFrames(const QString& v);
     void setFullscreen(bool v) { set("fullscreen", v); }
+    void setLibrarySort(const QString& v) { set("librarySort", v); }
     void setDiscord(bool v) { set("showOnDiscord", v); }
     void setVolume(int v) { set("volume", v); }
     void setMuteAway(bool v) { set("muteAway", v); }
@@ -150,6 +158,7 @@ public:
     QString streamMode() const;
     QStringList streamProfiles() const { return value("streamProfiles").toMap().keys(); }
     void useStream(const QString& name, const QVariantMap& values);
+    Q_INVOKABLE QVariantMap profile(const QString& name) const { return value("streamProfiles").toMap().value(name).toMap(); }
     Q_INVOKABLE void useProfile(const QString& name);
     Q_INVOKABLE void saveProfile(const QString& name);
     Q_INVOKABLE void deleteProfile(const QString& name);
@@ -165,6 +174,10 @@ public:
     Q_INVOKABLE QString storeName(const kumori::Game& g) const;
     Q_INVOKABLE QString storeShortName(const kumori::Game& g) const;
     // "Steam, also Epic Games Store".
+    // Its page in the store it is played from, or nothing.
+    Q_INVOKABLE QUrl storePage(const kumori::Game& g) const;
+    // Why it can't be played right now, where the service says so.
+    Q_INVOKABLE QString standing(const kumori::Game& g) const;
     Q_INVOKABLE QString storeLine(const kumori::Game& g) const;
     Q_INVOKABLE void cycleStore(const kumori::Game& g);
 

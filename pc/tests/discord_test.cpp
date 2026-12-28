@@ -1,18 +1,12 @@
-// Showing the game on Discord, against a pretend Discord on this computer. It shows which
-// application Kumori picks for a game and what it says, and nothing about Discord's own app.
-// DISCORD_LIST=file runs the picking against a copy of the real list as well.
-
+// DISCORD_LIST=file also checks a copy of the public game directory.
 #include "app/Discord.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocalServer>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QUuid>
-#include <QtEndian>
 
 using namespace kumori;
 using namespace Qt::StringLiterals;
@@ -20,8 +14,8 @@ using namespace Qt::StringLiterals;
 namespace {
 
 const QByteArray List = R"([
-  {"id":"1","name":"Tidebreaker","aliases":["Lanternfall"],"third_party_skus":[{"distributor":"steam","id":"100"}]},
-  {"id":"2","name":"Lanternfall","aliases":[],"third_party_skus":[{"distributor":"steam","id":"200"},{"distributor":"xbox","id":"9N7TFFRRZCC9"}]},
+  {"id":"1","executables":[{"os":"win32","name":"tide.exe"}],"name":"Tidebreaker","aliases":["Lanternfall"],"third_party_skus":[{"distributor":"steam","id":"100"}]},
+  {"id":"2","executables":[{"os":"win32","name":"lantern/bin/test game.exe"}],"name":"Lanternfall","aliases":[],"third_party_skus":[{"distributor":"steam","id":"200"},{"distributor":"xbox","id":"9N7TFFRRZCC9"}]},
   {"id":"3","name":"Ember Garden: Gold","aliases":["Ember"],"third_party_skus":[]},
   {"id":"4","name":"Copperline","aliases":[],"third_party_skus":[]},
   {"id":"5","name":"COPPERLINE","aliases":[],"third_party_skus":[{"distributor":"epic","id":"x"}]},
@@ -42,72 +36,11 @@ Game game(const char* title, const char* store = "", const char* url = "")
     return g;
 }
 
-QByteArray frame(quint32 kind, const QByteArray& body)
-{
-    QByteArray out(8, Qt::Uninitialized);
-    qToLittleEndian(kind, out.data());
-    qToLittleEndian(quint32(body.size()), out.data() + 4);
-    return out + body;
-}
-
-// Answers as Discord does and keeps what it was told.
-struct Pretend {
-    QLocalServer server;
-    QList<QJsonObject> hellos, told;
-    QPointer<QLocalSocket> peer;
-    int pongs = 0;
-    bool refuses = false;
-
-    explicit Pretend(const QString& at)
-    {
-        server.listen(at);
-        QObject::connect(&server, &QLocalServer::newConnection, &server, [this] {
-            peer = server.nextPendingConnection();
-            QObject::connect(peer, &QLocalSocket::readyRead, peer, [this, s = peer.data(), in = QByteArray()]() mutable {
-                in += s->readAll();
-                while (in.size() >= 8) {
-                    const auto kind = qFromLittleEndian<quint32>(in.constData());
-                    const auto size = qsizetype(qFromLittleEndian<quint32>(in.constData() + 4));
-                    if (in.size() < 8 + size) return;
-                    const auto body = QJsonDocument::fromJson(in.mid(8, size)).object();
-                    in.remove(0, 8 + size);
-                    if (kind == 0) {
-                        hellos << body;
-                        if (refuses) {
-                            s->write(frame(2, R"({"code":4000})"));
-                            continue;
-                        }
-                        // In two pieces, with a ping behind it.
-                        const QByteArray ready = frame(1, R"({"cmd":"DISPATCH","evt":"READY","data":{}})") + frame(3, "{}");
-                        s->write(ready.left(11));
-                        s->flush();
-                        QTimer::singleShot(20, s, [s, ready] { s->write(ready.mid(11)); });
-                    } else if (kind == 1) {
-                        told << body;
-                        s->write(frame(1, R"({"cmd":"SET_ACTIVITY","evt":null,"data":{}})"));
-                    } else if (kind == 4) {
-                        ++pongs;
-                    }
-                }
-            });
-        });
-    }
-};
-
 } // namespace
 
 class DiscordTest : public QObject {
     Q_OBJECT
     QTemporaryDir m_folder;
-
-    QString place(const QString& name) const
-    {
-#ifdef Q_OS_WIN
-        return u"kumori-test-"_s + name + QUuid::createUuid().toString(QUuid::Id128);
-#else
-        return m_folder.filePath(name);
-#endif
-    }
 
 private slots:
     void initTestCase()
@@ -157,78 +90,58 @@ private slots:
         QCOMPARE(id(game("Fortnite\u00AE")), u"1402418703554842694"_s);
     }
 
-    void showsTheGame()
+    void executable()
     {
-        const QString at = place(u"a"_s);
-        Pretend discord(at);
+        const auto entries = QJsonDocument::fromJson(R"([
+          {"os":"win32","name":"game.exe"},
+          {"os":"win32","name":"app/bin/game.exe"},
+          {"os":"win32","name":"app/bin/longer/launcher.exe","is_launcher":true},
+          {"os":"darwin","name":"app/bin/longer/not-windows.exe"}
+        ])").array();
+        QCOMPARE(discordExecutable(entries), u"app/bin/game.exe"_s);
+        for (const auto name : {"../escape.exe", "bin/../escape.exe", "x/./app.exe", "/app.exe", "c:/bin/app.exe",
+                                "bin\\app.exe", "aux.exe", "x//app.exe", "bad.exe:stream", "a.bat"}) {
+            QVERIFY(discordExecutable({QJsonObject{{u"os"_s, u"win32"_s}, {u"name"_s, QString::fromLatin1(name)}}}).isEmpty());
+        }
+    }
+
+    void followsTheStream()
+    {
         Settings settings;
         DiscordPresence p(&settings);
-        p.list = QUrl::fromLocalFile(m_folder.filePath(u"list.json"_s));
-        p.places = {place(u"nobody"_s), at};
+        auto* helper = p.findChild<QProcess*>();
+        QVERIFY(helper);
         const auto since = QDateTime::currentDateTimeUtc();
+        p.list = QUrl::fromLocalFile(m_folder.filePath(u"list.json"_s));
         p.play(game("Lanternfall"), since);
-        QTRY_COMPARE(discord.told.size(), 1);
-        QCOMPARE(discord.hellos.size(), 1);
-        QCOMPARE(discord.hellos[0].value(u"client_id"_s).toString(), u"2"_s);
-        QCOMPARE(discord.hellos[0].value(u"v"_s).toInt(), 1);
-        const QJsonObject args = discord.told[0].value(u"args"_s).toObject();
-        QCOMPARE(args.value(u"pid"_s).toInteger(), QCoreApplication::applicationPid());
-        // Only the time. Discord fills in the name and the picture from the application.
-        QCOMPARE(args.value(u"activity"_s).toObject(), (QJsonObject{{u"timestamps"_s, QJsonObject{{u"start"_s, since.toMSecsSinceEpoch()}}}}));
-        QTRY_COMPARE(discord.pongs, 1);
-
-        p.play(game("Lanternfall"), since); // said again at every change of the player's
-        QTest::qWait(100);
-        QCOMPARE(discord.told.size(), 1);
-
-        // The next game speaks as itself, on a connection of its own.
+        QTRY_COMPARE(helper->state(), QProcess::Running);
+        const QString first = helper->program();
+        QVERIFY(first.endsWith(u"/lantern/bin/test game.exe"));
+        const auto pid = helper->processId();
+        p.play(game("Lanternfall"), since);
+        QCOMPARE(helper->processId(), pid);
         p.play(game("Tidebreaker"), since.addSecs(60));
-        QTRY_COMPARE(discord.told.size(), 2);
-        QCOMPARE(discord.hellos[1].value(u"client_id"_s).toString(), u"1"_s);
-
+        QTRY_COMPARE(helper->state(), QProcess::Running);
+        QVERIFY(helper->program().endsWith(u"/tide.exe"));
+        QVERIFY(!QFile::exists(first));
         p.stop();
-        QTRY_VERIFY(!discord.peer || discord.peer->state() == QLocalSocket::UnconnectedState);
-    }
+        QCOMPARE(helper->state(), QProcess::NotRunning);
+        QVERIFY(!QFile::exists(helper->program()));
 
-    // The answer is kept, so a game played before needs no list.
-    void remembers()
-    {
-        const QString at = place(u"b"_s);
-        Pretend discord(at);
-        Settings settings;
-        DiscordPresence p(&settings);
         p.list = QUrl::fromLocalFile(m_folder.filePath(u"gone.json"_s));
-        p.places = {at};
-        p.play(game("Lanternfall"), QDateTime::currentDateTimeUtc());
-        QTRY_COMPARE(discord.told.size(), 1);
+        p.play(game("Lanternfall"), since);
+        QTRY_COMPARE(helper->state(), QProcess::Running);
+        p.stop();
     }
 
-    void saysNothingForAnUnknownGame()
+    void noMatch()
     {
-        const QString at = place(u"c"_s);
-        Pretend discord(at);
         Settings settings;
         DiscordPresence p(&settings);
         p.list = QUrl::fromLocalFile(m_folder.filePath(u"list.json"_s));
-        p.places = {at};
         p.play(game("Pollen"), QDateTime::currentDateTimeUtc());
-        QTRY_VERIFY(!settings.value("discord/Pollen").toList().isEmpty());
-        QTest::qWait(100);
-        QVERIFY(discord.hellos.isEmpty());
-    }
-
-    void goesOnToTheNextDiscord()
-    {
-        const QString one = place(u"d"_s), two = place(u"e"_s);
-        Pretend first(one), second(two);
-        first.refuses = true;
-        Settings settings;
-        DiscordPresence p(&settings);
-        p.list = QUrl::fromLocalFile(m_folder.filePath(u"list.json"_s));
-        p.places = {one, two};
-        p.play(game("Lanternfall"), QDateTime::currentDateTimeUtc());
-        QTRY_COMPARE(second.told.size(), 1);
-        QVERIFY(first.told.isEmpty());
+        QTRY_VERIFY(!settings.value("discordPath/Pollen").toList().isEmpty());
+        QCOMPARE(p.findChild<QProcess*>()->state(), QProcess::NotRunning);
     }
 };
 

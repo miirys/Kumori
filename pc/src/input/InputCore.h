@@ -42,6 +42,9 @@ public:
         std::function<void()> activity;
         // A pointer image in a layout nobody knows yet.
         std::function<void(std::span<const std::uint8_t>)> unknownPointer;
+        // Where a controller's pointer is in the window and what it looks like, or no place for none.
+        // The image is in the screen's own pixels, and null for one of the system's shapes.
+        std::function<void(std::optional<QPointF> at, PointerShape shape, const PointerImage& image)> steered;
     };
 
     InputCore(PointerBackend& backend, Events events, std::function<Clock::time_point()> clock = Clock::now);
@@ -57,6 +60,12 @@ public:
     // One press and release, from the typing panel.
     void tap(std::uint16_t vk);
     void cursorMessage(InputLink::CursorSource source, std::span<const std::uint8_t> bytes);
+
+    // A controller has the pointer. It starts where the mouse left it, moves in the game's own pixels
+    // and stays in the picture. The system's pointer is hidden for that long and `steered` says
+    // where to draw one. The mouse gets it back by moving.
+    void setSteered(bool on);
+    void steer(double dx, double dy);
 
     // From the backend.
     void focusChanged(bool focused);
@@ -93,8 +102,9 @@ private:
     void holdPointer(Clock::time_point until, bool moving);
     void stopLingering();
     void sayWhetherLocked();
+    void saySteered();
 
-    enum class Shown { Nothing, Toolkit, Hidden, Locked, Shape, Image };
+    enum class Shown { Nothing, Toolkit, Hidden, Locked, Shape, Image, Steered };
 
     PointerBackend& m_backend;
     Events m_events;
@@ -132,6 +142,8 @@ private:
     bool m_canPaste = false;
 
     std::optional<QPointF> m_at;
+    std::optional<QPointF> m_mouseAt; // the system's pointer, whoever moves ours
+    bool m_steered = false;
     QPoint m_sentAt{-1, -1};
     bool m_moved = false;
     double m_dx = 0;

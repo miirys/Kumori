@@ -66,6 +66,8 @@ const QHash<QString, Glyph>& glyphs()
         {u"game-controller"_s, {0xe26e, true}},
         {u"gauge"_s, {0xe628, false}},
         {u"globe"_s, {0xe288, false}},
+        {u"heart"_s, {0xe2a8, true}},
+        {u"heart-fill"_s, {0xe2a8, false}},
         {u"hourglass"_s, {0xe2b2, false}},
         {u"info"_s, {0xe2ce, true}},
         {u"keyboard"_s, {0xe2d8, true}},
@@ -91,6 +93,7 @@ const QHash<QString, Glyph>& glyphs()
         {u"speaker-slash"_s, {0xe45a, true}},
         {u"stack"_s, {0xe466, false}},
         {u"stop"_s, {0xe46c, false}},
+        {u"storefront"_s, {0xe470, true}},
         {u"sun"_s, {0xe472, false}},
         {u"television"_s, {0xe754, false}},
         {u"text-aa"_s, {0xe6ee, true}},
@@ -120,11 +123,16 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
 {
     m_player.setInput(&m_input);
     m_player.setMenuKeys([this] { return m_shortcuts.keys(int(StreamAction::Menu)); });
+    connect(&m_pads, &Pads::steered, &m_input, &StreamInput::steer);
+    connect(&m_pads, &Pads::pointerChanged, &m_input, &StreamInput::setSteered);
     connect(&m_input, &StreamInput::shortcut, this, [this](StreamInput::Shortcut s) { emit shortcut(int(s)); });
     connect(&m_player, &Player::phaseChanged, this, &Shell::share);
     connect(&m_player, &Player::menuChanged, this, &Shell::share);
     connect(&m_player, &Player::linkChanged, this, &Shell::share);
     connect(&m_player, &Player::phaseChanged, this, &Shell::tellDiscord);
+    connect(&m_player, &Player::queueOver, this, [this] {
+        if (m_window && !m_window->isActive()) m_notice.show(m_window, m_player.game().title, u"Your turn has come. The game is starting"_s);
+    });
     connect(&m_settings, &Settings::changed, this, &Shell::tellDiscord);
     m_idle.setSingleShot(true);
     m_idle.setInterval(60000);
@@ -147,6 +155,7 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_catchUp, &QTimer::timeout, this, &Shell::catchUp);
     const auto steer = [this] {
         m_input.setKeyboardGrab(m_settings.keyboardGrab());
+        m_pads.setMenuHaptics(m_settings.menuHaptics());
         m_pads.setPointerSpeed(m_settings.mouseSpeed());
         m_pads.setFeel(m_settings.deadZone() / 100.0, m_settings.vibration() / 100.0);
         m_player.setLoudness();
@@ -238,6 +247,7 @@ void Shell::attach(QQuickWindow* window)
     });
     connect(window, &QWindow::visibilityChanged, this, &Shell::checkView);
     checkView();
+    m_player.ads()->seen = [this] { return m_window && m_window->isExposed() && m_window->isVisible() && m_window->visibility() != QWindow::Minimized; };
     connect(window, &QQuickWindow::afterAnimating, this, [this] {
         if (m_return.on) m_return.moves = Frames::shared().state() == QAbstractAnimation::Running;
     });
@@ -250,6 +260,7 @@ void Shell::attach(QQuickWindow* window)
         checkView();
         m_player.setAway(m_window && !m_window->isActive());
         if (!m_window || !m_window->isActive()) return m_catchUp.stop();
+        m_notice.close();
         // Nothing is on show yet that asking right away could disturb.
         if (!m_model.loaded()) return m_model.cameBack();
         m_putOff = 0;
@@ -468,6 +479,11 @@ bool Shell::couch() const
     if (!s) return false;
     // From about 48 inches. The widest desk monitors are as broad, but far less tall.
     const QSizeF mm = s->physicalSize();
+    // For one that does not say how large it is Qt makes a size up, from 100 dots an inch or 96. That made
+    // a television of any with enough of them.
+    for (const double dots : {96.0, 100.0})
+        for (const double k : {1.0, s->devicePixelRatio()})
+            if (std::abs(mm.width() - s->size().width() * k * 25.4 / dots) < 2) return false;
     return mm.width() >= 1050 && mm.height() >= 580;
 }
 

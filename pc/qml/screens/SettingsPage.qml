@@ -16,6 +16,7 @@ Item {
         { id: "keyboard", title: "Mouse and Keyboard", icon: "keyboard", url: "SettingsKeyboard.qml" },
         { id: "appearance", title: "Appearance", icon: "palette", url: "SettingsAppearance.qml", apart: true },
         { id: "playtime", title: "Playtime", icon: "timer", url: "SettingsPlaytime.qml" },
+        { id: "stores", title: "Game Stores", icon: "storefront", url: "SettingsStores.qml" },
         { id: "about", title: "About", icon: "info", url: "SettingsAbout.qml" },
         { id: "account", title: "Account", icon: "user-circle", url: "SettingsAccount.qml", foot: true }
     ]
@@ -93,7 +94,7 @@ Item {
         x: Math.max(Theme.safeX, (Theme.w - 1760) / 2)
         y: 140
         width: 420
-        readonly property real each: Theme.h < 1160 ? 58 : 68
+        readonly property real each: Theme.h < 1160 ? 54 : 68
         // The hours and the account keep to the bottom, over who it is, and never come too near the rest.
         readonly property real free: Math.max(28, Theme.h - y - 44 - list.rest - time - 2 * each - 4 - 22 - who.height)
         readonly property real time: gone.visible ? gone.height + 20 : 0
@@ -169,7 +170,7 @@ Item {
                     anchors { left: face.right; leftMargin: 16; right: parent.right; verticalCenter: face.verticalCenter }
                     spacing: 1
                     Words { width: parent.width; text: App.model.userName || "Your account"; size: 25; weight: Font.DemiBold; elide: Text.ElideRight }
-                    Words { visible: text !== ""; width: parent.width; text: App.model.tier; size: 20; color: Theme.tertiary; elide: Text.ElideRight }
+                    Words { visible: text !== ""; width: parent.width; text: App.model.planLine; size: 20; color: Theme.tertiary; elide: Text.ElideRight }
                 }
             }
         }

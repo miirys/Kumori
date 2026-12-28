@@ -18,7 +18,7 @@ Item {
     property real open: 0            // how much of the first shows through the second everywhere
     property real glow: 0            // focus, or the pointer: more light in it
     property real reach: 20          // how far in the edge bends, at the most
-    property vector3d sheen: Qt.vector3d(0, 0, 0) // the light round its edge, from a Gleam
+    property vector4d sheen: Qt.vector4d(0, 0, 0, 0) // the light round its edge, from a Gleam
     // One body of up to three pieces, which run together when they are near.
     property bool liquid: false
     property vector4d shapeA: Qt.vector4d(0, 0, width, height)
@@ -69,7 +69,7 @@ Item {
             readonly property real soft: glass.soft
             readonly property real rim: glass.rim + 0.5 * glass.glow
             readonly property real most: glass.most + 0.1 * glass.glow
-            readonly property vector3d sheen: glass.sheen
+            readonly property vector4d sheen: glass.sheen
             fragmentShader: "qrc:/shaders/glass.frag.qsb"
         }
     }

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Kumori
 
 // A game: its wide art with its logo on it. Pointed at or focused it comes up, and the logo makes room
@@ -163,11 +162,10 @@ Press {
         }
     ]
 
-    RectangularShadow {
-        anchors.fill: parent
+    Shadow {
         radius: Theme.artRadius
         blur: 64
-        offset.y: 24
+        drop: 24
         readonly property real depth: Math.max(card.p, 0.7 * lift.value)
         color: Qt.rgba(0, 0, 0, 0.7 * depth)
         visible: depth > 0.01

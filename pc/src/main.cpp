@@ -1,4 +1,5 @@
 #include "stream/media/Hardware.h"
+#include "stream/media/PictureFeed.h"
 #include "ui/Images.h"
 #include "ui/Shell.h"
 #include "ui/StreamPicture.h"
@@ -33,6 +34,7 @@
 #include <shobjidl.h>
 #endif
 #ifdef Q_OS_LINUX
+#include <malloc.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #undef None
@@ -52,7 +54,12 @@ static void showStream(kumori::Shell* shell, const QStringList& page)
     kumori::StreamStats s;
     s.width = page.contains(u"wide"_s) ? 3440 : 2560, s.height = 1440, s.targetFps = 120;
     if (state == u"queue") p->showFixture(Phase::Queued, {}, 14, g, {}, false);
-    else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
+    else if (state == u"ad") {
+        // The rest of the page's name is a film to play, such as tests/ad.mp4.
+        p->showFixture(Phase::Queued, {}, 14, g, {}, false);
+        QFile film(page.mid(2).join(u'/'));
+        if (film.open(QIODevice::ReadOnly)) p->ads()->play(u"ad"_s, film.readAll());
+    } else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
     else if (state == u"failed") p->showFixture(Phase::Ended, u"The rig stopped answering. Check your network and try again."_s, 0, g, s, true);
     else if (state == u"taken") p->showFixture(Phase::Ended, u"The session was taken over by another device."_s, 0, g, s, true, true);
     else if (state == u"start") {
@@ -65,6 +72,13 @@ static void showStream(kumori::Shell* shell, const QStringList& page)
     else {
         s.fps = s.shownFps = 119.6, s.decodedFps = 120, s.refreshHz = 120, s.rttMs = 14, s.jitterMs = 0.8, s.decodeMs = 2.4, s.mbps = 48.2, s.lossPct = 0.02;
         s.framesDropped = 3, s.packetsLost = 12, s.codec = u"AV1"_s, s.decoder = u"Hardware"_s, s.transport = u"Native"_s, s.audio = u"Stereo"_s;
+        s.ageMs = 5.1, s.longestMs = 9.4, s.bits = 10;
+        // Pictures that nobody sees, for the graph of how they follow each other.
+        p->feed()->setPace(s.targetFps, s.refreshHz);
+        auto* pictures = new QTimer(p);
+        pictures->setTimerType(Qt::PreciseTimer);
+        QObject::connect(pictures, &QTimer::timeout, p, [p] { p->feed()->shown(); });
+        pictures->start(1000 / s.targetFps);
         p->showFixture(Phase::Live, {}, 0, g, s, false);
         if (state == u"menu" || state == u"overlay") p->setMenuOpen(true);
         if (state == u"idle") p->showFixtureWarning(42, {});
@@ -145,6 +159,16 @@ static void dress(QWindow* window)
 
 int main(int argc, char** argv)
 {
+    // Qt first puts a picture into one large shared texture, and the glass and the cards, which read
+    // smaller and smaller copies of it, then have it copied out again. Straight into its own is quicker,
+    // and the shared one, 32 MB for a window of 1440 lines, is never made.
+    if (!qEnvironmentVariableIsSet("QSG_ATLAS_SIZE_LIMIT")) qputenv("QSG_ATLAS_SIZE_LIMIT", "0");
+#ifdef __GLIBC__
+    // Decoded pictures go back to the system when they are let go. By itself the C library starts to
+    // keep them among everything else after the first few, and the gaps are never closed.
+    mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+    mallopt(M_TRIM_THRESHOLD, 16 * 1024 * 1024);
+#endif
 #ifdef Q_OS_WIN
     // Run from a terminal, answers go there.
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
@@ -171,6 +195,9 @@ int main(int argc, char** argv)
     // For desktops that leave the title bar to the app, as GNOME does. The other one Qt has draws a
     // shadow, which turns solid black in a window of ten bits.
     if (!qEnvironmentVariableIsSet("QT_WAYLAND_DECORATION")) qputenv("QT_WAYLAND_DECORATION", "bradient");
+    // A picture on the graphics card needs no second copy here. Windows keeps it, for when a driver
+    // starts over and everything has to be brought to the card again.
+    if (!qEnvironmentVariableIsSet("QSG_TRANSIENT_IMAGES")) qputenv("QSG_TRANSIENT_IMAGES", "1");
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #endif
     QGuiApplication::setApplicationName(u"kumori"_s);

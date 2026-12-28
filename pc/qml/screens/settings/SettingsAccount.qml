@@ -32,7 +32,7 @@ PanePage {
                 anchors { left: picture.right; leftMargin: 26; right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
                 spacing: 2
                 Words { width: parent.width; text: App.model.userName || "Your account"; size: Theme.shelf }
-                Words { visible: text !== ""; width: parent.width; text: App.model.tier; size: Theme.caption; color: Theme.secondary }
+                Words { visible: text !== ""; width: parent.width; text: App.model.planLine; size: Theme.caption; color: Theme.secondary }
             }
         }
         Entry { id: chooser; title: "Choose Picture"; icon: "upload-simple"; value: Profile.busy ? "Opening\u2026" : Profile.problem; onClicked: Profile.choose(Window.window) }
@@ -42,7 +42,10 @@ PanePage {
     }
     Group {
         title: "Membership"
-        Entry { title: "Time Left This Month"; told: true; value: App.model.unlimited ? "Unlimited" : page.or(App.model.timeLeft) }
+        Entry { visible: App.model.tier !== ""; title: "Plan"; told: true; value: App.model.tier }
+        Entry { visible: App.model.plan === "none"; title: "Join GeForce NOW"; detail: "This account has no membership yet. The free plan is enough to play."; icon: "arrow-square-out"; onClicked: App.model.openMemberships() }
+        Entry { visible: App.model.plan === "failed"; title: "Read Membership Again"; detail: "Until it is known, games start in 1080p at 60 fps"; icon: "arrow-clockwise"; onClicked: App.model.readMembership() }
+        Entry { visible: App.model.plan === "known"; title: "Time Left This Month"; told: true; value: App.model.unlimited ? "Unlimited" : page.or(App.model.timeLeft) }
         Entry { readonly property string best: { App.model.tier; return App.model.bestStream(); } visible: best !== ""; title: "Best Stream"; told: true; value: best }
     }
     Group {
@@ -57,7 +60,7 @@ PanePage {
     }
     Group {
         title: "Discord"
-        Entry { title: "Show the Game You\u2019re Playing"; toggles: true; on: App.settings.discord; onClicked: App.settings.discord = !App.settings.discord }
+        Entry { detail: "Runs a helper named after the game while you play"; title: "Show the Game You\u2019re Playing"; toggles: true; on: App.settings.discord; onClicked: App.settings.discord = !App.settings.discord }
     }
     Connections {
         target: App.model

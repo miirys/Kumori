@@ -2,8 +2,9 @@ import QtQuick
 import Kumori
 
 // The stream's measurements, in the corner picked in Settings, the top right like GeForce NOW's own
-// if none was: a line of three, or a short list to read from the name across to its value. A value
-// turns amber, then red, only when it is bad enough to feel, and then a sentence says what it means.
+// if none was: a line of three, or all of them under the name of the rig. Those have a place each, in
+// columns that never move, so that a value is found without looking for it. One turns amber, then red,
+// only when it is bad enough to feel, and then a sentence takes the line under the name.
 // They lie on one piece of glass that comes in over the edge of the screen, opens to its size, and
 // changes between its two sizes without going away. It is drawn again with every one of the game's
 // pictures, so it copies only what is under it, and small.
@@ -20,11 +21,14 @@ Item {
     readonly property int loss: s.lossPct > 2 ? 2 : s.lossPct > 0.5 ? 1 : 0
     readonly property int slow: App.player.shortfall !== "" ? 1 : 0
     readonly property int decode: s.decodeMs > 16 ? 2 : s.decodeMs > 8 ? 1 : 0
-    readonly property string trouble: App.player.shortfall !== "" ? App.player.shortfall
+    readonly property string trouble: App.player.shortfall !== "" ? App.player.shortfall.split(", so the")[0]
         : loss > 0 ? "Parts of the picture are getting lost on the way, so it may break up"
         : latency > 0 ? "It takes a while for your presses to reach the game"
         : decode > 0 ? "This computer is slow to unpack the picture" : ""
     readonly property int worst: App.player.shortfall !== "" ? 1 : Math.max(loss, latency, decode)
+    readonly property int hitch: s.longestMs >= 100 ? 2 : s.longestMs >= Math.max(33, 2500 / Math.max(1, s.targetFps)) ? 1 : 0
+    readonly property string route: s.transport === "" ? "" : s.transport === "WebRTC" ? "Browser route" : "Native route"
+    readonly property string place: App.player.region === "" || route === "" ? App.player.region || route : App.player.region + ", " + route.toLowerCase()
     readonly property string lost: s.lossPct >= 0 && s.lossPct < 0.05 ? "0%" : n(s.lossPct, 1, "%")
     readonly property color soft: "#d2d2d2" // the game under it may be white
     anchors.fill: parent
@@ -48,8 +52,15 @@ Item {
     onKindChanged: keep()
     Component.onCompleted: keep()
     property size compact: Qt.size(250, 48)
-    property real listHeight: 260
-    readonly property size detailed: Qt.size(App.player.dlss.length > 0 ? 440 : 320, listHeight) // what DLSS has to say is longer
+    // Three columns with a group each, under a head that keeps to them too. What DLSS does lies below.
+    readonly property real pad: 26
+    readonly property real gap: 26
+    readonly property var cols: [204, 228, 228] // as wide as the longest there is in each
+    readonly property real step: 26 // from one line to the next
+    readonly property real begins: 107
+    readonly property bool dlss: App.player.dlss.length > 0
+    readonly property size detailed: Qt.size(column(2) + cols[2] + pad, begins + 5 * step + (dlss ? 62 : 0) + 15)
+    function column(i) { return pad + (i > 0 ? cols[0] + gap : 0) + (i > 1 ? cols[1] + gap : 0); }
     readonly property size full: large ? detailed : compact
 
     Spring { id: come; to: stats.on ? 1 : 0; response: App.reduced ? 0.09 : stats.on ? 0.46 : 0.3; damping: stats.on && !App.reduced ? 0.82 : 1 }
@@ -79,8 +90,11 @@ Item {
             Behind {
                 id: behind
                 page: stats.source
-                detail: 0.3
+                detail: stats.large ? 0.2 : 0.3
                 levels: false
+                lean: true
+                small: 12 // as soft as 24 of 8, with a step less
+                haze: 16
                 area: Qt.rect(plate.x - 24, plate.y - 24, body.held.width + 48, body.held.height + 48) // past its edge, where the blur has nothing to go by
             }
             InStep { of: behind }
@@ -90,10 +104,10 @@ Item {
                 over: behind.frost
                 liquid: true
                 shade: "#0e0e10"
-                tint: under ? 0.44 : 0.9
+                tint: under ? stats.between(0.44, 0.82, bloom.value) : 0.9
                 most: 0.27
                 rim: 1.1
-                reach: 24
+                reach: stats.between(24, 16, bloom.value)
                 radius: stats.between(24, 30, bloom.value)
             }
             Item {
@@ -103,37 +117,40 @@ Item {
 
                 // The rate is in both, and grows from the one into the other.
                 Words {
-                    x: unit.x + unit.width + 6
-                    y: unit.y
+                    id: aim
+                    x: stats.detailed.width - stats.pad - width
+                    y: rate.base - baselineOffset
                     visible: opacity > 0.004 && stats.s.targetFps > 0
-                    opacity: Math.max(0, Math.min(1, 1.8 * bloom.value - 0.8))
-                    text: "of " + stats.s.targetFps
-                    size: 22
+                    opacity: all.part(0)
+                    text: "of " + stats.s.targetFps + " fps"
+                    size: 20
                     weight: Font.Medium
                     color: stats.soft
                     font.features: ({ "tnum": 1 })
                 }
                 Words {
                     id: rate
-                    readonly property real ends: stats.between(58, 26 + implicitWidth, bloom.value)
-                    readonly property real middle: stats.between(24, 44, bloom.value)
+                    readonly property real ends: stats.between(58, stats.detailed.width - stats.pad - aim.implicitWidth - 8, bloom.value)
+                    readonly property real middle: stats.between(24, 42, bloom.value)
                     readonly property real base: middle + (baselineOffset - height / 2) * scale
                     x: ends - width
                     y: middle - height / 2
                     transformOrigin: Item.Right
-                    scale: stats.between(22 / 34, 1, bloom.value)
+                    scale: stats.between(22 / 38, 1, bloom.value)
                     text: stats.n(stats.s.fps, 0)
-                    size: 34
+                    size: 38
                     weight: Font.Bold
                     color: stats.ink(stats.slow)
                     font.features: ({ "tnum": 1 })
                 }
                 Words {
                     id: unit
-                    x: rate.ends + stats.between(5, 7, bloom.value)
+                    x: rate.ends + 5
                     y: rate.base - baselineOffset * scale
                     transformOrigin: Item.TopLeft
-                    scale: stats.between(0.82, 1, bloom.value)
+                    scale: 0.82
+                    visible: opacity > 0.004
+                    opacity: line.opacity
                     text: "fps"
                     size: 22
                     weight: Font.Medium
@@ -153,41 +170,87 @@ Item {
                     Metric { room: 38; value: stats.lost; unit: "loss"; level: stats.loss }
                 }
 
-                Column {
+                Item {
                     id: all
-                    x: 26
-                    y: 74
-                    width: stats.detailed.width - 52
+                    width: stats.detailed.width
+                    height: stats.detailed.height
                     visible: bloom.value > 0.02
-                    onHeightChanged: stats.listHeight = y + Math.ceil(height) + 20
-                    Component.onCompleted: stats.listHeight = y + Math.ceil(height) + 20
-                    // How it feels.
-                    Fact { turn: 0; name: "Latency"; value: stats.n(stats.s.rttMs, 0, " ms"); level: stats.latency }
-                    Fact { turn: 0; name: "Packet Loss"; value: stats.lost; level: stats.loss }
-                    Fact { turn: 1; name: "Decoding"; value: stats.n(stats.s.decodeMs, 0, " ms"); level: stats.decode; visible: level > 0 }
-                    Item { width: 1; height: 12 }
-                    // What it is.
-                    Fact { turn: 2; name: "Resolution"; value: stats.s.width > 0 ? stats.s.width + " \u00d7 " + stats.s.height : "\u2013" }
-                    Fact { turn: 2; name: "Bitrate"; value: stats.n(stats.s.mbps, 0, " Mbps") }
-                    Fact { turn: 3; name: "Rig"; value: App.player.rig; visible: value !== "" }
-                    Item { visible: App.player.dlss.length > 0; width: 1; height: 12 }
+
+                    Words {
+                        id: rig
+                        readonly property bool long: implicitWidth > stats.cols[0] + 20 // so it has the graph's place
+                        x: stats.pad
+                        y: 42 - rate.height / 2 + rate.baselineOffset - baselineOffset // on one line with the rate, also when it is made to fit
+                        width: long ? stats.column(2) - stats.pad - 20 : stats.cols[0] + 20
+                        opacity: all.part(2) // the rate has gone past by then
+                        text: App.player.rig || "GeForce NOW"
+                        size: 38
+                        weight: Font.Bold
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 20
+                    }
+                    FrameGraph {
+                        x: stats.column(1)
+                        y: 26
+                        width: stats.cols[1]
+                        height: 32
+                        visible: !rig.long
+                        opacity: all.part(6)
+                        player: App.player
+                        pixel: 1 / Theme.density
+                    }
+                    Item {
+                        width: parent.width
+                        y: 82
+                        opacity: all.part(3)
+                        Note { x: stats.pad; width: stats.cols[0] + 20; visible: stats.trouble === ""; text: rig.long ? App.player.region || stats.route : stats.place }
+                        Note { x: stats.column(1); width: stats.cols[1]; visible: stats.trouble === ""; text: !rig.long ? "Frame Time" : App.player.region ? stats.route : "" }
+                        Note { x: stats.column(2); width: stats.cols[2]; visible: stats.trouble === ""; horizontalAlignment: Text.AlignRight; text: App.player.playedFor }
+                        Note { x: stats.pad; width: parent.width - 2 * stats.pad; text: stats.trouble; color: stats.ink(stats.worst) }
+                    }
+
+                    Facts {
+                        at: 0
+                        turn: 3
+                        title: "Network"
+                        Fact { name: "Latency"; value: stats.n(stats.s.rttMs, 0, " ms"); level: stats.latency }
+                        Fact { name: "Jitter"; value: stats.n(stats.s.jitterMs, 1, " ms") }
+                        Fact { name: "Packet Loss"; value: stats.lost; level: stats.loss }
+                        Fact { name: "Bitrate"; value: stats.n(stats.s.mbps, 0, " Mbps") }
+                    }
+                    Facts {
+                        at: 1
+                        turn: 4
+                        title: "Picture"
+                        Fact { name: "Resolution"; value: stats.s.width > 0 ? stats.s.width + " \u00d7 " + stats.s.height : "\u2013" }
+                        Fact { name: "Codec"; value: stats.s.codec || "\u2013" }
+                        Fact { name: "Color"; value: stats.s.bits > 0 ? (stats.s.hdr ? "HDR, " : "SDR, ") + stats.s.bits + "-bit" : "\u2013" }
+                        Fact { name: "Longest Frame"; value: stats.n(stats.s.longestMs, 0, " ms"); level: stats.hitch }
+                    }
+                    Facts {
+                        at: 2
+                        turn: 5
+                        title: "This Computer"
+                        Fact { name: "Decoder"; value: stats.s.decoder || "\u2013" }
+                        Fact { name: "Decoding"; value: stats.n(stats.s.decodeMs, 1, " ms"); level: stats.decode }
+                        Fact { name: "Arrival to Draw"; value: stats.n(stats.s.ageMs, 1, " ms") }
+                        Fact { name: "Frames Dropped"; value: stats.n(stats.s.dropped, 0) }
+                    }
                     Repeater {
                         model: App.player.dlss.length
-                        Fact { required property int index; readonly property var about: App.player.dlss[index] ?? ({}); turn: 4; name: about.name ?? ""; value: about.value ?? "" }
-                    }
-                    Words {
-                        visible: text !== ""
-                        opacity: all.part(5)
-                        topPadding: 10
-                        width: parent.width
-                        text: stats.trouble
-                        size: 19
-                        weight: Font.Medium
-                        color: stats.ink(stats.worst)
-                        wrapMode: Text.WordWrap
+                        Facts {
+                            id: setting
+                            required property int index
+                            readonly property var about: App.player.dlss[index] ?? ({})
+                            at: index
+                            y: stats.begins + 5 * stats.step + 12
+                            turn: 6
+                            title: about.name ?? ""
+                            Words { width: parent.width; height: stats.step; text: setting.about.value ?? ""; size: 19; weight: Font.DemiBold }
+                        }
                     }
                     // One after another as the glass opens, and all at once when it closes.
-                    function part(turn) { return Math.max(0, Math.min(1, stats.large ? 2.4 * bloom.value - 0.7 - 0.14 * turn : 1.8 * bloom.value - 0.8)); }
+                    function part(turn) { return Math.max(0, Math.min(1, stats.large ? 2.6 * bloom.value - 0.75 - 0.14 * turn : 1.8 * bloom.value - 0.8)); }
                 }
             }
         }
@@ -205,17 +268,27 @@ Item {
         Words { id: big; width: Math.max(metric.room, implicitWidth); horizontalAlignment: Text.AlignRight; text: metric.value; size: 22; weight: Font.Bold; color: stats.ink(metric.level); font.features: ({ "tnum": 1 }) }
         Words { anchors.baseline: big.baseline; text: metric.unit; size: 18; weight: Font.Medium; color: stats.soft }
     }
+    component Note: Words { y: -height / 2; size: 19; weight: Font.Medium; color: stats.soft }
+    component Facts: Column {
+        id: facts
+        property int at
+        property int turn
+        property string title
+        x: stats.column(at)
+        y: stats.begins
+        width: stats.cols[at]
+        opacity: all.part(turn)
+        transform: Translate { y: App.reduced ? 0 : 8 * (1 - facts.opacity) }
+        Words { width: parent.width; height: stats.step; text: facts.title; size: 17; weight: Font.Medium; color: "#b0b0b0" }
+    }
     component Fact: Item {
         id: fact
-        property int turn
         property string name
         property string value
         property int level: 0
-        width: all.width
-        height: 31
-        opacity: all.part(turn)
-        transform: Translate { y: App.reduced ? 0 : 8 * (1 - fact.opacity) }
-        Words { id: called; anchors.verticalCenter: parent.verticalCenter; text: fact.name; size: 20; weight: Font.Medium; color: stats.soft }
-        Words { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, parent.width - called.width - 20); text: fact.value; size: 20; weight: Font.DemiBold; color: stats.ink(fact.level); elide: Text.ElideRight; font.features: ({ "tnum": 1 }) }
+        width: parent.width
+        height: stats.step
+        Words { id: called; anchors.verticalCenter: parent.verticalCenter; text: fact.name; size: 19; weight: Font.Medium; color: stats.soft }
+        Words { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, parent.width - called.width - 8); text: fact.value; size: 19; weight: Font.DemiBold; color: stats.ink(fact.level); elide: Text.ElideRight; font.features: ({ "tnum": 1 }) }
     }
 }

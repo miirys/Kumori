@@ -49,7 +49,16 @@ Item {
         opacity: stage.first ? 1 : stage.fromTile || stage.motion.sinks ? stage.shown * stage.motion.cover : Math.min(stage.shown, stage.g * 1.5)
         fragmentShader: "qrc:/shaders/page.frag.qsb"
         readonly property size size: Qt.size(width, height)
-        readonly property real radius: stage.fromTile ? Theme.artRadius * 1.04 * (1 - stage.g1) : 0
+        // The corners grow with the picture, as if the tile itself came nearer, up to those of a panel. They
+        // are let go of only when its sides have all but reached the window's.
+        readonly property real radius: {
+            if (!stage.fromTile) return 0;
+            const size = stage.at.width / stage.tile.width, r = Theme.artRadius * (App.reduced ? 1 : 1.08) * size, most = 52;
+            const round = r * most / Math.pow(Math.pow(r, 4) + Math.pow(most, 4), 0.25);
+            const left = Math.max(0, 1 - stage.g) * Math.min(stage.width - stage.tile.width, stage.height - stage.tile.height) / 2;
+            const t = Math.min(1, left / (1.5 * most));
+            return round * t * (2 - t);
+        }
         readonly property variant tile: small
         readonly property variant hero: stage.taken ? large : small
         readonly property real tileAspect: small.implicitHeight > 0 ? small.implicitWidth / small.implicitHeight : 0
@@ -70,7 +79,8 @@ Item {
         readonly property real lean: 0.06 * Math.min(1, scrolled / 900)
         // Home's banner is darker than an open page's picture, and it starts out as that.
         readonly property real scrim: stage.motion.sinks ? 1 - stage.g1 : 0
-        readonly property real keep: stage.motion.sinks ? stage.motion.sinkCover : 1
+        // Scrolled down there are rows right under Play, which goes past them, so they are covered sooner.
+        readonly property real keep: !stage.motion.sinks ? 1 : stage.shift > 1 ? eased(stage.g1 / 0.2) : stage.motion.sinkCover
         readonly property vector4d part: Qt.vector4d(0, 0, 1, 1)
 
         // As far as it hides what is under it, all of that is not drawn: the page it grows over costs
@@ -78,7 +88,7 @@ Item {
         ShaderEffect {
             readonly property vector4d part: {
                 const x = picture.radius > 0 ? 1 / picture.width : 0, y = picture.radius / picture.height;
-                return Qt.vector4d(x, y, 1 - 2 * x, (picture.keep < 1 ? 0.5 : 1 - y) - y);
+                return Qt.vector4d(x, y, 1 - 2 * x, (picture.keep < 1 ? Math.max(y, 0.5 - picture.rise) : 1 - y) - y);
             }
             x: part.x * picture.width
             y: part.y * picture.height
