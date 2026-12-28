@@ -199,8 +199,11 @@ Press {
         visible: false
         asynchronous: true
         mipmap: true
+        // Resizing can request several sizes before the new window settles.
+        // Keep sampling the loaded texture while a larger copy decodes.
+        retainWhileLoading: true
         source: card.game.card || card.game.poster
-        sourceSize.width: Theme.wideSource(card.posterHeight)
+        sourceSize.width: Math.max(1, Theme.wideSource(card.posterHeight))
         property real shown: 0
         Behavior on shown { enabled: posterArt.waited; NumberAnimation { duration: App.reduced ? 90 : 180; easing.type: Easing.InOutQuad } }
         property bool waited: false
