@@ -27,19 +27,21 @@ object Btn {
 }
 
 /**
- * One controller snapshot. Sticks are -1..1 with Y pointing down (screen convention),
- * triggers 0..1. Immutable so it can be handed between threads freely.
+ * One controller's state. Sticks are -1..1 with Y pointing down (screen convention), triggers
+ * 0..1. The driver fills the same one again for every report, so copy it to keep it.
  */
 data class PadState(
-    val buttons: Int = 0,
-    val lx: Float = 0f,
-    val ly: Float = 0f,
-    val rx: Float = 0f,
-    val ry: Float = 0f,
-    val lt: Float = 0f,
-    val rt: Float = 0f,
+    var buttons: Int = 0,
+    var lx: Float = 0f,
+    var ly: Float = 0f,
+    var rx: Float = 0f,
+    var ry: Float = 0f,
+    var lt: Float = 0f,
+    var rt: Float = 0f,
 ) {
-    companion object {
-        val Idle = PadState()
+    fun set(buttons: Int, lx: Float, ly: Float, rx: Float, ry: Float, lt: Float, rt: Float) = apply {
+        this.buttons = buttons
+        this.lx = lx; this.ly = ly; this.rx = rx; this.ry = ry
+        this.lt = lt; this.rt = rt
     }
 }

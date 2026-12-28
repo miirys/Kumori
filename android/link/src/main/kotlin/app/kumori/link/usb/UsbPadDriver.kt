@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class UsbPadDriver(
     private val context: Context,
+    /** Called on the pad's own thread, so its input never waits for the screen. The state is filled again after it returns. */
     private val onState: (id: String, name: String, state: PadState) -> Unit,
     private val onGone: (id: String) -> Unit,
     /** False while something, a dialog included, is over the app. */
@@ -322,11 +323,14 @@ class UsbPadDriver(
         }
 
         private fun loop(c: UsbDeviceConnection, p: Pick) {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val buf = ByteArray(maxOf(64, p.inEp.maxPacketSize))
-            var last: PadState? = null
+            var last = PadState()
+            var spare = PadState()
+            var first = true
             var errors = 0
-            var lastGip: PadState? = null
+            // The last input report of a GIP pad, for when only its Xbox button changed.
+            val gip = PadState()
             var reports = 0
             var lastRaw = 0L
             while (running) {
@@ -365,16 +369,18 @@ class UsbPadDriver(
                     }
                 }
                 val s = when (p.kind) {
-                    Kind.XINPUT -> xinput(buf, n)
+                    Kind.XINPUT -> xinput(buf, n, spare)
                     Kind.GIP -> {
-                        val g = gip(buf, n)?.also { lastGip = it } ?: lastGip ?: PadState.Idle
-                        if (guide) g.copy(buttons = g.buttons or Btn.GUIDE) else g
+                        gip(buf, n, gip)
+                        spare.set(if (guide) gip.buttons or Btn.GUIDE else gip.buttons, gip.lx, gip.ly, gip.rx, gip.ry, gip.lt, gip.rt)
                     }
-                    Kind.HID -> hid?.decode(buf, n)
+                    Kind.HID -> hid?.decode(buf, n, spare)
                 } ?: continue
                 // Stopped while this report was on its way: the pad is already gone to the app.
                 if (!running) break
-                if (s != last) {
+                if (first || s != last) {
+                    first = false
+                    spare = last
                     last = s
                     onState(id, name, s)
                 }
@@ -433,7 +439,7 @@ class UsbPadDriver(
         private fun axis(v: Int) = (v / 32767f).coerceIn(-1f, 1f)
 
         /** Xbox 360 input report: 00 14, buttons, triggers, four int16 sticks (Y up). */
-        fun xinput(b: ByteArray, n: Int): PadState? {
+        fun xinput(b: ByteArray, n: Int, into: PadState = PadState()): PadState? {
             if (n < 14 || b[0].toInt() != 0x00 || b[1].toInt() != 0x14) return null
             val b2 = b[2].toInt() and 0xFF
             val b3 = b[3].toInt() and 0xFF
@@ -453,7 +459,7 @@ class UsbPadDriver(
             if (b3 and 0x20 != 0) btn = btn or Btn.B
             if (b3 and 0x40 != 0) btn = btn or Btn.X
             if (b3 and 0x80 != 0) btn = btn or Btn.Y
-            return PadState(
+            return into.set(
                 buttons = btn,
                 lx = axis(s16(b, 6)), ly = -axis(s16(b, 8)),
                 rx = axis(s16(b, 10)), ry = -axis(s16(b, 12)),
@@ -462,7 +468,7 @@ class UsbPadDriver(
         }
 
         /** Xbox One (GIP) input report, command 0x20. */
-        fun gip(b: ByteArray, n: Int): PadState? {
+        fun gip(b: ByteArray, n: Int, into: PadState = PadState()): PadState? {
             if (n < 18 || b[0].toInt() != 0x20) return null
             val b4 = b[4].toInt() and 0xFF
             val b5 = b[5].toInt() and 0xFF
@@ -483,7 +489,7 @@ class UsbPadDriver(
             if (b5 and 0x80 != 0) btn = btn or Btn.RS
             val lt = ((b[6].toInt() and 0xFF) or ((b[7].toInt() and 0x03) shl 8)) / 1023f
             val rt = ((b[8].toInt() and 0xFF) or ((b[9].toInt() and 0x03) shl 8)) / 1023f
-            return PadState(
+            return into.set(
                 buttons = btn,
                 lx = axis(s16(b, 10)), ly = -axis(s16(b, 12)),
                 rx = axis(s16(b, 14)), ry = -axis(s16(b, 16)),

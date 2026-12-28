@@ -38,7 +38,7 @@ class UsbPadDriverTest {
     private val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
     private var inFront = true
     private val states = LinkedBlockingQueue<PadState>()
-    private val driver = UsbPadDriver(context, { _, _, s -> states += s }, {}, { inFront })
+    private val driver = UsbPadDriver(context, { _, _, s -> states += s.copy() }, {}, { inFront })
 
     private fun ep(address: Int) = UsbEndpoint::class.java.declaredConstructors.first { it.parameterCount == 4 }
         .apply { isAccessible = true }.newInstance(address, UsbConstants.USB_ENDPOINT_XFER_INT, 32, 4) as UsbEndpoint
