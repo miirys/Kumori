@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <chrono>
+#include <utility>
 
 namespace kumori {
 
@@ -61,6 +62,10 @@ void Pads::run()
             }
             // A thousand reads a second while a game has them, a display's worth for the interface,
             // and only a look for new ones when there are none.
+            if (m_shaking && m_buzzHigh + m_buzzLow > 0 && now >= m_renewAt) {
+                m_renewAt = now + 400;
+                for (auto& [id, d] : m_devices) if (d.rumbles) SDL_RumbleGamepad(d.pad, Uint16(m_buzzLow * 65535), Uint16(m_buzzHigh * 65535), 700);
+            }
             wait = m_devices.empty() ? 250 : m_playing ? 1 : 6;
         }
         if (changed) QMetaObject::invokeMethod(this, &Pads::publish, Qt::QueuedConnection);
@@ -122,6 +127,10 @@ void Pads::close(std::uint32_t id)
     SDL_CloseGamepad(it->second.pad);
     m_devices.erase(it);
     m_slots = mask();
+    if (m_devices.empty()) {
+        hush();
+        if (m_testing.exchange(false)) emit testingChanged();
+    }
     if (slot < 0) return;
     if (slot == m_watched) {
         m_watched = -1;
@@ -179,7 +188,12 @@ void Pads::step(Device& d, std::int64_t now)
     if (d.slot >= 0 && (moved || m_watched < 0)) m_watched = d.slot;
     if (m_watch && m_watched >= 0 && d.slot == m_watched) emit stateChanged(d.slot, s.buttons, s.lx / 32767.0, s.ly / 32767.0, s.rx / 32767.0, s.ry / 32767.0, s.lt / 255.0, s.rt / 255.0);
     if (!m_playing) {
-        steer(d, now);
+        if (m_testing) {
+            if (moved) m_testUsed = now;
+            test(d, now);
+        } else {
+            steer(d, now);
+        }
         return;
     }
     const bool start = s.buttons & pad::Start;
@@ -247,13 +261,17 @@ void Pads::steer(Device& d, std::int64_t now)
     constexpr std::uint16_t arrows = pad::Up | pad::Down | pad::Left | pad::Right;
     const std::uint16_t fresh = b & ~d.navDown, gone = d.navDown & ~b;
     for (const auto& [bit, key] : keys) {
-        if (fresh & bit) emit navigate(key, true, false);
+        if (fresh & bit) {
+            emit navigate(key, true, false);
+            tick(d, bit & arrows ? MenuTicks::Step : bit & (pad::LeftBumper | pad::RightBumper) ? MenuTicks::Page : bit == pad::B ? MenuTicks::Back : MenuTicks::Press, now);
+        }
         if (gone & bit) emit navigate(key, false, false);
     }
     if (fresh & arrows) d.navNext = now + 380;
     else if ((b & arrows) && now >= d.navNext) {
         d.navNext = now + 90;
         for (const auto& [bit, key] : keys) if (b & bit & arrows) emit navigate(key, true, true);
+        tick(d, MenuTicks::Step, now);
     }
     d.navDown = b;
     d.scrolling = std::abs(d.raw.ry) > (d.scrolling ? 4000 : 6000);
@@ -287,6 +305,8 @@ void Pads::play(std::shared_ptr<InputLink> link, bool paused)
 {
     std::scoped_lock hold(m_lock);
     m_sender.setLink(std::move(link));
+    hush();
+    if (m_testing.exchange(false)) emit testingChanged();
     m_playing = true;
     m_paused = paused;
     const auto now = nowMs();
@@ -351,6 +371,67 @@ void Pads::shake(int slot)
     if (slot < 0 || m_playing) return;
     const double strength = m_strength;
     for (auto& [id, d] : m_devices) if (d.slot == slot && d.rumbles) SDL_RumbleGamepad(d.pad, Uint16(40000 * strength), Uint16(30000 * strength), 350);
+}
+
+void Pads::tick(Device& d, MenuTicks::Kind kind, std::int64_t now)
+{
+    if (!m_menuHaptics || !d.rumbles || m_shaking || m_strength <= 0) return;
+    if (const auto t = m_ticks.play(kind, now)) SDL_RumbleGamepad(d.pad, Uint16(t->low * m_strength * 65535), Uint16(t->high * m_strength * 65535), Uint32(t->ms));
+}
+
+// B held for a second ends the test, and so do twenty seconds without a touch.
+void Pads::test(Device& d, std::int64_t now)
+{
+    if (d.slot != m_watched && m_devices.size() > 1) return;
+    const bool b = d.raw.buttons & pad::B;
+    if (b && !m_leaveFrom) m_leaveFrom = now;
+    if (!b && std::exchange(m_leaveFrom, 0)) emit leaving(0);
+    if (b) emit leaving(std::min(1.0, (now - m_leaveFrom) / 1000.0));
+    if ((b && now - m_leaveFrom >= 1000) || (!b && now - m_testUsed > 20000)) {
+        m_testing = false;
+        for (auto& [id, other] : m_devices) other.navDown = other.raw.buttons;
+        emit testingChanged();
+    }
+}
+
+void Pads::setTesting(bool on)
+{
+    std::scoped_lock hold(m_lock);
+    if (on == m_testing || (on && (m_playing || m_devices.empty()))) return;
+    m_testing = on;
+    m_leaveFrom = 0;
+    m_testUsed = nowMs();
+    for (auto& [id, d] : m_devices) d.navDown = d.raw.buttons;
+    emit leaving(0);
+    emit testingChanged();
+}
+
+void Pads::hush()
+{
+    if (!m_shaking.exchange(false)) return;
+    for (auto& [id, d] : m_devices) SDL_RumbleGamepad(d.pad, 0, 0, 0);
+    emit shakingChanged();
+}
+
+void Pads::buzz(double low, double high, bool keep)
+{
+    std::scoped_lock hold(m_lock);
+    if (m_playing) return;
+    m_buzzLow = std::clamp(low, 0.0, 1.0);
+    m_buzzHigh = std::clamp(high, 0.0, 1.0);
+    m_renewAt = 0;
+    if (keep) {
+        if (!m_shaking.exchange(true)) emit shakingChanged();
+        return;
+    }
+    hush();
+    for (auto& [id, d] : m_devices) if (d.rumbles) SDL_RumbleGamepad(d.pad, Uint16(m_buzzLow * 65535), Uint16(m_buzzHigh * 65535), 450);
+}
+
+void Pads::calm()
+{
+    std::scoped_lock hold(m_lock);
+    hush();
 }
 
 void Pads::watch(bool on) { m_watch = on; }

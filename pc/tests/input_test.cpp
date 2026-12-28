@@ -200,11 +200,10 @@ private slots:
         g.core.steer(150, 75);
         g.settle();
         QCOMPARE(g.drawn, QPointF(200, 100));
-        QVERIFY(g.rig->heard().join(' ').contains("to 150,75"));
+        QVERIFY(g.rig->heard().join(' ').contains("at 150,75"));
         g.clear();
         g.core.button(MouseButton::Left, true);
         g.core.button(MouseButton::Left, false);
-        qInfo() << g.rig->heard();
         QVERIFY(g.rig->heard().first().contains("150,75")); // the click says where
         // It stops at the edge.
         g.core.steer(9000, -9000);

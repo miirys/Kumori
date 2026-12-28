@@ -108,6 +108,33 @@ private:
     std::optional<PadState> m_rest;
 };
 
+// The small shakes of the menus. One after a rest is felt at once and in full. In a fast run they get
+// lighter and keep a gap, and one that comes too soon is left out, never played late.
+class MenuTicks {
+public:
+    enum Kind { Step, Page, Press, Back };
+    struct Tick {
+        double low = 0, high = 0;
+        int ms = 0;
+    };
+    std::optional<Tick> play(Kind kind, std::int64_t now)
+    {
+        static constexpr Tick kinds[] = {{0, 0.22, 14}, {0.1, 0.32, 20}, {0.24, 0.3, 24}, {0.16, 0.14, 20}};
+        const auto since = now - m_last;
+        const bool light = kind == Step;
+        if (since < (light ? 70 : 35)) return std::nullopt;
+        m_run = since < 260 ? std::min(m_run + 1, 6) : 0;
+        m_last = now;
+        Tick t = kinds[kind];
+        if (light) t.high *= 1 - 0.09 * m_run;
+        return t;
+    }
+
+private:
+    std::int64_t m_last = -10000;
+    int m_run = 0;
+};
+
 // Both sticks clicked in together switch mouse mode. It fires once per press.
 class Chord {
 public:

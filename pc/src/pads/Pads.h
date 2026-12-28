@@ -27,6 +27,9 @@ class Pads : public QObject {
     // The last thing touched was a controller, so hints and focus follow it.
     Q_PROPERTY(bool leading READ leading NOTIFY leadingChanged)
     // A controller works as the mouse in the game.
+    // The input test has the controllers: nothing they do moves the menus.
+    Q_PROPERTY(bool testing READ testing WRITE setTesting NOTIFY testingChanged)
+    Q_PROPERTY(bool shaking READ shaking NOTIFY shakingChanged)
     Q_PROPERTY(bool pointer READ pointerOn WRITE setPointerOn NOTIFY pointerChanged)
 
 public:
@@ -55,6 +58,13 @@ public:
     // Live state on the Controllers page costs a redraw per report, so only while it is open.
     Q_INVOKABLE void watch(bool on);
     Q_INVOKABLE void shake(int slot);
+    bool testing() const { return m_testing; }
+    void setTesting(bool on);
+    void setMenuHaptics(bool on) { m_menuHaptics = on; }
+    // The haptics test, 0 to 1 for each motor. It goes on until calm() when it is to keep going.
+    Q_INVOKABLE void buzz(double low, double high, bool keep);
+    Q_INVOKABLE void calm();
+    bool shaking() const { return m_shaking; }
 
 signals:
     void listChanged();
@@ -62,6 +72,10 @@ signals:
     void stateChanged(int slot, int buttons, double lx, double ly, double rx, double ry, double lt, double rt);
     void menuAsked();
     void activity();
+    void testingChanged();
+    void shakingChanged();
+    // How long B has been held to leave the input test, 0 to 1.
+    void leaving(double part);
     void pointerChanged(bool on);
     // Movement, wheel and buttons in mouse mode.
     void steered(const kumori::PadPointer::Step& step);
@@ -99,6 +113,9 @@ private:
     void setPointer(bool on, bool say);
     void move(const PadPointer::Step& s);
     void publish();
+    void tick(Device& d, MenuTicks::Kind kind, std::int64_t now);
+    void test(Device& d, std::int64_t now);
+    void hush();
     unsigned mask() const;
 
     std::thread m_thread;
@@ -106,7 +123,7 @@ private:
     std::atomic<double> m_pointerSpeed{1};
     std::atomic<double> m_deadZone = 0.1, m_strength = 1;
     std::atomic<unsigned> m_slots{0};
-    std::atomic<bool> m_leadingSeen{false}, m_pointerOn{false};
+    std::atomic<bool> m_leadingSeen{false}, m_testing{false}, m_shaking{false}, m_menuHaptics{true}, m_pointerOn{false};
 
     mutable std::mutex m_lock; // everything below
     std::map<std::uint32_t, Device> m_devices;
@@ -114,6 +131,9 @@ private:
     PadSender m_sender;
     bool m_playing = false, m_paused = false;
     PadPointer m_pointer;
+    MenuTicks m_ticks;
+    std::int64_t m_leaveFrom = 0, m_testUsed = 0, m_renewAt = 0;
+    double m_buzzLow = 0, m_buzzHigh = 0;
     std::int64_t m_pointerAt = 0;
 
     int m_count = 0;

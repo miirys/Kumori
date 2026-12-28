@@ -155,6 +155,7 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_catchUp, &QTimer::timeout, this, &Shell::catchUp);
     const auto steer = [this] {
         m_input.setKeyboardGrab(m_settings.keyboardGrab());
+        m_pads.setMenuHaptics(m_settings.menuHaptics());
         m_pads.setPointerSpeed(m_settings.mouseSpeed());
         m_pads.setFeel(m_settings.deadZone() / 100.0, m_settings.vibration() / 100.0);
         m_player.setLoudness();

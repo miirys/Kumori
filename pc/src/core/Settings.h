@@ -35,6 +35,7 @@ class Settings : public QObject {
     Q_PROPERTY(int idleMinutes READ idleMinutes WRITE setIdleMinutes NOTIFY changed)
     Q_PROPERTY(QString audioLayout READ audioLayout WRITE setAudioLayout NOTIFY changed)
     Q_PROPERTY(double mouseSpeed READ mouseSpeed WRITE setMouseSpeed NOTIFY changed)
+    Q_PROPERTY(bool menuHaptics READ menuHaptics WRITE setMenuHaptics NOTIFY changed)
     Q_PROPERTY(bool keyboardGrab READ keyboardGrab WRITE setKeyboardGrab NOTIFY changed)
     Q_PROPERTY(QString dlssModel READ dlssModel WRITE setDlssModel NOTIFY changed)
     Q_PROPERTY(QString dlssQuality READ dlssQuality WRITE setDlssQuality NOTIFY changed)
@@ -88,6 +89,7 @@ public:
     int idleMinutes() const { return value("idleMinutes", 30).toInt(); }
     QString audioLayout() const { return value("audioLayout", QStringLiteral("auto")).toString(); }
     double mouseSpeed() const { return value("mouseSpeed", 1.0).toDouble(); }
+    bool menuHaptics() const { return value("menuHaptics", true).toBool(); }
     bool keyboardGrab() const { return value("keyboardGrab", false).toBool(); }
     QString dlssModel() const { return value("dlssModel", QStringLiteral("game")).toString(); }
     QString dlssQuality() const { return value("dlssQuality", QStringLiteral("game")).toString(); }
@@ -133,6 +135,7 @@ public:
     void setIdleMinutes(int v) { set("idleMinutes", v); }
     void setAudioLayout(const QString& v) { set("audioLayout", v); }
     void setMouseSpeed(double v) { set("mouseSpeed", v); }
+    void setMenuHaptics(bool v) { set("menuHaptics", v); }
     void setKeyboardGrab(bool v) { set("keyboardGrab", v); }
     void setDlssModel(const QString& v) { set("dlssModel", v); }
     void setDlssQuality(const QString& v);
