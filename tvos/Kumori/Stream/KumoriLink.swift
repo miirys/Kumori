@@ -474,6 +474,19 @@ final class KumoriLink: ObservableObject {
     }
     private var gameHadInput = false
 
+    #if DEBUG
+    /// A box that is only pretended, for the fixture screens.
+    func applyFixture(_ name: String?, status: Status = .connected, roundTripMs: Double? = nil, pads: [Int: PadReport] = [:]) {
+        disconnect()
+        box = name.map(Box.init)
+        self.status = name == nil ? .off : status
+        self.roundTripMs = roundTripMs
+        boxModel = name
+        reports = pads
+        controllers = pads.count
+    }
+    #endif
+
     // MARK: Wire format
 
     private static func packet(_ type: UInt8) -> Data { Data([0x4B, 0x4C, 1, type]) }

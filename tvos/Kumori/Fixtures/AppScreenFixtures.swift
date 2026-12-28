@@ -65,6 +65,7 @@ struct AppScreenFixture: View {
         case "app-settings-account": MainView(tab: .settings, settingsPath: [.account])
         case "app-settings-about": MainView(tab: .settings, settingsPath: [.about])
         case "app-settings-controllers": MainView(tab: .settings, settingsPath: [.controllers])
+        case "app-settings-link", "app-settings-link-lost": MainView(tab: .settings, settingsPath: [.controllers])
         case "app-settings-debug": MainView(tab: .settings, settingsPath: [.about, .debug])
         case "app-settings-playing": MainView(tab: .settings, settingsPath: [.playing])
         case "app-settings-appearance": MainView(tab: .settings, settingsPath: [.appearance])
@@ -182,6 +183,15 @@ struct AppScreenFixture: View {
         }
         app.applyFixture(s)
 
+        switch name {
+        case "app-settings-link", "app-stream-live":
+            KumoriLink.shared.applyFixture("Living Room Box", roundTripMs: 3.4, pads: [0: .neutral])
+        case "app-settings-link-lost":
+            KumoriLink.shared.applyFixture("Living Room Box", status: .lost)
+        default:
+            break
+        }
+
         let game = CatalogueFixtures.game(id: "fx-lanternfall")
         switch name {
         case "app-stream-starting":
@@ -267,7 +277,7 @@ enum AppScreenNames {
         "app-library", "app-library-empty",
         "app-search", "app-search-start", "app-search-none", "app-search-error",
         "app-detail", "app-detail-running", "app-detail-long",
-        "app-settings", "app-settings-stream", "app-settings-mode", "app-settings-resolution", "app-settings-save-profile",
+        "app-settings", "app-settings-stream", "app-settings-link", "app-settings-link-lost", "app-settings-mode", "app-settings-resolution", "app-settings-save-profile",
         "app-settings-multiplier", "app-settings-codec",
         "app-settings-dlss", "app-settings-account", "app-settings-about", "app-settings-controllers",
         "app-settings-debug", "app-opening", "app-settings-playing", "app-settings-appearance", "app-settings-picture",

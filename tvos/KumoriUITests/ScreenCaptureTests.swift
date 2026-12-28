@@ -62,6 +62,8 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-26-settings-account", "app-settings-account", []),
         ("app-27-settings-about", "app-settings-about", []),
         ("app-27b-settings-controllers", "app-settings-controllers", []),
+        ("app-27d-settings-link", "app-settings-link", ["-press", "down3"]),
+        ("app-27e-settings-link-lost", "app-settings-link-lost", ["-press", "down"]),
         ("app-27c-settings-debug", "app-settings-debug", []),
         ("app-28-stream-starting", "app-stream-starting", []),
         ("app-29-stream-queued", "app-stream-queued", []),
@@ -113,6 +115,7 @@ final class ScreenCaptureTests: XCTestCase {
             if let i = args.firstIndex(of: "-press") {
                 if args[i + 1] == "down" { presses = [.down, .down] }
                 if args[i + 1] == "down1" { presses = [.down] }
+                if args[i + 1] == "down3" { presses = [.down, .down, .down] }
                 // Past the categories, to Sign Out.
                 if args[i + 1] == "foot" { presses = Array(repeating: .down, count: 10) }
                 args.removeSubrange(i...(i + 1))
