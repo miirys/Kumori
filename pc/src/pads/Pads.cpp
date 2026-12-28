@@ -64,7 +64,14 @@ void Pads::run()
             // and only a look for new ones when there are none.
             if (m_shaking && m_buzzHigh + m_buzzLow > 0 && now >= m_renewAt) {
                 m_renewAt = now + 400;
-                for (auto& [id, d] : m_devices) if (d.rumbles) SDL_RumbleGamepad(d.pad, Uint16(m_buzzLow * 65535), Uint16(m_buzzHigh * 65535), 700);
+                // SDL coalesces identical requests, but a wireless pad can time out
+                // before SDL resends. Vary the active motors by one 16-bit step.
+                const auto level = [this](double strength) {
+                    const auto value = Uint16(strength * 65535);
+                    return Uint16(value - (m_alternate && value > 1));
+                };
+                for (auto& [id, d] : m_devices) if (d.rumbles) SDL_RumbleGamepad(d.pad, level(m_buzzLow), level(m_buzzHigh), 700);
+                m_alternate = !m_alternate;
             }
             wait = m_devices.empty() ? 250 : m_playing ? 1 : 6;
         }
@@ -419,6 +426,7 @@ void Pads::buzz(double low, double high, bool keep)
     if (m_playing) return;
     m_buzzLow = std::clamp(low, 0.0, 1.0);
     m_buzzHigh = std::clamp(high, 0.0, 1.0);
+    m_alternate = false;
     m_renewAt = 0;
     if (keep) {
         if (!m_shaking.exchange(true)) emit shakingChanged();

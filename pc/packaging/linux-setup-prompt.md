@@ -3,15 +3,15 @@ Install Kumori on this Linux computer and make sure that it starts. Kumori is a 
 1. Read `/etc/os-release`, the processor type (`uname -m`), the desktop session (Wayland or X11) and the graphics card (`lspci -k`).
 
 2. On NixOS:
-   - Add the flake input `github:miirys/Kumori/v2.1.0` to my system flake, import `inputs.kumori.nixosModules.default`, and set `programs.kumori.enable = true;`. Check it with `nixos-rebuild build` before you switch.
-   - If my system doesn't use flakes, run `nix --extra-experimental-features "nix-command flakes" profile install "github:miirys/Kumori/v2.1.0"` instead, and make sure `hardware.graphics.enable = true;` is set.
+   - Add the flake input `github:miirys/Kumori/v2.1.1` to my system flake, import `inputs.kumori.nixosModules.default`, and set `programs.kumori.enable = true;`. Check it with `nixos-rebuild build` before you switch.
+   - If my system doesn't use flakes, run `nix --extra-experimental-features "nix-command flakes" profile install "github:miirys/Kumori/v2.1.1"` instead, and make sure `hardware.graphics.enable = true;` is set.
    - Skip to step 5.
 
 3. On any other distribution, use the Flatpak. It is for x86_64 only; stop and tell me if this computer is something else.
    - Install `flatpak` with the distribution's own package manager if it is missing.
    - `flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo`
-   - `curl -fLO https://github.com/miirys/Kumori/releases/download/v2.1.0/Kumori-2.1.0-linux-x86_64.flatpak`
-   - `flatpak install --user -y ./Kumori-2.1.0-linux-x86_64.flatpak`
+   - `curl -fLO https://github.com/miirys/Kumori/releases/download/v2.1.1/Kumori-2.1.1-linux-x86_64.flatpak`
+   - `flatpak install --user -y ./Kumori-2.1.1-linux-x86_64.flatpak`
 
 4. Give it hardware video decoding:
    - NVIDIA: the proprietary driver has to be installed. Then run `flatpak update --user`, so that Flatpak fetches the matching `org.freedesktop.Platform.GL.nvidia` extension.

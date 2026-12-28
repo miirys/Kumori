@@ -73,11 +73,13 @@ class PadsTest : public QObject {
     void press(SDL_GamepadButton b, bool down) { QVERIFY(SDL_SetJoystickVirtualButton(m_stick, b, down)); }
     void tilt(SDL_GamepadAxis axis, Sint16 value) { QVERIFY(SDL_SetJoystickVirtualAxis(m_stick, axis, value)); }
     std::atomic<Uint16> m_low{0}, m_high{0};
+    std::atomic<int> m_pulses{0};
     static bool SDLCALL rumble(void* data, Uint16 low, Uint16 high)
     {
         auto* test = static_cast<PadsTest*>(data);
         test->m_low = low;
         test->m_high = high;
+        if (low || high) ++test->m_pulses;
         return true;
     }
     SDL_JoystickID attach()
@@ -205,17 +207,20 @@ private slots:
 
     void continuousHaptics()
     {
+        m_pulses = 0;
         m_pads->buzz(1, 0, true);
         QTRY_COMPARE(m_low.load(), 65535);
         QCOMPARE(m_high.load(), 0);
-        QTest::qWait(820);
-        QCOMPARE(m_low.load(), 65535);
+        QTRY_VERIFY_WITH_TIMEOUT(m_pulses.load() >= 3, 1400);
+        QVERIFY(m_low.load() >= 65534);
         m_pads->buzz(0, 1, true);
         QTRY_COMPARE(m_high.load(), 65535);
         QCOMPARE(m_low.load(), 0);
         m_pads->calm();
         QCOMPARE(m_high.load(), 0);
         QVERIFY(!m_pads->shaking());
+        QTest::qWait(500);
+        QCOMPARE(m_high.load(), 0);
     }
 
     void vibration()

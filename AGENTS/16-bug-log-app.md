@@ -4,6 +4,12 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### Continuous vibration stopped early on PC
+- Symptom: a wireless controller could go quiet with continuous vibration on.
+- Cause: the switch only armed the next press. SDL also coalesced identical requests for longer than a motor pulse.
+- Fix: the switch starts and stops the test. Alternate the lowest bit of the active motor levels so SDL forwards each renewal.
+- Avoid: count actual callbacks on the virtual pad. The last nonzero value can stay in memory after the motors stop.
+
 ### Stream settings showed through the Game tab on PC
 - Symptom: a clipped Stream page said "Not in your plan" on Ultimate while the lower drawer lagged behind.
 - Cause: the old page kept drawing after it lost input. Its children took the disabled state for a plan restriction. The drawer followed a second spring.

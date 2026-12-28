@@ -134,6 +134,7 @@ private:
     PadPointer m_pointer;
     MenuTicks m_ticks;
     std::int64_t m_leaveFrom = 0, m_testUsed = 0, m_renewAt = 0;
+    bool m_alternate = false;
     double m_buzzLow = 0, m_buzzHigh = 0;
     std::int64_t m_pointerAt = 0;
 
