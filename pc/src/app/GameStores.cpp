@@ -33,7 +33,7 @@ static QString dayOf(const QDateTime& at)
 QString GameStores::about(const stores::Link& l) const
 {
     using Link = stores::Link;
-    if (l.state == Link::State::Apart) return !l.links ? u"Connected in the GeForce NOW app"_s : l.syncs ? QString() : u"Signs you in when you play. Its games aren\u2019t synced"_s;
+    if (l.state == Link::State::Apart) return !l.links ? u"Kumori can\u2019t connect this one. Connect it in GeForce NOW"_s : l.syncs ? QString() : u"Signs you in when you play. Its games aren\u2019t synced"_s;
     if (l.state == Link::State::Expired) return u"The connection has expired. Connect again to keep it working"_s;
     if (l.sync == Link::Sync::NoProfile) return u"There is no profile on %1 yet. Create one there, then sync again"_s.arg(l.name);
     if (l.sync == Link::Sync::Private) return u"Your games can\u2019t be read. Make your profile and game details public on %1, then sync again"_s.arg(l.name);

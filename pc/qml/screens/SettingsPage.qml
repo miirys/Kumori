@@ -94,7 +94,7 @@ Item {
         x: Math.max(Theme.safeX, (Theme.w - 1760) / 2)
         y: 140
         width: 420
-        readonly property real each: Theme.h < 1160 ? 58 : 68
+        readonly property real each: Theme.h < 1160 ? 54 : 68
         // The hours and the account keep to the bottom, over who it is, and never come too near the rest.
         readonly property real free: Math.max(28, Theme.h - y - 44 - list.rest - time - 2 * each - 4 - 22 - who.height)
         readonly property real time: gone.visible ? gone.height + 20 : 0
