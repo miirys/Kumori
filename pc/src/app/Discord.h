@@ -4,9 +4,12 @@
 #include "gfn/Models.h"
 
 #include <QCoroTask>
-#include <QLocalSocket>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+
+#include <memory>
 
 namespace kumori {
 
@@ -21,9 +24,9 @@ struct DiscordClues {
 // that is surely this game.
 QString discordApplication(const QByteArray& list, const DiscordClues& clues);
 
-// Shows the game being played on the player's Discord profile, as Discord shows one that runs on
-// this computer. It speaks to the Discord app here as the game's own application, so the name and
-// the icon are the ones Discord has for it. Kumori has no application and is never named.
+// The most specific game executable in Discord's list, excluding launchers.
+QString discordExecutable(const QJsonArray& executables);
+
 class DiscordPresence : public QObject {
     Q_OBJECT
 
@@ -34,29 +37,19 @@ public:
     void play(const Game& g, const QDateTime& since);
     void stop();
 
-    // Where the list comes from and where Discord may be listening. Tests put their own here.
     QUrl list;
-    QStringList places;
 
 private:
-    void work(); // the next step towards being shown, whichever that is
     QCoro::Task<void> look(int run);
-    void open();
-    void close();
-    void failed();
-    void read();
-    void send(quint32 kind, const QByteArray& body);
+    void start(const QString& name);
 
     Settings* m_settings;
     Game m_game;
     QDateTime m_since;
-    QString m_application;
-    QLocalSocket m_socket;
-    QByteArray m_in;
-    QTimer m_again, m_patience;
-    int m_run = 0; // goes up with every game; older work lets go
-    int m_place = 0;
-    bool m_shown = false;
+    std::unique_ptr<QTemporaryDir> m_folder;
+    QProcess m_helper{this};
+    QTimer m_again;
+    int m_run = 0;
 };
 
 } // namespace kumori

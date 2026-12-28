@@ -60,7 +60,7 @@ PanePage {
     }
     Group {
         title: "Discord"
-        Entry { title: "Show the Game You\u2019re Playing"; toggles: true; on: App.settings.discord; onClicked: App.settings.discord = !App.settings.discord }
+        Entry { detail: "Runs a helper named after the game while you play"; title: "Show the Game You\u2019re Playing"; toggles: true; on: App.settings.discord; onClicked: App.settings.discord = !App.settings.discord }
     }
     Connections {
         target: App.model

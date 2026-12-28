@@ -1,4 +1,4 @@
-Kumori 2.1 works with the free plan, lets you link your game stores, and looks the same at every window size.
+Kumori 2.1 adds free plan support, game store linking and controller tests.
 
 ## Linux and Windows
 
@@ -8,7 +8,7 @@ Kumori 2.1 works with the free plan, lets you link your game stores, and looks t
 - Mouse mode shows its pointer over launchers and works from any connected controller. There's a switch for it in the stream menu too
 - The loading screen turns into the game in one movement
 - The detailed stats have all their numbers back, with the rig's name on top and a frame time graph
-- You can choose to be reminded after 5 minutes without input
+- You can set idle sessions to end after 5 minutes
 
 **Library**
 
@@ -18,14 +18,15 @@ Kumori 2.1 works with the free plan, lets you link your game stores, and looks t
 
 **Controllers**
 
-- A new input test. Start it to try every button without moving the menu, and hold B to leave
-- A haptics test with strength, motors and a mode that keeps going
-- Light taps while you move through the menus, which you can turn off
+- Test sticks, triggers and buttons without moving through menus. Hold B on an Xbox controller or Circle on a PlayStation controller to finish
+- Test either vibration motor or both together. Choose the strength and run a short or continuous test
+- Turn menu haptics on or off in Controllers
 
 **Everything else**
 
 - The layout and scale stay the same at any window size
 - Kumori uses less memory
+- While you play, Kumori runs a local helper named after the game for Discord to detect. This is on by default. You can turn it off in Settings under Account → Discord
 - Alerts, switches, glass edges and the way a game opens have been redone
 - Your plan is shown under your name, and the Playtime page no longer gets stuck
 

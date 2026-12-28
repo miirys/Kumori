@@ -57,6 +57,7 @@ FunctionEnd
 !macro removeFiles
     Delete "$INSTDIR\*.dll"
     Delete "$INSTDIR\kumori.exe"
+    Delete "$INSTDIR\kumori-presence.exe"
     Delete "$INSTDIR\qt.conf"
     RMDir /r "$INSTDIR\plugins"
     RMDir /r "$INSTDIR\qml"

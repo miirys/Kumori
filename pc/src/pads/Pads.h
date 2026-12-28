@@ -26,10 +26,11 @@ class Pads : public QObject {
     Q_PROPERTY(int count READ count NOTIFY listChanged)
     // The last thing touched was a controller, so hints and focus follow it.
     Q_PROPERTY(bool leading READ leading NOTIFY leadingChanged)
-    // A controller works as the mouse in the game.
+
     // The input test has the controllers: nothing they do moves the menus.
     Q_PROPERTY(bool testing READ testing WRITE setTesting NOTIFY testingChanged)
     Q_PROPERTY(bool shaking READ shaking NOTIFY shakingChanged)
+    // A controller works as the mouse in the game.
     Q_PROPERTY(bool pointer READ pointerOn WRITE setPointerOn NOTIFY pointerChanged)
 
 public:
