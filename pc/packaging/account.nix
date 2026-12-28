@@ -10,7 +10,7 @@
 
 stdenvNoCC.mkDerivation {
   pname = "kumori-account";
-  version = "2.0.0";
+  version = "1";
 
   src = lib.fileset.toSource {
     root = ./..;
