@@ -60,10 +60,11 @@ enum CatalogueFixtures {
         Entry(id: "fx-pollen", title: "Pollen", store: "EPIC", genres: ["CASUAL"], art: 17, playedHoursAgo: nil, logo: false),
     ]
 
-    /// Fourteen sessions, so the Playtime page has three pages, the last one short.
-    static let playSessions: [PlayedSession] = (0..<14).map { i in
-        let game = entries[i % 5]
-        let start = Date().addingTimeInterval(-Double(i + 1) * 40_000)
+    /// Twenty sessions over a week and a half, two of each day's in the same game, so the
+    /// Playtime page has several pages.
+    static let playSessions: [PlayedSession] = (0..<20).map { i in
+        let game = entries[[0, 0, 1, 2, 2, 3, 4, 5][i % 8]]
+        let start = Calendar.current.startOfDay(for: Date()).addingTimeInterval(-Double(i / 2 + 1) * 86_400 + (i % 2 == 0 ? 73_800 : 52_200))
         return PlayedSession(title: game.title, start: "fixture-\(i)", seconds: 1_500 + i * 900, startDate: start,
                              store: game.store, resolution: "1440p", fps: 120, device: "Apple TV 4K",
                              membership: "PERFORMANCE")

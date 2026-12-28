@@ -65,6 +65,23 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(kept.last["aster"], ISODate.parse("2026-03-04T10:00:00Z"))
     }
 
+    func testPlayByDay() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let days = Playtime.byDay([
+            session("Birch", "2026-03-02T10:00:00Z", 600),
+            session("Aster", "2026-03-04T18:00:00Z", 60),
+            session("Cedar", "2026-03-04T12:00:00Z", 300),
+            session("aster\u{2122}", "2026-03-04T09:00:00Z", 100),
+        ], calendar: cal)
+        XCTAssertEqual(days.map(\.seconds), [460, 600])
+        XCTAssertEqual(days[0].games.map(\.title), ["Aster", "Cedar"], "what was played last comes first")
+        XCTAssertEqual(days[0].games[0].sessions.map(\.seconds), [100, 60], "in the order they were played")
+        XCTAssertEqual(Playtime.pages(of: days, rows: 2).map(\.count), [1, 1])
+        XCTAssertEqual(Playtime.pages(of: days, rows: 3).map(\.count), [2])
+        XCTAssertTrue(Playtime.pages(of: [], rows: 6).isEmpty)
+    }
+
     func testDatesWithAndWithoutFractions() {
         XCTAssertEqual(ISODate.parse("2026-02-01T00:00:00.000Z"), ISODate.parse("2026-02-01T00:00:00Z"))
         XCTAssertNotNil(ISODate.parse("2026-02-01T00:00:00Z"))

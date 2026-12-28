@@ -183,7 +183,7 @@ final class AppFocusTests: XCTestCase {
         // The fixture moves focus into the page a moment after it shows.
         Thread.sleep(forTimeInterval: 1.5)
         enter(app, "settings-playtime")
-        XCTAssertTrue(pressUntil(app, .down, times: 12) { $0.hasPrefix("playtime-") },
+        XCTAssertTrue(pressUntil(app, .down, times: 12) { $0 == "playtime-next" },
                       "Never reached the pager (ended on \(focused(app)))")
         check(app, is: "playtime-next", "Down onto the pager on the first page")
         for i in 1...3 {
