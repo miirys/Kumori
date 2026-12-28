@@ -1,7 +1,8 @@
 package app.kumori.link
 
 import android.content.Context
-import android.graphics.BitmapShader
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Matrix
@@ -10,47 +11,54 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.view.View
 import app.kumori.link.ui.Look
-import app.kumori.link.ui.Soft
+import app.kumori.link.ui.Spring
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.min
 
 /**
- * One controller, drawn like a product shot under a single light from above: what the Apple TV
- * is being told, as it happens.
+ * One controller, as it is held right now: what the Apple TV is being told, as it happens.
  *
- * A pressed button sinks and lights from inside. Sticks move their caps. Triggers and bumpers
- * brighten with how far they're pulled. The highlight on the shell follows [lightX] and
- * [lightY], which the screen moves as the controller tilts.
+ * A pressed button turns white and sinks. Sticks lean, triggers fill with how far they are
+ * pulled, and the two short lights in the edge, the ones Kumori gives whatever has focus, run
+ * round as it is played. PlayStation controllers have their own shape and symbols.
  *
- * With no pad it draws the shell alone, faint, for the "no controller" state.
+ * What doesn't change is drawn once into a picture. With no pad only that shows, nearly dark.
  *
- * Animation is advanced by [step] once a frame. [render] only draws, so the floor reflection can
- * draw the same controller without moving anything twice.
+ * [step] moves everything on, once a frame. Drawing moves nothing.
  */
 class PadView(context: Context) : View(context) {
     var pad: Pad? = null
         set(value) {
             if (field === value) return
             field = value
-            lastButtons = value?.buttons ?: 0
-            playStation = value != null && (value.vendor == 0x054c || value.name.contains("DualSense", true) || value.name.contains("DualShock", true))
+            val ps = value != null && (value.vendor == 0x054c || value.name.contains("DualSense", true) || value.name.contains("DualShock", true))
+            val look = if (ps) PLAYSTATION else XBOX
+            if (look !== form) { form = look; shape() }
             snap = true
             invalidate()
         }
 
-    /** Where the light hits the shell, -1..1 each way from the middle. */
-    var lightX = 0f
-    var lightY = 0f
+    /** How far the controller is turned, -1 to 1 each way. The light on it goes the other way. */
+    var turnX = 0f
+    var turnY = 0f
+
+    /** Where things sit, in a drawing 100 wide. Triggers and bumpers rise above it. */
+    private class Form(
+        val body: Path, val lsx: Float, val lsy: Float, val rsx: Float, val rsy: Float,
+        val dx: Float, val dy: Float, val fx: Float, val fy: Float,
+        val viewX: Float, val viewY: Float, val homeX: Float, val homeY: Float, val touchpad: Boolean,
+        val bumper: Path, val trigger: Path,
+    )
 
     companion object {
-        /** How far down this view the controller's lowest edge is, from 0 to 1. */
-        const val STANDS_AT = 72.3f / 74f
+        private const val UX0 = -4f; private const val UY0 = -5f; private const val UW = 108f; private const val UH = 78f
+        /** Its shape, wide by high. */
+        const val ASPECT = UW / UH
 
-        // Design units: the controller is 100 wide. Bumpers and triggers rise above it.
-        private const val UX0 = -1f; private const val UY0 = -4f; private const val UW = 102f; private const val UH = 74f
         private val BITS = intArrayOf(Btn.A, Btn.B, Btn.X, Btn.Y, Btn.UP, Btn.DOWN, Btn.LEFT, Btn.RIGHT,
             Btn.LB, Btn.RB, Btn.BACK, Btn.START, Btn.GUIDE, Btn.LS, Btn.RS)
         private const val IA = 0; private const val IB = 1; private const val IX = 2; private const val IY = 3
@@ -58,372 +66,413 @@ class PadView(context: Context) : View(context) {
         private const val ILB = 8; private const val IRB = 9; private const val IVIEW = 10; private const val IMENU = 11; private const val IGUIDE = 12
         private const val ILS = 13; private const val IRS = 14
 
-        // Where things sit, in design units.
-        private const val LSX = 22f; private const val LSY = 25f
-        private const val RSX = 64f; private const val RSY = 39f
-        private const val DPX = 36f; private const val DPY = 39f
-        private const val FX = 78f; private const val FY = 25f; private const val FD = 6.3f
+        private const val FACE = 6.5f
+        private const val WELL = 8.4f
+        private const val CAP = 5.9f
+
+        /** The right half of an outline, from the middle of the top to the middle of the foot, and its mirror. */
+        private fun whole(right: Path.() -> Unit): Path {
+            val half = Path().apply { moveTo(50f, 30f); right(); lineTo(50f, 30f); close() }
+            val other = Path().also { half.transform(Matrix().apply { setScale(-1f, 1f, 50f, 0f) }, it) }
+            return Path().apply { op(half, other, Path.Op.UNION) }
+        }
+
+        private val XBOX = Form(
+            whole {
+                lineTo(50f, 9.4f)
+                cubicTo(58f, 9.4f, 63f, 8.6f, 68f, 7.4f)
+                cubicTo(73f, 6.2f, 80f, 5.6f, 85f, 8.2f)
+                cubicTo(90.5f, 11f, 93.2f, 17f, 95.4f, 24.5f)
+                cubicTo(98.6f, 35.5f, 101.6f, 49f, 101.4f, 58f)
+                cubicTo(101.2f, 66.5f, 96.6f, 70.6f, 91.6f, 69.4f)
+                cubicTo(86.4f, 68.2f, 83.4f, 62.4f, 79.6f, 57.2f)
+                cubicTo(76f, 52.4f, 71.6f, 50f, 65f, 49.8f)
+                lineTo(50f, 49.8f)
+            },
+            lsx = 22.4f, lsy = 24.5f, rsx = 63.6f, rsy = 38.4f, dx = 36.4f, dy = 38.4f, fx = 77.6f, fy = 24.5f,
+            viewX = 42.6f, viewY = 25f, homeX = 50f, homeY = 16f, touchpad = false,
+            bumper = Path().apply {
+                moveTo(8.5f, 14f); cubicTo(9.5f, 6f, 14f, 3.2f, 20f, 2.8f); cubicTo(28f, 2.3f, 34.5f, 3.6f, 39.5f, 5.8f)
+                lineTo(40f, 14f); close()
+            },
+            trigger = Path().apply { moveTo(11.5f, 8f); cubicTo(11f, 0f, 14.6f, -3.6f, 20.6f, -3.9f); cubicTo(27f, -4.2f, 29.6f, -1.6f, 30.2f, 3f); lineTo(30.6f, 8f); close() },
+        )
+
+        private val PLAYSTATION = Form(
+            whole {
+                lineTo(50f, 8f)
+                lineTo(68f, 8f)
+                cubicTo(75f, 6.8f, 82f, 6.6f, 87f, 8.6f)
+                cubicTo(92f, 10.8f, 94.2f, 15.5f, 95.8f, 22f)
+                cubicTo(98.8f, 34f, 102.4f, 49f, 102f, 59f)
+                cubicTo(101.7f, 67.4f, 97f, 71.6f, 92f, 70.2f)
+                cubicTo(87.4f, 68.8f, 85.2f, 62.6f, 82.2f, 56.6f)
+                cubicTo(80.2f, 52.6f, 77.6f, 51f, 73f, 51f)
+                lineTo(50f, 51f)
+            },
+            lsx = 34f, lsy = 40.6f, rsx = 66f, rsy = 40.6f, dx = 19.6f, dy = 24.5f, fx = 80.4f, fy = 24.5f,
+            viewX = 30.4f, viewY = 13.6f, homeX = 50f, homeY = 41f, touchpad = true,
+            bumper = Path().apply {
+                moveTo(8.5f, 14f); cubicTo(9f, 6.4f, 13f, 3.4f, 19f, 3.2f); cubicTo(24.5f, 3f, 28f, 3.6f, 30.5f, 5f)
+                lineTo(31f, 14f); close()
+            },
+            trigger = Path().apply { moveTo(11f, 8f); cubicTo(10.6f, 0f, 13.6f, -3.8f, 19f, -4f); cubicTo(24.6f, -4.2f, 27.4f, -1.6f, 27.8f, 3f); lineTo(28f, 8f); close() },
+        )
     }
 
+    private var form = XBOX
     private var s = 1f
     private var ox = 0f
     private var oy = 0f
     private fun X(u: Float) = ox + (u - UX0) * s
     private fun Y(v: Float) = oy + (v - UY0) * s
 
-    private val unit = Path().apply {
-        moveTo(50f, 9f)
-        cubicTo(61f, 9f, 70f, 6.5f, 79f, 6.5f)
-        cubicTo(89.5f, 6.5f, 95.5f, 14f, 98f, 26f)
-        cubicTo(100.5f, 38f, 101.5f, 52f, 98.5f, 60.5f)
-        cubicTo(96f, 67.5f, 87.5f, 68.5f, 83.5f, 62f)
-        cubicTo(80f, 56f, 76f, 49.5f, 68f, 48.5f)
-        cubicTo(60f, 47.5f, 40f, 47.5f, 32f, 48.5f)
-        cubicTo(24f, 49.5f, 20f, 56f, 16.5f, 62f)
-        cubicTo(12.5f, 68.5f, 4f, 67.5f, 1.5f, 60.5f)
-        cubicTo(-1.5f, 52f, -0.5f, 38f, 2f, 26f)
-        cubicTo(4.5f, 14f, 10.5f, 6.5f, 21f, 6.5f)
-        cubicTo(30f, 6.5f, 39f, 9f, 50f, 9f)
-        close()
-    }
-    private val bumperL = Path().apply {
-        moveTo(8f, 10f); cubicTo(9f, 3f, 14f, 1f, 22f, 1f); cubicTo(28f, 1f, 33f, 2f, 36f, 4.5f); lineTo(36f, 9f); close()
-    }
-    private val triggerL = Path().apply {
-        moveTo(11f, 4f); cubicTo(11.5f, 0f, 14f, -2.2f, 21f, -2.2f); cubicTo(28f, -2.2f, 30.5f, 0f, 31f, 4f); close()
-    }
-    private val dpadUnit = Path().apply {
-        val a = 2.1f; val l = 5.6f; val r = 0.9f
-        addRoundRect(RectF(DPX - a, DPY - l, DPX + a, DPY + l), r, r, Path.Direction.CW)
-        op(Path().apply { addRoundRect(RectF(DPX - l, DPY - a, DPX + l, DPY + a), r, r, Path.Direction.CW) }, Path.Op.UNION)
-    }
-
-    private val body = Path(); private val bl = Path(); private val br = Path(); private val tl = Path(); private val tr = Path()
-    private val dpad = Path()
     private val m = Matrix()
     private val mirror = Matrix().apply { setScale(-1f, 1f, 50f, 0f) }
-
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shell = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val shine = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val shineM = Matrix()
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val glow = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val body = Path(); private val bl = Path(); private val br = Path(); private val tl = Path(); private val tr = Path()
+    private val cross = Path(); private val glyph = Path()
     private val r = RectF()
-    private val glyph = Path()
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val picture = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val lights = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val letter = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private var shell: Bitmap? = null
     private var key: Shader? = null
-    private var keyDown: Shader? = null
-    private var well: Shader? = null
     private var cap: Shader? = null
-    private val shaderM = Matrix()
+    private var shoulder: Shader? = null
+    private var round: SweepGradient? = null
+    private val place = Matrix()
 
-    // Animation state.
+    // What is on screen, on its way to what the pad says.
     private val level = FloatArray(BITS.size)
-    private var lastButtons = 0
     private var snap = true
-    private var shownLx = 0f; private var shownLy = 0f; private var shownRx = 0f; private var shownRy = 0f
-    private var shownLt = 0f; private var shownRt = 0f
+    private var lx = 0f; private var ly = 0f; private var rx = 0f; private var ry = 0f
+    private var lt = 0f; private var rt = 0f
+    /** The lights in the edge: how bright, and how far round. */
+    private val shine = Spring(0.4f, 0.5f, 1f)
+    private val run = Spring(0f, 1.1f, 1f, near = 0.0005f)
+    /** How present the controller is: hardly at all with none there. */
+    private val there = Spring(0f, 0.7f, 1f)
 
-    /** Where the controller's lowest edge meets the floor, in this view's pixels. */
-    val floorY get() = Y(68.3f)
-
-    /** The left stick as drawn, so the screen can tilt the controller with it. */
-    val leftX get() = shownLx
-    val leftY get() = shownLy
-
-    /** PlayStation pads get their own symbols on the face buttons. */
-    private var playStation = false
+    /** The left stick as drawn, so the screen can lean the controller with it. */
+    val leanX get() = lx
+    val leanY get() = ly
+    val pulled get() = rt - lt
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
-    /** True when something was newly pressed since the last call. */
-    fun pressedSinceLast(): Boolean {
-        val b = pad?.buttons ?: 0
-        val down = b and lastButtons.inv()
-        lastButtons = b
-        return down != 0
-    }
-
-    /** Moves animation on by [dt] seconds. Returns whether anything changed and needs drawing. */
+    /** Moves everything on by [dt] seconds. Says whether anything changed and needs drawing. */
     fun step(dt: Float): Boolean {
         val first = snap
-        val motion = Look.motion && !snap
         snap = false
-        val p = pad ?: return first
+        val still = first || !Look.motion
+        val p = pad
         var changed = first
-        val b = p.buttons
+        // A tap shorter than a frame was held all the same.
+        val held = if (p == null) 0 else (p.buttons or p.touched).also { p.touched = 0 }
+        var pressed = false
         for (i in BITS.indices) {
-            val target = if (b and BITS[i] != 0) 1f else 0f
-            // In quickly, out a little slower, like a key light fading.
-            val next = follow(level[i], target, if (target > level[i]) 0.018f else 0.12f, dt, motion)
+            val to = if (held and BITS[i] != 0) 1f else 0f
+            if (to > level[i] && level[i] < 0.05f) pressed = true
+            // In at once, out a little slower.
+            val next = follow(level[i], to, if (to > level[i]) 0.012f else 0.09f, dt, still)
             if (next != level[i]) { level[i] = next; changed = true }
         }
-        val lx = follow(shownLx, p.sentLx, 0.03f, dt, motion); val ly = follow(shownLy, p.sentLy, 0.03f, dt, motion)
-        val rx = follow(shownRx, p.sentRx, 0.03f, dt, motion); val ry = follow(shownRy, p.sentRy, 0.03f, dt, motion)
-        val lt = follow(shownLt, p.ltByte() / 255f, 0.025f, dt, motion); val rt = follow(shownRt, p.rtByte() / 255f, 0.025f, dt, motion)
-        if (lx != shownLx || ly != shownLy || rx != shownRx || ry != shownRy || lt != shownLt || rt != shownRt) changed = true
-        shownLx = lx; shownLy = ly; shownRx = rx; shownRy = ry; shownLt = lt; shownRt = rt
+        fun near(shown: Float, to: Float): Float {
+            val v = follow(shown, to, 0.022f, dt, still)
+            if (v != shown) changed = true
+            return v
+        }
+        lx = near(lx, p?.sentLx ?: 0f); ly = near(ly, p?.sentLy ?: 0f)
+        rx = near(rx, p?.sentRx ?: 0f); ry = near(ry, p?.sentRy ?: 0f)
+        lt = near(lt, (p?.ltByte() ?: 0) / 255f); rt = near(rt, (p?.rtByte() ?: 0) / 255f)
+        there.to = if (p == null) 0f else 1f
+        if (first && p != null && there.value < 0.02f) there.snap(if (Look.motion) 0.02f else 1f)
+        shine.to = if (p == null) 0f else if (p.resting) 0.4f else 1f
+        if (pressed && Look.motion) run.to += 0.09f
+        for (spring in arrayOf(there, shine, run)) if (spring.moving) { spring.step(dt); changed = true }
         return changed
     }
 
-    /** One step from [shown] toward [target], landing on it exactly once it is too close to see. */
-    private fun follow(shown: Float, target: Float, tau: Float, dt: Float, motion: Boolean): Float {
-        if (!motion || shown == target) return target
-        val v = shown + (target - shown) * (1f - exp(-dt / tau))
-        return if (abs(target - v) > 0.002f) v else target
+    /** One step from [shown] toward [to], landing on it exactly once it is too close to see. */
+    private fun follow(shown: Float, to: Float, tau: Float, dt: Float, still: Boolean): Float {
+        if (still || shown == to) return to
+        val v = shown + (to - shown) * (1f - exp(-dt / tau))
+        return if (abs(to - v) > 0.003f) v else to
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        s = min(w / UW, h / UH)
-        ox = (w - UW * s) / 2f
-        oy = (h - UH * s) / 2f
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = shape()
+
+    /** Everything that depends on the size or the form. */
+    private fun shape() {
+        if (width == 0 || height == 0) return
+        s = min(width / UW, height / UH)
+        ox = (width - UW * s) / 2f
+        oy = (height - UH * s) / 2f
         m.setScale(s, s)
         m.postTranslate(ox - UX0 * s, oy - UY0 * s)
-        fun place(src: Path, dst: Path, flip: Boolean = false) {
+        fun at(src: Path, dst: Path, flip: Boolean = false) {
             dst.reset()
             if (flip) { val t = Path(); src.transform(mirror, t); t.transform(m, dst) } else src.transform(m, dst)
         }
-        place(unit, body); place(bumperL, bl); place(bumperL, br, true); place(triggerL, tl); place(triggerL, tr, true)
-        place(dpadUnit, dpad)
-        // The shell: lit from above, falling to near black at the grips.
-        shell.shader = LinearGradient(0f, Y(6f), 0f, Y(68f), intArrayOf(0xFF3A3A3E.toInt(), 0xFF222225.toInt(), 0xFF0F0F11.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-        // The rim catches the light along the top and loses it toward the bottom.
-        rim.shader = LinearGradient(0f, Y(6f), 0f, Y(50f), 0x59FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
-        rim.strokeWidth = 0.45f * s
-        shine.shader = BitmapShader(Soft.white, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        // Buttons and stick parts are domes lit from the top left; one gradient each, moved
-        // into place per part.
-        key = RadialGradient(-0.35f, -0.45f, 1.5f, intArrayOf(0xFF4A4A4F.toInt(), 0xFF2A2A2D.toInt(), 0xFF18181A.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        keyDown = RadialGradient(0f, 0f, 1f, intArrayOf(0xFFFFFFFF.toInt(), 0xFFF0F0F0.toInt(), 0xFFD0D0D4.toInt()), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-        well = RadialGradient(0f, 0.25f, 1.1f, intArrayOf(0xFF050506.toInt(), 0xFF0B0B0C.toInt(), 0xFF1E1E21.toInt()), floatArrayOf(0f, 0.75f, 1f), Shader.TileMode.CLAMP)
-        cap = RadialGradient(-0.3f, -0.4f, 1.4f, intArrayOf(0xFF505055.toInt(), 0xFF2C2C30.toInt(), 0xFF161618.toInt()), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
-        label.typeface = Look.bold
+        at(form.body, body)
+        at(form.bumper, bl); at(form.bumper, br, true); at(form.trigger, tl); at(form.trigger, tr, true)
+        at(Path().apply {
+            val a = 2.45f; val l = 6.5f; val c = 1f
+            addRoundRect(RectF(form.dx - a, form.dy - l, form.dx + a, form.dy + l), c, c, Path.Direction.CW)
+            op(Path().apply { addRoundRect(RectF(form.dx - l, form.dy - a, form.dx + l, form.dy + a), c, c, Path.Direction.CW) }, Path.Op.UNION)
+        }, cross)
+        // Buttons and sticks are domes lit from above, one gradient each, moved to where it is needed.
+        key = RadialGradient(-0.1f, -0.7f, 1.7f, intArrayOf(0xFF4B484B.toInt(), 0xFF29272A.toInt(), 0xFF171618.toInt()), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        cap = RadialGradient(0f, -0.75f, 1.7f, intArrayOf(0xFF5A575A.toInt(), 0xFF312F32.toInt(), 0xFF151416.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        shoulder = LinearGradient(0f, Y(-4f), 0f, Y(11f), 0xFF3B383B.toInt(), 0xFF141315.toInt(), Shader.TileMode.CLAMP)
+        round = SweepGradient(0f, 0f, intArrayOf(0, 0, -1, 0, 0, -1, 0, 0), floatArrayOf(0f, 0.03f, 0.105f, 0.18f, 0.53f, 0.605f, 0.68f, 1f))
+        lights.shader = round
+        lights.strokeWidth = 0.55f * s
+        letter.typeface = Look.bold
+        shell = paintShell()
+        invalidate()
     }
 
-    override fun onDraw(canvas: Canvas) = render(canvas)
+    /** The shell with everything on it that never moves: seams, wells, the touchpad. */
+    private fun paintShell(): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+        fun blur(u: Float) = BlurMaskFilter((u * s).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
 
-    /** Draws the controller as it is now. Moves nothing. */
-    fun render(c: Canvas) {
-        val p = pad
-        if (p == null) { ghost(c); return }
+        // Lit from above, falling away toward the grips.
+        p.shader = LinearGradient(0f, Y(6f), 0f, Y(70f), intArrayOf(0xFF343134.toInt(), 0xFF252326.toInt(), 0xFF171618.toInt(), 0xFF0E0D0F.toInt()), floatArrayOf(0f, 0.32f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        c.drawPath(body, p)
+        c.save()
+        c.clipPath(body)
+        // The broad light on the face.
+        p.shader = RadialGradient(0f, 0f, 1f, intArrayOf(0x30FFF6F2, 0x10FFF6F2, 0), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+            .apply { setLocalMatrix(Matrix().apply { setScale(52f * s, 26f * s); postTranslate(X(50f), Y(12f)) }) }
+        c.drawPaint(p)
+        p.shader = null
+        // Its edge is round: the top turns into the light and the foot out of it.
+        p.style = Paint.Style.STROKE
+        p.maskFilter = blur(1.5f)
+        p.strokeWidth = 2.4f * s
+        p.shader = LinearGradient(0f, Y(6f), 0f, Y(46f), 0x52FFF4F0, 0x00FFF4F0, Shader.TileMode.CLAMP)
+        c.drawPath(body, p)
+        p.maskFilter = blur(3f)
+        p.strokeWidth = 6f * s
+        p.shader = LinearGradient(0f, Y(26f), 0f, Y(66f), 0x00000000, 0xB0000000.toInt(), Shader.TileMode.CLAMP)
+        c.drawPath(body, p)
+        p.shader = null; p.maskFilter = null; p.style = Paint.Style.FILL
 
-        trigger(c, tl, shownLt)
-        trigger(c, tr, shownRt)
-        bumper(c, bl, level[ILB])
-        bumper(c, br, level[IRB])
+        if (form.touchpad) {
+            val pad = Path().apply {
+                moveTo(X(34.5f), Y(7f)); lineTo(X(65.5f), Y(7f)); lineTo(X(63.6f), Y(26f))
+                quadTo(X(63.2f), Y(29f), X(60f), Y(29f)); lineTo(X(40f), Y(29f)); quadTo(X(36.8f), Y(29f), X(36.4f), Y(26f)); close()
+            }
+            p.color = 0x73000000; p.maskFilter = blur(0.7f); c.drawPath(pad, p); p.maskFilter = null
+            p.shader = LinearGradient(0f, Y(7f), 0f, Y(29f), 0xFF383538.toInt(), 0xFF242225.toInt(), Shader.TileMode.CLAMP)
+            c.drawPath(pad, p); p.shader = null
+        }
 
-        c.drawPath(body, shell)
-        // The light's reflection on the shell: a broad soft patch that slides as the
-        // controller turns under the light.
-        val hw = 46f * s; val hh = 20f * s
-        val hx = X(50f - lightX * 20f); val hy = Y(14f - lightY * 6f)
-        shineM.setScale(2 * hw / Soft.white.width, 2 * hh / Soft.white.height)
-        shineM.postTranslate(hx - hw, hy - hh)
-        shine.shader.setLocalMatrix(shineM)
-        shine.alpha = 46
-        c.drawPath(body, shine)
-        c.drawPath(body, rim)
+        // A dish round each stick and the cross, then the well the stick stands in.
+        fun dish(u: Float, v: Float, rad: Float) {
+            p.shader = RadialGradient(X(u), Y(v), rad * s, intArrayOf(0x66000000, 0x4D000000, 0x00000000), floatArrayOf(0f, 0.78f, 1f), Shader.TileMode.CLAMP)
+            c.drawCircle(X(u), Y(v), rad * s, p)
+            p.shader = null
+        }
+        fun well(u: Float, v: Float) {
+            dish(u, v, WELL * 1.32f)
+            // The far lip catches the light.
+            p.color = 0x2EFFF4F0; p.maskFilter = blur(0.35f)
+            c.drawCircle(X(u), Y(v) + 0.45f * s, WELL * s, p)
+            p.maskFilter = null
+            p.shader = LinearGradient(0f, Y(v - WELL), 0f, Y(v + WELL), 0xFF030303.toInt(), 0xFF131214.toInt(), Shader.TileMode.CLAMP)
+            c.drawCircle(X(u), Y(v), WELL * s, p)
+            p.shader = null
+        }
+        well(form.lsx, form.lsy); well(form.rsx, form.rsy)
+        dish(form.dx, form.dy, 10f)
+        // Keys sit in the shell, not on it.
+        p.color = 0x99000000.toInt(); p.maskFilter = blur(0.6f)
+        for ((u, v) in listOf(form.fx to form.fy - FACE, form.fx - FACE to form.fy, form.fx + FACE to form.fy, form.fx to form.fy + FACE)) c.drawCircle(X(u), Y(v) + 0.3f * s, 4f * s, p)
+        p.maskFilter = null
+        c.restore()
+        return bmp
+    }
 
-        stick(c, LSX, LSY, shownLx, shownLy, level[ILS])
-        stick(c, RSX, RSY, shownRx, shownRy, level[IRS])
-        dpadDraw(c)
+    override fun onDraw(c: Canvas) {
+        val shell = shell ?: return
+        val on = there.value.coerceIn(0f, 1f)
+        val layer = if (on < 0.999f) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * (0.34f + 0.66f * on)).toInt()) else 0
+
+        trigger(c, tl, lt); trigger(c, tr, rt)
+        bumper(c, bl, level[ILB]); bumper(c, br, level[IRB])
+        c.drawBitmap(shell, 0f, 0f, picture)
+
+        crossDraw(c)
         face(c)
-        small(c, 43f, 25f, level[IVIEW], false)
-        small(c, 57f, 25f, level[IMENU], true)
-        guide(c, 50f, 16f, level[IGUIDE])
+        val side = 50f - (form.viewX - 50f)
+        small(c, form.viewX, form.viewY, level[IVIEW], false)
+        small(c, side, form.viewY, level[IMENU], true)
+        home(c)
+        stick(c, form.lsx, form.lsy, lx, ly, level[ILS])
+        stick(c, form.rsx, form.rsy, rx, ry, level[IRS])
+
+        // Two lights at opposite corners of the edge, fading out along it.
+        val a = shine.value * on
+        if (a > 0.01f) {
+            place.setRotate(-128f + 360f * run.value - turnY * 14f)
+            place.postScale(1f, 0.62f)
+            place.postTranslate(X(50f), Y(36f))
+            round?.setLocalMatrix(place)
+            lights.alpha = (150 * a).toInt().coerceIn(0, 255)
+            c.drawPath(body, lights)
+        }
+        if (on < 0.999f) c.restoreToCount(layer)
     }
 
     // Parts.
 
+    private val lit = 0xFFF4F4F4.toInt()
+    private fun ink(k: Float) = Look.mix(0xFFA6A3A5.toInt(), Look.ink, k)
+
+    /** A round key: a dark dome that turns white and sinks as [k] goes to 1. */
     private fun dome(c: Canvas, cx: Float, cy: Float, rad: Float, k: Float, base: Shader?) {
-        // Light from inside when pressed: a soft spill on the shell around the key.
-        if (k > 0.01f) {
-            val g = rad * 2.6f
-            glow.alpha = (k * 110).toInt()
-            r.set(cx - g, cy - g, cx + g, cy + g)
-            c.drawBitmap(Soft.white, null, r, glow)
-        }
-        // Pressed keys sink a little.
-        val rr = rad * (1f - 0.05f * k)
-        shaderM.setScale(rr, rr); shaderM.postTranslate(cx, cy)
-        base?.setLocalMatrix(shaderM)
+        val rr = rad * (1f - 0.07f * k)
+        place.setScale(rr, rr); place.postTranslate(cx, cy)
+        base?.setLocalMatrix(place)
         fill.shader = base
         fill.alpha = 255
         c.drawCircle(cx, cy, rr, fill)
-        if (k > 0.01f) {
-            keyDown?.setLocalMatrix(shaderM)
-            fill.shader = keyDown
-            fill.alpha = (k * 255).toInt()
-            c.drawCircle(cx, cy, rr, fill)
-            fill.alpha = 255
-        }
         fill.shader = null
-        // A thin dark seam where the key meets the shell.
-        stroke.shader = null
-        stroke.color = 0x99000000.toInt()
-        stroke.strokeWidth = 0.35f * s
-        c.drawCircle(cx, cy, rr + 0.2f * s, stroke)
+        if (k > 0.004f) { fill.color = Look.alpha(lit, k); c.drawCircle(cx, cy, rr, fill) }
     }
 
-    private fun ink(k: Float) = Look.mix(0xFF8E8E93.toInt(), 0xFF1C1C1E.toInt(), k)
-
-    private fun text(c: Canvas, str: String, cx: Float, cy: Float, size: Float, color: Int) {
-        label.textSize = size * s
-        label.color = color
-        c.drawText(str, cx, cy + label.textSize * 0.36f, label)
-    }
-
+    /** Fills from its foot as it is pulled, and gives way a little. */
     private fun trigger(c: Canvas, path: Path, v: Float) {
-        fill.shader = null
-        fill.color = Look.mix(0xFF1A1A1C.toInt(), 0xFFE8E8EA.toInt(), v)
+        c.save()
+        c.translate(0f, 1.3f * s * v)
+        fill.shader = shoulder; fill.alpha = 255
         c.drawPath(path, fill)
-        rim.alpha = 255
-        c.drawPath(path, rim)
+        fill.shader = null
+        if (v > 0f) {
+            fill.color = lit
+            c.clipRect(0f, Y(4.5f - 9f * v), width.toFloat(), height.toFloat())
+            c.drawPath(path, fill)
+        }
+        c.restore()
     }
 
     private fun bumper(c: Canvas, path: Path, k: Float) {
-        fill.shader = null
-        fill.color = Look.mix(0xFF26262A.toInt(), 0xFFF2F2F4.toInt(), k)
+        c.save()
+        c.translate(0f, 0.7f * s * k)
+        // A dark seam between it and the trigger behind.
+        line.shader = null; line.color = 0xFF020202.toInt(); line.strokeWidth = 0.9f * s
+        c.drawPath(path, line)
+        fill.shader = shoulder; fill.alpha = 255
         c.drawPath(path, fill)
-        c.drawPath(path, rim)
+        fill.shader = null
+        if (k > 0.004f) { fill.color = Look.alpha(lit, k); c.drawPath(path, fill) }
+        c.restore()
     }
 
     private fun stick(c: Canvas, u: Float, v: Float, x: Float, y: Float, k: Float) {
-        val cx = X(u); val cy = Y(v)
-        val wr = 7.8f * s
-        shaderM.setScale(wr, wr); shaderM.postTranslate(cx, cy)
-        well?.setLocalMatrix(shaderM)
-        fill.shader = well
-        c.drawCircle(cx, cy, wr, fill)
+        // It stands up out of the shell, so it also moves against it as the controller turns.
+        val travel = 3.1f * s
+        val px = X(u) + x * travel + turnY * 0.8f * s; val py = Y(v) + y * travel - turnX * 0.8f * s
+        val cr = CAP * s
         fill.shader = null
-        stroke.color = 0x14FFFFFF
-        stroke.strokeWidth = 0.3f * s
-        c.drawCircle(cx, cy, wr, stroke)
-        // The cap leans the way it's pushed: it moves, and its shadow stays behind.
-        val travel = 2.9f * s
-        val px = cx + x * travel; val py = cy + y * travel
-        val cr = 5.3f * s
-        fill.color = 0x8C000000.toInt()
-        c.drawCircle(cx + x * travel * 0.4f, cy + y * travel * 0.4f + 0.9f * s, cr, fill)
+        fill.color = 0x73000000
+        c.drawCircle(px - x * travel * 0.45f, py - y * travel * 0.45f + 1.3f * s, cr * 1.04f, fill)
         dome(c, px, py, cr, k, cap)
-        // The dished top: a soft ring inside the edge.
-        stroke.color = Look.alpha(if (k > 0.5f) 0xFF000000.toInt() else 0xFFFFFFFF.toInt(), 0.10f)
-        stroke.strokeWidth = 0.5f * s
-        c.drawCircle(px, py, cr * 0.66f, stroke)
+        // The dished top.
+        fill.color = Look.alpha(if (k > 0.5f) 0xFF000000.toInt() else 0xFF050505.toInt(), if (k > 0.5f) 0.10f else 0.34f)
+        c.drawCircle(px, py + 0.1f * s, cr * 0.72f, fill)
     }
 
-    private fun dpadDraw(c: Canvas) {
-        shaderM.setScale(6f * s, 6f * s); shaderM.postTranslate(X(DPX), Y(DPY))
-        key?.setLocalMatrix(shaderM)
-        fill.shader = key
-        c.drawPath(dpad, fill)
+    private fun crossDraw(c: Canvas) {
+        val cx = X(form.dx); val cy = Y(form.dy)
+        place.setScale(7f * s, 7f * s); place.postTranslate(cx, cy)
+        key?.setLocalMatrix(place)
+        fill.shader = key; fill.alpha = 255
+        c.drawPath(cross, fill)
         fill.shader = null
-        stroke.color = 0x99000000.toInt(); stroke.strokeWidth = 0.35f * s
-        c.drawPath(dpad, stroke)
-        val a = 2.1f; val l = 5.6f
-        fun arm(i: Int, l0: Float, t0: Float, r0: Float, b0: Float, gx: Float, gy: Float, dir: Int) {
-            val k = level[i]
-            if (k > 0.01f) {
-                val g = 5f * s
-                glow.alpha = (k * 100).toInt()
-                r.set(X(gx) - g, Y(gy) - g, X(gx) + g, Y(gy) + g)
-                c.drawBitmap(Soft.white, null, r, glow)
-                fill.color = Look.alpha(0xFFF2F2F4.toInt(), k)
-                r.set(X(l0), Y(t0), X(r0), Y(b0))
-                c.drawRoundRect(r, 0.9f * s, 0.9f * s, fill)
-            }
-            fill.color = ink(k)
-            glyph.reset()
-            val q = 0.9f * s
-            val x = X(gx); val y = Y(gy)
-            when (dir) {
-                0 -> { glyph.moveTo(x, y - q); glyph.lineTo(x + q, y + q * 0.55f); glyph.lineTo(x - q, y + q * 0.55f) }
-                1 -> { glyph.moveTo(x, y + q); glyph.lineTo(x + q, y - q * 0.55f); glyph.lineTo(x - q, y - q * 0.55f) }
-                2 -> { glyph.moveTo(x - q, y); glyph.lineTo(x + q * 0.55f, y - q); glyph.lineTo(x + q * 0.55f, y + q) }
-                else -> { glyph.moveTo(x + q, y); glyph.lineTo(x - q * 0.55f, y - q); glyph.lineTo(x - q * 0.55f, y + q) }
-            }
-            glyph.close()
-            c.drawPath(glyph, fill)
+        arm(c, cx, cy, 0f, level[IUP]); arm(c, cx, cy, 90f, level[IRIGHT]); arm(c, cx, cy, 180f, level[IDOWN]); arm(c, cx, cy, 270f, level[ILEFT])
+    }
+
+    private fun arm(c: Canvas, cx: Float, cy: Float, angle: Float, k: Float) {
+        c.save()
+        c.rotate(angle, cx, cy)
+        if (k > 0.004f) {
+            fill.color = Look.alpha(lit, k)
+            r.set(cx - 2.45f * s, cy - 6.5f * s, cx + 2.45f * s, cy - 1.7f * s)
+            c.drawRoundRect(r, s, s, fill)
         }
-        arm(IUP, DPX - a, DPY - l, DPX + a, DPY - a, DPX, DPY - l * 0.62f, 0)
-        arm(IDOWN, DPX - a, DPY + a, DPX + a, DPY + l, DPX, DPY + l * 0.62f, 1)
-        arm(ILEFT, DPX - l, DPY - a, DPX - a, DPY + a, DPX - l * 0.62f, DPY, 2)
-        arm(IRIGHT, DPX + a, DPY - a, DPX + l, DPY + a, DPX + l * 0.62f, DPY, 3)
+        fill.color = ink(k)
+        val q = 0.85f * s; val y = cy - 4.4f * s
+        glyph.rewind(); glyph.moveTo(cx, y - q * 0.8f); glyph.lineTo(cx + q, y + q * 0.7f); glyph.lineTo(cx - q, y + q * 0.7f); glyph.close()
+        c.drawPath(glyph, fill)
+        c.restore()
     }
 
     private fun face(c: Canvas) {
-        val rad = 3.4f * s
-        val ps = playStation
-        fun key(i: Int, gu: Float, gv: Float, letter: String) {
-            val k = level[i]
-            val cx = X(gu); val cy = Y(gv)
-            dome(c, cx, cy, rad, k, key)
-            val col = ink(k)
-            if (!ps) { text(c, letter, cx, cy, 2.9f, col); return }
-            val g = 1.35f * s
-            stroke.color = col
-            stroke.strokeWidth = 0.42f * s
-            when (i) {
-                IY -> { glyph.reset(); glyph.moveTo(cx, cy - g * 1.05f); glyph.lineTo(cx + g, cy + g * 0.75f); glyph.lineTo(cx - g, cy + g * 0.75f); glyph.close(); c.drawPath(glyph, stroke) }
-                IB -> c.drawCircle(cx, cy, g, stroke)
-                IA -> { c.drawLine(cx - g, cy - g, cx + g, cy + g, stroke); c.drawLine(cx - g, cy + g, cx + g, cy - g, stroke) }
-                else -> c.drawRect(cx - g * 0.9f, cy - g * 0.9f, cx + g * 0.9f, cy + g * 0.9f, stroke)
-            }
+        one(c, IY, 0f, -FACE, "Y"); one(c, IX, -FACE, 0f, "X"); one(c, IB, FACE, 0f, "B"); one(c, IA, 0f, FACE, "A")
+    }
+
+    private fun one(c: Canvas, i: Int, du: Float, dv: Float, name: String) {
+        val k = level[i]
+        val cx = X(form.fx + du); val cy = Y(form.fy + dv)
+        dome(c, cx, cy, 3.7f * s, k, key)
+        val color = ink(k)
+        if (!form.touchpad) {
+            letter.textSize = 3.5f * s
+            letter.color = color
+            c.drawText(name, cx, cy + letter.textSize * 0.36f, letter)
+            return
         }
-        key(IY, FX, FY - FD, "Y")
-        key(IX, FX - FD, FY, "X")
-        key(IB, FX + FD, FY, "B")
-        key(IA, FX, FY + FD, "A")
+        val g = 1.35f * s
+        line.shader = null; line.color = color; line.strokeWidth = 0.5f * s
+        when (i) {
+            IY -> { glyph.rewind(); glyph.moveTo(cx, cy - g * 1.05f); glyph.lineTo(cx + g, cy + g * 0.72f); glyph.lineTo(cx - g, cy + g * 0.72f); glyph.close(); c.drawPath(glyph, line) }
+            IB -> c.drawCircle(cx, cy, g, line)
+            IA -> { c.drawLine(cx - g * 0.85f, cy - g * 0.85f, cx + g * 0.85f, cy + g * 0.85f, line); c.drawLine(cx - g * 0.85f, cy + g * 0.85f, cx + g * 0.85f, cy - g * 0.85f, line) }
+            else -> c.drawRect(cx - g * 0.85f, cy - g * 0.85f, cx + g * 0.85f, cy + g * 0.85f, line)
+        }
     }
 
     private fun small(c: Canvas, u: Float, v: Float, k: Float, menu: Boolean) {
         val cx = X(u); val cy = Y(v)
-        dome(c, cx, cy, 1.9f * s, k, key)
-        stroke.color = ink(k)
-        stroke.strokeWidth = 0.3f * s
-        val g = 0.75f * s
-        if (menu) {
-            for (j in -1..1) c.drawLine(cx - g, cy + j * g * 0.7f, cx + g, cy + j * g * 0.7f, stroke)
-        } else {
-            c.drawRect(cx - g, cy - g, cx + g * 0.3f, cy + g * 0.3f, stroke)
-            c.drawRect(cx - g * 0.3f, cy - g * 0.3f, cx + g, cy + g, stroke)
+        if (form.touchpad) {
+            // Two slim keys beside the touchpad.
+            r.set(cx - 0.85f * s, cy - 2f * s, cx + 0.85f * s, cy + 2f * s)
+            fill.shader = null
+            fill.color = Look.mix(0xFF4A474A.toInt(), lit, k)
+            c.drawRoundRect(r, 0.85f * s, 0.85f * s, fill)
+            return
+        }
+        dome(c, cx, cy, 2.1f * s, k, key)
+        line.shader = null; line.color = ink(k); line.strokeWidth = 0.36f * s
+        val g = 0.85f * s
+        if (menu) for (j in -1..1) c.drawLine(cx - g, cy + j * g * 0.72f, cx + g, cy + j * g * 0.72f, line)
+        else {
+            r.set(cx - g, cy - g * 0.9f, cx + g * 0.35f, cy + g * 0.25f); c.drawRoundRect(r, 0.2f * s, 0.2f * s, line)
+            r.set(cx - g * 0.35f, cy - g * 0.25f, cx + g, cy + g * 0.9f); c.drawRoundRect(r, 0.2f * s, 0.2f * s, line)
         }
     }
 
-    private fun guide(c: Canvas, u: Float, v: Float, k: Float) {
-        val cx = X(u); val cy = Y(v)
-        dome(c, cx, cy, 3.2f * s, k, key)
+    private fun home(c: Canvas) {
+        val k = level[IGUIDE]
+        val cx = X(form.homeX); val cy = Y(form.homeY)
+        dome(c, cx, cy, (if (form.touchpad) 2.2f else 3.3f) * s, k, key)
         // Kumori's mark: a small cloud.
         fill.shader = null
         fill.color = ink(k)
-        val g = 0.95f * s
+        val g = (if (form.touchpad) 0.62f else 0.95f) * s
         c.drawCircle(cx - 0.9f * g, cy + 0.3f * g, 0.9f * g, fill)
         c.drawCircle(cx + 0.2f * g, cy - 0.3f * g, 1.2f * g, fill)
         c.drawCircle(cx + 1.2f * g, cy + 0.4f * g, 0.75f * g, fill)
         r.set(cx - 1.8f * g, cy + 0.2f * g, cx + 1.95f * g, cy + 1.15f * g)
         c.drawRoundRect(r, 0.5f * g, 0.5f * g, fill)
-    }
-
-    /** The shell alone, barely there, for when nothing is connected. */
-    private fun ghost(c: Canvas) {
-        fill.shader = null
-        fill.color = 0x0DFFFFFF
-        c.drawPath(body, fill)
-        rim.alpha = 140
-        c.drawPath(body, rim)
-        rim.alpha = 255
-        stroke.color = 0x14FFFFFF
-        stroke.strokeWidth = 0.35f * s
-        c.drawCircle(X(LSX), Y(LSY), 7.8f * s, stroke)
-        c.drawCircle(X(RSX), Y(RSY), 7.8f * s, stroke)
-        c.drawPath(dpad, stroke)
-        for (i in 0..3) {
-            val u = if (i == 0) FX - FD else if (i == 1) FX + FD else FX
-            val v = if (i == 2) FY - FD else if (i == 3) FY + FD else FY
-            c.drawCircle(X(u), Y(v), 3.4f * s, stroke)
-        }
-        c.drawCircle(X(50f), Y(16f), 3.2f * s, stroke)
     }
 }

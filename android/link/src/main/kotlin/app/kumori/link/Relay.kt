@@ -15,12 +15,7 @@ import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-
-/** One controller's state, copied on the main thread and sent from the relay thread. */
-data class Snapshot(
-    val slot: Int, val buttons: Int, val lt: Int, val rt: Int,
-    val lx: Int, val ly: Int, val rx: Int, val ry: Int, val flags: Int,
-)
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Sends controller state to one Apple TV over UDP. The Apple TV finds this box over Bonjour,
@@ -36,10 +31,6 @@ class Relay(private val context: Context) {
         const val BYE = 6; const val RUMBLE = 7
         const val FLAG_PAUSED = 1; const val FLAG_GONE = 2
         private const val SUBSCRIBER_TIMEOUT_MS = 5000L
-        /** How long a change is sent again, and how often. */
-        private const val REPEAT_FOR_MS = 150L
-        private const val REPEAT_EVERY_MS = 20L
-        private const val FULL_EVERY_MS = 500L
         private const val PING_EVERY_MS = 1000L
         private const val PUBLISH_EVERY_MS = 500L
         /** The longest device model INFO carries, in bytes. */
@@ -68,37 +59,39 @@ class Relay(private val context: Context) {
         val sent: Long = 0, val sentPerSecond: Int = 0, val port: Int = PORT, val lost: Int = 0,
         /** The name Bonjour gave this box. Android adds a number when the name is already taken. */
         val announced: String? = null,
+        /** The Apple TV that was here until it went quiet. Null once it said goodbye, or before the first. */
+        val missing: String? = null,
+        /** Announcing this box has failed more than once, so no Apple TV can find it. */
+        val hidden: Boolean = false,
     )
 
-    private val thread = HandlerThread("relay", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
+    private val thread = HandlerThread("relay", Process.THREAD_PRIORITY_URGENT_AUDIO).apply { start() }
     private val handler = Handler(thread.looper)
     private lateinit var socket: DatagramSocket
     private var multicast: WifiManager.MulticastLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private val wifiLocks = ArrayList<WifiManager.WifiLock>()
     private var nsd: NsdManager? = null
     private var registration: NsdManager.RegistrationListener? = null
     private var announced: String? = null
     private var announceTries = 0
 
-    // Everything from here to [stats] belongs to the relay thread.
+    /**
+     * What to send. It counts from the clock, not from 0: an app closed without a goodbye and
+     * opened again at once would count below what the Apple TV last took, and every packet would
+     * look old to it.
+     */
+    private val box = Outbox(SystemClock.elapsedRealtime().toInt())
+
+    // Everything from here to [stats] belongs to the relay thread, but for [listening].
+    @Volatile private var listening = false
     private var subscriber: SocketAddress? = null
     private var subscriberName: String? = null
     private var session = 0
     /** Apple TVs another one took over from. They keep saying HELLO, which must not take it back. */
     private val replaced = HashSet<Int>()
+    private var missing: String? = null
     private var lastHeard = 0L
-    /**
-     * Starts from the clock, not from 0. An app closed without a goodbye and opened again at once
-     * would count below what the Apple TV last took, and every packet would look old to it.
-     */
-    private var seq = SystemClock.elapsedRealtime().toInt()
-    private val latest = arrayOfNulls<Snapshot>(4)
-    /** Controllers that just left, repeated like any other change in case the packet is lost. */
-    private val leaving = arrayOfNulls<Snapshot>(4)
-    private val changedAt = LongArray(4)
-    private var lastFull = 0L
     private var lastPing = 0L
-    private var tickAt = 0L
     private var sent = 0L
     private var rateFrom = 0L
     private var rateSent = 0L
@@ -116,7 +109,7 @@ class Relay(private val context: Context) {
     @Volatile var onStats: ((Stats) -> Unit)? = null
     @Volatile var onRumble: ((slot: Int, low: Int, high: Int, ms: Int) -> Unit)? = null
 
-    private val out = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+    private val out = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
     private val datagram = DatagramPacket(out.array(), 0)
 
     /** The UDP port in use, once [start] has returned. */
@@ -133,7 +126,7 @@ class Relay(private val context: Context) {
         runCatching { socket.trafficClass = 0xB8 }
         LogBook.add("net", "listening on UDP ${socket.localPort}")
         stats = Stats(port = socket.localPort)
-        Thread(::receive, "relay-rx").apply { priority = Thread.MAX_PRIORITY; isDaemon = true; start() }
+        Thread(::receive, "relay-rx").apply { isDaemon = true; start() }
 
         val wifi = runCatching { context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager }.getOrNull()
         runCatching {
@@ -142,13 +135,22 @@ class Relay(private val context: Context) {
         // Keeps Wi-Fi out of power save while relaying. In power save the radio sleeps between
         // beacons and a button press can wait 100 ms or more to leave the box. Held only while
         // an Apple TV is listening.
-        runCatching {
-            @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            wifiLock = wifi?.createWifiLock(mode, "kumori-link-latency")?.apply { setReferenceCounted(false) }
+        // The low latency one only counts while the screen is on and Link is in front, and not every
+        // Wi-Fi chip has it, so the older one is held beside it.
+        @Suppress("DEPRECATION")
+        val modes = if (Build.VERSION.SDK_INT >= 29) listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF) else listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+        for (mode in modes) runCatching {
+            wifi?.createWifiLock(mode, "kumori-link-$mode")?.let { it.setReferenceCounted(false); wifiLocks += it }
         }.onFailure { LogBook.add("net", "no Wi-Fi lock: ${it.message}") }
-        handler.post { register(deviceName) }
+        name = deviceName
+        handler.post(announce)
     }
+
+    private var name = ""
+    private val announce = Runnable { register(name) }
+
+    /** The network is back or Link is in front again: no need to sit out the wait for the next try. */
+    fun announceNow() { handler.post { if (announceTries > 0 && registration == null) { handler.removeCallbacks(announce); register(name) } } }
 
     fun stop() {
         onStats = null
@@ -157,10 +159,11 @@ class Relay(private val context: Context) {
         handler.post {
             subscriber?.let { packet(BYE); flush(it) }
             subscriber = null
+            listening = false
             runCatching { registration?.let { nsd?.unregisterService(it) } }
             registration = null
             runCatching { multicast?.release() }
-            runCatching { wifiLock?.release() }
+            radio(false)
             runCatching { socket.close() }
             // The relay thread is this object's own. A new Relay starts a new one.
             thread.quitSafely()
@@ -186,7 +189,7 @@ class Relay(private val context: Context) {
             }
             override fun onRegistrationFailed(s: NsdServiceInfo, code: Int) {
                 LogBook.add("net", "Bonjour: announce failed, code $code")
-                handler.post { registration = null; registerLater(name) }
+                handler.post { registration = null; registerLater() }
             }
             override fun onServiceUnregistered(s: NsdServiceInfo) = LogBook.add("net", "Bonjour: withdrawn")
             override fun onUnregistrationFailed(s: NsdServiceInfo, code: Int) = LogBook.add("net", "Bonjour: withdraw failed, code $code")
@@ -198,76 +201,38 @@ class Relay(private val context: Context) {
         } catch (e: Exception) {
             LogBook.add("net", "Bonjour unavailable: ${e.message}")
             registration = null
-            registerLater(name)
+            registerLater()
         }
     }
 
     /** Without the announcement no Apple TV can find this box, so keep trying, less often each time. */
-    private fun registerLater(name: String) {
+    private fun registerLater() {
         announceTries++
-        handler.postDelayed({ register(name) }, (2000L shl minOf(announceTries, 5)).coerceAtMost(60_000L))
+        publish()
+        handler.postDelayed(announce, (2000L shl minOf(announceTries, 5)).coerceAtMost(60_000L))
     }
 
-    /** The newest state per slot, handed from the main thread to the relay thread. */
-    private val pending = arrayOfNulls<Snapshot>(4)
-    private val pendingSet = BooleanArray(4)
-    private var flushPosted = false
+    private val flushPosted = AtomicBoolean()
 
     /**
-     * Called on the main thread with every change. Sent at once on the relay thread.
-     *
-     * Only the newest state per slot is kept and sent. Each call used to carry its own snapshot
-     * to the front of the relay queue, and front-of-queue posts run newest first: when a burst
-     * queued up (a release right after the last move), the older "still moving" state ran last,
-     * became the state resent every half second, and the stick kept moving after release.
+     * Called with every state of a controller, on whichever thread read it. Whatever is new goes
+     * out at once on the relay thread. Only the newest state is kept (see [Outbox]).
      */
-    fun update(s: Snapshot) {
-        val post = synchronized(pending) {
-            pending[s.slot] = s
-            pendingSet[s.slot] = true
-            !flushPosted.also { flushPosted = true }
+    fun update(slot: Int, buttons: Int, lt: Int, rt: Int, lx: Int, ly: Int, rx: Int, ry: Int, flags: Int) {
+        val look = box.put(slot, buttons, lt, rt, lx, ly, rx, ry, flags, SystemClock.elapsedRealtimeNanos())
+        if (look && listening && flushPosted.compareAndSet(false, true)) handler.postAtFrontOfQueue(flushNow)
+    }
+
+    private val flushNow = Runnable { flushPosted.set(false); sendDue(); schedule() }
+
+    private fun sendDue() {
+        val to = subscriber ?: return
+        val now = SystemClock.elapsedRealtimeNanos()
+        while (true) {
+            packet(STATE)
+            if (!box.take(now, now / 1000, out)) return
+            flush(to)
         }
-        if (post) handler.postAtFrontOfQueue(flushPending)
-    }
-
-    private val flushPending = Runnable {
-        synchronized(pending) { flushPosted = false }
-        val now = SystemClock.uptimeMillis()
-        for (slot in 0..3) {
-            val s = synchronized(pending) {
-                if (!pendingSet[slot]) null else { pendingSet[slot] = false; pending[slot] }
-            } ?: continue
-            val gone = s.flags and FLAG_GONE != 0
-            latest[slot] = if (gone) null else s
-            leaving[slot] = if (gone) s else null
-            changedAt[slot] = now
-            subscriber?.let { send(s, it) }
-        }
-        // Only ever brings the next tick forward: moving it back with every change would keep
-        // it from running at all while a stick moves.
-        if (subscriber != null && tickAt - now > REPEAT_EVERY_MS) schedule(REPEAT_EVERY_MS)
-    }
-
-    private fun connectedMask(): Int {
-        var m = 0
-        for (i in 0..3) if (latest[i] != null) m = m or (1 shl i)
-        return m
-    }
-
-    private fun send(s: Snapshot, to: SocketAddress) {
-        packet(STATE)
-        out.putInt(++seq)
-        out.putLong(SystemClock.elapsedRealtimeNanos() / 1000)
-        out.put(s.slot.toByte())
-        out.put(connectedMask().toByte())
-        out.put(s.flags.toByte())
-        out.put(0)
-        out.putShort(s.buttons.toShort())
-        out.put(s.lt.toByte())
-        out.put(s.rt.toByte())
-        out.putShort(s.lx.toShort()); out.putShort(s.ly.toShort())
-        out.putShort(s.rx.toShort()); out.putShort(s.ry.toShort())
-        flush(to)
     }
 
     private fun packet(type: Int) {
@@ -295,50 +260,43 @@ class Relay(private val context: Context) {
 
     // The clock. It runs only while an Apple TV is listening.
 
-    private fun schedule(delay: Long) {
-        tickAt = SystemClock.uptimeMillis() + delay
+    private fun schedule() {
+        if (subscriber == null) return
+        val now = SystemClock.uptimeMillis()
+        val state = (box.due() - SystemClock.elapsedRealtimeNanos() + 999_999) / 1_000_000
+        val delay = minOf(state, lastPing + PING_EVERY_MS - now, lastPublish + PUBLISH_EVERY_MS - now)
         handler.removeCallbacks(tick)
-        handler.postDelayed(tick, delay)
+        handler.postDelayed(tick, delay.coerceAtLeast(1))
     }
 
-    /**
-     * Anything that changed in the last 150 ms goes out again every 20 ms, so one lost packet
-     * costs at most 20 ms. Twice a second everything goes out, so the Apple TV knows we're here.
-     * With nothing changing, the clock sleeps until the next of those is due.
-     */
     private val tick = object : Runnable {
         override fun run() {
             val to = subscriber ?: return
             val now = SystemClock.uptimeMillis()
             if (now - lastHeard > SUBSCRIBER_TIMEOUT_MS) {
                 LogBook.add("net", "${subscriberName ?: "Apple TV"} went quiet, waiting for it")
+                missing = subscriberName ?: "Apple TV"
                 release()
                 return
             }
-            val full = now - lastFull >= FULL_EVERY_MS
-            if (full) lastFull = now
-            var repeating = false
-            for (i in 0..3) {
-                val fresh = now - changedAt[i] < REPEAT_FOR_MS
-                if (!fresh) leaving[i] = null
-                val s = latest[i] ?: leaving[i] ?: continue
-                if (fresh) repeating = true
-                if (full || fresh) send(s, to)
-            }
+            sendDue()
             if (now - lastPing >= PING_EVERY_MS) { lastPing = now; ping(to) }
             if (now - lastPublish >= PUBLISH_EVERY_MS) publish()
-            val next = minOf(lastFull + FULL_EVERY_MS, lastPing + PING_EVERY_MS) - now
-            schedule(if (repeating) REPEAT_EVERY_MS else next.coerceIn(REPEAT_EVERY_MS, FULL_EVERY_MS))
+            schedule()
         }
     }
 
+    /** Keeps Wi-Fi out of power save, or lets it go. */
+    private fun radio(awake: Boolean) = wifiLocks.forEach { runCatching { if (awake) it.acquire() else it.release() } }
+
     /** No Apple TV is listening any more. Nothing it started may keep going. */
     private fun release() {
+        listening = false
         subscriber = null
         subscriberName = null
         replaced.clear()
         handler.removeCallbacks(tick)
-        runCatching { wifiLock?.release() }
+        radio(false)
         for (slot in 0..3) onRumble?.invoke(slot, 0, 0, 0)
         perSecond = 0
         publish()
@@ -366,7 +324,7 @@ class Relay(private val context: Context) {
         }
         val s = Stats(
             subscriber != null, subscriberName, rtt.lastOrNull(), rtt.minOrNull(), rtt.maxOrNull(),
-            sent, perSecond, stats.port, lostPings, announced,
+            sent, perSecond, stats.port, lostPings, announced, missing, announceTries > 1,
         )
         if (s != stats) {
             stats = s
@@ -377,6 +335,7 @@ class Relay(private val context: Context) {
     fun stats() = stats
 
     private fun receive() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
         val buf = ByteArray(512)
         val p = DatagramPacket(buf, buf.size)
         while (!socket.isClosed) {
@@ -435,6 +394,7 @@ class Relay(private val context: Context) {
             }
             BYE -> if (from == subscriber) {
                 LogBook.add("net", "${subscriberName ?: "Apple TV"} said goodbye")
+                missing = null
                 release()
             }
             RUMBLE -> if (from == subscriber && b.remaining() >= 6) {
@@ -470,25 +430,24 @@ class Relay(private val context: Context) {
             rateFrom = now; rateSent = sent; perSecond = 0
             lastPing = 0L
         }
-        if (current == null) runCatching { wifiLock?.acquire() }
+        if (current == null) radio(true)
+        missing = null
         subscriber = from
         subscriberName = name
         session = id
         lastHeard = now
         packet(INFO)
         out.putInt(id)
-        out.put(connectedMask().toByte())
+        out.put(box.mask.toByte())
         out.putShort(LogServer.PORT.toShort())
         text(Build.MODEL)
         text(BuildConfig.VERSION_NAME)
         flush(from)
         // Bring the Apple TV up to date at once.
-        for (i in 0..3) latest[i]?.let { send(it, from) }
-        if (fresh) {
-            lastFull = now
-            publish()
-            schedule(REPEAT_EVERY_MS)
-        }
+        val at = SystemClock.elapsedRealtimeNanos()
+        if (fresh) { box.begin(at); listening = true; publish() } else box.everything(at)
+        sendDue()
+        schedule()
     }
 
     private fun text(s: String) {
