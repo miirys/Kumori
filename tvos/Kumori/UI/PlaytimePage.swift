@@ -29,6 +29,9 @@ struct PlaytimePage: View {
             Section {
                 PlaytimeSummary(figures: figures(sessions), top: Array(totals.prefix(3)))
             }
+            // Always there, so that Select on the category has somewhere to go, and focus stays
+            // where it is when the history arrives.
+            Section { tabs }.settingsBare()
             if totals.isEmpty {
                 Section {
                     Text(app.playHistoryChecked ? "No playtime yet" : "Loading your play history\u{2026}")
@@ -36,7 +39,6 @@ struct PlaytimePage: View {
                         .frame(minHeight: SettingsMetrics.rowHeight)
                 }
             } else {
-                Section { tabs }.settingsBare()
                 Section {
                     // The next page of the list takes the place of the last one, and what is
                     // below makes room.

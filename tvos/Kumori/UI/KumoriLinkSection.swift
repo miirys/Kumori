@@ -4,7 +4,7 @@ import SwiftUI
 /// then see whether it's connected.
 struct KumoriLinkSection: View {
     @ObservedObject private var link = KumoriLink.shared
-    /// Forget and Use replace the rows they sit in. Focus is handed to the row that takes
+    /// Forget and Connect replace the rows they sit in. Focus is handed to the row that takes
     /// their place, rather than left to fall out of the page.
     @FocusState private var focused: String?
     @State private var asking = false
