@@ -38,6 +38,9 @@ public struct NvstSeatTermination: Equatable, Sendable {
     /// Whether the cloud session survives this notification and can be resumed.
     public var isSessionPause: Bool { result == Self.sessionPauseResult }
 
+    /// Whether another client connected to the session, or the account signed in somewhere else.
+    public var isTakenOver: Bool { result == 0x8003_001e || result == 0x8003_0016 }
+
     /// One log-line description: the named result, plus the payload size that produced it.
     public var summary: String { "\(NvstResultCode.describe(result)) len=\(payload.count)" }
 }

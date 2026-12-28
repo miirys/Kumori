@@ -162,6 +162,18 @@ public final class NvstVideoReceiver: @unchecked Sendable {
     /// The newest packet seen, so a jump past it names exactly the packets that were skipped.
     private var highestIndex: UInt64?
     private var nack = NvstNackTracker()
+    /// Where the newest blocks lie among the packets, and the repair packets that went missing
+    /// from one whose picture data is all here. Those are passed over, not waited for.
+    private struct BlockSpan {
+        let frameIndex: UInt32, block: UInt8
+        let start: UInt64, sources: UInt64, count: UInt64
+    }
+    private var spans: [BlockSpan] = []
+    private var needless: Set<UInt64> = []
+    /// The last packet of the newest frame, once its own packets have said how many it has, and
+    /// when the last of them came.
+    private var frameEnd: UInt64?
+    private var lastArrivalAt: UInt64 = 0
     private var boundSSRC: UInt32?
     private var srtcpIndex: UInt32 = 0
     private var reportFailures: UInt64 = 0
@@ -236,7 +248,12 @@ public final class NvstVideoReceiver: @unchecked Sendable {
         firstBuffered = nil
         nextIndex = nil
         highestIndex = nil
+        frameEnd = nil
+        spans.removeAll()
+        needless.removeAll()
+        let roundTrip = nack.roundTripNanoseconds
         nack = NvstNackTracker()
+        nack.roundTripNanoseconds = roundTrip
         reassembler.reset()
     }
 
@@ -354,10 +371,9 @@ public final class NvstVideoReceiver: @unchecked Sendable {
             // The first arrival is the datagram itself; any others were rebuilt from it by FEC.
             ordered += pushReorder(index: arrival.index, packet: arrival.packet, isFromWire: offset == 0, now: now, events: &events)
         }
-        if !nack.isEmpty {
-            let due = nack.takeDue(now: now)
-            if !due.isEmpty { events.append(.retransmissionWanted(due.map { UInt16(truncatingIfNeeded: $0) })) }
-        }
+        noteShapeLocked(packet, index: extendedIndex, now: now)
+        ordered += passOverNeedlessLocked()
+        askLocked(now: now, events: &events)
         stageNanoseconds.reorder += DispatchTime.now().uptimeNanoseconds - assembleStart
         for candidate in ordered {
             reassembleLocked(candidate, events: &events)
@@ -369,6 +385,89 @@ public final class NvstVideoReceiver: @unchecked Sendable {
         stats.receiverReportFailures = reportFailures
         stats.lastReceiverReportFailure = lastReportFailure
         return events
+    }
+
+    /// Whether something may have to be asked for before the next packet comes by itself.
+    public func isWaiting(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isEndMissingLocked || (!nack.isEmpty && nack.willAsk(now: now))
+    }
+
+    /// Asks for what is due without waiting for a packet to bring it up. Between two frames
+    /// nothing else would for most of a frame's time.
+    public func poll(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> [NvstReceiveEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        // With the end of a frame lost, nothing shows it before the next one begins. The packets
+        // that did come say how many there are.
+        if isEndMissingLocked, let highest = highestIndex, let end = frameEnd, now >= lastArrivalAt + Self.endGraceNanoseconds {
+            if let last = spans.last, fecRecovery.isWhole(frameIndex: last.frameIndex, block: last.block) {
+                // Only repair packets, for a picture that needs none.
+                frameEnd = nil
+            } else if end - highest <= UInt64(NvstNackTracker.maximumPending) {
+                nack.noteMissing((highest + 1)...end, now: lastArrivalAt)
+                nack.notePassed(end)
+                highestIndex = end
+            } else {
+                frameEnd = nil
+            }
+        }
+        var events: [NvstReceiveEvent] = []
+        askLocked(now: now, events: &events)
+        stats.nack = nack.counters
+        return events
+    }
+
+    /// How long the line has to be quiet before the rest of a frame counts as missing. The packets
+    /// of one frame come close together.
+    static let endGraceNanoseconds: UInt64 = 5_000_000
+
+    private var isEndMissingLocked: Bool {
+        guard let frameEnd, let highestIndex else { return false }
+        return highestIndex < frameEnd
+    }
+
+    private func askLocked(now: UInt64, events: inout [NvstReceiveEvent]) {
+        guard !nack.isEmpty else { return }
+        let due = nack.takeDue(now: now)
+        if !due.isEmpty { events.append(.retransmissionWanted(due.map { UInt16(truncatingIfNeeded: $0) })) }
+    }
+
+    /// Where a packet lies in its block: what is behind it for good, and where its frame ends.
+    private func noteShapeLocked(_ packet: NvstRtpVideoPacket, index: UInt64, now: UInt64) {
+        lastArrivalAt = now
+        let sources = UInt64(packet.fecSourcePackets), place = UInt64(packet.fecIndex)
+        guard packet.fecPercentage > 0, sources > 0 else { return }
+        let count = sources + (sources * UInt64(packet.fecPercentage) + 99) / 100
+        guard place < count, index >= place else { return }
+        if !spans.contains(where: { $0.frameIndex == packet.frameIndex && $0.block == packet.fecCurrentBlock }) {
+            spans.append(BlockSpan(frameIndex: packet.frameIndex, block: packet.fecCurrentBlock, start: index - place, sources: sources, count: count))
+            if spans.count > 3 { spans.removeFirst() }
+        }
+        if place == count - 1 { nack.notePassed(index) } else if index > place { nack.notePassed(index - place - 1) }
+        if packet.fecCurrentBlock == packet.fecLastBlock, index == highestIndex { frameEnd = index - place + count - 1 }
+    }
+
+    /// A lost repair packet holds nothing up once its block is whole. Returns what waited behind it.
+    private func passOverNeedlessLocked() -> [NvstRtpVideoPacket] {
+        guard !nack.isEmpty, let nextIndex else { return [] }
+        for span in spans where span.start + span.count > nextIndex {
+            let lost = (span.start + span.sources ..< span.start + span.count).filter { $0 >= nextIndex && nack.isPending($0) }
+            guard !lost.isEmpty, fecRecovery.isWhole(frameIndex: span.frameIndex, block: span.block) else { continue }
+            for index in lost {
+                nack.forget(index)
+                needless.insert(index)
+            }
+        }
+        guard needless.contains(nextIndex) else { return [] }
+        let ready = drainReorder()
+        if reorder.isEmpty {
+            firstBuffered = nil
+        } else {
+            firstBuffered = reorder.min { $0.key < $1.key }.map { ($0.key, $0.value.frameIndex) }
+        }
+        return ready
     }
 
     /// Binds the receiver to the first SSRC it sees and rejects anything else. Returns the drop
@@ -671,7 +770,7 @@ public final class NvstVideoReceiver: @unchecked Sendable {
         }
         if index > expected { stats.outOfOrderPackets += 1 }
         if let highest = highestIndex, index <= highest {
-            if !nack.isEmpty { nack.noteArrived(index, wasResent: isFromWire) }
+            if !nack.isEmpty { nack.noteArrived(index, wasResent: isFromWire, now: now) }
         } else {
             // Everything between the newest packet so far and this one was skipped. The tracker
             // asks for it once a short reorder grace passes (most skips are only reordering): the
@@ -709,17 +808,14 @@ public final class NvstVideoReceiver: @unchecked Sendable {
                 // the same way on a later packet.
                 recordRecovery(first: expected, last: behindGap.index - 1, events: &events)
                 nack.abandon(through: behindGap.index - 1)
+                needless = needless.filter { $0 >= behindGap.index }
                 nextIndex = behindGap.index
             }
         }
         reorder[index] = packet
         stats.maxReorderDepth = max(stats.maxReorderDepth, UInt32(clamping: reorder.count))
 
-        var ready: [NvstRtpVideoPacket] = []
-        while let cursor = nextIndex, let next = reorder.removeValue(forKey: cursor) {
-            ready.append(next)
-            nextIndex = cursor + 1
-        }
+        let ready = drainReorder()
         if reorder.isEmpty {
             firstBuffered = nil
         } else if !ready.isEmpty {
@@ -727,6 +823,21 @@ public final class NvstVideoReceiver: @unchecked Sendable {
             firstBuffered = reorder.min { $0.key < $1.key }.map { ($0.key, $0.value.frameIndex) }
         } else if index < firstBuffered?.index ?? .max {
             firstBuffered = (index, packet.frameIndex)
+        }
+        return ready
+    }
+
+    /// Takes out what is next in line, over packets nobody needs.
+    private func drainReorder() -> [NvstRtpVideoPacket] {
+        var ready: [NvstRtpVideoPacket] = []
+        while let cursor = nextIndex {
+            if let next = reorder.removeValue(forKey: cursor) {
+                ready.append(next)
+                needless.remove(cursor)
+            } else if needless.remove(cursor) == nil {
+                break
+            }
+            nextIndex = cursor + 1
         }
         return ready
     }

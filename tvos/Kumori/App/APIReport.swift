@@ -247,9 +247,13 @@ struct APIReport {
             // The store picked on a game's page, by game id.
             "storeChoice": settings.storeChoice,
             "dlss": [
-                "model": settings.dlssModel.label, "quality": settings.dlssQuality.label,
-                "rayReconstruction": settings.dlssRays, "frameGeneration": settings.dlssFrames.label,
+                "model": settings.dlssModel.label, "quality": settings.dlssQuality.label, "inputResolution": settings.dlssScale,
+                "rayReconstruction": settings.dlssRays.label,
+                "frameGenerationModel": settings.dlssFramesModel.label, "frameGeneration": settings.dlssFrames.label,
             ],
+            "streamMode": settings.streamName.label,
+            "hudSharpness": settings.finerHud,
+            "reflex": settings.reflex,
             "route4k": settings.route4k.map(\.rawValue) ?? "none",
             "dynamicBackground": settings.dynamicBackground,
             "failedRoutes4k": settings.failedRoutes.map(\.rawValue).sorted(),

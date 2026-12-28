@@ -87,7 +87,7 @@ The request body is built in `Cloudmatch.swift` for WebRTC and adapted in `Nativ
 - Whether the game is owned on its store. Unowned games must say false.
 - Audio: `requestedAudioFormat` 0 for stereo, 2 for 5.1, 3 for 7.1, with the channel count in `surroundAudioInfo`.
 - `enablePersistingInGameSettings` follows Save Game Settings, on by default, on every route. NVIDIA's own app calls it "Save my in-game settings". Off, each session starts with the settings NVIDIA recommends for the game.
-- DLSS overrides (model, quality, ray reconstruction, frame generation) only on a new session and only when something is overridden. A resumed session keeps what it started with.
+- DLSS overrides (model, quality, ray reconstruction, frame generation) only on a new session and only when something is overridden. A resumed session keeps what it started with. The grant comes back in `finalizedStreamingFeatures`, and what the game does with it in the rig's `DlssState` message. The multipliers of the plan are in the subscription's `SUPPORTED_DLSS_FG_MULTIPLIERS`.
 - The native request uses the PC app's user agent (`NativeRequest.userAgent`).
 
 Session status: 1 is setting up or queued, 2 is ready, 3 is streaming. Once a seat is ready, talk to that rig's own address, not the load balancer.

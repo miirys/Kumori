@@ -56,6 +56,7 @@ struct StreamRowStyle: ButtonStyle {
     private struct Row: View {
         let configuration: ButtonStyleConfiguration
         let style: StreamRowStyle
+        @Environment(\.tvPlatterGlides) private var glides
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
         @Environment(\.tvReduceMotion) private var reduced
@@ -70,9 +71,10 @@ struct StreamRowStyle: ButtonStyle {
                 .minimumScaleFactor(0.7)
                 .padding(.horizontal, style.alignment == .center ? 14 : 24)
                 .frame(maxWidth: .infinity, minHeight: style.height, alignment: style.alignment)
-                .background { StreamPlatter(on: focused, chosen: style.chosen) }
+                .background { StreamPlatter(on: focused && !glides, chosen: style.chosen) }
                 .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .scaleEffect(lifted ? (configuration.isPressed ? 1 : 1.025) : 1)
+                .tvPlatterRow(focused, radius: 20, pressed: configuration.isPressed)
                 .zIndex(focused ? 1 : 0)
                 .opacity(enabled ? 1 : 0.38)
                 .animation(reduced ? TVMotion.reducedFade : TVMotion.lift, value: focused)
@@ -142,6 +144,7 @@ struct StreamSlider: View {
     /// One press to the left (-1) or to the right (1).
     let step: (Int) -> Void
     @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.tvPlatterGlides) private var glides
 
     private var focused: Bool { focus.wrappedValue == id }
 
@@ -161,9 +164,10 @@ struct StreamSlider: View {
         .foregroundStyle(focused ? TVColor.ink : TVColor.primary)
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
-        .background { StreamPlatter(on: focused) }
+        .background { StreamPlatter(on: focused && !glides) }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .scaleEffect(focused && !reduced ? 1.025 : 1)
+        .tvPlatterRow(focused, radius: 20)
         .zIndex(focused ? 1 : 0)
         .animation(reduced ? TVMotion.reducedFade : TVMotion.lift, value: focused)
         .focusable()

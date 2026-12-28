@@ -15,8 +15,12 @@ final class NativeEngine {
     /// The rig ended the stream itself, with what to say. `paused` when the session is still
     /// there to go back to.
     var onTerminated: (_ message: String, _ paused: Bool) -> Void = { _, _ in }
+    /// Another device has the session now.
+    var onTaken: () -> Void = {}
     /// The rig said how many seconds the session has left.
     var onTimeLeft: (Int) -> Void = { _ in }
+    /// What the game does with the DLSS settings that were asked for.
+    var onDlssState: (DlssState) -> Void = { _ in }
     /// The game's rumble for a player slot: heavy and light motor 0...1, held for seconds.
     var onRumble: (_ slot: Int, _ low: Double, _ high: Double, _ seconds: Double) -> Void = { _, _, _, _ in }
     /// The rig takes input now: what the controllers hold should be sent.
@@ -86,7 +90,8 @@ final class NativeEngine {
             onDiagnostic: { line in Self.logger.notice("nvst: \(Self.redact(line), privacy: .public)") },
             onRumble: { [weak self] events in Task { @MainActor in self?.rumbled(events) } },
             onInputReady: { [weak self] in Task { @MainActor in self?.inputReady() } },
-            onTimeLeft: { [weak self] seconds in Task { @MainActor in self?.timeLeft(seconds) } })
+            onTimeLeft: { [weak self] seconds in Task { @MainActor in self?.timeLeft(seconds) } },
+            onDlssState: { [weak self] state in Task { @MainActor in self?.dlss(state) } })
         self.stream = stream
         let (queue, orders) = AsyncStream.makeStream(of: Order.self)
         self.orders = orders
@@ -224,6 +229,7 @@ final class NativeEngine {
         stats.packetsReceived = Int(clamping: s.packets)
         stats.packetsLost = Int(clamping: s.lost)
         stats.packetsResent = s.resendRequests.map { Int(clamping: $0) }
+        stats.packetsHeldUp = Int(clamping: s.heldUp ?? 0)
         stats.framesFailed = s.failed.map { Int(clamping: $0) }
         stats.jitterMs = s.jitterMilliseconds
         stats.transport = "Native (NVST)"
@@ -269,7 +275,9 @@ final class NativeEngine {
         guard !closed else { return }
         let line = "native ended by the rig: \(String(describing: event))"
         Self.logger.notice("\(line, privacy: .public)")
-        if event.isSessionPause {
+        if event.isTakenOver {
+            onTaken()
+        } else if event.isSessionPause {
             onTerminated("The rig paused the stream. Your game is still open, so try again to go back to it.", true)
         } else {
             onTerminated("The rig ended the stream.", false)
@@ -280,6 +288,12 @@ final class NativeEngine {
         guard !closed else { return }
         Self.logger.notice("native session limit: \(seconds, privacy: .public) s left")
         onTimeLeft(seconds)
+    }
+
+    private func dlss(_ state: DlssState) {
+        guard !closed else { return }
+        Self.logger.notice("native DLSS, by the rig: \(String(describing: state), privacy: .public)")
+        onDlssState(state)
     }
 
     // MARK: Words

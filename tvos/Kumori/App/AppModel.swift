@@ -436,7 +436,7 @@ final class AppModel: ObservableObject {
         async let lib = Nvidia.library(token: token, vpcId: info.vpcId)
         async let rails = try? await Nvidia.shelves(token: token, vpcId: info.vpcId)
         async let plan = Self.membership(token: token, userId: user, vpcId: info.vpcId)
-        async let running: Void = refreshSessions()
+        async let running = refreshSessions()
         let games = try await lib
         let railsNow = await rails
         guard mine == epoch else { return }
@@ -460,7 +460,7 @@ final class AppModel: ObservableObject {
         var seen = Set(opening)
         TVImageCache.shared.warm(later.filter { seen.insert($0).inserted })
         let m = await plan
-        await running
+        _ = await running
         guard mine == epoch else { return }
         if let m {
             if membership != m { membership = m }
@@ -554,18 +554,22 @@ final class AppModel: ObservableObject {
         if libraryAt.timeIntervalSinceNow < -1800 { await refreshLibrary() }
     }
 
-    func refreshSessions() async {
+    /// True when the server answered.
+    @discardableResult
+    func refreshSessions() async -> Bool {
         #if DEBUG
-        if fixtureMode { return }
+        if fixtureMode { return false }
         #endif
         let mine = epoch
-        guard let token = try? await serviceToken() else { return }
+        guard let token = try? await serviceToken() else { return false }
         if let list = try? await Nvidia.activeSessions(streamingBase: streamingBase, token: token, deviceId: deviceId), mine == epoch {
             listed = list
             // Once the server stops listing a session that was ended, there is nothing to hide.
             ended.formIntersection(list.map(\.sessionId))
             showSessions()
+            return true
         }
+        return false
     }
 
     /// Only when it changed: every screen of games watches this model, and a list handed over

@@ -49,6 +49,10 @@ struct CloudSession {
     /// True when width, height and fps are the rig's own `monitorSettings`. False when they are
     /// only the echo of what was asked for, which says nothing about what will be streamed.
     var modeFromServer = false
+    /// What it got of the DLSS settings that were asked for.
+    var dlss = DlssGrant()
+    /// The service lets the rig spend more on the game's own signs and text.
+    var finerHud = false
 
     var ready: Bool { status == 2 || status == 3 }
 }
@@ -95,39 +99,14 @@ struct LaunchRequest {
     var accountLinked = true
     var route = Route.web
     var dlss = DlssOverrides()
+    /// A clearer HUD, which only the native stream can carry.
+    var finerHud = false
+    var reflex = true
     /// Audio channels to ask the native stream for: 2, 6 or 8.
     var audioChannels = 2
     /// Whether what is changed in the game's own settings is there again next time. Off, a
     /// session starts with what NVIDIA recommends for the game.
     var saveSettings = true
-}
-
-/// DLSS settings the cloud rig forces on a game, with the numbers the official client sends.
-/// Zero leaves a setting to the game. Models: 1 is NVIDIA's recommended one, 12 to 14 are
-/// presets K, L and M. Quality: 1 Performance, 2 Balanced, 3 Quality, 4 Ultra Performance, 5 DLAA.
-struct DlssOverrides {
-    var srModel = 0
-    var srMode = 0
-    var rrModel = 0
-    var fgModel = 0
-    /// 3 to 6 turns on dynamic frame generation up to that many frames. 0 leaves it off.
-    var fgMultiplier = 0
-
-    /// Nothing is overridden: the request then carries no overrides at all.
-    var isDefault: Bool { srModel == 0 && rrModel == 0 && fgModel == 0 }
-
-    var json: [String: Any] {
-        // A model left to the game leaves its mode to the game as well.
-        let mode = srModel == 0 ? 0 : srMode
-        let scale = [1: 50, 2: 58, 3: 67, 4: 33][mode] ?? 100
-        let dynamic = fgModel != 0 && (3...6).contains(fgMultiplier)
-        var o: [String: Any] = [
-            "srMode": mode, "srModel": srModel, "srScale": scale, "rrModel": rrModel,
-            "fgMode": dynamic ? 1 : 0, "fgModel": fgModel,
-        ]
-        if dynamic { o["fgMultiplier"] = fgMultiplier }
-        return o
-    }
 }
 
 /// The GeForce NOW session service: start a game on a cloud rig, follow it through the queue,
@@ -457,7 +436,8 @@ final class Cloudmatch {
     private func body(_ r: LaunchRequest, claim: Bool) -> [String: Any] {
         let request = webBody(r, claim: claim)
         guard r.route == .native else { return request }
-        return NativeRequest.transform(request, width: r.width, height: r.height, fps: r.fps, audioChannels: r.audioChannels, claim: claim)
+        return NativeRequest.transform(request, width: r.width, height: r.height, fps: r.fps, audioChannels: r.audioChannels,
+                                       reflex: r.reflex, finerHud: r.finerHud, claim: claim)
     }
 
     private func webBody(_ r: LaunchRequest, claim: Bool) -> [String: Any] {
@@ -473,7 +453,7 @@ final class Cloudmatch {
             "displayData": desktopShape ? null as Any : [String: Any]() as Any, "hdr10PlusGamingData": null,
         ]
         var features: [String: Any] = [
-            "reflex": desktopShape && r.fps >= 120, "bitDepth": r.bitDepth >= 10 ? 10 : 0, "cloudGsync": false, "enabledL4S": false,
+            "reflex": desktopShape && r.reflex && r.fps >= 120, "bitDepth": r.bitDepth >= 10 ? 10 : 0, "cloudGsync": false, "enabledL4S": false,
             "supportedHidDevices": 0, "profile": 0, "fallbackToLogicalResolution": false, "chromaFormat": 0,
             "prefilterMode": 0, "prefilterSharpness": 0, "prefilterNoiseReduction": 0, "hudStreamingMode": 0,
         ]
@@ -581,6 +561,7 @@ final class Cloudmatch {
         let monitor = s["monitorSettings"][0].isObject ? s["monitorSettings"][0] : s["sessionRequestData"]["clientRequestMonitorSettings"][0]
         func positive(_ v: Int?) -> Int? { (v ?? 0) > 0 ? v : nil }
         let queue = [s, s["seatSetupInfo"], s["sessionProgress"], s["progressInfo"]].compactMap { positive($0["queuePosition"].int) }.first
+        let final = s["finalizedStreamingFeatures"], dlss = final["dlssOverrides"]
         return CloudSession(
             id: s["sessionId"].string ?? "",
             status: s["status"].int ?? 0,
@@ -613,7 +594,9 @@ final class Cloudmatch {
             nativeEndpoints: NvstRtspEndpoints.collect(connections: s["connectionInfo"].raw as? [[String: Any]] ?? [],
                                                        fallbackHost: serverIp ?? s["sessionControlInfo"]["ip"].firstString,
                                                        allowsAssumedControlPort: false),
-            modeFromServer: s["monitorSettings"][0].isObject
+            modeFromServer: s["monitorSettings"][0].isObject,
+            dlss: DlssGrant(srModel: dlss["srModel"].int ?? 0, rrModel: dlss["rrModel"].int ?? 0, fgModel: dlss["fgModel"].int ?? 0),
+            finerHud: final["hudStreamingMode"].int == 1
         )
     }
 
