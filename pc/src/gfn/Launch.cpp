@@ -227,6 +227,8 @@ QString sessionMessage(int code, int http, const QString& unified)
     case 51: case 58: case 59: case 60: return u"All rigs nearby are busy. Try again in a moment."_s;
     case 54: case 55: return u"GeForce NOW has paused new sessions in your region. Try again later."_s;
     case 62: return u"The queue is full right now. Try again later."_s;
+    case 79: return u"The queue moved on because an ad wasn\u2019t watched in time. Start the game again to rejoin it."_s;
+    case 80: return u"You left the queue while an ad was playing."_s;
     case 69: return u"You left the queue."_s;
     default: break;
     }

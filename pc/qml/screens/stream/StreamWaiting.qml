@@ -105,6 +105,7 @@ FocusScope {
         readonly property real shown: words.there
         readonly property point edge: Qt.point(-300 + lead.value * (width + 900), -600 + trail.value * (width + 900))
     }
+    StreamAd { x: words.x; width: words.width; anchors.bottom: words.top; anchors.bottomMargin: Theme.group; under: shade; strength: words.there * words.away }
     Column {
         id: words
         x: Theme.safeX

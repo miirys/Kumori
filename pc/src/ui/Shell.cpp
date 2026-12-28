@@ -238,6 +238,7 @@ void Shell::attach(QQuickWindow* window)
     });
     connect(window, &QWindow::visibilityChanged, this, &Shell::checkView);
     checkView();
+    m_player.ads()->seen = [this] { return m_window && m_window->isExposed() && m_window->isVisible() && m_window->visibility() != QWindow::Minimized; };
     connect(window, &QQuickWindow::afterAnimating, this, [this] {
         if (m_return.on) m_return.moves = Frames::shared().state() == QAbstractAnimation::Running;
     });

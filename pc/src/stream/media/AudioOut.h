@@ -18,6 +18,9 @@ struct OpusMSDecoder;
 
 namespace kumori {
 
+// The sound system, set up once for all that plays something.
+bool audioReady();
+
 // How the rig's Opus streams make up the speakers.
 struct AudioLayout {
     int channels = 2, streams = 1, coupled = 1;

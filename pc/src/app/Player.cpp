@@ -50,7 +50,7 @@ static void askDesktop(int process, int thread, int nice)
 #endif
 
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
-    : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>())
+    : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>()), m_ads(new AdBreak(settings, this))
 {
 #ifdef Q_OS_LINUX
     askToHurry = askDesktop;
@@ -89,6 +89,8 @@ void Player::setPhase(Phase p, const QString& message, int queue, int setupMs)
     m_message = message;
     m_queue = queue;
     if (p != Phase::Ended) m_failed = m_takenOver = false;
+    // Quiet and gone before the page is told, as the game may be next on it.
+    if (p != Phase::Queued && p != Phase::Starting) m_ads->stop();
     emit phaseChanged();
 }
 
@@ -274,6 +276,7 @@ void Player::begin(const Game& g, Obtain obtain)
 {
     stopEngine();
     if (m_cloud) m_cloud->cancel();
+    m_ads->stop();
     if (m_game != g) {
         m_game = g;
         emit gameChanged();
@@ -316,7 +319,7 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
         detail = u"status %1, http %2"_s.arg(e.statusCode()).arg(e.code());
         // Only an answer from the session service says anything about how the rig was asked for.
         // With the network down, another way in is only a worse picture.
-        another = !e.ended();
+        another = !e.ended() && e.statusCode() != SessionError::BrowserAds;
         if (plan::refusal(e.statusCode()) && run == m_run) {
             m_notEntitled = true;
             words = plan::refused(m_app->plan(), m_app->tier(), m_plainRefused) + u" (Error %1)"_s.arg(e.statusCode());
@@ -486,17 +489,48 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
     throw last ? *last : SessionError(u"GeForce NOW couldn\u2019t start the game."_s);
 }
 
+// Plays what the queue asks for, and tells the service about it as it happens.
+void Player::followAds(const std::shared_ptr<Cloudmatch>& cm, int run, const CloudSession& s)
+{
+    m_ads->onReport = [this, cm, run, s] { reportAds(cm, run, s); };
+    m_ads->follow(s.ads);
+    if (m_ads->unsent()) reportAds(cm, run, s);
+}
+
+QCoro::Task<void> Player::reportAds(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s)
+{
+    if (m_adsBusy) co_return;
+    m_adsBusy = true;
+    while (run == m_run && m_ads->unsent()) {
+        const auto updates = m_ads->take();
+        bool sent = false;
+        try {
+            co_await cm->report(s, updates);
+            sent = true;
+        } catch (const ApiError& e) {
+            if (run == m_run) note(u"ad not reported"_s, u"http %1"_s.arg(e.code()));
+        } catch (const std::exception&) {
+        }
+        if (sent) continue;
+        // In the order they happened, the next time the queue is asked.
+        if (run == m_run) m_ads->giveBack(updates);
+        break;
+    }
+    m_adsBusy = false;
+}
+
 QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s)
 {
     int misses = 0, saidMs = 0;
     while (!s.ready()) {
         if (s.status < 1 || s.status > 3) throw SessionError(u"The session ended before it was ready."_s);
-        if (s.adsRequired) {
+        if (s.ads.required && s.ads.browserOnly) {
             // Left in the queue it would never start, and it would block every other launch.
             m_session = {};
             endForSure(s.id, cm, {s.controlBase});
-            throw SessionError(u"Your membership shows ads in the queue, which this app can\u2019t play. A paid membership skips them."_s);
+            throw SessionError(u"The ads in this queue only play in a web browser. Start the game at play.geforcenow.com, or try again here later."_s, SessionError::BrowserAds);
         }
+        followAds(cm, run, s);
         const int q = s.queuePosition;
         if (s.setupMs != saidMs) note(u"setting up"_s, u"%1 ms to go, by the service"_s.arg(saidMs = s.setupMs));
         if (q > 0) setPhase(Phase::Queued, {}, q);
@@ -514,6 +548,7 @@ QCoro::Task<CloudSession> Player::waitForSeat(std::shared_ptr<Cloudmatch> cm, in
         if (run != m_run) throw Cancelled();
         m_session = s;
     }
+    m_ads->stop();
     note(u"rig ready"_s, u"%1, %2"_s.arg(s.mode.valid() ? modeName(s.mode) : QString(), s.gpu));
     co_return s;
 }
@@ -563,6 +598,9 @@ void Player::resume(const ActiveSession& a, const Game& g, std::optional<Mode> i
             if (run != m_run) return;
             if (position > 0) setPhase(Phase::Queued, {}, position);
             else setPhase(Phase::Starting, u"Waiting for your session"_s);
+        };
+        cm->onWait = [this, run, to = std::weak_ptr(cm)](const CloudSession& s) {
+            if (const auto cm = to.lock(); cm && run == m_run && !s.ads.browserOnly) followAds(cm, run, s);
         };
         // One this computer started is claimed exactly as it was started. One from elsewhere keeps
         // the mode it runs at: a rig asked to come back at another can fail to. The safe retry asks

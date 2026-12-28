@@ -17,7 +17,7 @@ AudioLayout inSpeakerOrder(AudioLayout l)
     return l;
 }
 
-static bool audioReady()
+bool audioReady()
 {
     static std::mutex lock;
     static bool ready = false;

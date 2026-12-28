@@ -1,5 +1,6 @@
 // What NVIDIA says about an account, and what Kumori makes of it. Nothing here asks NVIDIA.
 
+#include "gfn/Ads.h"
 #include "gfn/Plan.h"
 
 #include <QTest>
@@ -90,6 +91,63 @@ private slots:
         QVERIFY(plan::refused(plan::State::Unknown, {}, true).contains(u"couldn\u2019t read"));
         QVERIFY(plan::refused(plan::State::Known, u"Free"_s, true).contains(u"won\u2019t help"));
         QVERIFY(!plan::refused(plan::State::Known, u"Free"_s, false).contains(u"won\u2019t help"));
+    }
+
+    void adsOfASession()
+    {
+        const auto ads = QueueAds::from(json("{'sessionAdsRequired':true,'adProvider':0,'opportunity':{'queuePaused':true,'gracePeriodSeconds':30},'sessionAds':["
+                                             "{'adId':'a','adState':5,'adLengthInSeconds':15},"
+                                             "{'adId':'b','adState':1,'adLengthInSeconds':20.5,'adMediaFiles':[{'encodingProfile':'webm','mediaFileUrl':'https://ads.example/b.webm'},"
+                                             "{'encodingProfile':'mp4deinterlaced720p','mediaFileUrl':'https://ads.example/b?x=1&y=2'}]},"
+                                             "{'adId':'c','adState':0,'adMediaFiles':[{'encodingProfile':'mp4deinterlaced720p','mediaFileUrl':'file:///etc/hostname'}]},"
+                                             "{'adState':1}]}"));
+        QVERIFY(ads.required && ads.paused && !ads.browserOnly);
+        QCOMPARE(ads.graceSeconds, 30);
+        QCOMPARE(ads.list.size(), 3);
+        QVERIFY(ads.list[0].over && !ads.list[1].over);
+        QCOMPARE(ads.list[1].media, u"https://ads.example/b?x=1&y=2"_s);
+        QCOMPARE(ads.list[1].seconds, 20.5);
+        QVERIFY(ads.list[2].media.isEmpty()); // only from the network, and only encrypted
+        QVERIFY(QueueAds::from(json("{'sessionProgress':{'isAdsRequired':true},'adProvider':1}")).browserOnly);
+        QVERIFY(!QueueAds::from(json("{}")).required);
+    }
+    void adWatchedToTheEnd()
+    {
+        AdWatch w;
+        w.offer({{u"a"_s, {}, 15, true}, {u"b"_s, {}, 15}, {u"c"_s, {}, 15}});
+        QCOMPARE(w.next()->id, u"b"_s);
+        QVERIFY(!w.finish({0, 100}) && !w.pause({0, 100}) && !w.resume({0, 100}));
+        QVERIFY(w.start(u"b"_s, {1000, 100}));
+        QVERIFY(!w.start(u"c"_s, {1000, 100})); // one at a time
+        QVERIFY(!w.next());
+        QVERIFY(w.pause({5000, 104}) && !w.pause({5000, 104}));
+        QVERIFY(!w.finish({6000, 105})); // not while it stands still
+        QVERIFY(w.resume({7000, 106}));
+        QVERIFY(w.finish({18000, 117}));
+        QCOMPARE(w.take(), (QList<AdUpdate>{{u"b"_s, AdUpdate::Start, 100, 0, 0}, {u"b"_s, AdUpdate::Pause, 104, 4000, 0}, {u"b"_s, AdUpdate::Resume, 106, 4000, 2000}, {u"b"_s, AdUpdate::Finish, 117, 15000, 2000}}));
+        QVERIFY(!w.waiting());
+        // Never twice, however long the service still lists it.
+        QCOMPARE(w.next()->id, u"c"_s);
+        QVERIFY(!w.start(u"b"_s, {19000, 118}) && !w.cancel(u"b"_s, {19000, 118}));
+    }
+    void adThatCannotBePlayed()
+    {
+        AdWatch w;
+        w.offer({{u"a"_s, {}, 15}});
+        QVERIFY(w.cancel(u"a"_s, {1000, 100}));
+        QVERIFY(!w.next());
+        auto lost = w.take();
+        QCOMPARE(lost, (QList<AdUpdate>{{u"a"_s, AdUpdate::Cancel, 100, 0, 0}}));
+        w.offer({{u"b"_s, {}, 15}});
+        QVERIFY(w.start(u"b"_s, {2000, 101}));
+        w.giveBack(lost);
+        const auto body = adBody(w.take());
+        QCOMPARE(body[u"action"_s].toInt(), 6);
+        const auto list = body[u"adUpdates"_s].toArray();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[0].toObject()[u"adAction"_s].toInt(), 5);
+        QCOMPARE(list[0].toObject()[u"watchedTimeInMs"_s].toInt(), 0);
+        QCOMPARE(list[1].toObject(), (QJsonObject{{u"adId"_s, u"b"_s}, {u"adAction"_s, 1}, {u"clientTimestamp"_s, 101}, {u"watchedTimeInMs"_s, 0}, {u"pausedTimeInMs"_s, 0}}));
     }
 };
 

@@ -52,7 +52,12 @@ static void showStream(kumori::Shell* shell, const QStringList& page)
     kumori::StreamStats s;
     s.width = page.contains(u"wide"_s) ? 3440 : 2560, s.height = 1440, s.targetFps = 120;
     if (state == u"queue") p->showFixture(Phase::Queued, {}, 14, g, {}, false);
-    else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
+    else if (state == u"ad") {
+        // The rest of the page's name is a film to play, such as tests/ad.mp4.
+        p->showFixture(Phase::Queued, {}, 14, g, {}, false);
+        QFile film(page.mid(2).join(u'/'));
+        if (film.open(QIODevice::ReadOnly)) p->ads()->play(u"ad"_s, film.readAll());
+    } else if (state == u"ended") p->showFixture(Phase::Ended, u"No input for 30 minutes"_s, 0, g, s, false);
     else if (state == u"failed") p->showFixture(Phase::Ended, u"The rig stopped answering. Check your network and try again."_s, 0, g, s, true);
     else if (state == u"taken") p->showFixture(Phase::Ended, u"The session was taken over by another device."_s, 0, g, s, true, true);
     else if (state == u"start") {

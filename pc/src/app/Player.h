@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/AdBreak.h"
 #include "app/AppModel.h"
 #include "app/StreamHealth.h"
 #include "pads/Pads.h"
@@ -27,6 +28,7 @@ class Player : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY phaseChanged)
     Q_PROPERTY(int queue READ queue NOTIFY phaseChanged)
     Q_PROPERTY(int setupMs READ setupMs NOTIFY phaseChanged)
+    Q_PROPERTY(kumori::AdBreak* ads READ ads CONSTANT) // the ads in a free plan's queue
     Q_PROPERTY(bool failed READ failed NOTIFY phaseChanged)
     Q_PROPERTY(bool holdsSession READ holdsSession NOTIFY phaseChanged)
     Q_PROPERTY(bool takenOver READ takenOver NOTIFY phaseChanged)
@@ -75,6 +77,7 @@ public:
     int queue() const { return m_queue; }
     // How long the service says a rig takes to set up: 0 when it does not say, and -1 while no rig is.
     int setupMs() const { return m_setupMs; }
+    AdBreak* ads() const { return m_ads; }
     bool failed() const { return m_failed; }
     bool holdsSession() const { return m_session.valid() || m_resumed; }
     // Another device has the game that was on here.
@@ -194,6 +197,8 @@ private:
     QCoro::Task<CloudSession> obtainFresh(std::shared_ptr<Cloudmatch> cm, int run, Game g);
     QCoro::Task<CloudSession> tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest base, QList<Mode> modes);
     QCoro::Task<CloudSession> waitForSeat(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s);
+    void followAds(const std::shared_ptr<Cloudmatch>& cm, int run, const CloudSession& s);
+    QCoro::Task<void> reportAds(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s);
     LaunchRequest claimRequest(const QString& appId, std::optional<Route> keep, std::optional<Mode> mode);
     void reconnect(const QString& step, std::optional<Mode> mode);
 
@@ -229,6 +234,8 @@ private:
     Pads* m_pads;
     QPointer<StreamInput> m_input;
     std::shared_ptr<PictureFeed> m_feed;
+    AdBreak* m_ads;
+    bool m_adsBusy = false; // something about them is on its way to the service
     int speakers() const;
     StreamEngine* m_engine = nullptr;
     QFuture<void> m_closing;
