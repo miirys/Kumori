@@ -27,7 +27,7 @@ UDP, little endian. Every packet starts with four bytes:
 |---|---|---|---|
 | 1 | HELLO | Apple TV → box | u32 session, u16 name length, UTF-8 name |
 | 2 | INFO | box → Apple TV | u32 session (echoed), u8 connected slot mask, u16 log page port, u16 + model, u16 + app version |
-| 3 | STATE | box → Apple TV | see below, 28 bytes |
+| 3 | STATE | box → Apple TV | see below, 28 bytes, 32 to 64 from Kumori Link 2.0 on |
 | 4 | PING | either way | u32 id, u64 sender time in µs |
 | 5 | PONG | either way | the PING body, unchanged |
 | 6 | BYE | either way | none |
@@ -47,15 +47,33 @@ STATE body:
 | 18 | 1 | left trigger 0–255 |
 | 19 | 1 | right trigger 0–255 |
 | 20 | 8 | i16 left x, left y, right x, right y, −32768…32767, up is positive |
+| 28 | 2 | number of this controller's last button change, wraps around |
+| 30 | 1 | n, how many earlier button states follow, 0–8 |
+| 31 | 1 | 0 |
+| 32 | 4 × n | the button states before this one, newest first: u16 buttons, u16 how many ms ago that state ended |
+
+The part from offset 28 on came with Kumori Link 2.0. The version in the header is still 1: Kumori
+on Apple TV before 2.0 reads the first 28 bytes and leaves the rest, and a box with an older Kumori
+Link sends 28 bytes and no more, so check the length before reading on.
+
+It is there for a press that was lost on the way. A receiver remembers the number of the last
+change it took for each slot. When the new number is k higher and k is more than 1, it missed k − 1
+states, and those are the first k − 1 in the list. A button that was down only in one of those was
+tapped, and one that is down before and after but up in between was let go and pressed again. Give
+each such state to the game for at least one frame (20 ms is enough) before the current one. When
+k − 1 is more than n, or the slot was not known before, take the current state and nothing else.
+States that ended more than 250 ms ago are not listed.
 
 ## Session
 
 1. The Apple TV sends HELLO to the box once a second for as long as it wants input. The box
    answers each with INFO, then sends the current state of every controller.
-2. The box sends STATE the moment anything changes, on a thread of its own, without waiting for
-   the next frame. It sends again anything that changed in the last 150 ms every 20 ms, so a
-   lost packet costs at most 20 ms, and everything every 500 ms. The "left" state of a
-   controller is sent the same way for 150 ms.
+2. The box sends STATE the moment a button changes, on a thread of its own. Sticks and triggers
+   go out at most every 4 ms, always as they are at that moment: a packet never waits behind an
+   older one, and there is no queue of positions. After a change the newest state is sent again
+   after 4, 10, 20, 40, 80 and 150 ms, so a lost packet is made up for by the next one, and
+   everything goes out every 500 ms. The "left" state of a controller is sent the same way. Button
+   changes that come faster than they can be sent each get a packet, in order.
 3. The receiver keeps the newest sequence per slot and drops anything older, except a sequence
    more than 1000 behind, which means the box restarted. The box starts counting from its
    uptime, so an app closed and opened again is never behind. Only the
