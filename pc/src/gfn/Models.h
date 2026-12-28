@@ -116,7 +116,8 @@ struct Membership {
     std::optional<double> hoursLeft;
     std::optional<double> hoursTotal; // this month's, with what was bought and carried over
     bool unlimited = false;
-    bool hdr = true; // unless the service says otherwise
+    // What may be changed about a stream and a game's DLSS.
+    bool hdr = false, scaling = false, rays = false, framing = false, finerHud = false, keepsSettings = false;
     bool operator==(const Membership&) const = default;
 };
 

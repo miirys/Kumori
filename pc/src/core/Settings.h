@@ -150,6 +150,7 @@ public:
     QString streamMode() const;
     QStringList streamProfiles() const { return value("streamProfiles").toMap().keys(); }
     void useStream(const QString& name, const QVariantMap& values);
+    Q_INVOKABLE QVariantMap profile(const QString& name) const { return value("streamProfiles").toMap().value(name).toMap(); }
     Q_INVOKABLE void useProfile(const QString& name);
     Q_INVOKABLE void saveProfile(const QString& name);
     Q_INVOKABLE void deleteProfile(const QString& name);

@@ -211,7 +211,7 @@ QString sessionMessage(int code, int http, const QString& unified)
     case 10: return u"GeForce NOW is getting too many requests. Wait a moment and try again."_s;
     case 13: return u"You\u2019ve used all the playtime in your membership."_s;
     case 14: case 15: case 16: case 17: case 37: case 38: return u"Your sign-in has expired. Sign in again to continue."_s;
-    case 18: case 68: return u"Your membership doesn\u2019t include this game or setting."_s;
+    case 18: case 68: return u"GeForce NOW says your membership doesn\u2019t include this."_s; // the player knows more, see plan::refused
     case 19: case 20: case 42: return u"This game isn\u2019t available to stream right now."_s;
     case 23: return u"Accept GeForce NOW\u2019s terms on nvidia.com first, then try again."_s;
     case 24: case 56: return u"GeForce NOW is under maintenance. Try again later."_s;

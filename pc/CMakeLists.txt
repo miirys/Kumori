@@ -201,6 +201,11 @@ if(BUILD_TESTING)
     target_include_directories(filters_test PRIVATE src)
     target_link_libraries(filters_test PRIVATE Qt6::Test Qt6::Gui Qt6::Qml Qt6::Network QCoro::Core QCoro::Network)
     add_test(NAME filters COMMAND filters_test)
+    # What a plan allows, and the other answers about an account.
+    add_executable(account_test tests/account_test.cpp src/core/Http.cpp src/gfn/Launch.cpp src/gfn/Models.cpp src/gfn/Models.h src/gfn/Nvidia.cpp src/gfn/Plan.cpp)
+    target_include_directories(account_test PRIVATE src)
+    target_link_libraries(account_test PRIVATE Qt6::Test Qt6::Qml Qt6::Network QCoro::Core QCoro::Network)
+    add_test(NAME account COMMAND account_test)
     add_executable(pointer_lab EXCLUDE_FROM_ALL tests/pointer_lab.cpp)
     target_link_libraries(pointer_lab PRIVATE kumori_input Qt6::Quick)
     # What the window makes of a decoded picture. It draws with the app's own files.

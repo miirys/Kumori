@@ -54,6 +54,12 @@ QList<Game> games()
     };
 }
 
+// As the service words it, with what isn't in the plan listed too.
+static const QByteArray freePlan = R"({"membershipTier":"FREE","remainingTimeInMinutes":2460,"totalTimeInMinutes":6000,"features":{
+    "resolutions":[{"widthInPixels":3840,"heightInPixels":2160,"framesPerSecond":120,"isEntitled":false},{"widthInPixels":2560,"heightInPixels":1440,"framesPerSecond":60,"isEntitled":false},
+                   {"widthInPixels":1920,"heightInPixels":1080,"framesPerSecond":60,"isEntitled":true},{"widthInPixels":1280,"heightInPixels":720,"framesPerSecond":60,"isEntitled":true}],
+    "features":[{"key":"HDR_ENABLED","textValue":"false"}]}})";
+
 static QList<Game> pick(std::initializer_list<const char*> ids)
 {
     QList<Game> out;
@@ -126,12 +132,17 @@ void AppModel::useFixtures(const QString& state)
     if (state == u"problem") m_problem = u"The connection timed out. Check your network and try again."_s;
     if (state != u"problem" && state != u"signin" && state != u"splash" && state != u"loading") {
         m_loaded = true;
-        Membership m;
-        m.tier = u"Ultimate"_s;
-        m.hoursLeft = 86;
-        m.hoursTotal = 115;
-        m_membership = m;
-        m_membershipAt = QDateTime::currentDateTimeUtc();
+        if (state == u"free") setPlan(plan::State::Known, plan::parse(J::parse(fixtures::freePlan)));
+        else if (state == u"noplan") setPlan(plan::State::None, {});
+        else if (state == u"unknownplan") setPlan(plan::State::Unknown, {}, true);
+        else {
+            Membership m;
+            m.tier = u"Ultimate"_s;
+            m.hoursLeft = 86;
+            m.hoursTotal = 115;
+            m.hdr = m.scaling = m.rays = m.framing = m.finerHud = m.keepsSettings = true;
+            setPlan(plan::State::Known, m);
+        }
         m_regions = {{u"EU Central"_s, u"https://eu-central.example"_s}, {u"EU West"_s, u"https://eu-west.example"_s}, {u"US East"_s, u"https://us-east.example"_s}, {u"US West"_s, u"https://us-west.example"_s}};
         if (state != u"empty") {
             const bool many = state == u"many";

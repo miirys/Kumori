@@ -4,6 +4,7 @@
 #include "core/Settings.h"
 #include "gfn/Models.h"
 #include "gfn/Nvidia.h"
+#include "gfn/Plan.h"
 #include "gfn/Playtime.h"
 
 #include <QAbstractListModel>
@@ -98,6 +99,9 @@ class AppModel : public QObject {
     Q_PROPERTY(QString userName READ userName NOTIFY accountChanged)
     Q_PROPERTY(QString email READ email NOTIFY accountChanged)
     Q_PROPERTY(QString tier READ tier NOTIFY accountChanged)
+    // "known", "none" for an account without a membership, "failed" when it couldn't be read, and "unknown" before that.
+    Q_PROPERTY(QString plan READ planState NOTIFY accountChanged)
+    Q_PROPERTY(QString planLine READ planLine NOTIFY accountChanged)
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY accountChanged)
     Q_PROPERTY(bool unlimited READ unlimited NOTIFY accountChanged)
     Q_PROPERTY(double hoursShare READ hoursShare NOTIFY accountChanged)
@@ -139,6 +143,8 @@ public:
     QString userName() const { return m_profile.name; }
     QString email() const { return m_profile.email; }
     QString tier() const { return m_membership ? m_membership->tier : QString(); }
+    QString planState() const;
+    QString planLine() const; // the plan by its name, or what is known in place of it
     QString timeLeft() const;
     // How much of the month's hours is left, from 0 to 1, or -1 when that is not known or has no end.
     double hoursShare() const;
@@ -147,6 +153,7 @@ public:
     QString hoursText() const { return hoursWhole().isEmpty() ? hoursLeft() : hoursLeft() + u' ' + hoursWhole(); }
     bool unlimited() const { return m_membership && m_membership->unlimited; }
     const std::optional<Membership>& membership() const { return m_membership; }
+    plan::State plan() const { return m_plan; }
     // Seconds of play left, counted down from `live` while a stream plays. Nothing when unknown.
     std::optional<double> secondsLeft(const QDateTime& live = {}) const;
 
@@ -176,6 +183,9 @@ public:
     Q_INVOKABLE void openSignInPage();
     Q_INVOKABLE void signOut();
     Q_INVOKABLE void load();
+    // Where NVIDIA lists its memberships, the free one as well.
+    Q_INVOKABLE void openMemberships();
+    Q_INVOKABLE void readMembership() { refreshMembership(); }
     Q_INVOKABLE void search(const QString& text);
     // The window is back in front after a while: the running games and the time left have moved on.
     Q_INVOKABLE void cameBack();
@@ -240,6 +250,8 @@ private:
     QCoro::Task<void> signIn(int run);
     QCoro::Task<Tokens> renewal(Tokens t, int epoch);
     QCoro::Task<void> reload(int epoch);
+    QCoro::Task<void> readPlan(QString token, int epoch);
+    void setPlan(plan::State state, const std::optional<Membership>& m, bool failed = false);
     QCoro::Task<void> loadAll(QString token, int epoch);
     QCoro::Task<void> searchNow(QString text, int run);
     QCoro::Task<void> comeBack();
@@ -260,6 +272,10 @@ private:
     QString m_problem;
     Profile m_profile;
     std::optional<Membership> m_membership;
+    plan::State m_plan = plan::State::Unknown;
+    bool m_planFailed = false;
+    int m_planTries = 0;
+    QTimer m_planAgain;
     QDateTime m_membershipAt, m_libraryAt, m_clientCheckedAt, m_renewedAt;
 
     DeviceChallenge m_challenge;

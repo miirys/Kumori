@@ -1,5 +1,7 @@
 #include "gfn/Nvidia.h"
 
+#include "gfn/Plan.h"
+
 #include <QTimeZone>
 #include <QSet>
 #include <QUrl>
@@ -264,31 +266,7 @@ QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId)
     HttpRequest r{.url = u"https://mes.geforcenow.com/v4/subscriptions?"_s + q.toString(QUrl::FullyEncoded)};
     accountHeaders(r);
     r.header("Authorization", u"GFNJWT "_s + token).header("Accept", u"application/json"_s);
-    const J j = co_await http::read(r);
-    Membership m;
-    QList<AllowedMode> all, entitled;
-    for (const auto& e : j["features"]["resolutions"].array()) {
-        const AllowedMode a{int(e["widthInPixels"].integer().value_or(0)), int(e["heightInPixels"].integer().value_or(0)), int(e["framesPerSecond"].integer().value_or(0))};
-        if (a.width <= 0 || a.height <= 0 || a.fps <= 0) continue;
-        if (!all.contains(a)) all << a;
-        if (e["isEntitled"].boolean().value_or(true) && !entitled.contains(a)) entitled << a;
-    }
-    // Some accounts list every mode without flags. Then all of them are allowed.
-    m.modes = entitled.isEmpty() ? all : entitled;
-    std::ranges::sort(m.modes, [](const AllowedMode& a, const AllowedMode& b) { return std::tie(a.height, a.fps, a.width) > std::tie(b.height, b.fps, b.width); });
-    for (const auto& f : j["features"]["features"].array()) {
-        if (f["key"].string() != u"SUPPORTED_DLSS_FG_MULTIPLIERS") continue;
-        for (const auto& v : f["setValue"].array()) m.frameMultipliers << v.string().toUpper();
-    }
-    m.tier = tierName(j["membershipTier"].string());
-    if (const auto minutes = j["remainingTimeInMinutes"].number()) m.hoursLeft = *minutes / 60;
-    // The whole month's, or what it is made of. Without either only the hours left are shown.
-    double whole = j["totalTimeInMinutes"].number().value_or(0);
-    if (whole <= 0) for (const char* part : {"allottedTimeInMinutes", "purchasedTimeInMinutes", "rolledOverTimeInMinutes"}) whole += j[part].number().value_or(0);
-    if (whole > 0) m.hoursTotal = whole / 60;
-    for (const auto& e : j["features"]["features"].array()) if (e["key"].string() == u"HDR_ENABLED") m.hdr = e["textValue"].string() == u"true";
-    m.unlimited = j["subType"].string() == u"UNLIMITED";
-    co_return m;
+    co_return plan::parse(co_await http::read(r));
 }
 
 // ---- The catalogue ----

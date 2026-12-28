@@ -28,6 +28,7 @@ using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 static Q_LOGGING_CATEGORY(playtimeLog, "kumori.playtime")
+static Q_LOGGING_CATEGORY(accountLog, "kumori.account")
 
 static QDateTime now() { return QDateTime::currentDateTimeUtc(); }
 
@@ -109,6 +110,8 @@ AppModel::AppModel(Settings* settings, QObject* parent)
     : QObject(parent), m_settings(settings), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
 {
     connect(&m_distances, &RegionPing::changed, this, [this] { if (!m_distances.running()) emit regionsChanged(); });
+    m_planAgain.setSingleShot(true);
+    connect(&m_planAgain, &QTimer::timeout, this, &AppModel::readMembership);
 }
 
 QString AppModel::signInAddress() const { return QString(m_challenge.uri).remove(u"https://"_s); }
@@ -271,6 +274,10 @@ void AppModel::endSignIn(const QString& note, bool)
     m_signedIn = m_loaded = m_loading = m_historyChecked = false;
     m_profile = {};
     m_membership.reset();
+    m_plan = plan::State::Unknown;
+    m_planFailed = false;
+    m_planTries = 0;
+    m_planAgain.stop();
     m_library.clear();
     m_shelves.clear();
     m_sessions.clear();
@@ -467,7 +474,7 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
     // Side by side. One after another, each would add its own wait to the first screen.
     auto games = nvidia::library(token, m_vpc);
     auto rails = nvidia::shelves(token, m_vpc);
-    auto plan = nvidia::membership(token, m_profile.userId, m_vpc);
+    auto plan = readPlan(token, epoch);
     auto running = refreshSessions();
     const auto library = co_await games;
     std::optional<QList<Shelf>> shelves;
@@ -479,15 +486,67 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
     if (epoch != m_epoch) co_return;
     if (shelves) m_shelves = *shelves;
     setLibrary(library);
-    try {
-        const auto m = co_await plan;
+    co_await plan;
+}
+
+// What the plan includes decides what a game may be asked for, so a failure is told from an account
+// that has none, and is put right as soon as it can be.
+QCoro::Task<void> AppModel::readPlan(QString token, int epoch)
+{
+    for (bool again = false;; again = true) {
+        int code = 0;
+        try {
+            const auto m = co_await nvidia::membership(token, m_profile.userId, m_vpc);
+            if (epoch == m_epoch) setPlan(plan::State::Known, m);
+            co_return;
+        } catch (const ApiError& e) {
+            code = e.code();
+        }
         if (epoch != m_epoch) co_return;
-        m_membership = m;
-        m_membershipAt = now();
-        emit accountChanged();
-    } catch (const ApiError&) {
+        qCInfo(accountLog) << "membership not read, status" << code;
+        if (code == 404) {
+            setPlan(plan::State::None, {});
+            co_return;
+        }
+        if ((code == 401 || code == 403) && !again && m_planTries == 0) {
+            try {
+                token = co_await serviceToken(true);
+                if (epoch != m_epoch) co_return;
+                continue;
+            } catch (const ApiError&) {
+                if (epoch != m_epoch) co_return;
+            }
+        }
+        // What was read before still holds.
+        if (m_plan != plan::State::Known) setPlan(plan::State::Unknown, {}, true);
+        m_planAgain.start(std::chrono::seconds(std::min(300, 5 << std::min(m_planTries++, 6))));
+        co_return;
     }
 }
+
+void AppModel::setPlan(plan::State state, const std::optional<Membership>& m, bool failed)
+{
+    m_plan = state;
+    m_membership = m;
+    m_planFailed = failed;
+    if (!failed) {
+        m_membershipAt = now();
+        m_planTries = 0;
+        m_planAgain.stop();
+    }
+    emit accountChanged();
+}
+
+QString AppModel::planState() const { return m_plan == plan::State::Known ? u"known"_s : m_plan == plan::State::None ? u"none"_s : m_planFailed ? u"failed"_s : u"unknown"_s; }
+
+QString AppModel::planLine() const
+{
+    if (m_plan == plan::State::None) return u"No membership"_s;
+    if (m_planFailed) return u"Membership unavailable"_s;
+    return tier();
+}
+
+void AppModel::openMemberships() { QDesktopServices::openUrl(QUrl(u"https://www.nvidia.com/en-us/geforce-now/memberships/"_s)); }
 
 void AppModel::setLibrary(const QList<Game>& games)
 {
@@ -557,11 +616,8 @@ QCoro::Task<void> AppModel::refreshMembership()
     if (m_fixtures || !m_profile.valid()) co_return;
     const int epoch = m_epoch;
     try {
-        const auto m = co_await nvidia::membership(co_await serviceToken(), m_profile.userId, m_vpc);
-        if (epoch != m_epoch) co_return;
-        m_membership = m;
-        m_membershipAt = now();
-        emit accountChanged();
+        const QString token = co_await serviceToken();
+        if (epoch == m_epoch) co_await readPlan(token, epoch);
     } catch (const ApiError&) {
     }
 }
@@ -589,7 +645,8 @@ QCoro::Task<void> AppModel::comeBack()
         co_return;
     }
     co_await refreshSessions();
-    if (!m_membershipAt.isValid() || m_membershipAt.secsTo(now()) > 600) co_await refreshMembership();
+    // One who has just joined on NVIDIA's website comes back to a plan.
+    if (m_plan != plan::State::Known || !m_membershipAt.isValid() || m_membershipAt.secsTo(now()) > 600) co_await refreshMembership();
     if (m_libraryAt.secsTo(now()) > 1800) co_await refreshLibrary();
 }
 

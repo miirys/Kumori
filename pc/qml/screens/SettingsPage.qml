@@ -169,7 +169,7 @@ Item {
                     anchors { left: face.right; leftMargin: 16; right: parent.right; verticalCenter: face.verticalCenter }
                     spacing: 1
                     Words { width: parent.width; text: App.model.userName || "Your account"; size: 25; weight: Font.DemiBold; elide: Text.ElideRight }
-                    Words { visible: text !== ""; width: parent.width; text: App.model.tier; size: 20; color: Theme.tertiary; elide: Text.ElideRight }
+                    Words { visible: text !== ""; width: parent.width; text: App.model.planLine; size: 20; color: Theme.tertiary; elide: Text.ElideRight }
                 }
             }
         }

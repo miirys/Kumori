@@ -31,6 +31,10 @@ class Player : public QObject {
     Q_PROPERTY(bool holdsSession READ holdsSession NOTIFY phaseChanged)
     Q_PROPERTY(bool takenOver READ takenOver NOTIFY phaseChanged)
     Q_PROPERTY(bool offersSafeMode READ offersSafeMode NOTIFY phaseChanged)
+    // It ended because the account has no membership, not even the free one, which NVIDIA's website has.
+    Q_PROPERTY(bool needsMembership READ needsMembership NOTIFY phaseChanged)
+    // What the plan makes of the picture in Settings: "1080p at 60 fps", or nothing when it has it.
+    Q_PROPERTY(QString heldTo READ heldTo NOTIFY planChanged)
     Q_PROPERTY(bool resuming READ resuming NOTIFY phaseChanged)
     Q_PROPERTY(kumori::Game game READ game NOTIFY gameChanged)
     Q_PROPERTY(kumori::StreamStats stats READ stats NOTIFY statsChanged)
@@ -75,6 +79,8 @@ public:
     bool holdsSession() const { return m_session.valid() || m_resumed; }
     // Another device has the game that was on here.
     bool takenOver() const { return m_takenOver; }
+    bool needsMembership() const { return m_phase == Phase::Ended && m_failed && m_notEntitled && m_app->plan() == plan::State::None; }
+    QString heldTo() const;
     bool resuming() const { return m_resumed.has_value(); }
     bool offersSafeMode() const;
     Game game() const { return m_game; }
@@ -132,8 +138,15 @@ public:
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
     Q_INVOKABLE QString modeNote(int lines, int fps) const;
     Q_INVOKABLE bool hdrAllowed() const;
-    // The highest rate a size can have, up to this one.
     Q_INVOKABLE bool framesAllowed(const QString& frames) const;
+    Q_INVOKABLE bool scalingAllowed() const { return plan::scaling(m_app->membership()); }
+    Q_INVOKABLE bool raysAllowed() const { return plan::rays(m_app->membership()); }
+    Q_INVOKABLE bool framingAllowed() const { return plan::framing(m_app->membership()); }
+    Q_INVOKABLE bool finerHudAllowed() const { return plan::finerHud(m_app->membership()); }
+    Q_INVOKABLE bool keepingAllowed() const { return plan::keepsSettings(m_app->membership()); }
+    // Why something is locked: "Not in your plan", or that the plan isn't known.
+    Q_INVOKABLE QString lockedNote() const;
+    // The highest rate a size can have, up to this one.
     Q_INVOKABLE int rateFor(int lines, int fps) const;
     // All that a mode sets: balanced, cinematic, competitive or saver.
     Q_INVOKABLE QVariantMap streamFor(const QString& mode) const;
@@ -149,6 +162,7 @@ public:
 
 signals:
     void phaseChanged();
+    void planChanged();
     void gameChanged();
     void statsChanged();
     void shortfallChanged();
@@ -167,6 +181,7 @@ private:
     void touched();
 
     Mode chosen() const;
+    DlssOverrides dlssInPlan() const { return plan::fit(m_app->membership(), m_settings->dlss()); }
     Mode target();
     void start(const Game& g);
     // `instead` is the mode it was just asked for without a picture, when this is the next way to try.
@@ -244,6 +259,7 @@ private:
     QJsonObject m_dlssState; // empty until the rig says something about it
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
+    bool m_notEntitled = false, m_plainRefused = false; // the account was turned down, and so at 1080p at 60 fps with nothing on top
     bool m_pickedUp = false; // the game was running before Play was pressed here
     bool wantsDeep(Mode m) const;
     bool m_deep = false; // this stream was asked for with ten bits

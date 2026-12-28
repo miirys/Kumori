@@ -69,6 +69,7 @@ int bitrateKbps(const Mode& m, int chosenMbps);
 struct DlssOverrides {
     int srModel = 0, srMode = 0, rrModel = 0, fgModel = 0, fgMultiplier = 0;
     int srScale = 100; // how much of the picture's size the game draws, for a mode of one's own
+    bool operator==(const DlssOverrides&) const = default;
     bool isDefault() const { return srModel == 0 && rrModel == 0 && fgModel == 0; }
     QJsonObject json() const;
 };
