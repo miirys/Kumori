@@ -39,7 +39,7 @@ FocusScope {
             }
             Choice {
                 title: "Frame Rate"
-                options: Name.rates.toReversed().map(n => ({ value: n, text: n + " fps", can: (sheet.plan, App.player.modeAllowed(App.settings.lines, n)) }))
+                options: Name.rates.slice().reverse().map(n => ({ value: n, text: n + " fps", can: (sheet.plan, App.player.modeAllowed(App.settings.lines, n)) }))
                 value: App.settings.fps
                 onPicked: v => App.settings.fps = v
             }
