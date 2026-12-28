@@ -71,6 +71,7 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-32-stream-menu", "app-stream-menu", []),
         ("app-33-stream-ended", "app-stream-ended", []),
         ("app-34-stream-error", "app-stream-error", []),
+        ("app-34b-stream-taken", "app-stream-taken", []),
         ("app-35-home-reduced", "app-home", ["-reduceMotion", "1", "-reduceTransparency", "1"]),
         ("app-36-stream-menu-opaque", "app-stream-menu", ["-reduceTransparency", "1"]),
         ("app-37-settings-focused", "app-settings", ["-press", "down1"]),

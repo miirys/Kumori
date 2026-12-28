@@ -224,6 +224,8 @@ struct AppScreenFixture: View {
             player.filters.edit { for id in ["details", "color", "vignette"] { $0.add(id) } }
         case "app-stream-ended":
             player.applyFixture(phase: .ended("No input for 30 minutes", error: false), game: game)
+        case "app-stream-taken":
+            player.applyFixture(phase: .ended("Playing here takes it back from there.", error: true), game: game, takenOver: true)
         case "app-stream-error":
             player.applyFixture(phase: .ended("The connection to the rig was lost.", error: true), game: game)
         case "app-stream-error-running":
@@ -270,7 +272,7 @@ enum AppScreenNames {
         "app-settings-dlss", "app-settings-account", "app-settings-about", "app-settings-controllers",
         "app-settings-debug", "app-opening", "app-settings-playing", "app-settings-appearance", "app-settings-picture",
         "app-stream-starting", "app-stream-queued", "app-stream-connecting",
-        "app-stream-live", "app-stream-live-compact", "app-stream-menu", "app-stream-ended", "app-stream-error",
+        "app-stream-live", "app-stream-live-compact", "app-stream-menu", "app-stream-ended", "app-stream-taken", "app-stream-error",
         "app-stream-error-running", "app-stream-idle", "app-stream-notice", "app-stream-keyboard",
         "app-settings-playtime",
         "app-stream-live-trouble", "app-stream-menu-filters",

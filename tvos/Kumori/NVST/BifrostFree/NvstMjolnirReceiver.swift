@@ -220,8 +220,8 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
     private func pollIfWaiting() {
         guard receiver.isWaiting() else { return }
         let begins = pollLock.withLock {
-            defer { isPolling = true }
-            return !isPolling
+            defer { self.isPolling = true }
+            return !self.isPolling
         }
         if begins { pollSoon() }
     }
@@ -230,7 +230,7 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + Self.pollInterval) { [weak self] in
             guard let self, !isStopRequested else { return }
             deliver(receiver.poll())
-            pollLock.withLock { isPolling = false }
+            pollLock.withLock { self.isPolling = false }
             pollIfWaiting()
         }
     }

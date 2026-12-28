@@ -125,13 +125,13 @@ struct StreamEnded: View {
             StreamBackdrop(game: player.game)
             // One pane of glass in the middle of the game's art.
             VStack(spacing: 0) {
-                Image(systemName: error ? "exclamationmark.triangle" : "checkmark")
+                Image(systemName: player.takenOver ? "desktopcomputer" : error ? "exclamationmark.triangle" : "checkmark")
                     .font(.system(size: 54, weight: .semibold))
                     .foregroundStyle(TVColor.primary)
                     .frame(height: 64)
                     .padding(.bottom, 24)
                     .accessibilityHidden(true)
-                Text(error ? "The stream stopped" : "Session ended")
+                Text(player.takenOver ? "Playing on another device" : error ? "The stream stopped" : "Session ended")
                     .font(TVType.title)
                     .foregroundStyle(TVColor.primary)
                     .accessibilityAddTraits(.isHeader)
@@ -149,7 +149,7 @@ struct StreamEnded: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 24)
                     .accessibilityIdentifier("stream-ended-message")
-                if error, let t = player.trace {
+                if error, !player.takenOver, let t = player.trace {
                     // Enough to tell one failure from another in a photo of the screen.
                     Text("Last step: \(t.lastGood?.label ?? "Play pressed"), \(String(format: "%.0f", t.elapsed)) s\nLaunch \(t.id), Kumori \(BuildInfo.current.display)")
                         .font(TVType.detail.monospacedDigit())
@@ -169,7 +169,7 @@ struct StreamEnded: View {
             .tvLiquidGlass(radius: 48)
             .tvAppear()
         }
-        .defaultFocus($focus, error ? "retry" : "close")
+        .defaultFocus($focus, first)
         .task {
             // Arrives as the stream goes, while the controller is handed back to the interface,
             // so the focus engine may not land on it by itself. Every button here is tagged, so
@@ -177,7 +177,7 @@ struct StreamEnded: View {
             for wait in [30, 150, 400] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if Task.isCancelled || focus != nil { return }
-                focus = error ? "retry" : "close"
+                focus = first
             }
         }
         .onBack { player.dismiss() }
@@ -188,24 +188,29 @@ struct StreamEnded: View {
         )
     }
 
+    private var first: String { error && !player.takenOver ? "retry" : "close" }
+    private var offersSafe: Bool { error && !player.takenOver && player.offerSafeRetry }
+    /// The game is still on, but it is the other device's to end when that has it.
+    private var offersEnd: Bool { error && !player.takenOver && player.holdsSession }
+
     /// The buttons side by side, or one under the other when all four are there or the text
     /// is large: in one row they ran out past both sides of the glass. One layout that changes
     /// shape, so a button never loses focus to a second copy of itself.
     private var actions: some View {
-        let stacked = typeSize.isAccessibilitySize || (error && player.offerSafeRetry && player.holdsSession)
+        let stacked = typeSize.isAccessibilitySize || (offersSafe && offersEnd)
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 16))
         return layout {
             if error {
-                Button { player.retry() } label: { Text("Try Again") }
+                Button { player.retry() } label: { Text(player.takenOver ? "Play Here" : "Try Again") }
                     .focused($focus, equals: "retry")
                     .accessibilityIdentifier("stream-retry")
             }
-            if error, player.offerSafeRetry {
+            if offersSafe {
                 Button { player.retrySafe() } label: { Text("Try 1080p at 60 fps") }
                     .focused($focus, equals: "safe")
                     .accessibilityIdentifier("stream-retry-safe")
             }
-            if error, player.holdsSession {
+            if offersEnd {
                 // The game may still be running in the cloud. It can be ended here,
                 // rather than left to block the next launch.
                 Button { confirmEnd = true } label: { Text("End Game") }
@@ -218,7 +223,7 @@ struct StreamEnded: View {
                 .accessibilityIdentifier("stream-close")
         }
         .buttonStyle(StreamRowStyle(alignment: .center, chosen: true))
-        .frame(width: stacked ? 520 : error ? (player.offerSafeRetry || player.holdsSession ? 860 : 560) : 280)
+        .frame(width: stacked ? 520 : error ? (offersSafe || offersEnd ? 860 : 560) : 280)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

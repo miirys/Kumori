@@ -15,6 +15,8 @@ final class NativeEngine {
     /// The rig ended the stream itself, with what to say. `paused` when the session is still
     /// there to go back to.
     var onTerminated: (_ message: String, _ paused: Bool) -> Void = { _, _ in }
+    /// Another device has the session now.
+    var onTaken: () -> Void = {}
     /// The rig said how many seconds the session has left.
     var onTimeLeft: (Int) -> Void = { _ in }
     /// What the game does with the DLSS settings that were asked for.
@@ -273,7 +275,9 @@ final class NativeEngine {
         guard !closed else { return }
         let line = "native ended by the rig: \(String(describing: event))"
         Self.logger.notice("\(line, privacy: .public)")
-        if event.isSessionPause {
+        if event.isTakenOver {
+            onTaken()
+        } else if event.isSessionPause {
             onTerminated("The rig paused the stream. Your game is still open, so try again to go back to it.", true)
         } else {
             onTerminated("The rig ended the stream.", false)

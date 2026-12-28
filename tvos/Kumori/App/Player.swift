@@ -54,6 +54,11 @@ final class Player: ObservableObject {
     /// what it was started with.
     private var dlssAsked = DlssOverrides()
     private var dlssState: DlssState?
+    /// The game is another device's now. Only while the end of the stream is on screen.
+    @Published private(set) var takenOver = false
+    /// How many packets had come at the last look, and when that last went up.
+    private var packetsAt: (count: Int, at: Double) = (0, 0)
+    private var askingWhoPlays = false
     private var health = FrameHealth()
     private var way = RouteHealth()
     private var waySaid = false
@@ -469,6 +474,8 @@ final class Player: ObservableObject {
         // screen for those seconds, Play and Resume looked dead right after leaving a game.
         phase = .starting(step)
         framesShown = 0
+        takenOver = false
+        packetsAt = (0, 0)
         game = g
         stats = StreamStats()
         dlssState = nil
@@ -1008,6 +1015,7 @@ final class Player: ObservableObject {
             guard let self, let n, self.native === n else { return }
             self.inputStats = n.input
             self.update(stats)
+            self.askWhoPlays(packets: stats.packetsReceived)
         }
         // As on the other route: a stick already held shouldn't wait for the next report.
         n.onInputReady = { [weak self, weak n] in
@@ -1023,6 +1031,9 @@ final class Player: ObservableObject {
         n.onTerminated = { [weak self, weak n] message, paused in
             // A paused session is still there to go back to, so its screen offers that.
             if let self, let n, self.native === n { self.end(message, error: paused || self.liveSince == nil, fallback: !paused) }
+        }
+        n.onTaken = { [weak self, weak n] in
+            if let self, let n, self.native === n { self.taken() }
         }
         n.onTimeLeft = { [weak self, weak n] left in
             if let self, let n, self.native === n { self.sessionEnds(in: left) }
@@ -1534,6 +1545,36 @@ final class Player: ObservableObject {
 
     func dismiss() { finish() }
 
+    /// The game is the other device's now. It is left alone until the player asks for it back,
+    /// or the two would take it from each other in turn.
+    private func taken() {
+        guard let phase, !isEnded(phase) else { return }
+        trace?.record(.failed, TraceFields(note: "taken over"))
+        recordStream(endedBy: "taken over", message: nil)
+        stopEngine()
+        menuOpen = false
+        takenOver = true
+        self.phase = .ended("Playing here takes it back from there.", error: true)
+        Task { await app.refreshSessions() }
+    }
+
+    /// The rig need not say that another device has taken the game: the pictures simply stop. The
+    /// server knows. When it can be reached from here and has the game running, this Apple TV's
+    /// connection is fine and the pictures are going somewhere else.
+    private func askWhoPlays(packets: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if packets != packetsAt.count || packetsAt.at == 0 { packetsAt = (packets, now); return }
+        guard phase == .live, !askingWhoPlays, now - packetsAt.at >= 10, let id = session?.id else { return }
+        askingWhoPlays = true
+        Task {
+            await app.refreshSessions()
+            if phase == .live, session?.id == id, packetsAt.count == packets, let s = app.listedSession(id), (1...3).contains(s.status) { taken() }
+            // Another look a little later, not one after the other.
+            try? await Task.sleep(for: .seconds(3))
+            askingWhoPlays = false
+        }
+    }
+
     /// `message` is what the screen says. `detail` is the exact cause, for the 4K log on the
     /// Debug page and the stream history, when it isn't fit for the screen. `fallback` is false
     /// where another way of asking couldn't help.
@@ -1721,7 +1762,7 @@ private final class BackgroundGrant {
 extension Player {
     func applyFixture(phase: Phase?, game: Game?, stats: StreamStats = StreamStats(),
                       menuOpen: Bool = false, notice: String? = nil, liveFor: TimeInterval? = nil,
-                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil, sampleDlss: [DlssLine] = [],
+                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil, sampleDlss: [DlssLine] = [], takenOver: Bool = false,
                       resumed: ActiveSession? = nil, idleLeft: Double? = nil) {
         self.lastStats = lastStats
         self.lastInput = lastInput
@@ -1736,6 +1777,7 @@ extension Player {
         sessionSince = liveSince
         sampleGpu = "4080h / L40S"
         dlss = sampleDlss
+        self.takenOver = takenOver
         filters.edit { $0 = FilterBook() }
     }
 }
