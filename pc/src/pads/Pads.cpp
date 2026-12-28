@@ -131,7 +131,7 @@ void Pads::close(std::uint32_t id)
         m_sender.state(slot, mask(), {});
         emit notice(u"%1 disconnected"_s.arg(name));
     }
-    if (m_pointerOn && !mask()) setPointer(false, false);
+    if (m_pointerOn && slot == m_pointerSlot) setPointer(false, false);
     // One that found all four places taken plays now.
     for (auto& [other, d] : m_devices) {
         if (d.slot >= 0) continue;
@@ -195,16 +195,18 @@ void Pads::step(Device& d, std::int64_t now)
         s = {};
     } else if (d.chord.update(s.buttons)) {
         d.held.resume(s.buttons);
+        // Whichever controller asks for it has it.
+        m_pointerSlot = d.slot;
         setPointer(!m_pointerOn, true);
         s = {};
     } else {
         s.buttons = d.held.apply(s.buttons);
     }
-    if (m_pointerOn && !m_paused && d.slot == std::countr_zero(mask())) {
+    if (m_pointerOn && !m_paused && d.slot == m_pointerSlot) {
         const double dt = (now - m_pointerAt) / 1000.0;
         if (dt >= 0.004) {
             m_pointerAt = now;
-            m_sender.mouse(m_pointer.step(s, dt, m_pointerSpeed));
+            move(m_pointer.step(s, dt, m_pointerSpeed));
         }
         s = {};
     }
@@ -263,8 +265,22 @@ void Pads::setPointer(bool on, bool say)
     if (on == m_pointerOn) return;
     m_pointerOn = on;
     m_pointerAt = nowMs();
-    if (!on) m_sender.mouse(m_pointer.release());
+    if (!on) move(m_pointer.release());
+    emit pointerChanged(on);
     if (say) emit notice(on ? u"Mouse mode is on: move with the left stick, click with A, and click both sticks to go back"_s : u"Mouse mode is off"_s);
+}
+
+void Pads::move(const PadPointer::Step& s)
+{
+    if (s.dx || s.dy || s.wheel || s.pressed || s.released) emit steered(s);
+}
+
+void Pads::setPointerOn(bool on)
+{
+    std::scoped_lock hold(m_lock);
+    if (!m_playing || !mask()) return;
+    m_pointerSlot = m_watched >= 0 && (mask() & (1u << m_watched)) ? m_watched : std::countr_zero(mask());
+    setPointer(on, false);
 }
 
 void Pads::play(std::shared_ptr<InputLink> link, bool paused)
@@ -318,7 +334,7 @@ void Pads::setPaused(bool paused)
             d.held.resume(d.raw.buttons & ~pad::Start);
         }
     }
-    if (paused && m_pointerOn) m_sender.mouse(m_pointer.release());
+    if (paused && m_pointerOn) move(m_pointer.release());
 }
 
 void Pads::rumble(int slot, double low, double high, int ms)

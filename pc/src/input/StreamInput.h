@@ -1,6 +1,8 @@
 #pragma once
 
+#include "input/CursorProtocol.h"
 #include "input/Keys.h"
+#include "pads/PadLogic.h"
 #include "stream/InputLink.h"
 
 #include <QObject>
@@ -74,6 +76,10 @@ public:
     // Sends Alt+Tab, the Super key and the like to the game instead of the desktop.
     void setKeyboardGrab(bool on);
 
+    // A controller works as the mouse.
+    void setSteered(bool on);
+    void steer(const PadPointer::Step& step);
+
     // Types text into the game.
     void typeText(const QString& text);
     // Presses one key in the game, by its Windows key code.
@@ -86,6 +92,8 @@ signals:
     void shortcut(kumori::StreamInput::Shortcut which);
     // The game took or gave back the pointer (mouse-look).
     void relativeChanged(bool relative);
+    // Where to draw the pointer a controller moves, in the window, and its picture. No picture, no pointer.
+    void pointerMoved(QPointF at, const QImage& picture, QPoint hotspot);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -94,6 +102,7 @@ private:
     void onAction(StreamAction action, std::uint32_t time);
     void onRelative(bool relative);
     void onToolkitPointer();
+    void onSteered(std::optional<QPointF> at, PointerShape shape, const PointerImage& image);
     void updateWindow();
     void updateClipboard();
     bool holdBackKey(QKeyEvent& event);
@@ -105,6 +114,9 @@ private:
     std::shared_ptr<InputLink> m_link;
     QRectF m_picture;
     QSize m_streamSize;
+    PointerImage m_drawn;
+    PointerShape m_drawnShape = PointerShape::Hidden;
+    double m_drawnRatio = 0;
     bool m_menuOpen = false;
     bool m_relative = false;
     std::optional<std::uint32_t> m_shortcutTime;

@@ -163,8 +163,61 @@ void InputCore::focusChanged(bool focused)
     update();
 }
 
+void InputCore::setSteered(bool on)
+{
+    if (on == m_steered)
+        return;
+    m_steered = on;
+    if (on)
+        steer(0, 0);
+    m_pointerDirty = true;
+    update();
+}
+
+void InputCore::steer(double dx, double dy)
+{
+    if (!m_active)
+        return;
+    if (relative()) {
+        if (dx || dy)
+            stopLingering();
+        m_dx += dx;
+        m_dy += dy;
+        return;
+    }
+    const auto from = m_at.value_or(m_picture.center());
+    m_at = QPointF(std::clamp(from.x() + dx * m_picture.width() / m_stream.width(), m_picture.left(), m_picture.right()),
+                   std::clamp(from.y() + dy * m_picture.height() / m_stream.height(), m_picture.top(), m_picture.bottom()));
+    m_moved = true;
+    if (!std::exchange(m_steered, true)) {
+        m_pointerDirty = true;
+        update();
+    } else if (m_shown == Shown::Steered) {
+        saySteered();
+    }
+}
+
+void InputCore::saySteered()
+{
+    if (!m_events.steered)
+        return;
+    if (m_shown != Shown::Steered || !m_cursor.visible())
+        m_events.steered(std::nullopt, PointerShape::Hidden, {});
+    else
+        m_events.steered(m_at, m_cursor.shape(), m_cursor.image() ? fitToScreen(*m_cursor.image(), m_ratio) : PointerImage{});
+}
+
 void InputCore::pointerAt(QPointF inWindow)
 {
+    const auto was = std::exchange(m_mouseAt, inWindow);
+    if (m_steered) {
+        // Lying still, or bumped: the controller keeps it.
+        if (was && QLineF(*was, inWindow).length() < 2)
+            return;
+        m_steered = false;
+        m_pointerDirty = true;
+        update();
+    }
     const auto before = std::exchange(m_at, inWindow);
     if (m_active && relative() && m_lingerUntil && before) {
         m_dx += (inWindow.x() - before->x()) / m_picture.width() * m_stream.width();
@@ -413,6 +466,8 @@ void InputCore::showPointer()
         m_shown = Shown::Locked;
     else if (m_drawnInVideo)
         m_shown = Shown::Hidden;
+    else if (m_steered)
+        m_shown = Shown::Steered;
     else
         m_shown = m_cursor.image() ? Shown::Image : Shown::Shape;
 
@@ -433,7 +488,8 @@ void InputCore::showPointer()
         if (before != m_shown)
             m_backend.release();
         break;
-    case Shown::Hidden: m_backend.hide(); break;
+    case Shown::Hidden:
+    case Shown::Steered: m_backend.hide(); break;
     case Shown::Locked:
         m_backend.hide();
         if (before != m_shown) {
@@ -450,6 +506,8 @@ void InputCore::showPointer()
             m_backend.hide();
         break;
     }
+    if (before == Shown::Steered || m_shown == Shown::Steered)
+        saySteered();
 }
 
 void InputCore::releaseHeld()

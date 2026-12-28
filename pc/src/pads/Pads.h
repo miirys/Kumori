@@ -26,6 +26,8 @@ class Pads : public QObject {
     Q_PROPERTY(int count READ count NOTIFY listChanged)
     // The last thing touched was a controller, so hints and focus follow it.
     Q_PROPERTY(bool leading READ leading NOTIFY leadingChanged)
+    // A controller works as the mouse in the game.
+    Q_PROPERTY(bool pointer READ pointerOn WRITE setPointerOn NOTIFY pointerChanged)
 
 public:
     explicit Pads(QObject* parent = nullptr);
@@ -37,6 +39,8 @@ public:
     bool leading() const { return m_leading; }
     void setLeading(bool on);
     unsigned connected() const { return m_slots; }
+    bool pointerOn() const { return m_pointerOn; }
+    void setPointerOn(bool on);
 
     // While connecting the rig sees the controllers at rest, just as over the menu.
     void play(std::shared_ptr<InputLink> link, bool paused = false);
@@ -58,6 +62,9 @@ signals:
     void stateChanged(int slot, int buttons, double lx, double ly, double rx, double ry, double lt, double rt);
     void menuAsked();
     void activity();
+    void pointerChanged(bool on);
+    // Movement, wheel and buttons in mouse mode.
+    void steered(const kumori::PadPointer::Step& step);
     void notice(const QString& text);
     // A button for Kumori's own screens, as a key press.
     void navigate(int key, bool down, bool repeat);
@@ -90,6 +97,7 @@ private:
     void step(Device& d, std::int64_t now);
     void steer(Device& d, std::int64_t now);
     void setPointer(bool on, bool say);
+    void move(const PadPointer::Step& s);
     void publish();
     unsigned mask() const;
 
@@ -98,13 +106,13 @@ private:
     std::atomic<double> m_pointerSpeed{1};
     std::atomic<double> m_deadZone = 0.1, m_strength = 1;
     std::atomic<unsigned> m_slots{0};
-    std::atomic<bool> m_leadingSeen{false};
+    std::atomic<bool> m_leadingSeen{false}, m_pointerOn{false};
 
     mutable std::mutex m_lock; // everything below
     std::map<std::uint32_t, Device> m_devices;
-    int m_watched = -1;
+    int m_watched = -1, m_pointerSlot = -1;
     PadSender m_sender;
-    bool m_playing = false, m_paused = false, m_pointerOn = false;
+    bool m_playing = false, m_paused = false;
     PadPointer m_pointer;
     std::int64_t m_pointerAt = 0;
 

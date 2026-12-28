@@ -123,6 +123,8 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
 {
     m_player.setInput(&m_input);
     m_player.setMenuKeys([this] { return m_shortcuts.keys(int(StreamAction::Menu)); });
+    connect(&m_pads, &Pads::steered, &m_input, &StreamInput::steer);
+    connect(&m_pads, &Pads::pointerChanged, &m_input, &StreamInput::setSteered);
     connect(&m_input, &StreamInput::shortcut, this, [this](StreamInput::Shortcut s) { emit shortcut(int(s)); });
     connect(&m_player, &Player::phaseChanged, this, &Shell::share);
     connect(&m_player, &Player::menuChanged, this, &Shell::share);

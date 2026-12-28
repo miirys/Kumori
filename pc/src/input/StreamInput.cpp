@@ -9,6 +9,8 @@
 #include <QKeyEvent>
 #include <QLoggingCategory>
 #include <QMimeData>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPlatformSurfaceEvent>
 #include <QQuickWindow>
 #include <QStandardPaths>
@@ -90,6 +92,9 @@ void StreamInput::attach(QQuickWindow* window)
                     [copy = QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size()))] {
                         keepUnknownPointer(copy);
                     });
+            },
+            .steered = [this](std::optional<QPointF> at, PointerShape shape, const PointerImage& image) {
+                QMetaObject::invokeMethod(this, [=, this] { onSteered(at, shape, image); }, Qt::QueuedConnection);
             },
         };
         WindowInput::Hooks hooks{
@@ -176,6 +181,78 @@ void StreamInput::setKeyboardGrab(bool on)
 {
     if (m_input)
         m_input->post([input = m_input.get(), on] { input->core().setKeyboardGrab(on); });
+}
+
+void StreamInput::setSteered(bool on)
+{
+    if (m_input)
+        m_input->post([input = m_input.get(), on] { input->core().setSteered(on); });
+}
+
+void StreamInput::steer(const PadPointer::Step& step)
+{
+    if (!m_input)
+        return;
+    m_input->post([input = m_input.get(), step] {
+        auto& core = input->core();
+        if (step.dx || step.dy)
+            core.steer(step.dx, step.dy);
+        constexpr std::pair<std::uint16_t, MouseButton> buttons[] = {
+            {pad::A, MouseButton::Left}, {pad::X, MouseButton::Middle}, {pad::B, MouseButton::Right}};
+        for (const auto& [bit, button] : buttons) {
+            if (step.pressed & bit)
+                core.button(button, true);
+            if (step.released & bit)
+                core.button(button, false);
+        }
+        if (step.wheel)
+            core.wheel(step.wheel);
+    });
+}
+
+// The system's shapes, drawn here: its own pointer cannot be moved for the player everywhere.
+static PointerImage drawnPointer(PointerShape shape, double ratio)
+{
+    const bool text = shape == PointerShape::Text;
+    QPainterPath path;
+    if (text) {
+        path.addRect(5, 1, 2, 18);
+        path.addRect(2, 1, 8, 1.5);
+        path.addRect(2, 17.5, 8, 1.5);
+        path = path.simplified();
+    } else {
+        path.addPolygon(QPolygonF{{1.5, 1.5}, {1.5, 18}, {5.4, 14.3}, {8, 20.2}, {10.7, 19}, {8.2, 13.3}, {13.4, 13.1}});
+        path.closeSubpath();
+    }
+    PointerImage out;
+    out.pixels = QImage((QSizeF(text ? 12 : 16, 22) * ratio).toSize(), QImage::Format_ARGB32_Premultiplied);
+    out.pixels.fill(Qt::transparent);
+    QPainter p(&out.pixels);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(ratio, ratio);
+    p.strokePath(path, QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.fillPath(path, Qt::black);
+    out.hotspot = ((text ? QPointF(6, 10) : QPointF(1.5, 1.5)) * ratio).toPoint();
+    return out;
+}
+
+void StreamInput::onSteered(std::optional<QPointF> at, PointerShape shape, const PointerImage& image)
+{
+    if (!at || !m_window) {
+        emit pointerMoved({}, {}, {});
+        return;
+    }
+    if (!image.pixels.isNull()) {
+        emit pointerMoved(*at, image.pixels, image.hotspot);
+        return;
+    }
+    const double ratio = m_window->devicePixelRatio();
+    if (m_drawn.pixels.isNull() || m_drawnShape != shape || m_drawnRatio != ratio) {
+        m_drawn = drawnPointer(shape, ratio);
+        m_drawnShape = shape;
+        m_drawnRatio = ratio;
+    }
+    emit pointerMoved(*at, m_drawn.pixels, m_drawn.hotspot);
 }
 
 void StreamInput::typeText(const QString& text)

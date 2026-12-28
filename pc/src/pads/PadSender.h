@@ -19,12 +19,9 @@ public:
     // Everything let go and nothing connected.
     void leave();
 
-    void mouse(const PadPointer::Step& s);
-
 private:
     void announce(std::uint16_t bitmap, int first);
     void put(int slot, std::uint16_t bitmap, const PadState& s, bool ordered);
-    void record(std::uint32_t type, std::span<const std::uint8_t> body, bool sized);
 
     std::shared_ptr<InputLink> m_link;
     std::uint16_t m_bitmap = 0;

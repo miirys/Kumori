@@ -55,32 +55,4 @@ void PadSender::leave()
     if (ready() && m_bitmap) state(0, 0, {});
 }
 
-void PadSender::record(std::uint32_t type, std::span<const std::uint8_t> body, bool sized)
-{
-    const auto now = m_link->clockMicros();
-    if (m_link->route() == InputLink::Route::Nvst) {
-        m_link->sendCommand(InputLink::Lane::Ordered, ri::RemoteInput, ri::enveloped(type, body, now));
-        return;
-    }
-    Writer w;
-    w.le(type).bytes(body).zeros(4).be(now);
-    if (m_link->protocolVersion() <= 2) m_link->send(InputLink::Lane::Ordered, w);
-    else m_link->send(InputLink::Lane::Ordered, sized ? ri::sized(w, now) : ri::lone(w, now));
-}
-
-void PadSender::mouse(const PadPointer::Step& s)
-{
-    if (!ready()) return;
-    if (s.dx || s.dy) {
-        const auto clip = [](int v) { return std::int16_t(std::clamp(v, -32768, 32767)); };
-        record(7, Writer().be(clip(s.dx)).be(clip(s.dy)).zeros(2), true);
-    }
-    if (s.wheel) record(10, Writer().zeros(2).be(std::int16_t(s.wheel)).zeros(2), false);
-    constexpr std::pair<std::uint16_t, std::uint8_t> buttons[] = {{pad::A, 1}, {pad::X, 2}, {pad::B, 3}};
-    for (const auto& [bit, button] : buttons) {
-        if (s.pressed & bit) record(8, Writer().u8(button).zeros(1), false);
-        if (s.released & bit) record(9, Writer().u8(button).zeros(1), false);
-    }
-}
-
 } // namespace kumori

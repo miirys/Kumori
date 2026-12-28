@@ -23,7 +23,7 @@ Item {
     // The picture itself is moving or fading, so all of the window is brought into HDR as one.
     readonly property bool mixed: hdr && visible && (opacity < 1 || showcase.up || showcase.changing)
     // Otherwise only what lies over it is, and the picture goes straight to the screen.
-    readonly property bool pages: idling.visible || note.visible || waitingPage.visible || endedPage.visible || (menu.item?.visible ?? false)
+    readonly property bool pages: idling.visible || note.visible || waitingPage.visible || endedPage.visible || pointer.up || (menu.item?.visible ?? false)
     readonly property bool laid: hdr && !mixed && (pages || stats.up)
     readonly property rect part: laid && !pages && stats.room.width > 0 ? whole(stats.room) : Qt.rect(0, 0, 0, 0)
     // On whole pixels.
@@ -219,6 +219,7 @@ Item {
             anchors.fill: parent
             visible: show.live
             readonly property bool clear: show.live && !App.player.menuOpen
+            GamePointer { id: pointer; visible: up && !(menu.item?.visible ?? false) }
             StreamStats { id: stats; source: scene; shown: over.clear || show.live && (menu.item?.previews ?? false); indent: menu.item ? Math.max(0, menu.item.covered) : 0 }
             Rise {
                 id: idling
