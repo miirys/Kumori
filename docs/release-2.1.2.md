@@ -1,5 +1,6 @@
 ## Linux and Windows
 
+- Home keeps game artwork visible while switching to full screen.
 - The in-game tabs and lower drawer move as they did in 2.0. Changing tabs keeps the correct membership details in place.
 - Pressing a switch in Settings leaves the row and its label still.
 

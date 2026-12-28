@@ -59,7 +59,7 @@ FocusScope {
         fps = playing.height;
         mbps = App.player.bitrate;
         const asked = App.startPage.split("/").slice(1);
-        at = Math.max(0, ["game", "stream", "sound", "stats", "controls", "overlay"].findIndex(n => asked.includes(n)));
+        turnTo(Math.max(0, ["game", "stream", "sound", "stats", "controls", "overlay"].findIndex(n => asked.includes(n))));
         shown = true;
         Nav.push(menu);
         enter();
@@ -72,7 +72,11 @@ FocusScope {
         if (choice.item) choice.item.leave();
     }
     function enter() { const p = leaves.itemAt(at); if (p && p.item) App.enter(p.item); }
-    function turnTo(i) { at = i; }
+    function turnTo(i) {
+        if (at === i) return;
+        icons.last = at;
+        at = i;
+    }
     function choose(title, options, read, write) {
         const row = Window.window.activeFocusItem;
         if (!row) return;
@@ -104,7 +108,7 @@ FocusScope {
         if (bar || !page || !App.enter(page)) tabs.itemAt(i).forceActiveFocus(Qt.OtherFocusReason);
     }
 
-    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) { Nav.pop(menu); menu.at = 0; menu.gone(); } }
+    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) { Nav.pop(menu); menu.turnTo(0); menu.gone(); } }
     Component.onCompleted: slide.snap(0)
 
     Behind { id: beside; page: menu.clear ? menu.ground : menu.source; area: Qt.rect(0, 0, 56 + menu.wide, Theme.h) }
@@ -293,7 +297,6 @@ FocusScope {
         // The one highlight of all its rows, on either glass.
         Glide { opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
     }
-    onAtChanged: Qt.callLater(() => icons.last = at)
 
     // ---- Game ----
     component Leaf: Column { width: parent ? parent.width : 0 }

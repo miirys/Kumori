@@ -251,7 +251,7 @@ Item {
             active: false
             enabled: false // on its way out it takes no presses: the session may be someone else's by now
             opacity: show.on ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 130; easing.type: Easing.OutQuad } }
+            Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 170; easing.type: Easing.OutQuad } }
             layer.enabled: opacity < 1 && opacity > 0
             layer.textureSize: Theme.pixels(width, height)
             onOnChanged: {

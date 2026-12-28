@@ -4,6 +4,12 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### Fullscreen could leave gaps in the Home shelf on PC
+- Symptom: some thumbnails went blank while changing window size.
+- Cause: changing the requested decode size dropped the texture still in use by the card.
+- Fix: retain the loaded image while its replacement loads.
+- Avoid: keep the last usable artwork across changes of display scale.
+
 ### Pressing a switch on PC moved the whole row
 - Symptom: the label and switch jumped toward each other.
 - Cause: the row scaled around its centre on press.
