@@ -11,7 +11,6 @@ FocusScope {
     property Item ground         // what it hangs over
     signal chosen(int index)
 
-    readonly property bool pointed: hover.hovered
     // At a desk it is the size of a window's own controls.
     readonly property real inset: Theme.couch ? 8 : 6
     readonly property real tabHeight: Theme.couch ? 66 : 52
@@ -23,7 +22,7 @@ FocusScope {
     visible: slide.value > 0.01
 
     // What lies under the bar is not pointed at through it.
-    HoverHandler { id: hover; blocking: true }
+    HoverHandler { blocking: true }
     RectangularShadow { anchors.fill: parent; radius: bar.tabRadius + bar.inset; blur: 32; offset.y: 6; color: "#33000000" }
     // Whatever passes under it shows through, so only the strip it covers is copied.
     Under { id: strip; sourceItem: bar.ground; sourceRect: Qt.rect(bar.x - 60, 0, bar.width + 120, bar.height + 90); detail: 0.5; live: bar.visible }
@@ -39,6 +38,8 @@ FocusScope {
         under: strip
         sheen: Qt.vector3d(gleam.amount, gleam.head, gleam.run)
     }
+    // The pointer's own patch goes along under the words, and into the drop where they meet.
+    Glide { on: App.mouse; other: drop; past: 12; inset: 0; radius: bar.tabRadius; strength: 0.07 }
     // The lights in its edge pass each other whenever it goes somewhere, and when it is pointed at.
     Gleam {
         id: gleam
@@ -70,12 +71,12 @@ FocusScope {
                 width: words.implicitWidth + (Theme.couch ? 68 : 54)
                 height: bar.tabHeight
                 followsPointer: false
+                readonly property bool glides: true
                 // The arrows choose as they go, as a tab bar does; the pointer has to press.
                 onActiveFocusChanged: if (activeFocus && !App.mouse) bar.chosen(index)
                 onClicked: bar.chosen(index)
                 Accessible.role: Accessible.PageTab
                 Accessible.selected: index === bar.current
-                Rectangle { anchors.fill: parent; radius: bar.tabRadius; color: "#12ffffff"; opacity: tab.hovered && App.mouse && tab.index !== bar.current ? 1 : 0; Behavior on opacity { NumberAnimation { duration: 110 } } }
                 Words {
                     id: words
                     anchors.centerIn: parent
@@ -86,7 +87,7 @@ FocusScope {
                     scale: 1 + 0.07 * under * drop.up // as seen through the drop
                     // Follows the drop as it passes.
                     readonly property real under: tab.width > 0 ? Math.max(0, 1 - Math.abs(drop.middle - row.x - tab.x - tab.width / 2) / tab.width) : 0
-                    Spring { id: near; to: tab.hovered && App.mouse ? 1 : 0; response: App.reduced ? 0.09 : 0.22; damping: 1 }
+                    Spring { id: near; to: tab.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.22; damping: 1 }
                 }
             }
         }

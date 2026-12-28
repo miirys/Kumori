@@ -10,6 +10,7 @@
       packages = each (pkgs: rec {
         kumori = pkgs.callPackage ./pc/packaging/package.nix { commit = self.shortRev or ""; };
         default = kumori;
+        account = pkgs.callPackage ./pc/packaging/account.nix { };
       });
       overlays.default = final: _: { kumori = final.callPackage ./pc/packaging/package.nix { commit = self.shortRev or ""; }; };
       nixosModules.default = import ./pc/packaging/nixos.nix self;

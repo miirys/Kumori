@@ -12,7 +12,7 @@ cd "$(dirname "$0")/../.."
 p=$MINGW_PACKAGE_PREFIX
 pacman -S --needed --noconfirm git make diffutils zip \
     $p-clang $p-lld $p-llvm-tools $p-cmake $p-ninja $p-pkgconf $p-ccache $p-nasm $p-nsis \
-    $p-qt6-base $p-qt6-declarative $p-qt6-svg $p-qt6-websockets $p-qt6-shadertools $p-qt6-imageformats $p-vulkan-headers \
+    $p-qt6-base $p-qt6-declarative $p-qt6-svg $p-qt6-websockets $p-qt6-shadertools $p-spirv-tools $p-qt6-imageformats $p-vulkan-headers \
     $p-sdl3 $p-opus $p-dav1d $p-libsrtp $p-usrsctp $p-openssl $p-qrencode
 
 # Three libraries are built here: MSYS2 has no libdatachannel, its QCoro lacks part of itself, and

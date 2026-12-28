@@ -112,6 +112,6 @@ Fold {
         width: words.implicitWidth + 56
         height: 60
         Words { id: words; anchors.centerIn: parent; size: Theme.detail; weight: Font.DemiBold; color: Theme.mix(Qt.color("#c4c4c4"), Theme.primary, near.value) }
-        Spring { id: near; to: quiet.lit ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
+        Spring { id: near; to: quiet.lit || quiet.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
     }
 }

@@ -3,6 +3,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <deque>
 #include <optional>
 
 // The judgements behind the low frame rate note and the idle timer, apart from the player so they
@@ -65,6 +66,51 @@ public:
 
 private:
     std::optional<double> m_since;
+};
+
+// Watches for a way through the network that keeps losing packets. Each loss holds a picture for a
+// round trip, and the rig stays with the way it was given until the stream is made again.
+class RouteHealth {
+public:
+    static constexpr double Span = 60, Settling = 60, Resting = 5, Between = 300;
+    static constexpr int Enough = 6, Most = 2;
+    static constexpr int Quiet = FrameHealth::Quiet; // the same time without a word
+
+    // A new stream, which is a new way. What was done about the ones before still counts.
+    void begin(double now)
+    {
+        m_began = now;
+        m_seen = 0;
+        m_times.clear();
+    }
+    // `waited` is the stream's running total of pictures held up. True while the way is a bad one:
+    // one burst is one second of these, however many pictures it holds.
+    bool update(double now, long long waited)
+    {
+        if (waited > m_seen) m_times.push_back(now);
+        m_seen = waited;
+        while (!m_times.empty() && now - m_times.front() > Span) m_times.pop_front();
+        return int(m_times.size()) >= Enough;
+    }
+    // Whether another way can be taken now without getting in anyone's way: before anyone plays,
+    // while the game loads, or with another window in front. The pointer that comes in with the first
+    // picture is nobody playing.
+    bool free(double now, double touched, bool away) const
+    {
+        if (m_taken >= Most || (m_taken && now - m_at < Between)) return false;
+        return away ? now - touched >= Resting : touched < m_began + Resting && now - m_began >= Resting && now - m_began <= Settling;
+    }
+    void taken(double now)
+    {
+        ++m_taken;
+        m_at = now;
+    }
+
+private:
+    double m_began = 0, m_at = 0;
+    long long m_seen = 0;
+    int m_taken = 0;
+    std::deque<double> m_times;
 };
 
 // The rig's own limit on one session. It repeats how long is left as it likes, so that is said once

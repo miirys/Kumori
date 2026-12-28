@@ -31,6 +31,8 @@ QtObject {
 
     property var glint: null  // where the light on an edge is, or was last, for the next one to take it from there
 
+    property Item glide: null // the list whose highlight the pointer has, for the next one to take it over
+
     signal openGame(var game, string source)
     signal goTo(string place)
     signal ask(string game, var then) // "End this game?"

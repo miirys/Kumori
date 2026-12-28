@@ -43,6 +43,7 @@ struct Announced {
     bool shared = false;
     bool finerHud = false;
     bool deep = false;
+    bool hdr = false;
 };
 QByteArray announcement(const Announced& a);
 

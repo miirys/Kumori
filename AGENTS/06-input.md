@@ -113,11 +113,13 @@ Lessons on the Android side:
 - Android only gives controller input to the app in front, so Link must stay open while playing.
 - The 8BitDo 2.4G dongle needed a userspace USB driver with the Xbox 360 style handshake, because the box's old kernel did not know its USB id.
 - Learn each stick's rest point and apply an 8 percent radial dead zone at the box.
-- Send every sample, and always send the newest state. Never queue states; a queue turns into lag.
+- Always send the newest state. Never queue states; a queue turns into lag. `Outbox.kt` decides what goes out and when: a button at once, sticks at most every 4 ms, and the newest state again after 4, 10, 20, 40, 80 and 150 ms. It has no Android in it, and `OutboxTest` runs it against a network that loses one packet in five.
+- Every STATE lists the button states before it, so a tap whose packets were lost can still be given to the game. Kumori on Apple TV before 2.0 ignores the list.
+- Reading a controller makes no garbage. Keep it that way: a collection in the middle of a game is a late press.
+- A controller read over USB is sent from the USB thread. Only the drawing goes through the main thread.
 - Network lookups once ran on every packet and caused stutter. Run them every few seconds instead.
 - A packet shorter than the 4 byte header crashed the app. Check lengths before reading any field, on both ends.
 - Handle packets in the order they arrive. Jumping the queue once let a rumble overtake the stop that followed it.
-- Post pad input to the main thread as asynchronous messages. Ordinary ones wait behind a pending frame, which cost up to 16 ms.
 - Motors run on their own thread (`Motors.kt`). A slow controller must not hold up input.
 - A replaced Apple TV keeps saying HELLO. It only gets the box back when the new one is done, or the two swap it every second.
 - The relay outlives one screen: a second copy of the activity can start before the first is destroyed. Only the owner may stop it.

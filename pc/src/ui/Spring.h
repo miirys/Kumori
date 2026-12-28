@@ -48,8 +48,6 @@ public:
     bool inView() const { return m_inView; }
     // With motion reduced a change is one quick fade.
     static bool reduced;
-    // Called once if what moves keeps missing its frames, second after second.
-    std::function<void()> struggling;
 
     int duration() const override { return -1; }
 
@@ -58,11 +56,9 @@ protected:
 
 private:
     std::vector<Client*> m_clients;
-    QElapsedTimer m_clock, m_returned;
-    double m_period = 1.0 / 60;
-    void judge(double dt);
+    QElapsedTimer m_clock;
+    double m_period = 1.0 / 60, m_owed = 0;
     bool m_first = true, m_stepping = false, m_inView = false;
-    int m_judged = 0, m_late = 0, m_strikes = 0;
 };
 
 // The same spring for the interface: set `to`, read `value`.
@@ -89,11 +85,13 @@ public:
     bool moving() const { return m_moving; }
     Q_INVOKABLE void snap(double v);
     Q_INVOKABLE void push(double velocity);
+    // Where it goes has moved under it: on from this much further away, as fast as before.
+    Q_INVOKABLE void shift(double by);
     // A wheel turned by `notches`, each worth `step`, on something that goes from 0 to `most` and
     // stops on a multiple of `grain`.
     Q_INVOKABLE void wheel(double notches, double step, double most, double grain = 0);
-    // Under a finger, and let go of again: it runs on at the speed it had.
-    Q_INVOKABLE void follow(double v);
+    // Under a finger that has gone `by` further, and let go of again: it runs on at the speed it had.
+    Q_INVOKABLE void follow(double by, double most);
     Q_INVOKABLE void release(double most, double grain = 0);
     bool frame(double dt) override;
     void classBegin() override {}
@@ -114,6 +112,7 @@ private:
     double m_turned = 0;  // notches of late, each forgotten within a moment
     double m_against = 0; // notches the other way, while it still moves this way
     double m_hand = 0;    // how fast the finger goes
+    bool m_held = false;  // and whether there is one
     QElapsedTimer m_wheeled, m_followed;
     double m_response = 0.4, m_damping = 1, m_near = 0.0005;
     bool m_moving = false, m_started = false, m_bounded = false;

@@ -9,6 +9,8 @@
 #include "input/StreamInput.h"
 #include "pads/Pads.h"
 #include "ui/Awake.h"
+#include "ui/HdrWindow.h"
+#include "ui/Spring.h"
 
 #include <QElapsedTimer>
 #include <QPointer>
@@ -56,6 +58,9 @@ class Shell : public QObject {
     Q_PROPERTY(bool reduced READ reduced NOTIFY reducedChanged)
     // The graphics card can carry live glass and blur.
     Q_PROPERTY(bool rich READ rich NOTIFY richChanged)
+    // Kumori can show HDR on this system, and the display the window is on shows it now.
+    Q_PROPERTY(bool offersHdr READ offersHdr NOTIFY hdrChanged)
+    Q_PROPERTY(bool showsHdr READ showsHdr NOTIFY hdrChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString commit READ commit CONSTANT)
     Q_PROPERTY(QString system READ system CONSTANT)
@@ -82,8 +87,10 @@ public:
     bool moving() const { return m_moving; }
     bool couch() const;
     bool awake() const { return m_awake; }
-    bool reduced() const { return m_settings.reduceMotion(); }
+    bool reduced() const { return Frames::reduced; } // read many times in each frame
     bool rich() const { return m_rich; }
+    bool offersHdr() const { return m_hdr && m_hdr->offered(); }
+    bool showsHdr() const { return m_hdr && m_hdr->lit(); }
     QString version() const;
     QString commit() const;
     QString system() const;
@@ -95,9 +102,9 @@ public:
     Q_PROPERTY(bool demo MEMBER m_demo CONSTANT)
     void setDemo() { m_demo = true; }
     void setStartPage(const QString& p) { m_startPage = p; }
-    // Goes easy on a graphics card that can't keep up: the same screens, with plain fades where
-    // others blur.
-    void setGraphics(const QString& name, bool software);
+    // Without a graphics card the same screens have plain fades where others blur. Nothing else ever
+    // takes the glass away: frames are late for many reasons, and the answer is to draw them faster.
+    void setGraphics(bool software);
     // "1600x900", or empty to go by the settings.
     void setWindowed(const QString& size) { m_windowed = size; }
 
@@ -112,6 +119,8 @@ public:
     Q_INVOKABLE bool pointsAt(QQuickItem* item) const;
     Q_INVOKABLE void openLink(const QUrl& url);
     Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE void watchScroll(bool on); // a page has set off, or has come to rest
+    Q_INVOKABLE void lendClipboard(QObject* screen); // to what is shown on a WaylandCompositor
     Q_INVOKABLE QString icon(const QString& name) const;
     Q_INVOKABLE QString iconFont(const QString& name) const;
     // Where the stream's picture is in the window, and the size the rig draws at.
@@ -123,6 +132,8 @@ public:
     Q_INVOKABLE bool leaving();
     Q_INVOKABLE void stay() { nudge(); }
     Q_INVOKABLE bool atRest() const;
+    // Works on what is being made in small pieces for so many ms, on top of a third of each frame.
+    Q_INVOKABLE void make(int ms);
 
 signals:
     void modeChanged();
@@ -132,6 +143,7 @@ signals:
     void awakeChanged();
     void reducedChanged();
     void richChanged();
+    void hdrChanged();
     void screenChanged();
     // The stream's shortcuts, by StreamAction, wherever the keys were pressed.
     void shortcut(int action);
@@ -153,7 +165,9 @@ private:
     void sleepIfIdle();
     void checkView();
     void catchUp();
-    void watchReturn(qint64 away);
+    void watchReturn(qint64 away, bool hidden);
+    bool watch(bool live);
+    void report(const QString& what);
     void swapped();
     enum Part { Between, Sync, Draw, Swap };
     void reached(Part part);
@@ -167,6 +181,7 @@ private:
     Shortcuts m_shortcuts{&m_settings, &m_input};
     DiscordPresence m_discord{&m_settings};
     QPointer<QQuickWindow> m_window;
+    QPointer<HdrWindow> m_hdr;
     Mode m_mode = Mode::Mouse;
     QPointF m_lastMouse;
     Awake m_screen;
@@ -178,6 +193,7 @@ private:
     QElapsedTimer m_moved;
     QTimer m_slowed, m_still;
     QString m_startPage, m_windowed;
+    bool m_scrolls = false; // what is watched is a scroll
     // Coming back from another window or desktop.
     QElapsedTimer m_left;
     bool m_shown = false, m_hidden = false;
@@ -192,7 +208,9 @@ private:
         std::array<qint64, 4> parts{}, slowest{}; // of this frame, and of the late ones together
         bool moved = false;
         int frames = 0, missed = 0;
-        qint64 worst = 0, away = 0;
+        std::chrono::steady_clock::time_point began{};
+        std::array<qint64, 4> worstParts{};
+        qint64 worst = 0, worstAt = 0; // the longest gap, and how long after the start it was over
         qint64 shown = 0, dropped = 0; // the stream's totals
     } m_return;
 };

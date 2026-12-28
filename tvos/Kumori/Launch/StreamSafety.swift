@@ -87,6 +87,54 @@ public struct FrameHealth: Equatable {
     }
 }
 
+/// Watches for a way through the network that keeps losing packets. Each loss holds a picture for
+/// a round trip, and the rig stays with the way it was given until the stream is made again.
+public struct RouteHealth: Equatable {
+    /// Seconds with a picture held up, out of the last `span`, that make a way a bad one.
+    static let enough = 6, span: Double = 60
+    /// Nobody plays yet when nothing is touched this long into a stream, and how long that lasts.
+    static let resting: Double = 5, settling: Double = 60
+    static let between: Double = 300, most = 2
+    /// The same time without a word as for a low frame rate.
+    public static let quietSeconds = FrameHealth.quietSeconds
+
+    private var began: Double = 0
+    private var seen = 0
+    private var times: [Double] = []
+    private var taken = 0
+    private var takenAt: Double = 0
+
+    public init() {}
+
+    /// A new stream, which is a new way. What was done about the ones before still counts.
+    public mutating func begin(now: Double) {
+        began = now
+        seen = 0
+        times = []
+    }
+
+    /// `heldUp` is the stream's running total of packets that had to be asked for again. True
+    /// while the way is a bad one: one burst is one second of these, however much it holds up.
+    public mutating func update(now: Double, heldUp: Int) -> Bool {
+        if heldUp > seen { times.append(now) }
+        seen = heldUp
+        times.removeAll { now - $0 > Self.span }
+        return times.count >= Self.enough
+    }
+
+    /// Whether another way can be taken now without getting in anyone's way: before anyone
+    /// plays, while the game loads.
+    public func free(now: Double, touched: Double) -> Bool {
+        if taken >= Self.most || (taken > 0 && now - takenAt < Self.between) { return false }
+        return touched < began + Self.resting && now - began >= Self.resting && now - began <= Self.settling
+    }
+
+    public mutating func take(now: Double) {
+        taken += 1
+        takenAt = now
+    }
+}
+
 /// The rig's own limit on one session. It may repeat how long is left as often as it likes,
 /// so it is said once at each mark, and not at all while there is still over an hour to go.
 public enum SessionEnd {

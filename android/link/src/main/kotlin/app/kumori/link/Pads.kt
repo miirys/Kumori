@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** XInput button bits. These go on the wire unchanged and match Kumori's InputEncoder. */
 object Btn {
@@ -22,6 +23,10 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
     var lt = 0f; var rt = 0f
     var lx = 0f; var ly = 0f; var rx = 0f; var ry = 0f
     var events = 0L
+    /** Every button held since the screen last looked, so a tap shorter than a frame still shows. */
+    @Volatile var touched = 0
+    /** Its first state has been sent. */
+    var known = false
 
     /**
      * True once the trigger has reported how far it is pulled. Many pads (DualShock, DualSense)
@@ -37,6 +42,14 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
 
     /** The sticks as last sent, with their drift taken out, for the drawing. Y points down. */
     var sentLx = 0f; var sentLy = 0f; var sentRx = 0f; var sentRy = 0f
+
+    /** How far each axis may be from 0 at rest, by the device's own word. Looked up once. */
+    private val flats = FloatArray(48) { -1f }
+    fun flat(dev: InputDevice, axis: Int, source: Int): Float {
+        if (axis !in flats.indices) return 0f
+        if (flats[axis] < 0f) flats[axis] = dev.getMotionRange(axis, source)?.flat ?: 0f
+        return flats[axis]
+    }
 
     val buttons get() = keys or hat
     fun ltByte() = ((if (l2Key && !analogLt) 1f else lt).coerceIn(0f, 1f) * 255).roundToInt()
@@ -62,9 +75,11 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
     val leftRest = Rest()
     val rightRest = Rest()
 
-    /** The left stick as sent: resting point taken out, then a radial deadzone. */
-    fun left(now: Long) = leftRest.correct(lx, ly, now)
-    fun right(now: Long) = rightRest.correct(rx, ry, now)
+    /** Works out both sticks as sent: resting point taken out, then a radial deadzone. */
+    fun correct(now: Long) {
+        leftRest.correct(lx, ly, now); sentLx = leftRest.x; sentLy = leftRest.y
+        rightRest.correct(rx, ry, now); sentRx = rightRest.x; sentRy = rightRest.y
+    }
 
     /**
      * One stick's resting point, and the correction that makes it read as centred.
@@ -84,22 +99,28 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
         private var ax = 0f; private var ay = 0f
         private var since = 0L
 
-        fun correct(x: Float, y: Float, now: Long): Pair<Float, Float> {
+        /** What [correct] made of the stick. Kept here, so a pad's thousand reports a second leave nothing to clean up. */
+        var x = 0f; private set
+        var y = 0f; private set
+
+        private fun length(a: Float, b: Float) = sqrt(a * a + b * b)
+
+        fun correct(rawX: Float, rawY: Float, now: Long) {
             // Still means within a small window of where it was a moment ago.
-            if (kotlin.math.hypot(x - ax, y - ay) > STILL) { ax = x; ay = y; since = now }
-            else if (now - since > SETTLE && kotlin.math.hypot(x, y) < LEARN) {
-                cx = x; cy = y
+            if (length(rawX - ax, rawY - ay) > STILL) { ax = rawX; ay = rawY; since = now }
+            else if (now - since > SETTLE && length(rawX, rawY) < LEARN) {
+                cx = rawX; cy = rawY
             }
-            val dx = x - cx; val dy = y - cy
-            val m = kotlin.math.hypot(dx, dy)
-            if (m < DEADZONE) return 0f to 0f
+            val dx = rawX - cx; val dy = rawY - cy
+            val m = length(dx, dy)
+            if (m < DEADZONE) { x = 0f; y = 0f; return }
             // How far the stick can travel from its rest in this direction before the housing
             // stops it, so a full push still reads as full after the rest is taken out.
             val ux = dx / m; val uy = dy / m
             val b = cx * ux + cy * uy
-            val edge = (-b + kotlin.math.sqrt(maxOf(0f, b * b - (cx * cx + cy * cy) + 1f))).coerceAtLeast(DEADZONE + 0.1f)
+            val edge = (-b + sqrt(maxOf(0f, b * b - (cx * cx + cy * cy) + 1f))).coerceAtLeast(DEADZONE + 0.1f)
             val out = ((m - DEADZONE) / (edge - DEADZONE)).coerceIn(0f, 1f)
-            return ux * out to uy * out
+            x = ux * out; y = uy * out
         }
 
         companion object {
@@ -111,7 +132,10 @@ class Pad(val deviceId: Int, val name: String, val slot: Int, val vendor: Int, v
     }
 }
 
-/** Turns Android key and motion events into one XInput-style state per controller. */
+/**
+ * Turns Android key and motion events, and what the USB driver reads, into one XInput-style state
+ * per controller. Two threads use it, so the activity holds its lock for every call.
+ */
 class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Unit) {
     val all = LinkedHashMap<Int, Pad>()
     private val notPads = HashSet<Int>()
@@ -161,22 +185,22 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         return pad
     }
 
-    private val usbIds = HashMap<String, Int>()
+    private val usbPads = HashMap<String, Pad>()
     // Ids only ever count down. Taking the count of pads still here handed a newcomer the id of
     // one that was still plugged in after an earlier one left, and the two became one pad.
     private var nextUsbId = -1000
 
     /** The driver's key for a pad read over USB, so rumble can be sent back to it. */
-    fun usbKey(deviceId: Int): String? = usbIds.entries.firstOrNull { it.value == deviceId }?.key
+    fun usbKey(deviceId: Int): String? = usbPads.entries.firstOrNull { it.value.deviceId == deviceId }?.key
 
-    /** A controller read straight from USB, by our own driver, on the main thread. */
+    /** A controller read straight from USB, by our own driver, on the driver's thread. */
     fun usb(key: String, name: String, s: app.kumori.link.usb.PadState) {
-        val id = usbIds.getOrPut(key) { nextUsbId-- }
-        val p = all[id] ?: run {
+        val p = usbPads[key] ?: run {
             val used = all.values.map { it.slot }.toSet()
             val slot = (0..3).firstOrNull { it !in used } ?: return
-            Pad(id, name, slot, 0, 0, positional = false, sticksOnRx = false, usb = true).also {
-                all[id] = it
+            Pad(nextUsbId--, name, slot, 0, 0, positional = false, sticksOnRx = false, usb = true).also {
+                usbPads[key] = it
+                all[it.deviceId] = it
                 LogBook.add("input", "player ${slot + 1}: $name, read over USB by Kumori Link")
             }
         }
@@ -185,20 +209,16 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         p.hat = 0
         p.lx = s.lx; p.ly = s.ly; p.rx = s.rx; p.ry = s.ry; p.lt = s.lt; p.rt = s.rt
         p.events++
-        if (p.keys != before) LogBook.add("key", "p${p.slot + 1} usb buttons ${app.kumori.link.usb.Btn.describe(s.buttons).ifEmpty { "none" }}")
         onChange(p)
+        // Written down after it is on its way, here and everywhere below.
+        if (p.keys != before) LogBook.add("key", "p${p.slot + 1} usb buttons ${app.kumori.link.usb.Btn.describe(s.buttons).ifEmpty { "none" }}")
     }
 
-    fun usbGone(key: String) { usbIds.remove(key)?.let(::removed) }
+    fun usbGone(key: String) { usbPads.remove(key)?.let { removed(it.deviceId) } }
 
     private fun xinput(b: Int): Int {
-        val K = app.kumori.link.usb.Btn
         var x = 0
-        fun map(from: Int, to: Int) { if (b and from != 0) x = x or to }
-        map(K.A, Btn.A); map(K.B, Btn.B); map(K.X, Btn.X); map(K.Y, Btn.Y)
-        map(K.LB, Btn.LB); map(K.RB, Btn.RB); map(K.VIEW, Btn.BACK); map(K.MENU, Btn.START)
-        map(K.LS, Btn.LS); map(K.RS, Btn.RS); map(K.GUIDE, Btn.GUIDE)
-        map(K.UP, Btn.UP); map(K.DOWN, Btn.DOWN); map(K.LEFT, Btn.LEFT); map(K.RIGHT, Btn.RIGHT)
+        for (i in USB_BITS.indices step 2) if (b and USB_BITS[i] != 0) x = x or USB_BITS[i + 1]
         return x
     }
 
@@ -230,7 +250,6 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         if (e.repeatCount > 0) return true
         val raw = e.keyCode
         val code = if (p.positional) positional(raw) else raw
-        LogBook.add("key", "p${p.slot + 1} ${KeyEvent.keyCodeToString(raw)}${if (code != raw) " as ${KeyEvent.keyCodeToString(code)}" else ""} ${if (down) "down" else "up"} scan=${e.scanCode}")
         p.events++
         when (code) {
             KeyEvent.KEYCODE_BUTTON_L2 -> p.l2Key = down
@@ -246,6 +265,7 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
             }
         }
         onChange(p)
+        LogBook.add("key", "p${p.slot + 1} ${KeyEvent.keyCodeToString(raw)}${if (code != raw) " as ${KeyEvent.keyCodeToString(code)}" else ""} ${if (down) "down" else "up"} scan=${e.scanCode}")
         return true
     }
 
@@ -268,8 +288,7 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         fun raw(a: Int) = if (h < 0) e.getAxisValue(a) else e.getHistoricalAxisValue(a, h)
         fun axis(a: Int): Float {
             val v = raw(a)
-            val flat = dev.getMotionRange(a, e.source)?.flat ?: 0f
-            return if (abs(v) <= flat) 0f else v
+            return if (abs(v) <= p.flat(dev, a, e.source)) 0f else v
         }
         val hx = raw(MotionEvent.AXIS_HAT_X)
         val hy = raw(MotionEvent.AXIS_HAT_Y)
@@ -301,6 +320,7 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
         if (p.lt > 0f) p.analogLt = true
         if (p.rt > 0f) p.analogRt = true
         p.events++
+        onChange(p)
         // Sticks move hundreds of times a second. Log a sample now and then, not all of them.
         if (h < 0) {
             val now = e.eventTime
@@ -311,7 +331,6 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
                 ))
             }
         }
-        onChange(p)
     }
 
     internal fun bit(code: Int, backIsView: Boolean) = when (code) {
@@ -372,6 +391,12 @@ class Pads(private val onChange: (Pad) -> Unit, private val onGone: (Pad) -> Uni
     }
 
     companion object {
+        /** The USB driver's button bits, each followed by the one that goes on the wire. */
+        private val USB_BITS = app.kumori.link.usb.Btn.run {
+            intArrayOf(A, Btn.A, B, Btn.B, X, Btn.X, Y, Btn.Y, LB, Btn.LB, RB, Btn.RB, VIEW, Btn.BACK, MENU, Btn.START,
+                LS, Btn.LS, RS, Btn.RS, GUIDE, Btn.GUIDE, UP, Btn.UP, DOWN, Btn.DOWN, LEFT, Btn.LEFT, RIGHT, Btn.RIGHT)
+        }
+
         /** One line per input device, with what it can do, for the log. */
         fun describe(dev: InputDevice): String {
             val keys = listOf(

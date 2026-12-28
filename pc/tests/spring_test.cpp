@@ -29,6 +29,19 @@ private slots:
         QVERIFY(s.value() < 100);
         QTRY_COMPARE(s.value(), 190.0);
     }
+    // The highlight of a list, sent on to another row while it still moves.
+    void keepsItsSpeedWhenShifted()
+    {
+        Spring s;
+        s.componentComplete();
+        s.setTo(100);
+        QTRY_VERIFY(s.value() > 20);
+        const double at = s.value(), speed = s.speed();
+        s.shift(-50);
+        QCOMPARE(s.value(), at - 50);
+        QCOMPARE(s.speed(), speed);
+        QTRY_COMPARE(s.value(), 100.0);
+    }
     void isLeftMoving()
     {
         auto* s = new Spring; // never deleted, so it still moves when main returns

@@ -363,6 +363,51 @@ enum Playtime {
         return by.values.sorted { ($1.seconds, $0.title, $0.key) < ($0.seconds, $1.title, $1.key) }
     }
 
+    /// One day's play, by the day a session began.
+    struct Day: Hashable, Identifiable {
+        let date: Date
+        var games: [DayGame]
+        var id: Date { date }
+        var seconds: Int { games.reduce(0) { $0 + $1.seconds } }
+    }
+
+    /// One game on one day, its sessions in the order they were played.
+    struct DayGame: Hashable, Identifiable {
+        let id: String
+        let title: String
+        var sessions: [PlayedSession]
+        var seconds: Int { sessions.reduce(0) { $0 + $1.seconds } }
+    }
+
+    /// The days, latest first, and on each the game played last first. Sessions without a date
+    /// come at the very end.
+    static func byDay(_ list: [PlayedSession], calendar: Calendar = .current) -> [Day] {
+        let sorted = list.sorted { ($0.startDate ?? .distantPast) > ($1.startDate ?? .distantPast) }
+        var days: [Day] = []
+        for s in sorted {
+            let day = s.startDate.map(calendar.startOfDay(for:)) ?? .distantPast
+            if days.last?.date != day { days.append(Day(date: day, games: [])) }
+            let k = key(s.title), at = days.count - 1
+            if let i = days[at].games.firstIndex(where: { key($0.title) == k }) {
+                days[at].games[i].sessions.insert(s, at: 0)
+            } else {
+                days[at].games.append(DayGame(id: "\(k) \(day.timeIntervalSince1970)", title: s.title, sessions: [s]))
+            }
+        }
+        return days
+    }
+
+    /// Whole days, until there are enough rows for a page.
+    static func pages(of days: [Day], rows: Int) -> [[Day]] {
+        var out: [[Day]] = [], filled = rows
+        for d in days {
+            if filled >= rows { out.append([]); filled = 0 }
+            out[out.count - 1].append(d)
+            filled += d.games.count
+        }
+        return out
+    }
+
     /// Seconds per game, by a simplified title.
     static func totals(_ list: [PlayedSession]) -> [String: Int] {
         var by: [String: Int] = [:]

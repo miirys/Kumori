@@ -12,8 +12,13 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
+#ifdef __linux__
+#include <linux/sockios.h>
+#include <time.h>
 #endif
 
 namespace kumori {
@@ -84,6 +89,19 @@ bool Udp::open(int receiveBuffer)
     return true;
 }
 
+void Udp::limitHops([[maybe_unused]] int hops) const
+{
+#ifdef __linux__
+    const int far = hops ? hops : -1, hear = hops > 0; // -1 is the system's own number
+    ::setsockopt(m_handle, IPPROTO_IP, IP_TTL, &far, sizeof far);
+    ::setsockopt(m_handle, IPPROTO_IP, IP_RECVERR, &hear, sizeof hear); // turning it off drops what is left
+    // All but the news of it, which would fail the next packet sent.
+    int news = 0;
+    socklen_t length = sizeof news;
+    if (!hops) ::getsockopt(m_handle, SOL_SOCKET, SO_ERROR, &news, &length);
+#endif
+}
+
 bool Udp::send(View data, const Peer& to) const
 {
     const sockaddr_in a = addressOf(to);
@@ -106,6 +124,16 @@ Udp::Room Udp::room() const
     if (::getsockopt(m_handle, SOL_SOCKET, SO_MEMINFO, about, &length) == 0 && length >= 9 * sizeof about[0]) r = {int(about[1]), int(about[8])};
 #endif
     return r;
+}
+
+double Udp::layMs() const
+{
+#ifdef __linux__
+    timeval came{};
+    timespec now{};
+    if (::ioctl(int(m_handle), SIOCGSTAMP, &came) == 0 && ::clock_gettime(CLOCK_REALTIME, &now) == 0) return double(now.tv_sec - came.tv_sec) * 1e3 + double(now.tv_nsec) / 1e6 - double(came.tv_usec) / 1e3;
+#endif
+    return 0;
 }
 
 std::span<std::uint8_t> Udp::read(std::span<std::uint8_t> buffer, Peer* from) const

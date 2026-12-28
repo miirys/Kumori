@@ -8,16 +8,37 @@ PanePage {
     readonly property var rates: [0, 15, 20, 30, 40, 50, 60, 75, 85, 100] // Mbps, 0 is automatic
     function allowed(lines, fps) { return App.player.modeAllowed(lines, fps); }
 
+    readonly property bool saved: s.streamMode.startsWith("saved/")
+    function about(v) { return Name.lines(v.lines) + ", " + v.fps + " fps"; }
+    function use(v) {
+        if (v === "") s.useCustom();
+        else if (v.startsWith("saved/")) s.useProfile(v.slice(6));
+        else App.player.useMode(v);
+    }
+
+    Group {
+        Entry {
+            title: "Mode"; value: Name.mode(page.s.streamMode); picks: true
+            onClicked: page.host.choose(title, Name.modes.order.map(m => ({ value: m, text: Name.modes[m], note: page.about(App.player.streamFor(m)) }))
+                .concat(page.s.streamProfiles.map(n => ({ value: "saved/" + n, text: n })), page.s.streamMode === "" || page.s.hasCustom() ? [{ value: "", text: "Custom" }] : []),
+                () => page.s.streamMode, v => page.use(v))
+        }
+        Fold { open: page.s.streamMode === ""; Entry { title: "Save as Profile\u2026"; onClicked: page.host.ask("ProfileSheet.qml") } }
+        Fold { open: page.saved; Entry { title: "Delete Profile\u2026"; danger: true; onClicked: {
+            const name = Name.mode(page.s.streamMode);
+            page.host.ask("Confirm.qml", { question: "Delete \u201c" + name + "\u201d?", about: "The stream settings stay as they are.", yes: "Delete" }, () => page.s.deleteProfile(name));
+        } } }
+    }
     Group {
         title: "Picture"
         Entry {
             title: "Resolution"; value: Name.lines(page.s.lines); picks: true
             onClicked: page.host.choose(title, [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: page.allowed(n, 60), note: App.player.modeNote(n, 60) })),
-                () => page.s.lines, v => { page.s.lines = v; if (!page.allowed(v, page.s.fps)) page.s.fps = page.allowed(v, 120) ? 120 : 60; })
+                () => page.s.lines, v => { page.s.lines = v; page.s.fps = App.player.rateFor(v, page.s.fps); })
         }
         Entry {
             title: "Frame Rate"; value: page.s.fps + " fps"; picks: true
-            onClicked: page.host.choose(title, [240, 120, 60].map(n => ({ value: n, text: n + " fps", can: page.allowed(page.s.lines, n), note: App.player.modeNote(page.s.lines, n) })),
+            onClicked: page.host.choose(title, Name.rates.map(n => ({ value: n, text: n + " fps", can: page.allowed(page.s.lines, n), note: App.player.modeNote(page.s.lines, n) })),
                 () => page.s.fps, v => page.s.fps = v)
         }
         Entry {
@@ -25,6 +46,12 @@ PanePage {
             onClicked: page.host.choose(title, Name.options(Name.upscaling), () => page.s.upscaling, v => page.s.upscaling = v)
         }
         Entry { title: "HUD Sharpness"; detail: "Clearer menus and text in games, with Ultimate"; toggles: true; on: page.s.hudSharpness; onClicked: page.s.hudSharpness = !page.s.hudSharpness }
+        Entry {
+            visible: App.offersHdr
+            title: "HDR"; toggles: true; on: page.s.hdr
+            detail: !App.player.hdrAllowed() ? "Not in your plan" : !App.showsHdr ? "Turn on HDR for this display in your system settings" : page.s.codec !== "auto" && page.s.codec !== "hevc" ? "Needs the Automatic or HEVC video codec" : ""
+            onClicked: page.s.hdr = !page.s.hdr
+        }
     }
     Group {
         title: "Connection"

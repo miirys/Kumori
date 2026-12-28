@@ -39,6 +39,28 @@ private:
     QList<Game> m_games;
 };
 
+// So many places, of which only the last ones come and go. Given a bare number, a Repeater makes all of
+// its items anew each time that changes.
+class Places : public QAbstractListModel {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(int count READ count WRITE setCount NOTIFY countChanged)
+
+public:
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : m_count; }
+    QVariant data(const QModelIndex&, int) const override { return {}; }
+    QHash<int, QByteArray> roleNames() const override { return {}; }
+    int count() const { return m_count; }
+    void setCount(int count);
+
+signals:
+    void countChanged();
+
+private:
+    int m_count = 0;
+};
+
 // The shelves of Home: "Also running", "Recently played", then the store's own rails.
 class ShelfList : public QAbstractListModel {
     Q_OBJECT
@@ -101,8 +123,10 @@ class AppModel : public QObject {
     Q_PROPERTY(QVariantList regions READ regions NOTIFY regionsChanged)
     Q_PROPERTY(QStringList running READ running NOTIFY sessionsChanged)
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
-    Q_PROPERTY(QVariantList playedSessions READ playedSessions NOTIFY historyChanged)
+    Q_PROPERTY(QVariantList playedDays READ playedDays NOTIFY historyChanged)
     Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
+    // The account's own list of sessions: "none" without the helper that reads it, "sign-in", "reading", "ok" or "error".
+    Q_PROPERTY(QString accountHistory MEMBER m_accountHistory NOTIFY accountHistoryChanged)
 
 public:
     AppModel(Settings* settings, QObject* parent = nullptr);
@@ -144,7 +168,7 @@ public:
     QVariantList regions() const;
     QStringList running() const;
     QVariantList playedGames() const;
-    QVariantList playedSessions() const;
+    QVariantList playedDays() const;
     bool historyChecked() const { return m_historyChecked; }
 
     Q_INVOKABLE void start();
@@ -163,6 +187,10 @@ public:
     Q_INVOKABLE kumori::Game gameTitled(const QString& title) const;
     // Playtime's summary: what was played in the last month, and its share of the month's time.
     Q_INVOKABLE QVariantMap playSummary() const;
+    Q_INVOKABLE void readAccountHistory();
+    // The same, with NVIDIA's sign-in shown on the display named here.
+    Q_INVOKABLE void signInToAccount(const QString& display);
+    Q_INVOKABLE void endAccountSignIn();
     Q_INVOKABLE QString bestStream() const;
 
     // ---- For the player ----
@@ -205,6 +233,7 @@ signals:
     void regionsChanged();
     void sessionsChanged();
     void historyChanged();
+    void accountHistoryChanged();
 
 private:
     QCoro::Task<void> startUp();
@@ -212,7 +241,6 @@ private:
     QCoro::Task<Tokens> renewal(Tokens t, int epoch);
     QCoro::Task<void> reload(int epoch);
     QCoro::Task<void> loadAll(QString token, int epoch);
-    QCoro::Task<void> loadHistory(QString token, QString access, bool unlimited, int epoch);
     QCoro::Task<void> searchNow(QString text, int run);
     QCoro::Task<void> comeBack();
 
@@ -262,6 +290,15 @@ private:
     int m_searchRun = 0;
     PlayHistory m_history;
     bool m_historyChecked = false;
+    void findHelper();
+    QCoro::Task<void> findPlayed();
+    void askHelper(const QString& display);
+    int m_accountCall = 0;
+    QString m_accountHistory = QStringLiteral("none");
+    QDateTime m_accountHistoryAt;
+    // Games that were played but are not in the library, by simplified title. One that GeForce NOW
+    // no longer has stays invalid and is not asked for again.
+    QHash<QString, Game> m_elsewhere;
 };
 
 } // namespace kumori

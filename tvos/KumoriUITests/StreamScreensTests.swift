@@ -76,7 +76,7 @@ final class StreamScreensTests: XCTestCase {
     func testEndGameAsksFirst() {
         let app = FixtureHarness.launch("app-stream-menu")
         expect(app, "menu-resume", "opens on Resume")
-        for _ in 0..<3 { FixtureHarness.press(.down) }
+        for _ in 0..<4 { FixtureHarness.press(.down) }
         FixtureHarness.press(.right)
         expect(app, "menu-end", "End Game")
         picture("stream-menu-end")

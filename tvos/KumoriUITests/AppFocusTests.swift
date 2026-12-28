@@ -183,7 +183,7 @@ final class AppFocusTests: XCTestCase {
         // The fixture moves focus into the page a moment after it shows.
         Thread.sleep(forTimeInterval: 1.5)
         enter(app, "settings-playtime")
-        XCTAssertTrue(pressUntil(app, .down, times: 12) { $0.hasPrefix("playtime-") },
+        XCTAssertTrue(pressUntil(app, .down, times: 12) { $0 == "playtime-next" },
                       "Never reached the pager (ended on \(focused(app)))")
         check(app, is: "playtime-next", "Down onto the pager on the first page")
         for i in 1...3 {
@@ -212,13 +212,35 @@ final class AppFocusTests: XCTestCase {
         // Into the Stream page and through its rows.
         FixtureHarness.press(.select)
         XCTAssertTrue(app.buttons["settings-mode"].waitForExistence(timeout: 3), "Stream page didn't open")
-        check(app, is: "settings-mode", "Stream page starts on Resolution")
-        for id in ["settings-fps", "settings-bitrate", "settings-codec", "settings-region"] {
+        check(app, is: "settings-mode", "Stream page starts on Mode")
+        for id in ["settings-saveProfile", "settings-resolution", "settings-fps", "settings-hud", "settings-bitrate",
+                   "settings-codec", "settings-reflex", "settings-region"] {
             FixtureHarness.press(.down)
             check(app, is: id, "Down to \(id)")
         }
         FixtureHarness.press(.menu)
         check(app, is: "settings-stream", "Back from the Stream page returns to the Stream row")
+    }
+
+    /// A mode sets everything at once, and what was set by hand is there to go back to.
+    func testStreamModes() {
+        let app = FixtureHarness.launch("app-settings")
+        reachContent(app, prefix: "settings-")
+        FixtureHarness.press(.select)
+        check(app, is: "settings-mode", "Stream page starts on Mode")
+        XCTAssertTrue(app.buttons["settings-saveProfile"].exists, "What was set by hand can be saved")
+        FixtureHarness.press(.select)
+        Thread.sleep(forTimeInterval: 1.2)
+        // Custom is the one in use, at the foot of the list.
+        FixtureHarness.press(.up, times: 4)
+        FixtureHarness.press(.select)
+        FixtureHarness.capture("stream-modes", in: self)
+        FixtureHarness.press(.menu)
+        Thread.sleep(forTimeInterval: 1)
+        check(app, is: "settings-mode", "Back returns to Mode")
+        XCTAssertTrue(app.buttons["settings-mode"].label.contains("Balanced"), "The mode is in use: \(app.buttons["settings-mode"].label)")
+        XCTAssertFalse(app.buttons["settings-saveProfile"].exists, "A mode is nothing to save")
+        FixtureHarness.capture("stream-mode-in-use", in: self)
     }
 
     /// The lights are put into the system's tab bar, which a later tvOS may build another way.
@@ -279,7 +301,7 @@ final class AppFocusTests: XCTestCase {
         XCUIRemote.shared.press(.menu)
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertEqual(app.state, .runningForeground, "Two Backs left the app")
-        check(app, is: "settings-stream", "Two quick Backs from Resolution")
+        check(app, is: "settings-stream", "Two quick Backs from Mode")
     }
 
     // MARK: Detail and stream
@@ -433,6 +455,9 @@ final class AppFocusTests: XCTestCase {
             while stayed < 2, Date() < end {
                 let now = focused(app)
                 if now.hasPrefix("detail-") { closePage() }
+                // Asked while the page was already going, that was a Back too many, and it goes
+                // to the tab bar, as it should.
+                if now.hasSuffix(" Library") { FixtureHarness.press(.down) }
                 stayed = now.hasPrefix("lockup-") ? stayed + 1 : 0
                 Thread.sleep(forTimeInterval: 0.3)
             }

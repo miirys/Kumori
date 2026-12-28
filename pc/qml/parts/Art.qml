@@ -11,6 +11,7 @@ ShaderEffect {
     property real dim: 0
     property real calm: 0 // 1 behind everything, where a bright picture is held down
     readonly property real glow: 0
+    readonly property real part: 1
     property real shade: 0
     property color empty: "transparent"
     property point focal: Qt.point(0.5, 0.5)

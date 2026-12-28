@@ -7,6 +7,7 @@
 #include <QCoroFuture>
 #include <QCoroTimer>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QRandomGenerator>
@@ -41,7 +42,9 @@ public:
         if (!m_run) return false;
         if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
-        return m_run->bundle().command(channel, code, payload);
+        // Movement that waits for a lost packet before it comes to the game as a jerk.
+        const auto how = channel != Bundle::LooseControl ? Bundle::InTurn : lane == Lane::Newest ? Bundle::Once : Bundle::AnyTurn;
+        return m_run->bundle().command(channel, code, payload, how);
     }
 
     void onCursor(CursorHandler handler) override { m_cursors.listen(std::move(handler)); }
@@ -52,7 +55,7 @@ public:
         if (generation != m_generation) return;
         // How each message begins, for the log.
         const QByteArray start = QByteArray(reinterpret_cast<const char*>(payload.data()), std::min<qsizetype>(qsizetype(payload.size()), 12)).toHex(' ');
-        if (m_noted < 60 && std::exchange(m_lastStart, start) != start) {
+        if (m_noted < 600 && std::exchange(m_lastStart, start) != start) {
             ++m_noted;
             qCInfo(nvstLog).noquote() << "pointer:" << (source == CursorSource::SystemCommand ? "10f" : "110") << "| bytes" << payload.size() << "|" << start;
         }
@@ -151,6 +154,7 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
         for (const auto& r : readRumble(payload)) here([this, r] { emit rumble(r.slot, r.low, r.high, r.ms); });
     };
     e.timeLeft = [this, here](int seconds) { here([this, seconds] { emit timeWarning(seconds); }); };
+    e.told = [this, here](const QJsonObject& message) { here([this, message] { emit told(message); }); };
     e.ended = [this, here](std::uint32_t why) {
         here([this, why] {
             if (!m_live) qCInfo(nvstLog).noquote() << "the rig ended it before a picture came:" << QString::number(why, 16) << "|" << m_shape;
@@ -162,7 +166,7 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
     };
     e.failed = [this, here](const char* why) {
         here([this, detail = QString::fromUtf8(why)] {
-            fail(m_live ? u"The connection to the rig was lost."_s : u"Couldn\u2019t set up the stream. Try again."_s, detail);
+            fail(m_live ? u"The connection to the rig was lost. Check your network and try again."_s : u"Couldn\u2019t set up the stream. Try again."_s, detail);
         });
     };
     return std::make_unique<NvstRun>(m_config, m_codec, std::move(e));
@@ -205,6 +209,10 @@ static QByteArray randomText(int length)
     return out;
 }
 
+// Where rigs take a stream. The answer to SETUP says so for certain, but by then there is no time left
+// to look for the best way there.
+static int usualPort = 5004;
+
 QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoint)
 {
     const QPointer self(this);
@@ -221,6 +229,19 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
     // Kept here as well: the one in the engine is replaced or gone after a wait.
     const QPointer<Rtsps> rtsps = m_rtsps = new Rtsps(this);
     const auto gone = [&] { return !self || m_over || !rtsps; };
+    // The addresses and ports of a stream decide which of the provider's paths it takes, so the paths
+    // are timed while the rest of this waits for the rig.
+    m_race.reset();
+    QHostInfo::lookupHost(host, this, [this, rtsps](const QHostInfo& found) {
+        if (!rtsps || m_over || m_race || m_run) return;
+        for (const auto& a : found.addresses()) {
+            const Peer to = Peer::of(plainAddress(a), std::uint16_t(usualPort));
+            if (!to.valid()) continue;
+            m_race = std::make_unique<PortRace>();
+            m_race->start(to);
+            return;
+        }
+    });
     const auto with = [this](Rtsps::Headers more) { return m_common + std::move(more); };
 
     try {
@@ -245,7 +266,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
 
         step = 3;
         m_run = makeRun();
-        if (!m_run->open()) co_return refuse(u"no sockets"_s);
+        const auto race = std::move(m_race);
+        if (!m_run->open(race ? race->take() : nullptr)) co_return refuse(u"no sockets"_s);
         bool shared = rig.shared || m_config.way == EngineConfig::OneSocket;
         const int mine = shared ? m_run->bundle().port() : m_run->video().port();
         const QByteArray ports = "unicast;X-GS-ClientPort=" + QByteArray::number(mine) + '-' + QByteArray::number(mine + 1);
@@ -284,6 +306,9 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         }
         if (!peer.valid()) co_return refuse(u"SETUP named no address for the pictures"_s);
         if (const QByteArray fresh = a.headers.value("session").split(';').first().trimmed(); !fresh.isEmpty()) m_common.last().second = fresh;
+
+        if (race) qCInfo(nvstLog).noquote() << "paths:" << race->told().constData() << (race->rig().ip != peer.ip ? "| the rig streams from another address" : race->rig().port != peer.port ? "| the rig streams from another port" : "| measured to where the rig streams from");
+        usualPort = peer.port;
 
         step = 4;
         NvstDeal deal;
@@ -333,7 +358,8 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         ours.deep = m_config.deep && m_codec == Codec::Hevc && !ours.chroma;
         ours.strips = rig.strips;
         ours.finerHud = m_config.session.finerHud;
-        qCInfo(nvstLog) << "bits:" << (ours.deep ? 10 : 8);
+        ours.hdr = m_config.hdr && ours.deep;
+        qCInfo(nvstLog) << "bits:" << (ours.deep ? 10 : 8) << (ours.hdr ? "in HDR" : "");
         qCInfo(nvstLog) << "finer signs and text:" << (ours.finerHud ? "on" : m_config.session.finerHud ? "left out" : "not offered");
         a = co_await rtsps->ask("ANNOUNCE", m_address, with({{"Content-Type", "application/sdp"}}), nvst::announcement(ours));
         if (gone()) co_return refuse(u"called off"_s);
@@ -375,7 +401,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
 void NvstEngine::watch()
 {
     if (!m_run || m_over) return;
-    m_run->video().setRtt(m_rtsps ? m_rtsps->rttMs() : -1);
+    m_run->setRtt(m_rtsps ? m_rtsps->rttMs() : -1);
     if (const qint64 n = m_run->pictures(); n != m_seen) {
         m_seen = n;
         if (!std::exchange(m_live, true)) qCInfo(nvstLog).noquote() << "first picture:" << m_shape << (m_run->video().heard().shared ? "| on the bundle's socket" : "| on its own socket");
@@ -393,7 +419,7 @@ void NvstEngine::watch()
     if (!m_live && quiet >= (m_run->video().counters().packets ? 12000 : 4000)) {
         const auto& h = m_run->video().heard();
         const auto c = m_run->video().counters();
-        fail(u"The rig started the stream, but no video arrived."_s,
+        fail(u"The rig started the stream, but no video arrived. Your network may be blocking it."_s,
              u"no picture: %1 media, %2 locked, %3 read, %4 replies, %5 asks, %6 other, %7 from elsewhere, proof %8, PLAY %9, control %10, "
               "%11 sent, %12 not sent, %13 sounds, %14 replies and %15 pictures' packets on the other socket, %16"_s
                  .arg(h.media.load()).arg(h.locked.load()).arg(c.packets).arg(h.replies.load()).arg(h.asks.load()).arg(h.other.load()).arg(h.strangers.load())
@@ -401,7 +427,7 @@ void NvstEngine::watch()
                  .arg(h.sent.load()).arg(h.unsent.load()).arg(m_run->bundle().sounds()).arg(m_run->bundle().replies()).arg(h.shared.load()).arg(m_shape));
     } else if (quiet >= 20000) {
         const bool control = m_run->bundle().isOpen(Bundle::Control);
-        fail(control ? u"Video stopped arriving from the rig."_s : u"The rig\u2019s control channel didn\u2019t connect."_s, control ? u"no pictures"_s : u"no control channel"_s);
+        fail(control ? u"Video stopped arriving from the rig. Check your network and try again."_s : u"The rig\u2019s control channel didn\u2019t connect. Try again."_s, control ? u"no pictures"_s : u"no control channel"_s);
     } else if (quiet >= 1000 && (m_live || m_config.way == EngineConfig::AppleTv || m_run->video().counters().packets)) {
         m_run->askForKeyframe();
     }
@@ -423,11 +449,12 @@ StreamStats NvstEngine::stats()
     StatsMeter::Totals t;
     if (m_run) {
         const auto c = m_run->video().counters();
-        t = {c.packets, c.bytes, c.lost, c.pictures, c.jitter / 90, m_rtsps ? m_rtsps->rttMs() : -1};
+        t = {c.packets, c.bytes, c.lost, c.pictures, c.jitter / 90, m_run->rttMs(m_rtsps ? m_rtsps->rttMs() : -1)};
     }
     auto s = m_meter.read(m_config, t, m_run ? &m_run->decoder() : nullptr);
     s.codec = codecName(m_codec);
     s.transport = u"Native"_s;
+    if (m_run) s.framesWaited = m_run->video().counters().waited;
     const int heard = m_run ? m_run->bundle().audioChannels() : 0;
     s.audio = heard == 8 ? u"7.1"_s : heard == 6 ? u"5.1"_s : u"Stereo"_s;
     return s;
@@ -438,6 +465,7 @@ StreamStats NvstEngine::stats()
 void NvstEngine::takeDown()
 {
     m_link->attach(nullptr);
+    m_race.reset(); // its sockets are of no use to the next try
     if (!m_run) return;
     // It waits for the stream's threads, so it is not done on the interface's.
     m_down = QtConcurrent::run([run = m_run.release(), before = m_down]() mutable {

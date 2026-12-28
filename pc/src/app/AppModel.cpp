@@ -6,8 +6,15 @@
 #include <QCoroFuture>
 #include <QCoroTimer>
 #include <QCryptographicHash>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#endif
 #include <QDesktopServices>
 #include <QLocale>
+#include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QPromise>
 #include <QtConcurrentRun>
@@ -19,6 +26,8 @@ namespace kumori {
 
 using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
+
+static Q_LOGGING_CATEGORY(playtimeLog, "kumori.playtime")
 
 static QDateTime now() { return QDateTime::currentDateTimeUtc(); }
 
@@ -37,6 +46,22 @@ void GameList::set(const QList<Game>& games)
     m_games = games;
     endResetModel();
     if (before != m_games.size()) emit countChanged();
+}
+
+void Places::setCount(int count)
+{
+    count = std::max(0, count);
+    if (count == m_count) return;
+    if (count > m_count) {
+        beginInsertRows({}, m_count, count - 1);
+        m_count = count;
+        endInsertRows();
+    } else {
+        beginRemoveRows({}, count, m_count - 1);
+        m_count = count;
+        endRemoveRows();
+    }
+    emit countChanged();
 }
 
 QVariant ShelfList::data(const QModelIndex& i, int role) const
@@ -90,7 +115,9 @@ QString AppModel::signInAddress() const { return QString(m_challenge.uri).remove
 
 void AppModel::start()
 {
-    if (!m_fixtures) startUp();
+    if (m_fixtures) return;
+    findHelper();
+    startUp();
 }
 
 QCoro::Task<void> AppModel::startUp()
@@ -108,8 +135,9 @@ QCoro::Task<void> AppModel::startUp()
         // The saved history can hold a year of sessions. It is read beside the first load.
         const int epoch = m_epoch;
         QtConcurrent::run(&PlayHistory::remembered).then(this, [this, epoch](PlayHistory h) {
-            if (epoch != m_epoch || !m_history.sessions.isEmpty()) return;
-            m_history = std::move(h);
+            if (epoch != m_epoch) return;
+            if (m_history.sessions.isEmpty()) m_history = std::move(h);
+            m_historyChecked = true;
             emit historyChanged();
         });
         co_await reload(m_epoch);
@@ -127,6 +155,7 @@ void AppModel::claimHistory(const QString& userId)
     if (last == owner) return;
     if (!last.isEmpty()) {
         PlayHistory::forget();
+        m_settings->keep("accountHistory", false);
         m_history = {};
         m_settings->keep("streamed", {});
         emit historyChanged();
@@ -210,7 +239,7 @@ QCoro::Task<void> AppModel::signIn(int run)
                 co_return;
             }
         } catch (const ApiError& e) {
-            trouble = e.code() > 0 ? u"NVIDIA answered with error %1. Trying again."_s.arg(e.code()) : u"Couldn\u2019t reach NVIDIA. Trying again."_s;
+            trouble = e.code() > 0 ? u"NVIDIA answered with error %1. Trying again."_s.arg(e.code()) : e.message();
         }
         if (over()) co_return;
         if (!trouble.isEmpty()) {
@@ -245,6 +274,7 @@ void AppModel::endSignIn(const QString& note, bool)
     m_library.clear();
     m_shelves.clear();
     m_sessions.clear();
+    m_elsewhere.clear();
     m_listed.clear();
     m_ending.clear();
     m_ended.clear();
@@ -457,24 +487,6 @@ QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
         emit accountChanged();
     } catch (const ApiError&) {
     }
-    loadHistory(token, m_tokens.access, unlimited(), epoch);
-}
-
-QCoro::Task<void> AppModel::loadHistory(QString token, QString access, bool unlimited, int epoch)
-{
-    QList<PlayedSession> list;
-    try {
-        list = co_await playtime::fetch(token, access, unlimited);
-    } catch (const ApiError&) {
-    }
-    if (epoch != m_epoch) co_return;
-    if (!list.isEmpty()) {
-        auto h = co_await QtConcurrent::run(&PlayHistory::remember, list);
-        if (epoch != m_epoch) co_return;
-        m_history = std::move(h);
-    }
-    m_historyChecked = true;
-    emit historyChanged();
 }
 
 void AppModel::setLibrary(const QList<Game>& games)
@@ -809,8 +821,83 @@ void AppModel::addPlayed(const Game& g, int seconds)
     auto m = m_settings->value("streamed").toMap();
     m[g.id] = m.value(g.id).toInt() + seconds;
     m_settings->keep("streamed", m);
+    const auto from = QDateTime::currentDateTimeUtc().addSecs(-seconds);
+    m_history = PlayHistory::remember({{g.title, from.toString(Qt::ISODateWithMs), seconds, from, true}});
+    m_accountHistoryAt = {}; // the account's list has something new as well
+    emit historyChanged();
     arrange();
 }
+
+// The helper on this computer that can read the account's own list, if it is there. It is a program
+// of its own, because it takes a whole browser, and it only runs while it reads.
+#ifdef Q_OS_LINUX
+void AppModel::readAccountHistory()
+{
+    findPlayed();
+    if (!m_signedIn || m_accountHistory != u"ok" || (m_accountHistoryAt.isValid() && m_accountHistoryAt.secsTo(now()) < 600)) return;
+    askHelper({});
+}
+
+void AppModel::signInToAccount(const QString& display)
+{
+    if (m_signedIn && !display.isEmpty()) askHelper(display);
+}
+
+void AppModel::endAccountSignIn()
+{
+    if (m_accountHistory == u"ok") return;
+    ++m_accountCall; // its answer comes too late
+    m_accountHistory = u"sign-in"_s;
+    emit accountHistoryChanged();
+}
+
+void AppModel::askHelper(const QString& display)
+{
+    m_accountHistory = u"reading"_s;
+    emit accountHistoryChanged();
+    auto call = QDBusMessage::createMethodCall(u"app.kumori.Kumori.Account"_s, u"/"_s, u"app.kumori.Kumori.Account"_s, display.isEmpty() ? u"Read"_s : u"SignIn"_s);
+    if (!display.isEmpty()) call << display;
+    const int epoch = m_epoch, serial = ++m_accountCall;
+    auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, display.isEmpty() ? 60000 : 20 * 60000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch, serial] {
+        w->deleteLater();
+        if (epoch != m_epoch || serial != m_accountCall) return;
+        const QDBusPendingReply<QString> r = *w;
+        const J j = r.isError() ? J() : J::parse(r.value().toUtf8());
+        const QString state = j["state"].string();
+        const auto list = playtime::parse(j);
+        qCInfo(playtimeLog).noquote() << "account list:" << (r.isError() ? r.error().name() : state) << j["why"].string() << "|" << list.size() << "sessions";
+        if (state == u"ok") {
+            m_settings->keep("accountHistory", true);
+            m_accountHistoryAt = now();
+            m_history = PlayHistory::account(list);
+            m_historyChecked = true;
+            emit historyChanged();
+            findPlayed();
+        }
+        m_accountHistory = state == u"ok" || state == u"sign-in" ? state : u"error"_s;
+        emit accountHistoryChanged();
+    });
+}
+
+void AppModel::findHelper()
+{
+    auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"ListActivatableNames"_s)), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
+        w->deleteLater();
+        const QDBusPendingReply<QStringList> r = *w;
+        if (r.isError() || !r.value().contains(u"app.kumori.Kumori.Account")) return;
+        m_accountHistory = m_settings->value("accountHistory").toBool() ? u"ok"_s : u"sign-in"_s;
+        emit accountHistoryChanged();
+    });
+}
+#else
+void AppModel::readAccountHistory() { findPlayed(); }
+void AppModel::signInToAccount(const QString&) {}
+void AppModel::endAccountSignIn() {}
+void AppModel::askHelper(const QString&) {}
+void AppModel::findHelper() {}
+#endif
 
 QString AppModel::playedLine(const Game& g) const
 {
@@ -842,7 +929,37 @@ Game AppModel::gameTitled(const QString& title) const
 {
     const QString key = playtime::key(title);
     for (const auto& g : m_library) if (playtime::key(g.title) == key) return g;
-    return {};
+    return m_elsewhere.value(key);
+}
+
+// A game can be played and then leave the library. Its picture and page are looked up by its title.
+QCoro::Task<void> AppModel::findPlayed()
+{
+    if (!m_signedIn || !m_loaded || m_fixtures) co_return;
+    QStringList titles;
+    for (const auto& t : m_history.games) {
+        if (titles.size() >= 24) break;
+        if (gameTitled(t.title).valid() || m_elsewhere.contains(t.key)) continue;
+        m_elsewhere.insert(t.key, {});
+        titles << t.title;
+    }
+    const int epoch = m_epoch;
+    bool any = false;
+    for (const QString& title : titles) {
+        const QString key = playtime::key(title);
+        try {
+            const QString token = co_await serviceToken();
+            if (m_vpc.isEmpty()) m_vpc = (co_await nvidia::serverInfo(m_base, token)).vpcId;
+            const auto found = co_await nvidia::search(token, m_vpc, title);
+            if (epoch != m_epoch) co_return;
+            for (const auto& g : found) if (playtime::key(g.title) == key) { m_elsewhere[key] = g; break; }
+            any = any || m_elsewhere[key].valid();
+        } catch (const ApiError&) {
+            if (epoch != m_epoch) co_return;
+            m_elsewhere.remove(key);
+        }
+    }
+    if (any) emit historyChanged();
 }
 
 QVariantMap AppModel::playSummary() const
@@ -850,7 +967,10 @@ QVariantMap AppModel::playSummary() const
     const QDateTime since = QDateTime::currentDateTimeUtc().addDays(-30);
     double used = 0;
     for (const auto& s : m_history.sessions) if (s.startDate >= since) used += s.seconds;
-    return {{u"used"_s, playtime::label(used)}};
+    QVariantMap out{{u"used"_s, playtime::label(used)}};
+    // The membership's hours count every device.
+    if (const auto left = secondsLeft(); left && std::isfinite(*left) && m_membership->hoursTotal) out[u"month"_s] = playtime::label(std::max(0.0, *m_membership->hoursTotal * 3600 - *left));
+    return out;
 }
 
 QString AppModel::bestStream() const
@@ -869,22 +989,42 @@ QVariantList AppModel::playedGames() const
     return out;
 }
 
-QVariantList AppModel::playedSessions() const
+// The sessions by day, and in each day by game: a game left and gone back to is several of them.
+QVariantList AppModel::playedDays() const
 {
     QVariantList out;
     const QLocale here;
-    for (const auto& s : m_history.sessions.mid(0, 600)) {
-        const QDateTime from = s.startDate.toLocalTime(), to = from.addSecs(s.seconds);
-        QVariantList about;
-        const auto add = [&](const QString& name, const QString& value) { if (!value.isEmpty()) about << QVariant(QStringList{name, value}); };
-        if (from.isValid()) add(u"Time"_s, u"%1 to %2"_s.arg(here.toString(from.time(), QLocale::ShortFormat), here.toString(to.time(), QLocale::ShortFormat)));
-        if (!s.store.isEmpty()) add(u"Store"_s, stores::label(s.store));
-        add(u"Quality"_s, QStringList{s.resolution, s.fps > 0 ? u"%1 fps"_s.arg(s.fps) : QString()}.filter(QRegularExpression(u"."_s)).join(u", "_s));
-        add(u"Device"_s, s.device);
-        const bool thisYear = from.date().year() == QDate::currentDate().year();
-        out << QVariantMap{{u"id"_s, s.id()}, {u"title"_s, s.title}, {u"time"_s, playtime::label(s.seconds)},
-            {u"date"_s, here.toString(from, thisYear ? u"ddd d MMM, "_s : u"ddd d MMM yyyy, "_s) + here.toString(from.time(), QLocale::ShortFormat)},
-            {u"about"_s, about}, {u"art"_s, gameTitled(s.title).thumb()}};
+    const QDate today = QDate::currentDate();
+    const auto clock = [&](const QDateTime& t) { return here.toString(t.time(), QLocale::ShortFormat); };
+    const auto length = [](int seconds) { return playtime::label(std::max(seconds, 1)); };
+    const auto& all = m_history.sessions;
+    for (qsizetype i = 0; i < all.size();) {
+        const QDate day = all[i].startDate.toLocalTime().date();
+        QStringList order;
+        QHash<QString, QList<const PlayedSession*>> games;
+        int whole = 0;
+        for (; i < all.size() && all[i].startDate.toLocalTime().date() == day; ++i) {
+            const QString key = playtime::key(all[i].title);
+            if (!games.contains(key)) order << key;
+            games[key] << &all[i];
+            whole += all[i].seconds;
+        }
+        QVariantList rows;
+        for (const auto& key : order) {
+            const auto& of = games[key];
+            int seconds = 0;
+            QVariantList parts;
+            for (const auto* s : of) {
+                seconds += s->seconds;
+                parts << QVariant(QStringList{clock(s->startDate.toLocalTime()), length(s->seconds)});
+            }
+            const auto first = of.last()->startDate.toLocalTime(), last = of.first()->startDate.toLocalTime().addSecs(of.first()->seconds);
+            rows << QVariantMap{{u"id"_s, day.toString(Qt::ISODate) + key}, {u"title"_s, of.first()->title}, {u"time"_s, length(seconds)}, {u"parts"_s, parts},
+                {u"when"_s, u"%1 to %2"_s.arg(clock(first), clock(last))}, {u"art"_s, gameTitled(of.first()->title).thumb()}};
+        }
+        const auto ago = day.daysTo(today);
+        const QString name = ago == 0 ? u"Today"_s : ago == 1 ? u"Yesterday"_s : here.toString(day, day.year() == today.year() ? u"dddd d MMMM"_s : u"d MMMM yyyy"_s);
+        out << QVariantMap{{u"title"_s, name}, {u"time"_s, length(whole)}, {u"games"_s, rows}};
     }
     return out;
 }

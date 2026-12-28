@@ -32,20 +32,24 @@ vec3 lights(vec2 uv)
 void main()
 {
     vec2 at = (qt_TexCoord0 - 0.5) * size;
-    // Covers the window with a tenth to spare, so the drift never shows an edge.
-    float cover = max(size.x / 480.0, size.y / 270.0) * 1.1;
-    vec2 uv = (at - drift.xy) / (vec2(480.0, 270.0) * cover * drift.z) + 0.5;
-    vec3 c = canvas.rgb;
-    c = mix(c, texture(first, uv).rgb, weights.x);
-    c = mix(c, texture(second, uv).rgb, weights.y);
-    c = mix(c, texture(third, uv).rgb, weights.z);
-    float y = qt_TexCoord0.y;
-    float veil = y < 0.45 ? mix(0.5, 0.6, y / 0.45) : mix(0.6, 0.84, (y - 0.45) / 0.55);
-    c *= 1.0 - veil;
-    float reach = length(at) * 1920.0 / max(size.x, 1.0);
-    c *= 1.0 - 0.5 * clamp((reach - 360.0) / 840.0, 0.0, 1.0);
+    vec3 c = vec3(0.0);
+    // Each only where some of it is to be seen: this is drawn over the whole window in every frame.
+    if (art > 0.0) {
+        // Covers the window with a tenth to spare, so the drift never shows an edge.
+        float cover = max(size.x / 480.0, size.y / 270.0) * 1.1;
+        vec2 uv = (at - drift.xy) / (vec2(480.0, 270.0) * cover * drift.z) + 0.5;
+        c = canvas.rgb;
+        if (weights.x > 0.0 && weights.y < 1.0 && weights.z < 1.0) c = mix(c, textureLod(first, uv, 0.0).rgb, weights.x);
+        if (weights.y > 0.0 && weights.z < 1.0) c = mix(c, textureLod(second, uv, 0.0).rgb, weights.y);
+        if (weights.z > 0.0) c = mix(c, textureLod(third, uv, 0.0).rgb, weights.z);
+        float y = qt_TexCoord0.y;
+        float veil = y < 0.45 ? mix(0.5, 0.6, y / 0.45) : mix(0.6, 0.84, (y - 0.45) / 0.55);
+        c *= 1.0 - veil;
+        float reach = length(at) * 1920.0 / max(size.x, 1.0);
+        c *= 1.0 - 0.5 * clamp((reach - 360.0) / 840.0, 0.0, 1.0);
+    }
+    if (art < 1.0) c = mix(lights(qt_TexCoord0), c, art);
     // A slope this gentle shows its steps in eight bits; noise finer than one step hides them.
-    c = mix(lights(qt_TexCoord0), c, art);
     float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     fragColor = vec4(c + (grain - 0.5) / 255.0, 1.0) * qt_Opacity;
 }

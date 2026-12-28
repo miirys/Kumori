@@ -23,7 +23,7 @@ enum NativeRequest {
 
     /// Turns a WebRTC session request (`sessionRequestData`) into the native one.
     static func transform(_ base: [String: Any], width: Int, height: Int, fps: Int, audioChannels: Int = 2,
-                          claim: Bool = false) -> [String: Any] {
+                          reflex: Bool = true, finerHud: Bool = false, claim: Bool = false) -> [String: Any] {
         let null = NSNull()
         var r = base
         let audio = audio(channels: audioChannels)
@@ -49,7 +49,7 @@ enum NativeRequest {
             "sdrHdrMode": 0, "displayData": null, "hdr10PlusGamingData": null, "dpi": 100,
         ] as [String: Any]]
         var features: [String: Any] = [
-            "reflex": fps >= 120,
+            "reflex": reflex && fps >= 120,
             // CloudMatch writes 8 and 10 bit as 0 and 1. The native SDP uses 8 and 10.
             "bitDepth": 0,
             "trueHdr": false,
@@ -61,7 +61,7 @@ enum NativeRequest {
             "prefilterMode": 0,
             "prefilterSharpness": 0,
             "prefilterNoiseReduction": 0,
-            "hudStreamingMode": 0,
+            "hudStreamingMode": finerHud ? 1 : 0,
         ]
         // A new session keeps the game's DLSS choices.
         if !claim, let old = r["requestedStreamingFeatures"] as? [String: Any], let dlss = old["dlssOverrides"] {

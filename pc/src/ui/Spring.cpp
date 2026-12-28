@@ -71,31 +71,25 @@ void Frames::setInView(bool inView)
     if (m_inView == inView) return;
     m_inView = inView;
     m_first = true;
-    m_judged = m_late = m_strikes = 0;
-    m_returned.start();
 }
 
 void Frames::updateCurrentTime(int)
 {
     if (m_stepping || m_clients.empty()) return;
     double dt = m_period;
-    if (m_first) m_clock.start();
+    if (m_first) m_clock.start(), m_owed = 0;
     else {
         dt = double(m_clock.nsecsElapsed()) / 1e9;
         if (dt < m_period * 0.3) return;
         m_clock.start();
         // The compositor can stop asking for frames without a change of focus.
-        if (dt > 0.1) {
-            m_returned.start();
-            m_judged = m_late = m_strikes = 0;
-            dt = m_period;
-        }
-        // The desktop's own switching keeps the graphics card busy for a second or two.
-        if (m_inView && m_returned.elapsed() >= 3000) judge(dt);
+        if (dt > 0.1) dt = m_period, m_owed = 0;
         // Timers wake a little early or late, but pictures are shown a whole number of refreshes
-        // apart, so that is what everything moves by.
-        const double whole = std::round(dt / m_period);
-        if (whole >= 1 && std::abs(dt - whole * m_period) < m_period * 0.45) dt = whole * m_period;
+        // apart, so that is what everything moves by. What that leaves over counts for the next one,
+        // or a run of late frames would slow everything down.
+        const double passed = dt + m_owed, whole = std::round(passed / m_period);
+        dt = whole >= 1 ? whole * m_period : std::max(passed, m_period * 0.3);
+        m_owed = std::clamp(passed - dt, -0.5 * m_period, 0.5 * m_period);
         dt = std::min(dt, 1.0 / 20);
     }
     m_first = false;
@@ -104,19 +98,6 @@ void Frames::updateCurrentTime(int)
     m_stepping = false;
     std::erase(m_clients, nullptr);
     if (m_clients.empty()) stop();
-}
-
-// One busy moment, such as pictures loading, says nothing about the graphics card. Several long
-// stretches of movement in a row that each miss every fifth frame do.
-void Frames::judge(double dt)
-{
-    if (!struggling) return;
-    ++m_judged;
-    if (dt > m_period * 1.6 && dt > 1.0 / 90) ++m_late;
-    if (m_judged < 150) return;
-    m_strikes = m_late * 5 > m_judged ? m_strikes + 1 : 0;
-    m_judged = m_late = 0;
-    if (m_strikes >= 4) std::exchange(struggling, nullptr)();
 }
 
 void Spring::setTo(double v)
@@ -130,7 +111,7 @@ void Spring::setTo(double v)
         return;
     }
     if (v == m_spring.target) return;
-    m_tail = 0;
+    m_tail = 0, m_held = false;
     aim(v);
 }
 
@@ -144,7 +125,7 @@ void Spring::aim(double v)
 
 void Spring::snap(double v)
 {
-    m_started = true;
+    m_started = true, m_held = false;
     const bool target = v != m_spring.target, value = v != m_spring.x;
     m_spring.snap(v);
     if (target) emit toChanged();
@@ -155,6 +136,14 @@ void Spring::push(double velocity)
 {
     if (Frames::reduced) return;
     m_spring.v += velocity;
+    go();
+}
+
+void Spring::shift(double by)
+{
+    if (by == 0) return;
+    m_spring.x += by;
+    emit valueChanged();
     go();
 }
 
@@ -182,18 +171,26 @@ void Spring::wheel(double notches, double step, double most, double grain)
     double to = std::clamp((turned ? m_spring.x : m_spring.target) + by, 0.0, most);
     if (grain > 0) to = std::min(std::round(to / grain), std::floor(most / grain + 1e-6)) * grain;
     if (Frames::reduced) return snap(to);
+    m_held = false;
     aim(to);
     if (std::abs(notches) >= 0.5) m_tail = glideOnce + (glideOn - glideOnce) * std::clamp(std::abs(m_turned) - 1, 0.0, 1.0);
     else if (notches != 0 || m_tail == 0) m_tail = glideFine;
 }
 
-void Spring::follow(double v)
+// A touchpad tells where the finger is about half as often as a fast display shows a picture. Put
+// there each time, a page would stand still in every other one, so it is drawn after the finger.
+static constexpr double handResponse = 0.05;
+
+void Spring::follow(double by, double most)
 {
     const double dt = m_followed.isValid() ? double(m_followed.nsecsElapsed()) / 1e9 : 1;
     m_followed.start();
+    const double from = m_held ? m_spring.target : m_spring.x, to = std::clamp(from + by, 0.0, most);
     const double keep = dt > 0.1 ? 0 : std::exp(-dt / 0.03);
-    m_hand = dt > 0.1 ? 0 : m_hand * keep + (v - m_spring.x) / std::max(dt, 0.001) * (1 - keep);
-    snap(v);
+    m_hand = dt > 0.1 ? 0 : m_hand * keep + (to - from) / std::max(dt, 0.001) * (1 - keep);
+    if (Frames::reduced) return snap(to);
+    m_tail = 0, m_held = true;
+    aim(to);
 }
 
 void Spring::release(double most, double grain)
@@ -203,7 +200,7 @@ void Spring::release(double most, double grain)
     double to = std::clamp(m_spring.x + m_hand / coastTail, 0.0, most);
     if (grain > 0) to = std::min(std::round(to / grain), std::floor(most / grain)) * grain;
     m_spring.v = m_hand;
-    m_hand = 0;
+    m_hand = 0, m_held = false;
     aim(to);
     m_tail = coastTail;
 }
@@ -221,6 +218,7 @@ bool Spring::frame(double dt)
 {
     if (Frames::reduced) m_spring.set(0.09, 1);
     else if (m_tail > 0) m_spring.glide(glideStart, m_tail);
+    else if (m_held) m_spring.set(handResponse, 1);
     else m_spring.set(m_response, m_damping);
     const double before = m_spring.x;
     if (m_bounded) {

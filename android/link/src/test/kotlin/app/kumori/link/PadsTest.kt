@@ -42,10 +42,11 @@ class PadsTest {
         val r = Pad.Rest()
         var t = 0L
         repeat(100) { t += 10; r.correct(0.12f, -0.05f, t) }
-        assertEquals(0f to 0f, r.correct(0.12f, -0.05f, t + 10))
+        r.correct(0.12f, -0.05f, t + 10)
+        assertEquals(0f to 0f, r.x to r.y)
         for ((x, y) in listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)) {
-            val (a, b) = r.correct(x, y, t + 20)
-            assertTrue("$x,$y only reached $a,$b", hypot(a, b) > 0.98f)
+            r.correct(x, y, t + 20)
+            assertTrue("$x,$y only reached ${r.x},${r.y}", hypot(r.x, r.y) > 0.98f)
         }
     }
 
@@ -53,7 +54,8 @@ class PadsTest {
         val r = Pad.Rest()
         var t = 0L
         repeat(500) { t += 10; r.correct(0.3f, 0f, t) }
-        assertTrue(r.correct(0.3f, 0f, t).first > 0.2f)
+        r.correct(0.3f, 0f, t)
+        assertTrue(r.x > 0.2f)
     }
 
     @Test fun `sticks and triggers cover the whole range`() {

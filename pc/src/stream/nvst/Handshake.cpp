@@ -237,10 +237,11 @@ QByteArray announcement(const Announced& a)
     set("video[0].videoSplitEncodeStripsPerFrame", a.strips.isEmpty() ? QByteArray("64") : a.strips);
     set("video[0].bitDepth", a.deep ? 10 : 8);
     set("video[0].chromaFormat", a.chroma);
-    set("video[0].dynamicRangeMode", 0);
+    // BT.709 is 3 and BT.2020 is 5, both in the full range.
+    set("video[0].dynamicRangeMode", a.hdr ? 1 : 0);
     set("video[0].encoderCscMode", 3);
-    set("video[0].encoderHdrCscMode", 4);
-    set("video[0].dx9EnableHdr", 0);
+    set("video[0].encoderHdrCscMode", a.hdr ? 5 : 4);
+    set("video[0].dx9EnableHdr", a.hdr ? 1 : 0);
     // The ceiling is well above where it starts, so that a moment of loss is made up for again.
     set("video[0].initialBitrateKbps", a.kbps);
     set("video[0].initialPeakBitrateKbps", a.kbps);

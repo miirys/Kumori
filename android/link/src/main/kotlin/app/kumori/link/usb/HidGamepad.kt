@@ -27,7 +27,7 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
     private val last = LongArray(fields.size)
     private val seen = BooleanArray(fields.size)
 
-    fun decode(data: ByteArray, length: Int): PadState? {
+    fun decode(data: ByteArray, length: Int, into: PadState = PadState()): PadState? {
         var offsetBits = 0
         var id = 0
         if (usesReportIds) {
@@ -36,7 +36,8 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
             offsetBits = 8
         }
         var matched = false
-        for ((i, f) in fields.withIndex()) {
+        for (i in fields.indices) {
+            val f = fields[i]
             if (f.reportId != id) continue
             val start = offsetBits + f.bitOffset
             if (start + f.bitSize > length * 8) continue
@@ -56,7 +57,8 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
         var digitalRt = false
         var analogLt = false
         var analogRt = false
-        for ((i, f) in fields.withIndex()) {
+        for (i in fields.indices) {
+            val f = fields[i]
             if (!seen[i]) continue
             val raw = last[i]
             when (f.page) {
@@ -89,7 +91,7 @@ class HidGamepad private constructor(private val fields: List<Field>, private va
         // A pad with no analog trigger axis still has LT and RT as plain buttons.
         if (!analogLt && digitalLt) lt = 1f
         if (!analogRt && digitalRt) rt = 1f
-        return PadState(buttons, lx, ly, rx, ry, lt, rt)
+        return into.set(buttons, lx, ly, rx, ry, lt, rt)
     }
 
     private val leftTriggerButton = if (is8BitDo) 9 else 7

@@ -4,31 +4,40 @@ import SwiftUI
 /// then see whether it's connected.
 struct KumoriLinkSection: View {
     @ObservedObject private var link = KumoriLink.shared
-    /// Forget and Use replace the rows they sit in. Focus is handed to the row that takes
+    /// Forget and Connect replace the rows they sit in. Focus is handed to the row that takes
     /// their place, rather than left to fall out of the page.
     @FocusState private var focused: String?
+    @State private var asking = false
+    @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
         Section("Kumori Link") {
             if let box = link.box {
-                Button {} label: { SettingsRow(title: box.name, value: status) }
+                Button {} label: { SettingsRow(title: box.name, value: status, detail: advice) }
                     .focused($focused, equals: "box")
                     .accessibilityIdentifier("link-box")
                 if link.status == .connected {
-                    Button {} label: { SettingsRow(title: "Controllers", value: "\(link.controllers)") }
-                    if let ms = link.roundTripMs {
-                        Button {} label: { SettingsRow(title: "Round Trip", value: String(format: "%.1f ms", ms)) }
-                    }
+                    Button {} label: { SettingsRow(title: "Round Trip", value: link.roundTripMs.map { String(format: "%.1f ms", $0) } ?? "--") }
+                        .accessibilityIdentifier("link-round-trip")
                 }
-                Button { link.forget(); land() } label: { SettingsRow(title: "Forget", icon: "xmark") }
+                Button { asking = true } label: { SettingsRow(title: "Forget This Device\u{2026}") }
                     .accessibilityIdentifier("link-forget")
+                    .alert("Forget \u{201C}\(box.name)\u{201D}?", isPresented: $asking) {
+                        Button("Forget", role: .destructive) { change { link.forget() } }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Its controllers stop working with Kumori until you connect it again.")
+                    }
             } else {
                 if link.found.isEmpty {
-                    Button {} label: { SettingsRow(title: link.searching ? "Searching\u{2026}" : "None found") }
+                    Button {} label: {
+                        SettingsRow(title: link.searching ? "Searching\u{2026}" : "None found",
+                                    detail: "Open Kumori Link on an Android phone, tablet or TV box on this network")
+                    }
                         .focused($focused, equals: "search")
                 } else {
                     ForEach(link.found) { b in
-                        Button { link.choose(b); land() } label: { SettingsRow(title: b.name, value: "Use") }
+                        Button { change { link.choose(b) } } label: { SettingsRow(title: b.name, value: "Connect") }
                             .focused($focused, equals: "found-\(b.name)")
                             .accessibilityIdentifier("link-found-\(b.name)")
                     }
@@ -39,6 +48,12 @@ struct KumoriLinkSection: View {
         .onDisappear { link.stopSearch() }
         .onChange(of: link.found) { _, now in follow(now) }
         .onChange(of: link.box) { _, box in if box == nil { link.search() } else { link.stopSearch() } }
+    }
+
+    /// The rows make room for one another, and focus goes along.
+    private func change(_ what: () -> Void) {
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.panel) { what() }
+        land()
     }
 
     /// Puts focus on the first row of the section once its new rows are there.
@@ -59,6 +74,16 @@ struct KumoriLinkSection: View {
         guard link.box == nil, let row = focused, row == "search" || row.hasPrefix("found-") else { return }
         guard !found.contains(where: { row == "found-\($0.name)" }) else { return }
         land()
+    }
+
+    /// What to do next, when there is something to do.
+    private var advice: String? {
+        switch link.status {
+        case .lost: return "Open Kumori Link on it, and check that both are on the same network"
+        case .connected where link.controllers == 0: return "Connect a controller to it"
+        case .connected: return link.boxModel.flatMap { $0 == link.box?.name ? nil : $0 }
+        case .off, .connecting: return nil
+        }
     }
 
     private var status: String {

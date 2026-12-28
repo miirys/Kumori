@@ -18,7 +18,8 @@ layout(binding = 1) uniform sampler2D source;
 void main()
 {
     vec3 at = mix(first, last, qt_TexCoord0.y);
-    float away = clamp(at.z, 0.0, 1.0);
+    float away = clamp(at.z, 0.0, 1.0), seen = 1.0 - smoothstep(0.08, 0.7, away);
+    if (seen <= 0.0) { fragColor = vec4(0.0); return; }
     vec2 p = (qt_TexCoord0 - 0.5) / (1.0 - deep * away) + 0.5 - at.xy / size;
 
     // Four looks at a smaller copy, spread as wide as its pixels are.
@@ -33,5 +34,5 @@ void main()
     vec2 inside = smoothstep(vec2(0.0), min(5.0 * edge, vec2(0.3)), min(p, 1.0 - p));
     inside = mix(vec2(1.0), inside, clamp(12.0 * max(away, max(abs(at.x) / size.x, abs(at.y) / size.y)), 0.0, 1.0));
     if (abs(at.x) + abs(at.y) + away < 0.002) inside = vec2(1.0);
-    fragColor = c * inside.x * inside.y * (1.0 - smoothstep(0.08, 0.7, away)) * qt_Opacity;
+    fragColor = c * inside.x * inside.y * seen * qt_Opacity;
 }

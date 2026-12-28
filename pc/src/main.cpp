@@ -11,6 +11,7 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
@@ -30,6 +31,13 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
+#endif
+#ifdef Q_OS_LINUX
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#undef None
+#undef Bool
+#undef Status
 #endif
 
 using namespace Qt::StringLiterals;
@@ -123,6 +131,18 @@ static void dress(QWindow* window)
 }
 #endif
 
+#ifdef Q_OS_LINUX
+// The same on X11, for the desktops that listen to it.
+static void dress(QWindow* window)
+{
+    if (const auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
+        Display* d = x11->display();
+        XChangeProperty(d, window->winId(), XInternAtom(d, "_GTK_THEME_VARIANT", False), XInternAtom(d, "UTF8_STRING", False), 8, PropModeReplace, reinterpret_cast<const unsigned char*>("dark"), 4);
+        XFlush(d);
+    }
+}
+#endif
+
 int main(int argc, char** argv)
 {
 #ifdef Q_OS_WIN
@@ -148,6 +168,9 @@ int main(int argc, char** argv)
     // Words are smoothed in grey. In colour they get blue and orange edges on any panel whose stripes
     // are not red, green, blue in a row, as on an OLED, and over glass on every panel.
     if (!qEnvironmentVariableIsSet("QSG_DISTANCEFIELD_ANTIALIASING")) qputenv("QSG_DISTANCEFIELD_ANTIALIASING", "gray");
+    // For desktops that leave the title bar to the app, as GNOME does. The other one Qt has draws a
+    // shadow, which turns solid black in a window of ten bits.
+    if (!qEnvironmentVariableIsSet("QT_WAYLAND_DECORATION")) qputenv("QT_WAYLAND_DECORATION", "bradient");
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #endif
     QGuiApplication::setApplicationName(u"kumori"_s);
@@ -173,6 +196,11 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
 #ifdef Q_OS_WIN
     QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+#ifdef Q_OS_LINUX
+    QPalette dark(QColor(8, 8, 8)); // a title bar drawn here is as dark as what is under it, on a light desktop too
+    dark.setColor(QPalette::Disabled, QPalette::WindowText, QColor(154, 154, 154));
+    QGuiApplication::setPalette(dark);
 #endif
     QGuiApplication::setWindowIcon(QIcon(u":/assets/icon.png"_s));
     for (const QString& f : QDir(u":/assets/fonts"_s).entryList({u"*.ttf"_s})) QFontDatabase::addApplicationFont(u":/assets/fonts/"_s + f);
@@ -214,16 +242,14 @@ int main(int argc, char** argv)
         auto* window = qobject_cast<QQuickWindow*>(made);
         if (!window) return;
         shell->attach(window);
-#ifdef Q_OS_WIN
         dress(window);
-#endif
 #ifdef Q_OS_LINUX
         one.setWindow(window);
 #endif
         QObject::connect(window, &QQuickWindow::sceneGraphInitialized, window, [window, shell] {
             const auto g = kumori::StreamPicture::describe(window);
             kumori::hardware::look();
-            QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.name, g.software); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.software); }, Qt::QueuedConnection);
         }, Qt::DirectConnection);
     });
     engine.loadFromModule("Kumori", "Main");

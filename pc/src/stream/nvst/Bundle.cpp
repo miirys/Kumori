@@ -15,7 +15,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
+
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 
 namespace kumori {
 
@@ -67,6 +72,11 @@ struct SctpHooks {
             usrsctp_sysctl_set_sctp_delayed_sack_time_default(20);
             usrsctp_sysctl_set_sctp_rto_min_default(50);
             usrsctp_sysctl_set_sctp_rto_initial_default(300);
+            // Each try waits twice as long as the one before, by default for up to a minute. After a
+            // short outage input would stay dead for as long again. More tries make up for it.
+            usrsctp_sysctl_set_sctp_rto_max_default(1000);
+            usrsctp_sysctl_set_sctp_assoc_rtx_max_default(40);
+            usrsctp_sysctl_set_sctp_path_rtx_max_default(40);
             return true;
         }();
         (void)once;
@@ -129,7 +139,7 @@ struct SctpHooks {
     {
         auto* b = static_cast<Bundle*>(BIO_get_data(bio));
         BIO_clear_retry_flags(bio);
-        b->m_socket.send({reinterpret_cast<const std::uint8_t*>(data), std::size_t(size)}, b->m_deal.peers[0]);
+        b->m_socket->send({reinterpret_cast<const std::uint8_t*>(data), std::size_t(size)}, b->m_deal.peers[0]);
         return size;
     }
     static int read(BIO* bio, char* data, int size)
@@ -207,9 +217,13 @@ static std::string fingerprintOf(const X509* certificate)
     return out;
 }
 
-bool Bundle::open()
+bool Bundle::open(std::unique_ptr<Udp> socket)
 {
-    if (!m_socket.open(8 << 20)) return false;
+    m_socket = std::move(socket);
+    if (!m_socket) {
+        m_socket = std::make_unique<Udp>();
+        if (!m_socket->open(8 << 20)) return false;
+    }
     m_context = SSL_CTX_new(DTLS_client_method());
     EVP_PKEY* const key = EVP_EC_gen("P-256");
     X509* const certificate = X509_new();
@@ -264,33 +278,68 @@ void Bundle::fail(const char* why)
     if (onFailed) onFailed(why);
 }
 
+void Bundle::noteAway(double ms)
+{
+    double crowded = m_crowded;
+    long pages = m_pages;
+#ifdef __linux__
+    if (auto* f = std::fopen("/proc/thread-self/schedstat", "re")) {
+        unsigned long long ran = 0, waited = 0;
+        if (std::fscanf(f, "%llu %llu", &ran, &waited) == 2) crowded = double(waited) / 1e6;
+        std::fclose(f);
+    }
+    rusage used{};
+    if (getrusage(RUSAGE_THREAD, &used) == 0) pages = used.ru_majflt;
+#endif
+    m_away.times += ms > 4;
+    if (ms > m_away.ms) m_away.ms = ms, m_away.crowded = crowded - m_crowded, m_away.pages = pages - m_pages;
+    m_crowded = crowded;
+    m_pages = pages;
+}
+
 void Bundle::run()
 {
     nameStreamThread("kumori-bundle");
     const std::string user = m_deal.bundleUser + ":" + m_deal.localUser;
     alignas(16) std::array<std::uint8_t, 4096> buffer;
     const auto began = Clock::now();
-    auto punchAt = began, tickAt = began;
+    auto punchAt = began, tickAt = began, measureAt = began, looked = began;
     while (!m_quit && !m_failed) {
-        m_socket.wait(5);
+        const int most = onWait ? onWait() : 5;
+        m_socket->wait(most);
         const auto now = Clock::now();
+        if (const double away = std::chrono::duration<double, std::milli>(now - std::exchange(looked, now)).count() - most; away > 4) noteAway(away);
         if (now >= punchAt) {
             // The first of these is what tells the rig's front door whom the handshake is for.
-            for (int i = 0; i < 3; ++i) m_socket.send(stun::request(user, m_deal.remotePassword), m_deal.peers[0]);
+            for (int i = 0; i < 3; ++i) {
+                const Bytes request = stun::request(user, m_deal.remotePassword);
+                if (!i) {
+                    auto& [name, at] = m_requests[m_request++ % m_requests.size()];
+                    std::copy_n(request.begin() + 8, name.size(), name.begin());
+                    at = now;
+                }
+                m_socket->send(request, m_deal.peers[0]);
+            }
             punchAt = now + (m_shaken ? 100ms : 27ms);
         }
         if (!m_shaken && now - began > 35ms) shake();
         for (int i = 0; i < 128; ++i) {
             Peer from;
-            const auto datagram = m_socket.read(buffer, &from);
+            const auto datagram = m_socket->read(buffer, &from);
             if (datagram.empty()) break;
+            if (!i) m_away.lay = std::max(m_away.lay, m_socket->layMs());
             if (from.ip != m_deal.peers[0].ip) continue;
             if (datagram[0] >= 20 && datagram[0] <= 63) readRecords(datagram);
             else if (datagram[0] >> 6 == 2) sound(datagram);
-            else if (stun::isMessage(datagram) && !stun::isRequest(datagram)) ++m_replies;
-            else if (stun::isRequest(datagram)) m_socket.send(stun::answer(datagram, from, m_deal.localPassword), from);
+            else if (stun::isMessage(datagram) && !stun::isRequest(datagram)) answered(datagram);
+            else if (stun::isRequest(datagram)) m_socket->send(stun::answer(datagram, from, m_deal.localPassword), from);
         }
         if (m_up && !m_asked) openChannels();
+        if (now >= measureAt) {
+            measure();
+            noteAway(0);
+            measureAt = now + 1s;
+        }
         std::vector<Message> mail;
         {
             std::scoped_lock hold(m_mailLock);
@@ -303,6 +352,25 @@ void Bundle::run()
             tickAt = now + 5ms;
         }
     }
+}
+
+void Bundle::answered(View reply)
+{
+    ++m_replies;
+    for (auto& [name, at] : m_requests) {
+        if (at == Clock::time_point{} || !std::equal(name.begin(), name.end(), reply.begin() + 8)) continue;
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - std::exchange(at, {})).count();
+        m_rtt = m_rtt < 0 ? ms : m_rtt * 0.9 + ms * 0.1;
+        return;
+    }
+}
+
+void Bundle::measure()
+{
+    std::shared_lock hold(m_sctp);
+    sctp_status status{};
+    socklen_t size = sizeof status;
+    if (m_association && m_up && usrsctp_getsockopt(m_association, IPPROTO_SCTP, SCTP_STATUS, &status, &size) == 0 && status.sstat_primary.spinfo_srtt) m_channelRtt = status.sstat_primary.spinfo_srtt;
 }
 
 // ---- DTLS ----
@@ -442,7 +510,7 @@ void Bundle::openChannels()
     m_asking = asking;
 }
 
-bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)
+bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data, Manner manner)
 {
     std::shared_lock hold(m_sctp);
     if (!m_association || !m_up || data.empty()) return false;
@@ -454,18 +522,20 @@ bool Bundle::put(std::uint16_t channel, std::uint32_t kind, View data)
         how.sendv_flags |= SCTP_SEND_PRINFO_VALID;
         how.sendv_prinfo.pr_policy = c->kind == 1 ? SCTP_PR_SCTP_RTX : SCTP_PR_SCTP_TTL;
         how.sendv_prinfo.pr_value = c->limit;
+        if (manner != InTurn) how.sendv_sndinfo.snd_flags |= SCTP_UNORDERED;
+        if (manner == Once) how.sendv_prinfo.pr_policy = SCTP_PR_SCTP_RTX, how.sendv_prinfo.pr_value = 0;
     }
     return usrsctp_sendv(m_association, data.data(), data.size(), nullptr, 0, &how, sizeof how, SCTP_SENDV_SPA, 0) == std::ptrdiff_t(data.size());
 }
 
-bool Bundle::send(Channel channel, View message) { return isOpen(channel) && put(channel, Binary, message); }
+bool Bundle::send(Channel channel, View message, Manner how) { return isOpen(channel) && put(channel, Binary, message, how); }
 
-bool Bundle::command(Channel channel, std::uint16_t code, View payload)
+bool Bundle::command(Channel channel, std::uint16_t code, View payload, Manner how)
 {
     if (payload.size() > 0xffff) return false;
     Writer w(4 + payload.size());
     w.le(code).le(std::uint16_t(payload.size())).bytes(payload);
-    const bool sent = send(channel, w);
+    const bool sent = send(channel, w, how);
     std::scoped_lock hold(m_sentLock);
     auto& s = m_sent[code];
     ++(sent ? s.messages : s.failed);
@@ -548,7 +618,13 @@ void Bundle::sound(std::span<std::uint8_t> packet)
     if (m_soundFrom != sender && m_pictureFrom != sender) before.assign(packet.begin(), packet.end());
     int size = int(packet.size());
     if (!m_srtp || srtp_unprotect(m_srtp, packet.data(), &size) != srtp_err_status_ok) {
-        if (!before.empty() && onOther && onOther(before)) m_otherFrom = sender;
+        if (!before.empty() && onOther && onOther(before)) {
+            m_otherFrom = sender;
+        } else if (std::uint32_t round = 0; m_srtp && m_pictureFrom == sender && Clock::now() - m_pictureAt > 1s && srtp_get_stream_roc(m_srtp, sender, &round) == srtp_err_status_ok) {
+            // The key goes by how often the numbers have gone round. When the network was away for more
+            // than half a round, that is off by one from then on and nothing would ever open again.
+            srtp_set_stream_roc(m_srtp, sender, round + (++m_recounts & 1));
+        }
         return;
     }
     const View opened = packet.first(std::size_t(size));
@@ -560,8 +636,10 @@ void Bundle::sound(std::span<std::uint8_t> packet)
         const int added = first & 0x10 ? shape.be<std::uint16_t>() : 0;
         qCInfo(bundleLog) << "a sender: type" << (second & 0x7f) << "| extension" << Qt::hex << added << Qt::dec << "| bytes" << size;
     }
-    if (Pictures::isOne(opened)) {
+    if (m_pictureFrom == sender || Pictures::isOne(opened)) {
         m_pictureFrom = sender;
+        m_pictureAt = Clock::now();
+        if (std::exchange(m_recounts, 0)) srtp_set_stream_roc(m_srtp, sender, 0); // back to counting by itself
         if (onPicture) onPicture(opened);
         return;
     }

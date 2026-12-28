@@ -27,7 +27,8 @@ namespace kumori {
 // camera with the right button down depends on it.
 //
 // One exception: a rig's desktop often has no pointer for a moment after a window was dropped. That
-// is not mouse-look, so what is on screen stays there unless it lasts.
+// is not mouse-look, so what is on screen stays there unless it lasts. Once the game has been in
+// mouse-look for real it is not the desktop any more, and from then on the pointer goes at once.
 class InputCore {
 public:
     using Clock = std::chrono::steady_clock;
@@ -89,7 +90,7 @@ private:
     void sendPosition(bool ordered);
     void sendLocks();
     void showPointer();
-    void holdPointer(Clock::time_point until, bool clicked);
+    void holdPointer(Clock::time_point until, bool moving);
     void stopLingering();
     void sayWhetherLocked();
 
@@ -118,8 +119,11 @@ private:
     // The game hid its pointer, but ours stays up until then in case that was only a gap.
     std::optional<Clock::time_point> m_lingerUntil;
     std::optional<Clock::time_point> m_clicked; // the left button, down or up
-    std::optional<QPointF> m_lookFrom; // after a left click it only stays up while the mouse stays near here
+    std::optional<QPointF> m_lookFrom; // it only stays up while the mouse stays near here
     bool m_saidLocked = false;
+    std::optional<Clock::time_point> m_lockedAt; // since when the game has the bare movement
+    double m_looked = 0;     // how far the mouse went since
+    bool m_looks = false;    // the game has been in mouse-look
 
     bool m_focused = false;
     bool m_menuOpen = false;

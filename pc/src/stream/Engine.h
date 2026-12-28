@@ -4,6 +4,7 @@
 #include "stream/InputLink.h"
 
 #include <QFuture>
+#include <QJsonObject>
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
 
@@ -42,6 +43,7 @@ public:
     double rttMs = -1, jitterMs = -1, decodeMs = -1, mbps = -1, lossPct = -1;
     qint64 framesDecoded = 0, framesShown = 0, framesDropped = 0;
     qint64 packetsReceived = 0, packetsLost = 0;
+    qint64 framesWaited = 0; // that stood still for a packet to be sent again
     QString codec, decoder, transport, audio;
 };
 
@@ -51,6 +53,7 @@ struct EngineConfig {
     QString codec = QStringLiteral("auto"); // auto, h264, hevc, av1
     int kbps = 20000;
     bool deep = false; // ten bits, which the service has agreed to
+    bool hdr = false;  // and HDR, which takes them
     int audioChannels = 2;
     double displayHz = 60;
     float volume = 1; // 0 is silence
@@ -99,6 +102,8 @@ signals:
     void inputReady();
     void rumble(int slot, double low, double high, int ms);
     void timeWarning(int seconds);
+    // What a rig says beside the stream, as NVIDIA's app gets it: messageType, data and the like.
+    void told(const QJsonObject& message);
     // `words` is for the player, `detail` for the log.
     void stopped(const QString& words, const QString& detail, kumori::Ending how);
 

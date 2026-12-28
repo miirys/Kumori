@@ -17,6 +17,20 @@ Item {
     onPhaseChanged: if (phase !== Player.None) face = phase
     // The window is changing size: the picture stays up until it has.
     property bool held: false
+    // The game was agreed on in HDR. That stays until its last picture is gone.
+    property bool hdr: false
+    Connections { target: App.player; function onLinkChanged() { if (App.player.hdr) show.hdr = true; } }
+    // The picture itself is moving or fading, so all of the window is brought into HDR as one.
+    readonly property bool mixed: hdr && visible && (opacity < 1 || showcase.up || showcase.changing)
+    // Otherwise only what lies over it is, and the picture goes straight to the screen.
+    readonly property bool pages: idling.visible || note.visible || waitingPage.visible || endedPage.visible || (menu.item?.visible ?? false)
+    readonly property bool laid: hdr && !mixed && (pages || stats.up)
+    readonly property rect part: laid && !pages && stats.room.width > 0 ? whole(stats.room) : Qt.rect(0, 0, 0, 0)
+    // On whole pixels.
+    function whole(r) {
+        const d = Theme.density, x = Math.floor(r.x * d), y = Math.floor(r.y * d);
+        return Qt.rect(x / d, y / d, Math.ceil(r.width * d) / d, Math.ceil(r.height * d) / d);
+    }
     signal fullscreen()
     signal steered(var e)
 
@@ -28,17 +42,18 @@ Item {
         // First what was drawn over the game goes, then the game's last picture gives way to the page.
         Transition { from: "on"; SequentialAnimation { PauseAnimation { duration: App.reduced ? 0 : 130 } NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 460; easing.type: Easing.InOutSine } } }
     ]
-    onOpacityChanged: { covers = on && opacity >= 1; if (opacity === 0 && !on) { face = Player.None; menu.active = false; } }
+    onOpacityChanged: { covers = on && opacity >= 1; if (opacity === 0 && !on) { face = Player.None; menu.active = false; hdr = false; } }
     // It fades as one picture. Piece by piece, each would show what lies behind it.
     layer.enabled: opacity > 0 && opacity < 1
     layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * Theme.ratio)), Math.max(1, Math.ceil(height * Theme.ratio)))
+    layer.format: hdr ? ShaderEffectSource.RGBA16F : ShaderEffectSource.RGBA8
 
     onOnChanged: {
         // The last game's menu may still be on its way out, and the picture may not have begun to go.
-        if (on) { menu.active = false; covers = opacity >= 1; Nav.push(keys); take(); }
+        if (on) { menu.active = false; rehearsal.step = Math.min(rehearsal.step, 3); covers = opacity >= 1; Nav.push(keys); take(); }
         else { covers = false; Nav.popFrom(keys); }
     }
-    onLiveChanged: if (live) take()
+    onLiveChanged: if (live) { video.warm(); take(); }
     function take() { if (!menu.on && live) keys.forceActiveFocus(Qt.OtherFocusReason); }
 
     function shortcut(action) {
@@ -66,6 +81,7 @@ Item {
             id: showcase
             anchors.fill: parent
             on: show.live && (menu.item?.stoodBack ?? false)
+            warm: rehearsal.active && rehearsal.step === 3
             scene: scene
             cover: cover
             // A pretend stream has no picture, only the shape it would have.
@@ -94,6 +110,7 @@ Item {
                 close: App.rich
                 filters: App.filters
                 corner: showcase.corner / showcase.scaleX
+                hdr: show.hdr
                 onPictureChanged: App.placePicture(scene, video.picture, video.streamSize) // as it is without the menu
             }
             Loader {
@@ -138,6 +155,10 @@ Item {
         height: Theme.h
         scale: Theme.unit
         transformOrigin: Item.TopLeft
+        layer.enabled: show.laid
+        layer.sourceRect: show.part
+        layer.textureSize: { const p = show.part.width > 0 ? show.part : keys; return Qt.size(Math.max(1, Math.round(p.width * Theme.density)), Math.max(1, Math.round(p.height * Theme.density))); }
+        layer.effect: HdrLayer { part: show.part }
         Keys.onPressed: e => {
             const action = App.shortcuts.which(e.nativeScanCode, e.key, e.modifiers);
             if (action >= 0 && action !== 4) {
@@ -150,8 +171,34 @@ Item {
             }
         }
 
-        Fade { anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; held: show.live && (item?.drawing ?? false); sourceComponent: StreamWaiting { } }
-        Fade { anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
+        // What will lie over the game is drawn while the game is still on its way, too faint to see,
+        // so that its first time holds up no picture. A step at a time, once the page stands still.
+        Timer {
+            interval: 260
+            repeat: true
+            running: show.waiting && show.covers && rehearsal.step < 6
+            onTriggered: {
+                if (menu.status === Loader.Loading) return;
+                switch (++rehearsal.step) {
+                case 2: video.warm(); break;
+                case 4: menu.asynchronous = menu.active = true; break;
+                }
+            }
+        }
+        Loader {
+            id: rehearsal
+            property int step: 0
+            active: show.waiting && step > 0 && step < 4
+            opacity: 0.002
+            sourceComponent: Item {
+                Behind { id: behind; page: scene; area: Qt.rect(0, 0, 64, 64) }
+                InStep { of: behind }
+                Glass { width: 64; height: 64; under: behind.clear; over: behind.frost; liquid: true }
+            }
+        }
+
+        Fade { id: waitingPage; anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; held: show.live && (item?.drawing ?? false); sourceComponent: StreamWaiting { } }
+        Fade { id: endedPage; anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
 
         // ---- Over the game ----
         Item {
@@ -159,8 +206,9 @@ Item {
             anchors.fill: parent
             visible: show.live
             readonly property bool clear: show.live && !App.player.menuOpen
-            StreamStats { source: scene; shown: over.clear || show.live && (menu.item?.previews ?? false); indent: menu.item ? Math.max(0, menu.item.covered) : 0 }
+            StreamStats { id: stats; source: scene; shown: over.clear || show.live && (menu.item?.previews ?? false); indent: menu.item ? Math.max(0, menu.item.covered) : 0 }
             Rise {
+                id: idling
                 on: over.clear && App.player.idleLeft >= 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: parent.height - height - 40
@@ -206,11 +254,11 @@ Item {
             layer.textureSize: Theme.pixels(width, height)
             onOnChanged: {
                 enabled = on; // before anything in it is given the keys
-                if (on) { active = true; item.open(); } else Qt.callLater(shut);
+                if (on) { asynchronous = false; active = true; item.open(); } else Qt.callLater(shut);
             }
             // Left alone when the game is over with it: the menu goes with everything else.
             function shut() { if (item && !on && show.on) { item.close(); show.take(); } }
-            sourceComponent: StreamMenu { source: scene; ground: showcase; display: showcase.place; stood: showcase.share; clear: showcase.still; onGone: { show.take(); menu.active = false; } }
+            sourceComponent: StreamMenu { source: scene; ground: showcase; display: showcase.place; stood: showcase.share; clear: showcase.still; ahead: show.waiting && rehearsal.step === 5; onGone: show.take() }
         }
     }
 }

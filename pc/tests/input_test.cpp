@@ -331,7 +331,7 @@ private slots:
         g.clear();
         g.core.pointerAt({740, 410});
         const auto wake = g.core.flush(g.now += 10ms);
-        QCOMPARE(g.rig->lanes.back(), InputLink::Lane::Unordered);
+        QCOMPARE(g.rig->lanes.back(), InputLink::Lane::Newest);
         QCOMPARE(*wake, g.now + 40ms);
         const auto place = std::exchange(g.rig->commands, {}).back().second;
         g.core.flush(g.now += 39ms);
@@ -391,7 +391,63 @@ private slots:
         drag(look);
         look.core.button(MouseButton::Right, true);
         look.system(0);
+        look.core.flush(look.now += 50ms);
         QCOMPARE(look.screen.take(), (QStringList{"hide", "lock"}));
+    }
+
+    // A game that has been in mouse-look is not the rig's desktop, so nothing is held back any more.
+    void afterRealMouseLookItComesAtOnce()
+    {
+        Game g;
+        g.core.pointerAt({740, 410});
+        g.system(0);
+        g.core.flush(g.now += 700ms);
+        QCOMPARE(g.screen.take().last(), QString("lock"));
+        for (int i = 0; i < 30; ++i) {
+            g.core.pointerBy(20, 0);
+            g.core.flush(g.now += 100ms);
+        }
+        g.system(1, QPoint(0, 0));
+        g.now += 5s;
+        g.settle();
+        g.clear();
+        g.system(0);
+        QVERIFY(g.screen.take().isEmpty());
+        g.core.pointerAt({750, 420}); // the camera turns from the first movement on
+        g.core.flush(g.now += 10ms);
+        QVERIFY(!g.rig->heard().isEmpty());
+        g.core.flush(g.now += 40ms);
+        QCOMPARE(g.screen.take(), (QStringList{"hide", "lock"}));
+
+        Game launcher; // hidden for as long, but nobody turned anything
+        launcher.mouseLook();
+        launcher.now += 5s;
+        launcher.system(1);
+        launcher.clear();
+        launcher.system(0);
+        launcher.core.flush(launcher.now += 600ms);
+        QVERIFY(launcher.screen.take().isEmpty());
+    }
+
+    // A real game did this up to five times a second while its settings were dragged.
+    void blinksWhileDraggingLeaveThePointerAlone()
+    {
+        Game g;
+        g.core.pointerAt({740, 410});
+        g.core.button(MouseButton::Left, true);
+        g.settle();
+        g.clear();
+        for (int i = 1; i <= 5; ++i) {
+            g.system(0);
+            g.core.pointerAt({740.0 + 20 * i - 10, 410});
+            g.core.flush(g.now += 9ms);
+            g.system(1, QPoint(0, 0));
+            g.core.pointerAt({740.0 + 20 * i, 410});
+            g.core.flush(g.now += 60ms);
+        }
+        QVERIFY(!g.screen.did.contains("lock"));
+        QVERIFY(std::ranges::none_of(g.screen.did, [](const QString& d) { return d.startsWith("unlock"); }));
+        QCOMPARE(g.rig->heard().last(), QString("at 1110,540 of 1920x1080"));
     }
 
     // A launcher on a real rig did this six times while it started, with the mouse at rest.
@@ -421,6 +477,7 @@ private slots:
         alt.core.key(KEY_LEFTALT, 0, false, 0);
         alt.clear();
         alt.system(0);
+        alt.core.flush(alt.now += 50ms);
         QCOMPARE(alt.screen.take(), (QStringList{"hide", "lock"}));
 
         Game late; // the rig's word was sooner than the key
@@ -562,6 +619,7 @@ private slots:
         g.core.button(MouseButton::Right, true);
         QCOMPARE(g.rig->heard(), (QStringList{"at 960,540 of 1920x1080", "press 3"}));
         g.system(0);
+        g.core.flush(g.now += 50ms);
         QCOMPARE(g.screen.take(), (QStringList{"hide", "lock"}));
         g.core.pointerBy(5, -3);
         g.settle();

@@ -35,13 +35,21 @@ Item {
     function between(a, b, t) { return a + (b - a) * t; }
 
     readonly property bool on: shown && kind !== "off"
+    readonly property bool up: plate.active
+    // Room enough for it in its corner, or nothing while it is on its way to another.
+    readonly property rect room: {
+        if (across.moving || down.moving) return Qt.rect(0, 0, 0, 0);
+        const w = Math.max(28, leftward ? indent + 12 : 28) + Math.max(compact.width, detailed.width) + 40, h = 28 + detailed.height + 60;
+        return Qt.rect(leftward ? 0 : width - w, low ? height - h : 0, w, h);
+    }
     // On its way out it keeps the size and the words it had.
     property bool large: false
     function keep() { if (kind !== "off") large = kind === "detailed"; }
     onKindChanged: keep()
     Component.onCompleted: keep()
     property size compact: Qt.size(250, 48)
-    property size detailed: Qt.size(320, 260)
+    property real listHeight: 260
+    readonly property size detailed: Qt.size(App.player.dlss.length > 0 ? 440 : 320, listHeight) // what DLSS has to say is longer
     readonly property size full: large ? detailed : compact
 
     Spring { id: come; to: stats.on ? 1 : 0; response: App.reduced ? 0.09 : stats.on ? 0.46 : 0.3; damping: stats.on && !App.reduced ? 0.82 : 1 }
@@ -75,6 +83,7 @@ Item {
                 levels: false
                 area: Qt.rect(plate.x - 24, plate.y - 24, body.held.width + 48, body.held.height + 48) // past its edge, where the blur has nothing to go by
             }
+            InStep { of: behind }
             Glass {
                 anchors.fill: parent
                 under: behind.clear
@@ -150,21 +159,22 @@ Item {
                     y: 74
                     width: stats.detailed.width - 52
                     visible: bloom.value > 0.02
-                    onHeightChanged: stats.detailed = Qt.size(320, y + Math.ceil(height) + 20)
-                    Component.onCompleted: stats.detailed = Qt.size(320, y + Math.ceil(height) + 20)
-                    // The way here.
+                    onHeightChanged: stats.listHeight = y + Math.ceil(height) + 20
+                    Component.onCompleted: stats.listHeight = y + Math.ceil(height) + 20
+                    // How it feels.
                     Fact { turn: 0; name: "Latency"; value: stats.n(stats.s.rttMs, 0, " ms"); level: stats.latency }
-                    Fact { turn: 0; name: "Jitter"; value: stats.n(stats.s.jitterMs, 1, " ms") }
-                    Fact { turn: 1; name: "Packet Loss"; value: stats.lost; level: stats.loss }
-                    Fact { turn: 1; name: "Bitrate"; value: stats.n(stats.s.mbps, 1, " Mbps") }
+                    Fact { turn: 0; name: "Packet Loss"; value: stats.lost; level: stats.loss }
+                    Fact { turn: 1; name: "Decoding"; value: stats.n(stats.s.decodeMs, 0, " ms"); level: stats.decode; visible: level > 0 }
                     Item { width: 1; height: 12 }
-                    // What is made of it.
+                    // What it is.
                     Fact { turn: 2; name: "Resolution"; value: stats.s.width > 0 ? stats.s.width + " \u00d7 " + stats.s.height : "\u2013" }
-                    Fact { turn: 2; name: "Codec"; value: stats.s.codec || "\u2013" }
-                    Fact { turn: 3; name: "Decoding"; value: stats.n(stats.s.decodeMs, 1, " ms"); level: stats.decode }
-                    Fact { turn: 3; name: "Frames Dropped"; value: stats.n(stats.s.dropped, 0) }
-                    Item { visible: App.player.rig !== ""; width: 1; height: 12 }
-                    Fact { turn: 4; name: "Rig"; value: App.player.rig; visible: value !== "" }
+                    Fact { turn: 2; name: "Bitrate"; value: stats.n(stats.s.mbps, 0, " Mbps") }
+                    Fact { turn: 3; name: "Rig"; value: App.player.rig; visible: value !== "" }
+                    Item { visible: App.player.dlss.length > 0; width: 1; height: 12 }
+                    Repeater {
+                        model: App.player.dlss.length
+                        Fact { required property int index; readonly property var about: App.player.dlss[index] ?? ({}); turn: 4; name: about.name ?? ""; value: about.value ?? "" }
+                    }
                     Words {
                         visible: text !== ""
                         opacity: all.part(5)

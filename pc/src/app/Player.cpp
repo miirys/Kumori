@@ -1,5 +1,6 @@
 #include "app/Player.h"
 
+#include "core/Thread.h"
 #include "stream/media/Hardware.h"
 
 #include "input/StreamInput.h"
@@ -8,6 +9,11 @@
 
 #include <QCoroFuture>
 #include <QCoroTimer>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#endif
+#include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QScreen>
 
@@ -33,9 +39,22 @@ static bool wantsNative(const Mode& m)
     return !web && (m.height > 1080 || m.fps > 60 || m.width > 1920);
 }
 
+#ifdef Q_OS_LINUX
+// Most desktops keep better priorities from ordinary programs, but give a few to those that ask.
+static void askDesktop(int process, int thread, int nice)
+{
+    auto call = QDBusMessage::createMethodCall(u"org.freedesktop.portal.Desktop"_s, u"/org/freedesktop/portal/desktop"_s, u"org.freedesktop.portal.Realtime"_s, u"MakeThreadHighPriorityWithPID"_s);
+    call << quint64(process) << quint64(thread) << nice;
+    QDBusConnection::sessionBus().send(call);
+}
+#endif
+
 Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
     : QObject(parent), m_app(app), m_settings(settings), m_pads(pads), m_feed(std::make_shared<PictureFeed>())
 {
+#ifdef Q_OS_LINUX
+    askToHurry = askDesktop;
+#endif
     m_clock.start();
     m_watchdog.setSingleShot(true);
     m_ticker.setInterval(1000);
@@ -178,9 +197,12 @@ std::optional<std::pair<Route, Mode>> Player::recall(const QString& id) const
     return std::pair(*route, m);
 }
 
+// The most GeForce NOW sends at a size, whatever the plan.
+static int fastest(int lines) { return lines > 1440 ? 120 : lines > 1080 ? 240 : 360; }
+
 bool Player::modeAllowed(int lines, int fps) const
 {
-    if (lines > 1440 && fps > 120) return false;
+    if (fps > fastest(lines)) return false;
     const auto& m = m_app->membership();
     if (!m || m->modes.isEmpty()) return true;
     return std::ranges::any_of(m->modes, [&](const AllowedMode& a) { return a.height >= lines && a.fps >= fps; });
@@ -188,13 +210,50 @@ bool Player::modeAllowed(int lines, int fps) const
 
 QString Player::modeNote(int lines, int fps) const
 {
-    if (lines > 1440 && fps > 120) return u"Up to 1440p"_s;
+    if (fps > fastest(lines)) return fps > 240 ? u"Up to 1080p"_s : u"Up to 1440p"_s;
     if (!modeAllowed(lines, fps)) return u"Not in your plan"_s;
     const int hz = int(std::lround(m_displayHz));
     if (fps > hz + 1) return u"Shown at %1 Hz"_s.arg(hz);
     if (m_displaySize.height() < lines) return u"Shown at %1"_s.arg(linesName(m_displaySize.height()));
     return {};
 }
+
+// By the setting's name for a multiplier, such as "x4".
+bool Player::framesAllowed(const QString& frames) const
+{
+    const auto& m = m_app->membership();
+    return !frames.startsWith(u'x') || !m || m->frameMultipliers.isEmpty() || m->frameMultipliers.contains(frames.mid(1) + u'X');
+}
+
+bool Player::hdrAllowed() const
+{
+    const auto& m = m_app->membership();
+    return !m || m->hdr;
+}
+
+int Player::rateFor(int lines, int fps) const
+{
+    for (int r : {360, 240, 120}) if (r <= fps && modeAllowed(lines, r)) return r;
+    return 60;
+}
+
+// What NVIDIA's app calls its modes, for the display Kumori is on and what the plan has.
+QVariantMap Player::streamFor(const QString& mode) const
+{
+    const auto lines = [&](int most) {
+        for (int n : {2160, 1440, 1080}) if (n <= most && n <= m_displaySize.height() && modeAllowed(n, 60)) return n;
+        return 720;
+    };
+    const auto make = [&](int lines, int fps, int mbps, bool fine, bool finer, bool hdr = false) {
+        return QVariantMap{{u"lines"_s, lines}, {u"fps"_s, rateFor(lines, fps)}, {u"bitrate"_s, mbps}, {u"codec"_s, u"auto"_s}, {u"upscaling"_s, fine ? u"enhanced"_s : u"standard"_s}, {u"hudSharpness"_s, finer}, {u"hdr"_s, hdr}, {u"reflex"_s, true}};
+    };
+    if (mode == u"competitive") return make(lines(1080), 360, 0, false, false);
+    if (mode == u"cinematic") return make(lines(2160), 120, 100, true, true, m_displayHdr && hdrAllowed());
+    if (mode == u"saver") return make(720, 60, 12, true, false);
+    return make(lines(2160), std::max(60, int(std::lround(m_displayHz)) + 1), 0, true, false);
+}
+
+void Player::useMode(const QString& mode) { m_settings->useStream(mode, streamFor(mode)); }
 
 QVariantMap Player::modeFor(const Game& g) const
 {
@@ -290,6 +349,7 @@ void Player::start(const Game& g)
     if (m_session.valid()) m_known.insert(m_session.id);
     m_session = {};
     m_worked.reset();
+    m_routeHealth = {};
     m_playingSince = m_sessionSince = m_sessionEnds = {};
     m_endMark = 0;
     setPhase(Phase::Starting, m_app->isEnding() ? u"Finishing your last session"_s : u"Requesting a rig"_s);
@@ -320,7 +380,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     ask.gamepad = m_pads->leading() && m_pads->connected();
 
     CloudSession s;
-    const bool native = wantsNative(t);
+    const bool native = wantsNative(t) || wantsHdr(t);
     // Where the native connection brought no picture, it is left alone for a week or until it has
     // changed. Trying it costs a second rig every time.
     if (m_settings->nativeFailedIn() == NativeRoute && m_settings->nativeFailedAt().daysTo(QDateTime::currentDateTimeUtc()) < 7) m_noNative = true;
@@ -329,6 +389,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
         if (m_nativeCeiling) modes.removeIf([&](const Mode& m) { return m.height > m_nativeCeiling; });
         ask.route = Route::Native;
         ask.tenBit = wantsDeep(t);
+        ask.hdr = wantsHdr(t);
         try {
             s = co_await tryLadder(cm, run, ask, modes);
         } catch (const SessionError& e) {
@@ -338,7 +399,7 @@ QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, in
     }
     if (!s.valid()) {
         ask.route = Route::Web;
-        ask.tenBit = false;
+        ask.tenBit = ask.hdr = false;
         ask.audioChannels = 2;
         s = co_await tryLadder(cm, run, ask, ladder::web(t));
     }
@@ -400,6 +461,12 @@ QCoro::Task<CloudSession> Player::tryLadder(std::shared_ptr<Cloudmatch> cm, int 
                 last.reset();
             } else if (!stepsDown(e.refusal())) {
                 throw;
+            } else if (ask.hdr) {
+                // The refusal does not say what it was about, and HDR is worth less than the size.
+                note(u"without HDR"_s);
+                m_noHdr = true;
+                ask.hdr = false;
+                --i;
             }
         }
         // A quick run of requests is itself turned down.
@@ -447,10 +514,13 @@ bool Player::wantsDeep(Mode m) const
     return !m_safe && (codec == u"auto" || codec == u"hevc") && !m_settings->deepFailed() && hardware::decodesDeep(Codec::Hevc, {m.width, m.height});
 }
 
+// HDR takes ten bits, and a display that is showing it now.
+bool Player::wantsHdr(Mode m) const { return m_settings->hdr() && m_displayHdr && hdrAllowed() && !m_noHdr && wantsDeep(m); }
+
 LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> keep, std::optional<Mode> mode)
 {
     Mode t = mode ? *mode : target();
-    m_route = keep && !(*keep == Route::Native && m_noNative) ? *keep : wantsNative(t) && !m_noNative ? Route::Native : Route::Web;
+    m_route = keep && !(*keep == Route::Native && m_noNative) ? *keep : (wantsNative(t) || wantsHdr(t)) && !m_noNative ? Route::Native : Route::Web;
     if (m_route == Route::Web && (t.height > 1440 || t.fps > 120)) t = {1920, 1080, 60};
     m_fresh = false;
     m_claimed = true;
@@ -462,6 +532,7 @@ LaunchRequest Player::claimRequest(const QString& appId, std::optional<Route> ke
     r.reflex = m_reflex;
     r.finerHud = m_settings->hudSharpness();
     r.tenBit = m_route == Route::Native && wantsDeep(t);
+    r.hdr = m_route == Route::Native && wantsHdr(t);
     r.audioChannels = m_route == Route::Native ? speakers() : 2;
     r.controllers = padBitmap(m_pads->connected());
     r.gamepad = m_pads->leading() && m_pads->connected();
@@ -541,12 +612,13 @@ void Player::connectTo(const CloudSession& s)
     m_mbps = m_settings->bitrate();
     c.kbps = bitrateKbps(m, m_mbps);
     c.deep = m_deep = s.tenBit && s.transport == Transport::Nvst && wantsDeep(m);
+    c.hdr = m_hdr = s.hdr && m_deep && wantsHdr(m);
     c.audioChannels = speakers();
     c.displayHz = m_displayHz;
     c.volume = loudness();
     c.feed = m_feed;
     c.way = m_way;
-    note(u"connect"_s, u"%1, %2"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s));
+    note(u"connect"_s, u"%1, %2%3"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s, m_hdr ? u", in HDR"_s : wantsHdr(m) ? u", HDR not agreed to"_s : QString()));
 
     auto* e = m_engine = StreamEngine::make(c, this);
     connect(e, &StreamEngine::progress, this, [this](const QString& step) { if (m_phase == Phase::Connecting) setPhase(Phase::Connecting, step); });
@@ -558,6 +630,7 @@ void Player::connectTo(const CloudSession& s)
     connect(e, &StreamEngine::inputReady, this, [this] { note(u"input ready"_s); });
     connect(e, &StreamEngine::rumble, m_pads, &Pads::rumble);
     connect(e, &StreamEngine::timeWarning, this, &Player::sessionEnds);
+    connect(e, &StreamEngine::told, this, &Player::heardFromRig);
     connect(e, &StreamEngine::stopped, this, [this, e](const QString& words, const QString& detail, Ending how) {
         if (e != m_engine) return;
         if (how == Ending::Taken) {
@@ -577,6 +650,9 @@ void Player::connectTo(const CloudSession& s)
     m_unlisted = 0;
     m_ticker.start();
     // A session picked up from the list is already running: its rig answers fast or not at all.
+    m_dlssState = {};
+    m_dlssAsked = m_claimed ? QJsonObject() : m_settings->dlss().json();
+    if (!s.dlss.isEmpty()) qCInfo(playerLog).noquote() << "DLSS, by the service:" << QJsonDocument(s.dlss).toJson(QJsonDocument::Compact);
     m_watchdog.start(m_resumed && !m_everLive ? 40000 : SignalingPolicy().preOfferMs + 10000);
     emit linkChanged();
     e->start();
@@ -588,16 +664,19 @@ void Player::goLive()
     m_watchdog.stop();
     m_fresh = false;
     m_everLive = true;
+    if (m_pictureSince.isValid()) m_app->addPlayed(m_game, int(m_pictureSince.secsTo(QDateTime::currentDateTimeUtc()))); // up to a reconnect
     m_liveSince = m_pictureSince = QDateTime::currentDateTimeUtc();
     if (!m_playingSince.isValid()) m_playingSince = m_liveSince;
     if (!m_resumed && !m_sessionSince.isValid()) m_sessionSince = m_liveSince;
     m_worked = std::pair(m_route, m_asked);
     m_workedDeep = m_deep;
+    m_workedHdr = m_hdr;
     // The next game starts the way that worked.
     if (m_route == Route::Native && m_settings->value("nativeWay").toInt() != m_way) m_settings->keep("nativeWay", m_way);
     m_waysTried = 0;
     m_health.reset();
-    m_lowSaid = false;
+    m_lowSaid = m_routeSaid = false;
+    m_routeHealth.begin(m_clock.elapsed() / 1000.0);
     m_shortfallWords.clear();
     m_idle = IdleClock(m_settings->idleMinutes(), m_clock.elapsed() / 1000.0);
     note(u"playing"_s);
@@ -640,9 +719,46 @@ void Player::sessionEnds(int seconds)
     emit notice(u"Your session ends in %1 %2"_s.arg(mins).arg(mins == 1 ? u"minute"_s : u"minutes"_s));
 }
 
+void Player::heardFromRig(const QJsonObject& message)
+{
+    const QString kind = message[u"messageType"_s].toString();
+    const auto state = QJsonDocument::fromJson(message[u"data"_s].toString().toUtf8()).object();
+    if (kind != u"DlssState" || state.isEmpty() || state == m_dlssState) return;
+    m_dlssState = state;
+    qCInfo(playerLog).noquote() << "DLSS, by the rig:" << QJsonDocument(state).toJson(QJsonDocument::Compact);
+    emit statsChanged();
+}
+
+// Which game takes which of them is up to the service. It leaves out the rest without a word.
+QVariantList Player::dlss() const
+{
+    QVariantList out;
+    bool left = false;
+    const auto add = [&](const QString& name, QLatin1StringView model, QLatin1StringView active) {
+        if (!m_dlssAsked[model].toInt() && !m_session.dlss[model].toInt()) return;
+        // In NVIDIA's numbers, where 2 is Preset A.
+        const int n = m_session.dlss[model].toInt();
+        if (!n) {
+            left = true;
+            return;
+        }
+        QString value = n == 1 ? u"Recommended"_s : u"Preset %1"_s.arg(QChar(u'A' + n - 2));
+        // The rig only speaks up once the game uses DLSS.
+        const int times = m_dlssState[u"fgCurrentMultiplier"_s].toInt();
+        if (!m_dlssState.isEmpty()) value += !m_dlssState[active].toBool() ? u", off"_s : active == "fgOverrideActive"_L1 && times > 1 ? u", %1x"_s.arg(times) : u", on"_s;
+        out << QVariantMap{{u"name"_s, name}, {u"value"_s, value}};
+    };
+    add(u"Super Resolution"_s, "srModel"_L1, "srOverrideActive"_L1);
+    add(u"Ray Reconstruction"_s, "rrModel"_L1, "rrOverrideActive"_L1);
+    add(u"Frame Generation"_s, "fgModel"_L1, "fgOverrideActive"_L1);
+    if (out.isEmpty() && left) out << QVariantMap{{u"name"_s, u"DLSS"_s}, {u"value"_s, u"Not available"_s}};
+    return out;
+}
+
 void Player::touched()
 {
-    m_idle.touched(m_clock.elapsed() / 1000.0);
+    m_touchedAt = m_clock.elapsed() / 1000.0;
+    m_idle.touched(m_touchedAt);
     if (m_idleLeft >= 0) {
         m_idleLeft = -1;
         emit idleChanged();
@@ -699,6 +815,7 @@ void Player::tick()
         m_inputSeen = m_input->lastActivityMs();
         touched();
     }
+    if (judgeRoute(now)) return;
     if (m_idle.expired(now)) {
         const int minutes = m_idle.minutes();
         note(u"idle"_s);
@@ -821,6 +938,24 @@ void Player::judge(double now)
     }
 }
 
+// Takes another way by itself when this one keeps losing packets and nobody would notice, and
+// otherwise says once where to do it.
+bool Player::judgeRoute(double now)
+{
+    if (m_route != Route::Native || !m_session.ready() || !m_routeHealth.update(now, m_stats.framesWaited)) return false;
+    if (!m_menuOpen && m_routeHealth.free(now, m_touchedAt, m_away)) {
+        m_routeHealth.taken(now);
+        note(u"new route"_s, m_away ? u"while away"_s : u"before playing"_s);
+        renew();
+        return true;
+    }
+    if (m_playingSince.secsTo(QDateTime::currentDateTimeUtc()) >= RouteHealth::Quiet && !std::exchange(m_routeSaid, true)) {
+        note(u"losing packets"_s);
+        emit notice(u"High packet loss. Try Reconnect in the menu"_s);
+    }
+    return false;
+}
+
 QString Player::modeText() const
 {
     const Mode m{m_stats.width > 0 ? m_stats.width : m_asked.width, m_stats.height > 0 ? m_stats.height : m_asked.height, m_asked.fps};
@@ -910,6 +1045,14 @@ void Player::refreshPicture()
     if (m_engine) m_engine->requestKeyframe();
 }
 
+void Player::renew()
+{
+    if (!m_session.ready() || m_phase != Phase::Live) return;
+    setMenuOpen(false);
+    m_pending.clear();
+    reconnect(u"Reconnecting"_s, m_asked);
+}
+
 void Player::changeStream(int lines, int fps, int mbps)
 {
     // The picture stays, so what was chosen for it does too: it may not be what the display made of it.
@@ -993,6 +1136,13 @@ bool Player::fallBack(const QString& detail)
 {
     if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
     if (!m_resumed && !m_fresh) return false;
+    // The least to give up is HDR.
+    if (m_hdr && m_answered && m_session.ready() && (!m_worked || !m_workedHdr)) {
+        note(u"HDR failed"_s, detail);
+        m_noHdr = true;
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
     // Try the new mode with eight bits before giving up on its size or rate.
     if (m_deep && m_answered && m_session.ready() && (!m_worked || !m_workedDeep)) {
         note(u"native failed"_s, detail);
@@ -1244,7 +1394,7 @@ void Player::finish()
     m_resumed.reset();
     m_route = Route::Web;
     m_asked = {};
-    m_fresh = m_claimed = m_safe = m_noNative = m_pickedUp = m_everLive = m_answered = m_restarted = false;
+    m_fresh = m_claimed = m_safe = m_noNative = m_noHdr = m_pickedUp = m_everLive = m_answered = m_restarted = false;
     m_nativeCeiling = m_waysTried = 0;
     m_pointerDone = false;
     m_codecInstead.clear();

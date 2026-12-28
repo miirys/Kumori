@@ -110,10 +110,14 @@ public final class NvstNativeBundle: @unchecked Sendable {
     public var onVideoPacket: (@Sendable (Data) -> Void)?
     /// How many of those there were.
     public var videoPackets: UInt64 { receivePipeline?.snapshot.videoPackets ?? 0 }
+    /// A message of the seat's own, JSON as a rule: which DLSS settings the game takes, for one.
+    /// Added for Kumori.
+    public var onCustomMessage: (@Sendable (Data) -> Void)?
 
     // MARK: - State
 
     private static let controlStream: UInt16 = 0
+    private static let customStream: UInt16 = 2
     private static let partiallyReliableControlStream: UInt16 = 6
     private static let inputStream: UInt16 = 10
     private static let feedbackStream: UInt16 = 14
@@ -338,6 +342,16 @@ public final class NvstNativeBundle: @unchecked Sendable {
         send(command, on: Self.partiallyReliableControlStream)
     }
 
+    /// A message for the rig's streamer, on the channel kept for those.
+    public func sendCustom(_ command: NvstControlCommand) -> Bool {
+        send(command, on: Self.customStream)
+    }
+
+    /// Movement. A lost packet holds none of what comes after it, and is not sent again for long.
+    public func sendMovement(_ command: NvstControlCommand) -> Bool {
+        send(command, on: Self.partiallyReliableControlStream, inTurn: false)
+    }
+
     public func sendInput(_ payload: Data) -> Bool {
         guard let association else { return false }
         return (try? association.send(payload, streamID: Self.inputStream, ppid: NvstSctpAssociation.PPID.binary)) != nil
@@ -352,12 +366,12 @@ public final class NvstNativeBundle: @unchecked Sendable {
         return (try? association.send(payload, streamID: Self.feedbackStream, ppid: NvstSctpAssociation.PPID.binary)) != nil
     }
 
-    private func send(_ command: NvstControlCommand, on stream: UInt16) -> Bool {
+    private func send(_ command: NvstControlCommand, on stream: UInt16, inTurn: Bool = true) -> Bool {
         guard let association, let encoded = try? command.encoded else {
             recordControl(command.code.rawValue, bytes: 0, sent: false)
             return false
         }
-        let accepted = (try? association.send(encoded, streamID: stream, ppid: NvstSctpAssociation.PPID.binary)) != nil
+        let accepted = (try? association.send(encoded, streamID: stream, ppid: NvstSctpAssociation.PPID.binary, inTurn: inTurn)) != nil
         recordControl(command.code.rawValue, bytes: UInt64(encoded.count), sent: accepted)
         return accepted
     }
@@ -736,6 +750,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
             return
         }
         if handleSessionLimitCommand(command) { return }
+        if command.code == .customMessage {
+            onCustomMessage?(command.payload)
+            return
+        }
         if command.code == NvstAudioSurroundInfo.commandCode {
             if let info = NvstAudioSurroundInfo.parse(command) {
                 applySurroundInfo(info)

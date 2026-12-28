@@ -11,7 +11,9 @@ Item {
     property real edge: 0           // how far the menu reaches in, on the stage
     property Item scene             // all of it, and what lies right over that, for the plain change
     property Item cover
+    property bool warm: false       // drawn once where nobody sees it, to have the shader ready
     readonly property bool up: far.value !== 0 || far.moving
+    readonly property bool changing: before.active
     readonly property bool still: far.value === 1 && !far.moving
     readonly property real share: Math.max(0, Math.min(1, far.value))
 
@@ -54,9 +56,9 @@ Item {
 
     ShaderEffect {
         anchors.fill: parent
-        visible: showcase.up
+        visible: showcase.up || showcase.warm
         // Over the bars of a picture that is not as wide as the window.
-        opacity: Math.min(1, 3 * showcase.share)
+        opacity: showcase.up ? Math.min(1, 3 * showcase.share) : 0.002
         // At rest it is drawn once and kept.
         layer.enabled: showcase.still
         layer.textureSize: Qt.size(Math.ceil(width * Theme.ratio), Math.ceil(height * Theme.ratio))

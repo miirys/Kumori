@@ -79,6 +79,17 @@ struct Rig {
     std::array<std::uint8_t, 44> soundKey{};
     std::atomic<bool> soundKeyed{false};
 
+    // RIG=away has the network gone from the third second to the seventh, both ways, with more pictures
+    // missed than their numbers can tell.
+    std::chrono::steady_clock::time_point playedAt{};
+    std::atomic<bool> back{false};
+    bool gone() const
+    {
+        static const bool away = qgetenv("RIG") == "away";
+        const auto since = std::chrono::steady_clock::now() - playedAt;
+        return away && playing && since >= 3s && since < 7s;
+    }
+
     const Peer& pictures() const { return shared ? bundlePeer : videoPeer; }
 
     SSL_CTX* context = nullptr;
@@ -134,7 +145,8 @@ struct Rig {
             while (r.left() >= 13) {
                 const View rest = r.rest();
                 const std::size_t size = 13 + (std::size_t(rest[11]) << 8 | rest[12]);
-                port.send(r.bytes(std::min(size, rest.size())), bundlePeer);
+                const View record = r.bytes(std::min(size, rest.size()));
+                if (!gone()) port.send(record, bundlePeer);
             }
         }
     }
@@ -175,6 +187,7 @@ struct Rig {
             if (stream == 0) {
                 control = true;
                 say(0x20e, Writer().le(std::uint16_t(3)));
+                say(0x101, Writer().zeros(4).le(std::uint32_t(12)).le(std::uint32_t(31)).le(std::uint32_t(0)).le(std::uint32_t(3)).le(std::uint32_t(100)).le(std::uint32_t(99)).le(std::uint32_t(98)).zeros(48));
                 say(0x103, Writer().text("{\"messageType\":\"SESSION_LENGTH_TIMER\",\"beforeEventMS\":600000}"));
                 say(0x10b, Writer().le(std::uint16_t(1)).le(std::uint16_t(6)).le(std::uint16_t(0)).le(std::uint16_t(65535)).le(std::uint16_t(0)));
             }
@@ -192,7 +205,11 @@ struct Rig {
             if (code == 0x203) checkPacing(p, size);
             if (code == 0x204) ++acks;
             else if (code == 0x207) ++qos;
-            else if (code == 0x206) ++inputs;
+            else if (code == 0x206) {
+                ++inputs;
+                const auto since = std::chrono::steady_clock::now() - playedAt;
+                if (qgetenv("RIG") == "away" && playing && since >= 7s && !back.exchange(true)) fprintf(stderr, "rig: input again %d ms after the network\n", int(std::chrono::duration_cast<std::chrono::milliseconds>(since - 7s).count()));
+            }
             else if (code == 0x20d) ++pads;
             else if (code == 0x302) ++keys;
             else if (code == 0x308) {
@@ -230,6 +247,7 @@ struct Rig {
             for (Peer from;;) {
                 auto d = port.read(buffer, &from);
                 if (d.empty()) break;
+                if (gone()) continue;
                 if (stun::isRequest(d)) {
                     Reader r(d);
                     r.skip(22);
@@ -311,7 +329,7 @@ struct Rig {
                 int size = int(out.size());
                 out.resize(out.size() + 32);
                 srtp_protect(audio, out.data(), &size);
-                if (sequence % 40) port.send(View(out.data(), std::size_t(size)), bundlePeer);
+                if (sequence % 40 && !gone()) port.send(View(out.data(), std::size_t(size)), bundlePeer);
             }
         }
         opus_encoder_destroy(encoder);
@@ -339,6 +357,7 @@ struct Rig {
         std::uint16_t sequence = 65000; // so that it wraps early on
         std::uint32_t place = 0xfffff0, index = 1;
         unsigned dice = 1;
+        bool jumped = false;
         const auto send = [&](Bytes packet, bool first) {
             int size = int(packet.size());
             const std::uint16_t s = std::uint16_t(packet[2] << 8 | packet[3]);
@@ -352,7 +371,7 @@ struct Rig {
                 return;
             }
             std::scoped_lock hold(lock);
-            port.send(packet, pictures());
+            if (!gone()) port.send(packet, pictures());
             sent[s] = std::move(packet);
             if (sent.size() > 4000) sent.erase(sent.begin());
         };
@@ -372,6 +391,16 @@ struct Rig {
             }
             if (std::chrono::steady_clock::now() < due) continue;
             due += 16667us;
+            if (gone() && !jumped) {
+                jumped = true;
+                for (int i = 0; i < 2; ++i) {
+                    sequence = std::uint16_t(sequence + 25000);
+                    Bytes b = Writer(64).u8(0x90).u8(96).be(sequence).be(index * 1500).be(std::uint32_t(0xabcd)).be(std::uint16_t(0x4753)).be(std::uint16_t(4)).zeros(32).take();
+                    int size = int(b.size());
+                    b.resize(b.size() + 32);
+                    srtp_protect(srtp, b.data(), &size);
+                }
+            }
             const QByteArray picture = QByteArray(8, '\2') + coded[(index - 1) % coded.size()];
             constexpr int Room = 1200;
             const int count = int((picture.size() + Room - 1) / Room), blocks = std::clamp((count + 99) / 100, 1, 4);
@@ -450,12 +479,13 @@ static int serve(const QStringList& args)
                 rig.key = Writer().bytes(rig.key).zeros(8).be(std::uint32_t(value("runtime.encryptionKeyId").toUInt())).take();
                 rig.user = value("general.iceUserNameFragmentV2").toStdString();
                 rig.shared = value("general.enableUnifiedSocket") == u"1";
-                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps, %s bits\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
-                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")), qPrintable(value("video[0].bitDepth")));
+                fprintf(stderr, "rig: asked for %sx%s at %s, %s kbps, %s bits%s\n", qPrintable(value("video[0].clientViewportWd")), qPrintable(value("video[0].clientViewportHt")),
+                        qPrintable(value("video[0].maxFPS")), qPrintable(value("video[0].initialBitrateKbps")), qPrintable(value("video[0].bitDepth")), value("video[0].dynamicRangeMode") == u"1" ? " in HDR" : "");
                 rig.videoThread = std::thread([&rig] { rig.runVideo(); });
                 rig.bundleThread = std::thread([&rig] { rig.runBundle(); });
             } else if (method == u"PLAY") {
                 fprintf(stderr, "rig: channels %x before PLAY\n", rig.channels);
+                rig.playedAt = std::chrono::steady_clock::now();
                 rig.playing = true;
                 // RIG=mute closes this connection under way and plays on.
                 if (qgetenv("RIG") == "mute") QTimer::singleShot(2500, s, [s] { s->abort(); fprintf(stderr, "rig: closed its line\n"); });

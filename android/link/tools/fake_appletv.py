@@ -3,7 +3,7 @@
 
     python3 fake_appletv.py 192.168.1.20 [--rumble]
 
-Prints every controller state the box sends and answers its pings. With --rumble, holding A on a
+Prints every controller state the box sends, and button states it missed, and answers its pings. With --rumble, holding A on a
 controller runs its motors.
 """
 import argparse, socket, struct, time
@@ -21,6 +21,7 @@ def listen(s, box, rumble):
     last_hello = 0.0
     last = {}
     held = {}
+    edges = {}
     while True:
         if time.time() - last_hello > 1:
             s.sendto(packet(HELLO, struct.pack("<IH", session, len(name)) + name), box)
@@ -44,6 +45,14 @@ def listen(s, box, rumble):
             if last.get(slot) != now:
                 last[slot] = now
                 print(f"p{slot+1} seq {seq} mask {mask:04b} flags {flags} buttons {buttons:04x} LT {lt:3} RT {rt:3} L({lx:6},{ly:6}) R({rx:6},{ry:6})")
+            if len(body) >= 32:
+                edge, n = struct.unpack("<HB", body[28:31])
+                missed = (edge - edges.get(slot, edge) & 0xFFFF) - 1
+                if 0 < missed <= n:
+                    for i in reversed(range(missed)):
+                        print("p%d missed buttons %04x, over %d ms ago" % (slot + 1, *struct.unpack_from("<HH", body, 32 + 4 * i)))
+                if missed >= 0 or slot not in edges:
+                    edges[slot] = edge
             down = bool(buttons & A)
             # Sent again with every state while held, the way a game does.
             if rumble and (down or held.get(slot)):

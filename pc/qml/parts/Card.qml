@@ -26,7 +26,9 @@ Press {
     reach: 18 // half the gap, so that a row has no dead places
     width: posterWidth
     height: posterHeight
-    z: p > 0.001 ? 1 + p : lift.value > 0.001 ? 1 : 0
+    // In whole steps: each time an order changes, Qt walks through every item there is. Two that change
+    // places do so halfway, when neither stands out over the other.
+    z: p > 0.5 ? 2 : p > 0.001 || lift.value > 0.001 ? 1 : 0
 
     readonly property real full: App.reduced ? 1 : 1.08 // how large it is once open
 
@@ -34,7 +36,6 @@ Press {
     property Item place: null
     property real veil: 0       // how far out of sight its row has it, less than 0 at the top
     property real there: 1      // and how much of its picture is to be seen
-    property point fold: Qt.point(120, 1e4) // from the top of the window to it, and from there to the foot
     // One that is pointed at or has focus is always clear.
     readonly property real dim: veil === 0 ? 0 : veil * (1 - lift.value)
 
@@ -192,7 +193,7 @@ Press {
         readonly property real rim: gleam.amount
         readonly property real head: gleam.head
         readonly property real run: gleam.run
-        readonly property vector3d fold: Qt.vector3d(card.fold.x, card.fold.y, App.reduced || !App.rich ? 0 : 1)
+        readonly property vector3d fold: card.row ? card.row.melt : Qt.vector3d(120, 1e4, 0)
         readonly property real glow: 0.12 * lift.value * (1 - card.p)
     }
     Image {
@@ -213,10 +214,7 @@ Press {
         width: card.width
         height: card.height
         // Letters cannot go out of focus with the art, so they are gone sooner.
-        opacity: {
-            const q = Math.max(0, Math.min(1, Math.min((card.fold.x + card.height * 0.6) / 120, (card.fold.y - card.height * 0.9) / 84)));
-            return q * q * (3 - 2 * q) * (card.dim === 0 ? 1 : Math.max(0, 1 - 2 * Math.abs(card.dim)));
-        }
+        opacity: (card.row ? card.row.letters : 1) * (card.dim === 0 ? 1 : Math.max(0, 1 - 2 * Math.abs(card.dim)))
         sourceComponent: Item {
             id: face
             readonly property real edge: 26

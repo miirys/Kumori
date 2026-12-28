@@ -133,6 +133,8 @@ struct NativeStreamNVSTSample: Sendable {
     /// Packets the receiver asked the rig to resend, and frames the decoder failed on.
     var resendRequests: UInt64?
     var failed: UInt64?
+    /// Packets that came only once they were asked for again. A picture waited for each.
+    var heldUp: UInt64?
     /// When the counters above were read (`systemUptime`). Rates are worked out against this,
     /// not against when the sample reached the main actor, which wanders with its load.
     var sampledAt: Double?
@@ -182,6 +184,8 @@ struct NativeStreamOptions: Sendable {
     var displayFPS = 60
     var muted = false
     var way = NativeWay.oneSocket
+    /// The rig marks what the game draws on top of its picture and encodes that finer.
+    var finerHud = false
 
     var resolution: String { "\(width)x\(height)" }
 }
@@ -197,6 +201,9 @@ actor NativeStreamNVST {
     private let onRumble: (@Sendable ([NvstHapticEvent]) -> Void)?
     private let onInputReady: (@Sendable () -> Void)?
     private let onTimeLeft: (@Sendable (Int) -> Void)?
+    private let onDlssState: (@Sendable (DlssState) -> Void)?
+    /// The round trip by the rig's own count, once it has said one.
+    private var rigRoundTrip: Double?
     private let clock = NvstSessionClock()
     private var reserver: NvstLocalBundleReserver?
     private var rtsp: NvstRtspSession?
@@ -247,7 +254,8 @@ actor NativeStreamNVST {
          onDiagnostic: (@Sendable (String) -> Void)? = nil,
          onRumble: (@Sendable ([NvstHapticEvent]) -> Void)? = nil,
          onInputReady: (@Sendable () -> Void)? = nil,
-         onTimeLeft: (@Sendable (Int) -> Void)? = nil) {
+         onTimeLeft: (@Sendable (Int) -> Void)? = nil,
+         onDlssState: (@Sendable (DlssState) -> Void)? = nil) {
         self.options = options
         self.muted = options.muted
         self.onFrame = onFrame; self.onSample = onSample; self.onFailure = onFailure
@@ -257,6 +265,7 @@ actor NativeStreamNVST {
         self.onRumble = onRumble
         self.onInputReady = onInputReady
         self.onTimeLeft = onTimeLeft
+        self.onDlssState = onDlssState
     }
 
     func start() async throws {
@@ -283,6 +292,7 @@ actor NativeStreamNVST {
             rtcpOnSctp: true, disablesOwdCongestionControl: false, vsyncMode: .adaptive,
             // The PC app played on one socket with chroma format 0 for the ordinary 4:2:0.
             announceOverrides: [("x-nv-vqos[0].dfc.enable", "0")]
+                + (options.finerHud ? [("x-nv-video[0].captureSettings.captureStrategy", "13"), ("x-nv-vqos[0].qpDelta.enabled", "1")] : [])
                 + (oneSocket && options.colorQuality.hasSuffix("420") ? [("x-nv-video[0].chromaFormat", "0")] : []),
             usesOneSocket: oneSocket)
         do {
@@ -334,6 +344,14 @@ actor NativeStreamNVST {
             // The game's rumble. Haptics are switched on with input (activateInput).
             nativeBundle.onHapticEvents = onRumble
             if oneSocket { nativeBundle.onVideoPacket = { [weak receiver] packet in receiver?.take(opened: packet) } }
+            nativeBundle.onSeatStats = { [weak self] stats in
+                let trip = Double(stats.roundTripDelayMilliseconds)
+                guard trip > 0, trip <= 5000 else { return }
+                Task { await self?.ifCurrent(generation) { $0.rigRoundTrip = trip } }
+            }
+            nativeBundle.onCustomMessage = { [onDlssState] payload in
+                if let state = DlssState(message: payload) { onDlssState?(state) }
+            }
             nativeBundle.onSessionLimitUpdate = { [onTimeLeft] update in onTimeLeft?(update.remainingSeconds) }
             // Kumori sends no microphone.
             let identity = try await nativeBundle.prepare(microphone: nil, audioChannelCount: options.audioChannelCount,
@@ -360,7 +378,7 @@ actor NativeStreamNVST {
         keepalive?.cancel(); keepalive = nil; qos?.cancel(); qos = nil
         feedback.stop(); activatedInput = false
         playedAt = nil
-        preparationError = nil; lastQosBytes = 0; lastDelay = 0; qosSequence = 0
+        preparationError = nil; rigRoundTrip = nil; lastQosBytes = 0; lastDelay = 0; qosSequence = 0
         keyframeThrottle = NativeStreamKeyframeThrottle()
         keyframeRequests = 0; controlKeyframeRequests = 0; udpKeyframeRequests = 0
         lastRtpStatsFrame = 0; lastControlStatsAt = nil; gamepadSequences.removeAll()
@@ -500,6 +518,10 @@ actor NativeStreamNVST {
         let haptics = NvstRemoteInput.framed(NvstRemoteInput.hapticsState(enabled: true),
             framing: .enveloped, sequence: inputSequence, timestampMicroseconds: clock.elapsedMicroseconds())
         _ = bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: haptics))
+        // The announcement only allows for it. Zero is the strength it is meant to have.
+        if options.finerHud {
+            _ = bundle.sendCustom(NvstControlCommand(code: .customMessage, payload: Data(#"{"messageType":"SCXDeltaQpMap","dataType":"application/json","sizeInBytes":8,"messageRecipient":"NvStreamer","data":"value:0;"}"#.utf8)))
+        }
         inputStats.version = bundle.inputProtocolVersion.map(Int.init)
         onInputReady?()
     }
@@ -559,33 +581,37 @@ actor NativeStreamNVST {
     func sendMouse(dx: Int, dy: Int, wheel: Int, buttons: [(button: Int, pressed: Bool)]) -> Bool {
         guard !stopped, activatedInput, let bundle else { return false }
         var packets: [Data] = []
+        var sent = true
         if dx != 0 || dy != 0 {
-            packets.append(NvstRemoteInput.mouseMove(deltaX: Int16(clamping: dx), deltaY: Int16(clamping: dy)))
+            let move = NvstRemoteInput.mouseMove(deltaX: Int16(clamping: dx), deltaY: Int16(clamping: dy))
+            // Movement that waits for a lost packet before it comes to the game as a jerk. One that
+            // comes with a click stays in line with it, so the click lands where it was made.
+            if buttons.isEmpty {
+                sent = bundle.sendMovement(remoteInput(move))
+            } else {
+                packets.append(move)
+            }
         }
         if wheel != 0 { packets.append(NvstRemoteInput.mouseWheel(delta: Int16(clamping: wheel))) }
         for b in buttons {
             guard let button = NvstRemoteInput.Button(rawValue: UInt8(truncatingIfNeeded: b.button)) else { continue }
             packets.append(NvstRemoteInput.mouseButton(button, isPressed: b.pressed))
         }
-        var sent = true
-        for packet in packets {
-            inputSequence &+= 1
-            let framed = NvstRemoteInput.framed(packet, framing: .enveloped, sequence: inputSequence,
-                                                timestampMicroseconds: clock.elapsedMicroseconds())
-            sent = bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: framed)) && sent
-        }
+        for packet in packets { sent = bundle.sendControl(remoteInput(packet)) && sent }
         return sent
+    }
+
+    private func remoteInput(_ packet: Data) -> NvstControlCommand {
+        inputSequence &+= 1
+        return NvstControlCommand(code: .remoteInput, payload: NvstRemoteInput.framed(packet, framing: .enveloped, sequence: inputSequence,
+                                                                                      timestampMicroseconds: clock.elapsedMicroseconds()))
     }
 
     /// One key going down or up: Windows virtual-key code and modifier bits (shift 0x01).
     @discardableResult
     func sendKey(code: UInt16, modifiers: UInt16, down: Bool) -> Bool {
         guard !stopped, activatedInput, let bundle else { return false }
-        inputSequence &+= 1
-        let framed = NvstRemoteInput.framed(NvstRemoteInput.keyboard(virtualKey: code, modifiers: modifiers, isPressed: down),
-                                            framing: .enveloped, sequence: inputSequence,
-                                            timestampMicroseconds: clock.elapsedMicroseconds())
-        return bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: framed))
+        return bundle.sendControl(remoteInput(NvstRemoteInput.keyboard(virtualKey: code, modifiers: modifiers, isPressed: down)))
     }
 
     func requestKeyframe() {
@@ -644,6 +670,7 @@ actor NativeStreamNVST {
         }
         let counters = receiver.feedbackCounters
         var ping = receiver.roundTripMilliseconds
+        if ping < 0, let rigRoundTrip { ping = rigRoundTrip }
         if ping < 0, let rtsp { ping = await rtsp.controlRoundTripMilliseconds() }
         if oneSocket { receiver.updateRoundTrip(milliseconds: ping) }
         guard !stopped else { return }
@@ -651,11 +678,12 @@ actor NativeStreamNVST {
         let detail = "hardware=\(decoder.isHardwareAccelerated) resolution=\(decoder.decodedResolution ?? "pending") output=\(decoder.outputPixelFormatName) bitstream=\(decoder.bitstreamFormat?.summary ?? "pending") failed=\(decoder.failedFrameCount) keyframeRequests=\(keyframeRequests) keyframes=\(stats.keyframesEmitted) fec=\(stats.recoveredPackets) nack=\(stats.nack.requestsSent) auth=\(stats.authenticatedPackets)"
         var nvstSample = NativeStreamNVSTSample(received: counters.framesEmitted, decoded: decoded, bytes: counters.bytesReceived,
             lost: stats.finalizedLossPackets, packets: stats.authenticatedPackets, resolution: decoder.decodedResolution,
-            decodeMilliseconds: state.decodeP50Milliseconds, pingMilliseconds: ping >= 0 ? ping : nil,
+            decodeMilliseconds: state.decodeP50Milliseconds, pingMilliseconds: rigRoundTrip ?? (ping >= 0 ? ping : nil),
             jitterMilliseconds: Double(stats.lastJitter) / 90, hardware: decoder.isHardwareAccelerated,
             pixelFormat: decoder.outputPixelFormatName, bitstream: decoder.bitstreamFormat?.summary ?? "pending", detail: detail)
         nvstSample.audioFormat = bundle?.audioFormatLabel
         nvstSample.resendRequests = UInt64(stats.nack.requestsSent)
+        nvstSample.heldUp = stats.nack.packetsReceived
         nvstSample.failed = UInt64(decoder.failedFrameCount)
         nvstSample.sampledAt = sampledAt
         nvstSample.input = inputStats

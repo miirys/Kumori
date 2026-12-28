@@ -32,6 +32,8 @@ struct StreamStats {
     var packetsLost: Int?
     /// Packets the receiver asked the rig to send again.
     var packetsResent: Int?
+    /// Packets that came only once they were asked for again, each with a picture waiting for it.
+    var packetsHeldUp = 0
     /// Frames the rig sent, whole, and frames the decoder failed on.
     var framesReceived: Int?
     var framesFailed: Int?

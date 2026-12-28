@@ -162,6 +162,52 @@ final class NativeStreamTests: XCTestCase {
         XCTAssertTrue(line.contains("hmac=true"))
     }
 
+    private let ms: UInt64 = 1_000_000
+
+    func testAGapIsGivenTimeToSettle() {
+        var t = NvstNackTracker()
+        t.noteMissing(10...11, now: 100 * ms)
+        XCTAssertTrue(t.takeDue(now: 102 * ms).isEmpty, "It may only be out of order")
+        XCTAssertEqual(t.takeDue(now: 104 * ms), [10, 11])
+        XCTAssertTrue(t.takeDue(now: 110 * ms).isEmpty)
+        XCTAssertEqual(t.takeDue(now: 114 * ms), [10, 11], "A few are asked for again at once")
+    }
+
+    func testAGapBehindTheLastRepairPacketIsAskedForSooner() {
+        var t = NvstNackTracker()
+        t.noteMissing(10...10, now: 100 * ms)
+        t.notePassed(12)
+        XCTAssertTrue(t.takeDue(now: 100 * ms).isEmpty)
+        XCTAssertEqual(t.takeDue(now: 101 * ms), [10])
+    }
+
+    func testANetworkThatSwapsPacketsIsGivenLonger() {
+        var t = NvstNackTracker()
+        t.noteMissing(5...5, now: 50 * ms)
+        t.noteArrived(5, wasResent: true, now: 52 * ms)
+        t.noteMissing(10...10, now: 100 * ms)
+        t.notePassed(12)
+        XCTAssertTrue(t.takeDue(now: 102 * ms).isEmpty)
+        XCTAssertEqual(t.takeDue(now: 103 * ms), [10])
+    }
+
+    func testManyMissingPacketsWaitForTheirAnswer() {
+        var t = NvstNackTracker()
+        t.noteMissing(1...100, now: 100 * ms)
+        XCTAssertEqual(t.takeDue(now: 104 * ms), Array(1...64), "One request holds no more")
+        XCTAssertEqual(t.takeDue(now: 104 * ms), Array(65...100))
+        XCTAssertTrue(t.takeDue(now: 120 * ms).isEmpty)
+        XCTAssertEqual(t.takeDue(now: 140 * ms).count, 64)
+    }
+
+    func testAPacketIsGivenUpInTheEnd() {
+        var t = NvstNackTracker()
+        t.noteMissing(10...10, now: 100 * ms)
+        XCTAssertTrue(t.isAwaiting(10, now: 150 * ms))
+        XCTAssertFalse(t.isAwaiting(10, now: 100 * ms + NvstNackTracker.longestWaitNanoseconds))
+        XCTAssertFalse(t.willAsk(now: 100 * ms + NvstNackTracker.longestWaitNanoseconds))
+    }
+
     func testOneKeyframeRequestAnswersEverythingBrokenBeforeIt() {
         var t = NativeStreamKeyframeThrottle()
         XCTAssertEqual(t.ask(now: 10, keyframes: 1), .send)

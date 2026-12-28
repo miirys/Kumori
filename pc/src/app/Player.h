@@ -44,6 +44,9 @@ class Player : public QObject {
     Q_PROPERTY(QSize asked READ asked NOTIFY statsChanged) // lines and frame rate of the stream on now
     Q_PROPERTY(int bitrate READ bitrate NOTIFY statsChanged) // what the stream on now was asked to stay under, in Mbps; 0 is automatic
     Q_PROPERTY(bool reflex READ reflex NOTIFY statsChanged) // as the game on now was started
+    // Each DLSS setting the game on now was started with, and what the rig says has come of it.
+    Q_PROPERTY(QVariantList dlss READ dlss NOTIFY statsChanged)
+    Q_PROPERTY(bool hdr READ hdr NOTIFY linkChanged) // agreed for the stream on now
     Q_PROPERTY(QString timeLeft READ timeLeft NOTIFY statsChanged)
     Q_PROPERTY(QString playedFor READ playedFor NOTIFY statsChanged)
     // This session's time: what is left of it as words, and how much is used, from 0 to 1. Nothing
@@ -84,6 +87,8 @@ public:
     bool timeLow() const;
     int bitrate() const { return m_mbps; }
     bool reflex() const { return m_reflex; }
+    QVariantList dlss() const;
+    bool hdr() const { return m_hdr; }
     QSize asked() const { return {m_asked.height, m_asked.fps}; }
     QString timeLeft() const;
     QString playedFor() const;
@@ -105,6 +110,7 @@ public:
     std::shared_ptr<InputLink> link() const { return m_engine ? m_engine->input() : nullptr; }
     // The display the stream will be shown on, for its shape and refresh rate.
     void setDisplay(QSize pixels, double hz);
+    void setDisplayHdr(bool on) { m_displayHdr = on; }
     void setInput(StreamInput* input) { m_input = input; }
     // The keys that open the menu now, to tell a first player about.
     void setMenuKeys(std::function<QString()> keys) { m_menuKeys = std::move(keys); }
@@ -121,9 +127,17 @@ public:
     Q_INVOKABLE void dismiss();
     Q_INVOKABLE void changeStream(int lines, int fps, int mbps);
     Q_INVOKABLE void refreshPicture();
+    Q_INVOKABLE void renew();       // the same game over a new way through the network
     // Whether the plan has this mode, and what to say beside it: "Not in your plan", "Shown at 60 Hz".
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
     Q_INVOKABLE QString modeNote(int lines, int fps) const;
+    Q_INVOKABLE bool hdrAllowed() const;
+    // The highest rate a size can have, up to this one.
+    Q_INVOKABLE bool framesAllowed(const QString& frames) const;
+    Q_INVOKABLE int rateFor(int lines, int fps) const;
+    // All that a mode sets: balanced, cinematic, competitive or saver.
+    Q_INVOKABLE QVariantMap streamFor(const QString& mode) const;
+    Q_INVOKABLE void useMode(const QString& mode);
     // The picture a game will come up with: "4K", 120. One that is running keeps its own.
     Q_INVOKABLE QVariantMap modeFor(const kumori::Game& g) const;
     // The window is closing. Emits `quitReady` once the session is dealt with.
@@ -158,6 +172,7 @@ private:
     // `instead` is the mode it was just asked for without a picture, when this is the next way to try.
     void resume(const ActiveSession& a, const Game& g, std::optional<Mode> instead = {});
     void sessionEnds(int seconds);
+    void heardFromRig(const QJsonObject& message);
     void sayHint();
     void begin(const Game& g, Obtain obtain);
     QCoro::Task<void> work(int run, Obtain obtain);
@@ -171,6 +186,7 @@ private:
     void goLive();
     void tick();
     void judge(double now);
+    bool judgeRoute(double now);
     // Whether the pictures have stopped coming, which starts asking why.
     bool quiet(const StreamStats& s, double now);
     QCoro::Task<void> askWhoPlays();
@@ -224,11 +240,15 @@ private:
     Mode m_asked;
     int m_mbps = 0;
     bool m_reflex = true;
+    QJsonObject m_dlssAsked;
+    QJsonObject m_dlssState; // empty until the rig says something about it
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
     bool m_pickedUp = false; // the game was running before Play was pressed here
     bool wantsDeep(Mode m) const;
     bool m_deep = false; // this stream was asked for with ten bits
+    bool wantsHdr(Mode m) const;
+    bool m_displayHdr = false, m_hdr = false, m_noHdr = false; // the display shows it now, this stream has it, this game goes without
     int m_way = 0, m_waysTried = 0; // how the native stream is started, see EngineConfig
     bool m_pointerDone = false; // the log has it
     int m_nativeCeiling = 0;
@@ -242,7 +262,7 @@ private:
     // What a picture last came up with in this launch. A reconnect that fails says nothing against
     // a way in that has worked.
     std::optional<std::pair<Route, Mode>> m_worked;
-    bool m_workedDeep = false;
+    bool m_workedDeep = false, m_workedHdr = false;
     float loudness() const;
     std::optional<double> sessionSeconds() const;
     QDateTime m_sessionSince, m_sessionEnds; // where known: when it began, and when the rig said it ends
@@ -260,6 +280,9 @@ private:
     FrameHealth m_health;
     QString m_shortfallWords;
     bool m_lowSaid = false;
+    RouteHealth m_routeHealth;
+    double m_touchedAt = 0;
+    bool m_routeSaid = false;
     IdleClock m_idle;
     double m_idleLeft = -1;
     std::int64_t m_inputSeen = 0;

@@ -2,8 +2,10 @@
 
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
-#include "ui/Spring.h"
 
+#ifdef Q_OS_LINUX
+#include <QWaylandCompositor>
+#endif
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -14,8 +16,10 @@
 #include <QLoggingCategory>
 #include <QMouseEvent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
 #include <QScreen>
 #include <QSysInfo>
+#include <QtQuick/private/qquickwindow_p.h>
 
 #include <algorithm>
 #include <cmath>
@@ -150,11 +154,11 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_settings, &Settings::changed, this, steer);
     steer();
     connect(&m_settings, &Settings::changed, this, [this] {
-        if (Frames::reduced == reduced()) return;
-        Frames::reduced = reduced();
+        if (Frames::reduced == m_settings.reduceMotion()) return;
+        Frames::reduced = m_settings.reduceMotion();
         emit reducedChanged();
     });
-    Frames::reduced = reduced();
+    Frames::reduced = m_settings.reduceMotion();
     connect(&m_pads, &Pads::navigate, this, [this](int key, bool down, bool repeat) {
         if (!m_window) return;
         setMode(Mode::Pad);
@@ -188,18 +192,11 @@ Shell* Shell::create(QQmlEngine*, QJSEngine*)
     return instance();
 }
 
-void Shell::setGraphics(const QString& name, bool software)
+void Shell::setGraphics(bool software)
 {
-    const auto plain = [this] {
-        if (!m_rich) return;
-        m_rich = false;
-        emit richChanged();
-    };
-    if (software || m_settings.value("plainFor").toString() == name) return plain();
-    Frames::shared().struggling = [this, name, plain] {
-        m_settings.keep("plainFor", name);
-        plain();
-    };
+    if (m_rich == !software) return;
+    m_rich = !software;
+    emit richChanged();
 }
 
 QString Shell::version() const { return QCoreApplication::applicationVersion(); }
@@ -234,6 +231,11 @@ void Shell::attach(QQuickWindow* window)
     };
     connect(window, &QWindow::screenChanged, this, screen);
     screen();
+    m_hdr = new HdrWindow(window);
+    connect(m_hdr, &HdrWindow::changed, this, [this] {
+        m_player.setDisplayHdr(m_hdr->lit());
+        emit hdrChanged();
+    });
     connect(window, &QWindow::visibilityChanged, this, &Shell::checkView);
     checkView();
     connect(window, &QQuickWindow::afterAnimating, this, [this] {
@@ -264,11 +266,27 @@ void Shell::catchUp()
     m_model.cameBack();
 }
 
-// One line in the log for each return: whether the frames after it came in time.
-void Shell::watchReturn(qint64 away)
+// One line in the log for each return and each scroll: whether the frames came in time.
+void Shell::watchReturn(qint64 away, bool hidden)
 {
-    if (m_return.on || away < 200) return;
-    const bool live = m_player.phase() == Player::Phase::Live;
+    if (away < 200 || !watch(m_player.phase() == Player::Phase::Live)) return;
+    QTimer::singleShot(1500, this, [this, away, hidden] { report(u"back in %1 after %2 s%3"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(away) / 1000, 0, 'f', 1).arg(hidden ? u" out of sight"_s : u""_s)); });
+}
+
+void Shell::watchScroll(bool on)
+{
+    if (!m_window || m_player.active()) return;
+    if (on) {
+        if (!m_return.on) m_scrolls = watch(false);
+    } else if (std::exchange(m_scrolls, false)) {
+        report(u"scrolled%1%2"_s.arg(m_window->visibility() == QWindow::FullScreen ? u""_s : u" in a window"_s, m_model.sessions().isEmpty() ? u""_s : u" with a game left running"_s));
+    }
+}
+
+bool Shell::watch(bool live)
+{
+    if (m_return.on && !m_scrolls) return false;
+    m_scrolls = false;
     // A game may run slower than was asked for, so its pictures are held to their own step.
     const double refresh = 1000 / std::max(24.0, m_window->screen() ? m_window->screen()->refreshRate() : 60);
     const double step = live ? std::max(refresh, m_player.feed()->stepMs()) : refresh;
@@ -280,24 +298,30 @@ void Shell::watchReturn(qint64 away)
         m_return.dropped = m_player.feed()->dropped();
         m_return.moved = false;
         m_return.frames = m_return.missed = 0;
-        m_return.worst = 0;
-        m_return.away = away;
+        m_return.worst = m_return.worstAt = 0;
+        m_return.worstParts = {};
+        m_return.began = std::chrono::steady_clock::now();
     }
     m_return.live = live;
     m_return.moves = false;
     m_return.late = qint64(step * 1.5e6);
     m_return.on = true;
-    QTimer::singleShot(1500, this, [this] {
-        m_return.on = false;
-        std::scoped_lock hold(m_return.lock);
-        if (!m_return.frames) return;
-        // Between frames it waits for the desktop to ask for one, or in a stream for a picture.
-        static constexpr std::array names{"between frames", "sync", "drawing", "swap"};
-        const auto slowest = std::ranges::max_element(m_return.slowest) - m_return.slowest.begin();
-        const QString why = m_return.missed ? u", mostly %1"_s.arg(QLatin1StringView(names[std::size_t(slowest)])) : QString();
-        const QString skipped = m_return.live ? u", %1 pictures skipped"_s.arg(m_player.feed()->dropped() - m_return.dropped) : QString();
-        qCInfo(framesLog).noquote() << u"back in %1 after %2 s: worst gap %3 ms, %4 of %5 late%6%7"_s.arg(m_return.live ? u"a stream"_s : u"Kumori"_s).arg(double(m_return.away) / 1000, 0, 'f', 1).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped);
-    });
+    return true;
+}
+
+void Shell::report(const QString& what)
+{
+    if (!m_return.on.exchange(false)) return;
+    std::scoped_lock hold(m_return.lock);
+    if (m_return.frames < 10) return;
+    // Between frames it waits for the desktop to ask for one, or in a stream for a picture.
+    static constexpr std::array names{"between frames", "sync", "drawing", "swap"};
+    const auto slowest = std::ranges::max_element(m_return.slowest) - m_return.slowest.begin();
+    const QString why = m_return.missed ? u", mostly %1"_s.arg(QLatin1StringView(names[std::size_t(slowest)])) : QString();
+    const QString skipped = m_return.live ? u", %1 pictures skipped"_s.arg(m_player.feed()->dropped() - m_return.dropped) : QString();
+    QStringList split;
+    for (std::size_t i = 0; i < names.size(); ++i) split << u"%1 %2"_s.arg(QLatin1StringView(names[i])).arg(double(m_return.worstParts[i]) / 1e6, 0, 'f', 1);
+    qCInfo(framesLog).noquote() << u"%1: worst gap %2 ms, %3 of %4 late%5%6 | the worst after %7 ms: %8"_s.arg(what).arg(double(m_return.worst) / 1e6, 0, 'f', 1).arg(m_return.missed).arg(m_return.frames).arg(why, skipped).arg(m_return.worstAt / 1000000).arg(split.join(u", "));
 }
 
 // On the render thread, at the end of each part of a frame.
@@ -328,7 +352,11 @@ void Shell::swapped()
         ++m_return.missed;
         for (std::size_t i = 0; i < parts.size(); ++i) m_return.slowest[i] += parts[i];
     }
-    m_return.worst = std::max(m_return.worst, gap);
+    if (gap > m_return.worst) {
+        m_return.worst = gap;
+        m_return.worstAt = std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_return.began).count();
+        m_return.worstParts = parts;
+    }
 }
 
 void Shell::checkView()
@@ -339,7 +367,7 @@ void Shell::checkView()
     const bool exposed = m_window && m_window->isExposed();
     if (m_shown && !m_left.isValid() && (!exposed || (Frames::shared().inView() && !here))) m_left.start();
     else if (m_left.isValid() && (here || (exposed && m_hidden))) {
-        watchReturn(m_left.elapsed());
+        watchReturn(m_left.elapsed(), m_hidden);
         m_left.invalidate();
     }
     m_shown = m_shown || exposed;
@@ -459,6 +487,12 @@ bool Shell::atRest() const
     return !m_moving && Frames::shared().state() == QAbstractAnimation::Stopped;
 }
 
+void Shell::make(int ms)
+{
+    const auto* engine = m_window ? qmlEngine(m_window.data()) : nullptr;
+    if (auto* c = engine ? engine->incubationController() : nullptr) c->incubateFor(ms);
+}
+
 void Shell::sleepIfIdle()
 {
     if (!m_awake) return;
@@ -472,6 +506,11 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
     switch (event->type()) {
     case QEvent::Expose:
         checkView();
+        break;
+    case QEvent::UpdateRequest:
+        // Whenever an item is made or changes places, Qt walks through all there are for windows inside
+        // this one, to put them in order. There are none, and it took a third of the time of a scroll.
+        QQuickWindowPrivate::get(m_window)->needsChildWindowStackingOrderUpdate = false;
         break;
     case QEvent::MouseMove: {
         // A pointer that lies still gets moves too, when something slides under it.
@@ -639,6 +678,12 @@ void Shell::still()
 
 void Shell::openLink(const QUrl& url) { QDesktopServices::openUrl(url); }
 void Shell::copy(const QString& text) { QGuiApplication::clipboard()->setText(text); }
+void Shell::lendClipboard([[maybe_unused]] QObject* screen)
+{
+#ifdef Q_OS_LINUX
+    if (auto* c = qobject_cast<QWaylandCompositor*>(screen)) c->overrideSelection(QGuiApplication::clipboard()->mimeData());
+#endif
+}
 
 QString Shell::icon(const QString& name) const { return QString(QChar(glyphs().value(name, {u' ', false}).code)); }
 QString Shell::iconFont(const QString& name) const { return glyphs().value(name, {u' ', false}).bold ? u"Kumori Icons Bold"_s : u"Kumori Icons Fill"_s; }

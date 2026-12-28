@@ -25,7 +25,6 @@
             android:name=".LinkActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:screenOrientation="landscape"
             android:configChanges="mcc|mnc|locale|layoutDirection|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|fontWeightAdjustment|colorMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

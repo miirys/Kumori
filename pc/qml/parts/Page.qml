@@ -26,7 +26,7 @@ Item {
     readonly property bool carrying: current && visible && enabled && moving
     // Over the last of a scroll a card may answer a pointer that comes to it.
     readonly property bool quick: drag.active || Math.abs(scroll.speed) > 140
-    onCarryingChanged: Nav.scrolling = carrying
+    onCarryingChanged: { Nav.scrolling = carrying; App.watchScroll(carrying); }
     Component.onDestruction: if (carrying) Nav.scrolling = false
     onMostChanged: {
         if (scroll.value > most) jump(most);
@@ -91,7 +91,7 @@ Item {
             if (Math.abs(delta.x) > Math.abs(delta.y) || e.modifiers & Qt.ShiftModifier) { e.accepted = false; return; }
             if (!delta.y) return;
             // A touchpad says how far in pixels, and stays under the finger.
-            if (pixels) scroll.follow(Math.max(0, Math.min(page.most, scroll.value - delta.y / Theme.unit)));
+            if (pixels) scroll.follow(-delta.y / Theme.unit, page.most);
             else drag.held = false, scroll.wheel(-delta.y / 120, 190, page.most, 1 / Theme.density);
         }
     }
@@ -113,7 +113,7 @@ Item {
         width: page.barWidth
         z: 50
         readonly property real grip: Math.max(80, height * page.height / Math.max(1, page.contentHeight))
-        property bool wanted: page.moving && App.mouse || over.hovered || drag.active
+        property bool wanted: page.current && (page.moving && App.mouse || over.hovered || drag.active)
         HoverHandler { id: over }
         Rectangle {
             anchors.right: parent.right
@@ -125,7 +125,7 @@ Item {
             y: (bar.height - bar.grip) * (page.most > 0 ? (drag.held ? scroll.to : scroll.value) / page.most : 0)
             color: drag.active ? "#b0ffffff" : "#66ffffff"
             opacity: bar.wanted ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: bar.wanted ? 90 : 500 } }
+            Behavior on opacity { NumberAnimation { duration: bar.wanted || !page.current ? 90 : 500 } }
             Behavior on width { NumberAnimation { duration: 120 } }
         }
         DragHandler {

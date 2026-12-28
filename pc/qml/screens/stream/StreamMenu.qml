@@ -15,6 +15,10 @@ FocusScope {
     property rect display
     property real stood: 0
     property bool clear: false
+    // Made while the game is still on its way and kept for as long as it is on, so that opening it
+    // takes no time. `ahead` has it drawn once where it waits, beside the window.
+    property bool ahead: false
+    visible: shown || slide.moving || ahead
     signal gone()
     readonly property var s: App.settings
     readonly property size playing: App.player.asked
@@ -100,13 +104,15 @@ FocusScope {
         if (bar || !page || !App.enter(page)) tabs.itemAt(i).forceActiveFocus(Qt.OtherFocusReason);
     }
 
-    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) menu.gone() }
+    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) { Nav.pop(menu); menu.at = 0; menu.gone(); } }
     Component.onCompleted: slide.snap(0)
 
     Behind { id: beside; page: menu.clear ? menu.ground : menu.source; area: Qt.rect(0, 0, 56 + menu.wide, Theme.h) }
     // What is asked over the menu may lie anywhere.
     readonly property alias behind: behind
     Behind { id: behind; page: typing.active || ending.active || erasing.active ? menu.source : null }
+    InStep { of: beside }
+    InStep { of: behind }
     Shield { onOutside: menu.leave() }
     // Pressed, the picture shows itself as it came.
     MouseArea {
@@ -242,7 +248,6 @@ FocusScope {
                     sourceComponent: menu.pages[index].body
                 }
             }
-            Marker { }
         }
 
         // ---- The ways out, or a picture that was chosen and waits ----
@@ -284,27 +289,11 @@ FocusScope {
                 Line { icon: "sign-out-bold"; title: "Leave Game Running"; onClicked: App.player.leave() }
                 Line { icon: "x"; title: "End Game"; danger: true; onClicked: menu.askEnd() }
             }
-            Marker { }
         }
+        // The one highlight of all its rows, on either glass.
+        Glide { opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
     }
     onAtChanged: Qt.callLater(() => icons.last = at)
-
-    // The one highlight of the rows around it.
-    component Marker: Glide {
-        id: marker
-        readonly property Item focused: Window.activeFocusItem
-        readonly property Item row: {
-            const f = focused;
-            if (!f || f.glides !== true) return null;
-            for (let i = f.parent; i && i.marks !== true; i = i.parent) if (i === marker.parent) return f; // one that scrolls has its own
-            return null;
-        }
-        target: row
-        on: row !== null && row.lit
-        inset: 0
-        radius: menu.corner - 12 // runs along the corner it lies in
-        strength: 0.13
-    }
 
     // ---- Game ----
     component Leaf: Column { width: parent ? parent.width : 0 }
@@ -346,6 +335,7 @@ FocusScope {
             Line { landing: true; icon: "play"; title: "Resume"; onClicked: menu.leave() }
             Line { icon: "cursor-text"; title: "Type in the Game"; onClicked: typing.active = true }
             Line { icon: "arrow-clockwise"; title: "Refresh Picture"; onClicked: { App.player.refreshPicture(); menu.leave(); } }
+            Line { icon: "arrows-clockwise"; title: "Reconnect"; onClicked: App.player.renew() }
             Line { icon: "arrows-out-simple"; title: "Full Screen"; toggles: true; on: menu.Window.window?.full ?? false; onClicked: menu.Window.window.toggleFull() }
         }
     }
@@ -356,11 +346,11 @@ FocusScope {
                 landing: true
                 title: "Resolution"; value: Name.lines(menu.lines); picks: true
                 onClicked: menu.choose(title, [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: App.player.modeAllowed(n, 60), note: App.player.modeNote(n, 60) })),
-                    () => menu.preset(menu.lines), v => { menu.lines = v === menu.preset(menu.playing.width) ? menu.playing.width : v; if (!App.player.modeAllowed(v, menu.fps)) menu.fps = App.player.modeAllowed(v, 120) ? 120 : 60; })
+                    () => menu.preset(menu.lines), v => { menu.lines = v === menu.preset(menu.playing.width) ? menu.playing.width : v; menu.fps = App.player.rateFor(v, menu.fps); })
             }
             Line {
                 title: "Frame Rate"; value: menu.fps + " fps"; picks: true
-                onClicked: menu.choose(title, [240, 120, 60].map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(menu.lines, n), note: App.player.modeNote(menu.lines, n) })), () => menu.fps, v => menu.fps = v)
+                onClicked: menu.choose(title, Name.rates.map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(menu.lines, n), note: App.player.modeNote(menu.lines, n) })), () => menu.fps, v => menu.fps = v)
             }
             Slide {
                 width: parent.width; below: true; soft: "#dedede"

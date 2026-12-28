@@ -22,7 +22,8 @@ public:
 
     enum class Lane {
         Ordered,   // arrives, and in order: keys, buttons, wheel, a pad that joins or leaves
-        Unordered, // newest wins: pointer motion, pad state
+        Unordered, // each counts, whenever it comes: movement, pad state
+        Newest,    // a lost one is not worth sending again, because the next says more: places
     };
 
     // Where a cursor message came from. The layouts differ, so the reader needs to know.

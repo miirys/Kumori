@@ -64,8 +64,11 @@ QList<Mode> web(const Mode& ask);
 // The balanced bitrate for a mode, unless the player set one.
 int bitrateKbps(const Mode& m, int chosenMbps);
 
+// What the rig is told about DLSS in place of the game's own settings, in NVIDIA's numbers: a model
+// is 0 for the game's, 1 for the recommended one and from 2 on Preset A, B and so on.
 struct DlssOverrides {
     int srModel = 0, srMode = 0, rrModel = 0, fgModel = 0, fgMultiplier = 0;
+    int srScale = 100; // how much of the picture's size the game draws, for a mode of one's own
     bool isDefault() const { return srModel == 0 && rrModel == 0 && fgModel == 0; }
     QJsonObject json() const;
 };

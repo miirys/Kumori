@@ -1,8 +1,10 @@
 #include "ui/StreamPicture.h"
 
 #include "app/Player.h"
+#include "core/Thread.h"
 #include "stream/media/Hardware.h"
 #include "stream/media/PictureFeed.h"
+#include "ui/HdrWindow.h"
 #include "ui/SmallPictures.h"
 
 #include <QLoggingCategory>
@@ -177,6 +179,7 @@ struct Look {
     QVector2D chromaShift;
     bool planar = false;
     QVector4D detail, finish; // see the shader
+    bool hdr = false, through = false; // HDR10, and the window takes it as it is
     bool deep = false; // ten bits
     QVector4D within{1, 1, 0, 0}; // the part of the textures the picture fills, and the size of one dot
     Treatment treatment;
@@ -184,13 +187,13 @@ struct Look {
 };
 
 #ifdef Q_OS_WIN
-constexpr std::size_t PlainBytes = 192;
+constexpr std::size_t PlainBytes = 208;
 #else
-constexpr std::size_t PlainBytes = 176;
+constexpr std::size_t PlainBytes = 192;
 #endif
 
 // Everything in picture.glsl after the matrix. The opacity is left to whoever draws.
-void put(char* data, const Look& look, float opacity, bool filtered)
+void put(char* data, const Look& look, float opacity, bool filtered, bool among = false)
 {
     std::memcpy(data + 64, look.toRgb.constData(), 64);
     const float rest[4] = {look.chromaShift.x(), look.chromaShift.y(), opacity, look.planar ? 1.f : 0.f};
@@ -198,8 +201,10 @@ void put(char* data, const Look& look, float opacity, bool filtered)
 #ifdef Q_OS_WIN
     std::memcpy(data + 144, &look.within, sizeof(look.within));
 #endif
-    std::memcpy(data + PlainBytes - 32, &look.detail, sizeof(look.detail));
-    std::memcpy(data + PlainBytes - 16, &look.finish, sizeof(look.finish));
+    std::memcpy(data + PlainBytes - 48, &look.detail, sizeof(look.detail));
+    std::memcpy(data + PlainBytes - 32, &look.finish, sizeof(look.finish));
+    const float brought[4] = {among ? 1.f : 0.f, 0, 0, 0};
+    std::memcpy(data + PlainBytes - 16, brought, sizeof(brought));
     if (filtered) std::memcpy(data + PlainBytes, &look.treatment, TreatmentBytes);
 }
 
@@ -242,7 +247,10 @@ bool PictureShader::updateUniformData(RenderState& state, QSGMaterial* material,
 {
     char* data = state.uniformData()->data();
     if (state.isMatrixDirty()) std::memcpy(data, state.combinedMatrix().constData(), 64);
-    put(data, *static_cast<PictureMaterial*>(material)->look, state.opacity(), m_filtered);
+    // Copies are drawn by renderers of their own, and OpenGL has those upside down.
+    const Look& look = *static_cast<PictureMaterial*>(material)->look;
+    const bool copy = state.projectionMatrix()(1, 1) > 0;
+    put(data, look, state.opacity(), m_filtered, look.hdr && (copy || !look.through));
     return true;
 }
 
@@ -253,13 +261,16 @@ void PictureShader::updateSampledImage(RenderState&, int binding, QSGTexture** t
     else if (binding >= 4 && binding <= 7) *texture = look.small[std::size_t(binding - 4)];
 }
 
+// HDR10, by the picture's own word.
+bool isHdr(const AVFrame& f) { return f.color_trc == AVCOL_TRC_SMPTE2084 || (f.color_trc == AVCOL_TRC_UNSPECIFIED && f.color_primaries == AVCOL_PRI_BT2020); }
+
 // Colour as the rig says it was made. Streams that do not say are BT.709 in the limited range.
 // `scale` makes what the texture gives a part of the largest value. Only ten bits need one.
 QMatrix4x4 colours(const AVFrame& f, double scale)
 {
     float kr = 0.2126f, kb = 0.0722f;
     if (f.colorspace == AVCOL_SPC_BT470BG || f.colorspace == AVCOL_SPC_SMPTE170M) kr = 0.299f, kb = 0.114f;
-    else if (f.colorspace == AVCOL_SPC_BT2020_NCL || f.colorspace == AVCOL_SPC_BT2020_CL) kr = 0.2627f, kb = 0.0593f;
+    else if (f.colorspace == AVCOL_SPC_BT2020_NCL || f.colorspace == AVCOL_SPC_BT2020_CL || (f.colorspace == AVCOL_SPC_UNSPECIFIED && isHdr(f))) kr = 0.2627f, kb = 0.0593f;
     const float kg = 1 - kr - kb;
     const bool full = f.color_range == AVCOL_RANGE_JPEG;
     const float top = scale == 1 ? 255.f : 1023.f, step = scale == 1 ? 1.f : 4.f;
@@ -471,6 +482,8 @@ private:
             set(EGL_DMA_BUF_PLANE0_FD_EXT, object.fd);
             set(EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGLint(p.offset));
             set(EGL_DMA_BUF_PLANE0_PITCH_EXT, EGLint(p.pitch));
+            // Laid out in tiles and no way to say so: it would be drawn as noise.
+            if (!modifiers && object.format_modifier != DRM_FORMAT_MOD_INVALID && object.format_modifier != DRM_FORMAT_MOD_LINEAR) return false;
             if (object.format_modifier != DRM_FORMAT_MOD_INVALID && modifiers) {
                 set(EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGLint(object.format_modifier & 0xffffffff));
                 set(EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, EGLint(object.format_modifier >> 32));
@@ -580,15 +593,17 @@ private:
 class PictureNode final : public QSGGeometryNode {
 public:
     PictureNode(QQuickWindow* window, std::shared_ptr<PictureFeed> feed, std::shared_ptr<PictureLine> line)
-        : m_window(window), m_feed(std::move(feed)), m_line(std::move(line)), m_planes(window), m_generation(m_feed->generation()), m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
+        : m_window(window), m_feed(std::move(feed)), m_line(std::move(line)), m_planes(window), m_hdrWindow(HdrWindow::of(window)), m_generation(m_feed->generation()), m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
     {
         m_geometry.setDrawingMode(QSGGeometry::DrawTriangleStrip);
         setGeometry(&m_geometry);
         setMaterial(&m_plain);
-        setFlag(UsePreprocess);
+        // Once a frame, and before glass copies what is under it. Its copies draw this node as well.
+        m_drawing = QObject::connect(window, &QQuickWindow::beforeRendering, window, [this] { fetch(); }, Qt::DirectConnection);
     }
     ~PictureNode() override
     {
+        QObject::disconnect(m_drawing);
         m_line->generation = -1;
         m_line->asked = false; // whatever was on its way to this node will not come
     }
@@ -624,15 +639,19 @@ public:
         treat();
     }
 
+    void setHdr(bool on) { m_hdr = on; }
+
     // False when this machine cannot draw it.
     bool load(FramePtr frame)
     {
+        const bool hdr = isHdr(*frame);
         const int width = frame->width, height = frame->height;
         const bool full = frame->color_range == AVCOL_RANGE_JPEG;
         if (!m_planes.load(std::move(frame), m_look)) return false;
         m_look.treatment.level = levelOf(m_look.toRgb, full);
         // Grain moves with every picture. The noise against bands stays where it is.
         if (m_look.treatment.shade.z() > 0) m_look.treatment.shape.setW(std::fmod(m_look.treatment.shape.w() + 17.3f, 1000.f));
+        m_look.hdr = hdr;
         m_stale = true;
         m_failures = 0;
 #ifdef Q_OS_WIN
@@ -652,10 +671,24 @@ public:
         return true;
     }
 
+private:
     // On the render thread, right before the window is drawn, so the picture is the newest there is.
-    void preprocess() override
+    void fetch()
     {
+        const QSGNode* top = this;
+        while (top->parent()) top = top->parent();
+        if (top->type() != RootNodeType) return; // out of sight
         m_line->asked = false;
+        renew();
+        // The window follows the picture that is in it.
+        const bool through = m_look.hdr && m_hdr && m_hdrWindow && m_hdrWindow->ready();
+        if (through) m_hdrWindow->expect();
+        if (std::exchange(m_look.through, through) != through) markDirty(DirtyMaterial);
+        if (m_copies && m_stale) copy();
+    }
+
+    void renew()
+    {
         if (m_generation != m_feed->generation()) return; // the item is about to replace this node
         bool more = false;
         FramePtr next = m_feed->take(more);
@@ -664,10 +697,8 @@ public:
             m_feed->refuse();
         }
         if (more && !m_line->asked.exchange(true)) m_window->update();
-        if (m_copies && m_stale) copy();
     }
 
-private:
     void copy()
     {
         std::array<char, PlainBytes + TreatmentBytes> numbers{};
@@ -702,10 +733,13 @@ private:
     }
 
     QQuickWindow* m_window;
+    QMetaObject::Connection m_drawing;
     std::shared_ptr<PictureFeed> m_feed;
     std::shared_ptr<PictureLine> m_line;
     Planes m_planes;
     Look m_look;
+    HdrWindow* const m_hdrWindow;
+    bool m_hdr = false;
     PictureMaterial m_plain{&m_look, false}, m_filtered{&m_look, true};
     std::unique_ptr<SmallPictures> m_small;
     int m_copies = 0;
@@ -843,6 +877,14 @@ void StreamPicture::setCorner(double radius)
     update();
 }
 
+void StreamPicture::setHdr(bool on)
+{
+    if (on == m_hdr) return;
+    m_hdr = on;
+    emit treatmentChanged();
+    update();
+}
+
 void StreamPicture::geometryChange(const QRectF& now, const QRectF& before)
 {
     QQuickItem::geometryChange(now, before);
@@ -854,7 +896,6 @@ void StreamPicture::itemChange(ItemChange change, const ItemChangeData& data)
     if (change == ItemVisibleHasChanged) {
         if (!data.boolValue) m_hidden = true;
         else update();
-        if (data.boolValue && !std::exchange(m_warm, true)) new Warmer(this);
     }
     if (change == ItemSceneChange) {
         disconnect(m_shown);
@@ -866,6 +907,11 @@ void StreamPicture::itemChange(ItemChange change, const ItemChangeData& data)
         });
     }
     QQuickItem::itemChange(change, data);
+}
+
+void StreamPicture::warm()
+{
+    if (!std::exchange(m_warm, true)) new Warmer(this);
 }
 
 void StreamPicture::fit()
@@ -887,6 +933,7 @@ QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
 {
     m_line->asked = false;
     m_line->window = QThread::currentThread() != thread() ? window() : nullptr;
+    if (m_line->window && std::exchange(m_hurried, QThread::currentThread()) != QThread::currentThread()) hurryThread(); // it draws the game now
     auto* node = static_cast<PictureNode*>(old);
     const bool over = !m_feed || (node && node->generation() != m_feed->generation());
     // The last picture of a stream that is over stays up until it has been out of sight or the next
@@ -913,6 +960,7 @@ QSGNode* StreamPicture::updatePaintNode(QSGNode* old, UpdatePaintNodeData*)
     }
     if (node) {
         node->setRect(m_picture);
+        node->setHdr(m_hdr);
         node->setTreatment(m_fine, float(m_crisp), m_close, m_filters ? treatment(m_filters->active()) : Treatment{}, float(std::min(m_corner, std::min(m_picture.width(), m_picture.height()) / 2)));
         node->markDirty(QSGNode::DirtyMaterial); // so that it is drawn, and fetches what is waiting
     }

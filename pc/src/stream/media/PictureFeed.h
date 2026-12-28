@@ -104,7 +104,9 @@ public:
         const auto lay = now - m_lyingSince.value_or(now);
         // After a hold the newest goes up at once, instead of all of them one refresh late.
         const bool held = lay >= Held;
-        for (; held && m_waiting.size() > 1; ++m_passed) m_waiting.pop_front();
+        // Where some had to give way already, the window is behind, and showing the rest in turn would
+        // keep it a picture late.
+        for (const bool behind = m_passed > 0; (held || behind) && m_waiting.size() > 1; ++m_passed) m_waiting.pop_front();
         // Pictures nobody could have seen were not dropped.
         // Nor were those held up by the switch itself. What is skipped once they are back counts.
         const bool unseen = lay >= Unseen || (held && m_unseen);

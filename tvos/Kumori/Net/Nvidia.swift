@@ -66,6 +66,8 @@ struct Membership: Equatable {
     /// What the month began with: the plan's hours, those bought and those carried over.
     var hoursTotal: Double?
     let unlimited: Bool
+    /// How many frames the plan lets DLSS make of one, such as "4X". Empty when it doesn't say.
+    var frameMultipliers: Set<String> = []
 }
 
 struct Region: Identifiable, Hashable {
@@ -331,7 +333,9 @@ enum Nvidia {
             modes: Array(Set(entitled)).sorted { ($0.height, $0.fps) > ($1.height, $1.fps) },
             hoursLeft: j["remainingTimeInMinutes"].double.map { $0 / 60 },
             hoursTotal: minutes.map { $0 / 60 },
-            unlimited: j["subType"].string == "UNLIMITED"
+            unlimited: j["subType"].string == "UNLIMITED",
+            frameMultipliers: Set(j["features"]["features"].array.filter { $0["key"].string == "SUPPORTED_DLSS_FG_MULTIPLIERS" }
+                .flatMap { $0["setValue"].array.compactMap { $0.string?.uppercased() } })
         )
     }
 

@@ -80,6 +80,14 @@ void VideoPort::give(View packet)
     chase(Pictures::Clock::now());
 }
 
+int VideoPort::attend()
+{
+    std::scoped_lock hold(m_work);
+    if (m_quit) return 5;
+    chase(Pictures::Clock::now());
+    return m_pictures.waiting() ? 1 : 5;
+}
+
 bool VideoPort::offer(std::span<std::uint8_t> datagram)
 {
     std::scoped_lock hold(m_work);
@@ -128,7 +136,7 @@ void VideoPort::run()
             std::scoped_lock hold(m_work);
             return m_pictures.waiting();
         }();
-        m_socket.wait(waiting ? 2 : 10);
+        m_socket.wait(m_heard.shared ? 30 : waiting ? 2 : 10);
         auto now = Clock::now();
         if (m_punching) {
             if (!punches) began = now;
@@ -166,7 +174,8 @@ void VideoPort::run()
         }
         now = Clock::now();
         std::scoped_lock work(m_work);
-        chase(now);
+        // Only whoever reads the pictures knows that nothing lies unread.
+        if (!m_heard.shared) chase(now);
     }
 }
 

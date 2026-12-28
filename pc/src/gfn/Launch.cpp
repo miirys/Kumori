@@ -81,7 +81,7 @@ static void add(QList<Mode>& out, const Mode& m)
 static QList<int> rates(int fps)
 {
     QList<int> out{fps};
-    for (int r : {240, 120, 60}) {
+    for (int r : {360, 240, 120, 60}) {
         if (r < fps) out << r;
     }
     return out;
@@ -129,11 +129,9 @@ QJsonObject DlssOverrides::json() const
 {
     // A model left to the game leaves its mode to the game as well.
     const int mode = srModel == 0 ? 0 : srMode;
-    const int scale = mode == 1 ? 50 : mode == 2 ? 58 : mode == 3 ? 67 : mode == 4 ? 33 : 100;
+    const int scale = mode == 1 ? 50 : mode == 2 ? 58 : mode == 3 ? 67 : mode == 4 ? 33 : mode == 6 ? std::clamp(srScale, 33, 100) : 100;
     const bool dynamic = fgModel != 0 && fgMultiplier >= 3 && fgMultiplier <= 6;
-    QJsonObject o{{u"srMode"_s, mode}, {u"srModel"_s, srModel}, {u"srScale"_s, scale}, {u"rrModel"_s, rrModel}, {u"fgMode"_s, dynamic ? 1 : 0}, {u"fgModel"_s, fgModel}};
-    if (dynamic) o[u"fgMultiplier"_s] = fgMultiplier;
-    return o;
+    return {{u"srMode"_s, mode}, {u"srModel"_s, srModel}, {u"srScale"_s, scale}, {u"rrModel"_s, rrModel}, {u"fgMode"_s, dynamic ? 1 : 0}, {u"fgModel"_s, fgModel}, {u"fgMultiplier"_s, dynamic ? fgMultiplier : 0}};
 }
 
 static QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
@@ -152,7 +150,7 @@ QJsonObject sessionBody(const LaunchRequest& r, const QString& deviceId, bool cl
         {u"reflex"_s, r.reflex && r.mode.fps >= 120},
         // The service writes 8 and 10 bit as 0 and 1.
         {u"bitDepth"_s, r.tenBit || r.hdr ? 1 : 0},
-        {u"cloudGsync"_s, false}, {u"enabledL4S"_s, false}, {u"trueHdr"_s, r.hdr}, {u"supportedHidDevices"_s, 0}, {u"profile"_s, 0},
+        {u"cloudGsync"_s, false}, {u"enabledL4S"_s, false}, {u"trueHdr"_s, false}, {u"supportedHidDevices"_s, 0}, {u"profile"_s, 0},
         {u"fallbackToLogicalResolution"_s, false}, {u"chromaFormat"_s, 0}, {u"prefilterMode"_s, 0}, {u"prefilterSharpness"_s, 0},
         {u"prefilterNoiseReduction"_s, 0}, {u"hudStreamingMode"_s, native && r.finerHud ? 1 : 0},
     };
@@ -219,7 +217,7 @@ QString sessionMessage(int code, int http, const QString& unified)
     case 24: case 56: return u"GeForce NOW is under maintenance. Try again later."_s;
     case 25: case 48: return u"GeForce NOW isn\u2019t available right now. Try again later."_s;
     case 26: case 27: case 28: return u"Steam needs you to sign in again. Launch the game once on another device to fix it."_s;
-    case 29: return u"Your Steam profile is private, so your games can\u2019t be checked."_s;
+    case 29: return u"Your Steam profile is private, so your games can\u2019t be checked. Make your game details public on Steam and try again."_s;
     case 30: case 31: case 32: case 33: case 45: case 52: case 53: case 63: return u"GeForce NOW isn\u2019t available in your region."_s;
     case 34: return u"This session can\u2019t be resumed right now."_s;
     case 35: return u"Verify your email address with NVIDIA first."_s;

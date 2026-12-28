@@ -39,7 +39,7 @@ public:
         {
             std::scoped_lock hold(m_lock);
             channel = lane == Lane::Ordered ? m_ordered : m_loose;
-            if (lane == Lane::Unordered && (!channel || !channel->isOpen())) channel = m_ordered;
+            if (lane != Lane::Ordered && (!channel || !channel->isOpen())) channel = m_ordered;
         }
         if (!channel || !channel->isOpen()) return false;
         try {
@@ -367,7 +367,7 @@ void WebRtcEngine::answer(const QString& raw)
                     m_connected = true;
                     emit progress(u"Starting the video"_s);
                 } else if (s == State::Failed || (s == State::Closed && m_connected)) {
-                    fail(m_connected ? u"The connection to the rig was lost."_s : u"No video arrived from the rig. Your network may be blocking the stream."_s,
+                    fail(m_connected ? u"The connection to the rig was lost. Check your network and try again."_s : u"No video arrived from the rig. Your network may be blocking the stream."_s,
                          m_connected ? u"connection lost"_s : u"no way through"_s);
                 }
             }, Qt::QueuedConnection);
@@ -378,7 +378,9 @@ void WebRtcEngine::answer(const QString& raw)
             c->onMessage([this](rtc::message_variant m) {
                 const QByteArray text = std::holds_alternative<std::string>(m) ? QByteArray::fromStdString(std::get<std::string>(m))
                                                                                 : QByteArray(reinterpret_cast<const char*>(std::get<rtc::binary>(m).data()), qsizetype(std::get<rtc::binary>(m).size()));
-                const QJsonValue left = QJsonDocument::fromJson(text).object()[u"timerNotification"_s].toObject()[u"secondsLeft"_s];
+                const QJsonObject said = QJsonDocument::fromJson(text).object();
+                if (const auto o = said[u"customMessage"_s].toObject(); !o.isEmpty()) QMetaObject::invokeMethod(this, [this, o] { emit told(o); }, Qt::QueuedConnection);
+                const QJsonValue left = said[u"timerNotification"_s].toObject()[u"secondsLeft"_s];
                 if (left.isDouble() && left.toInt() >= 0) QMetaObject::invokeMethod(this, [this, s = left.toInt()] { emit timeWarning(s); }, Qt::QueuedConnection);
             });
         });

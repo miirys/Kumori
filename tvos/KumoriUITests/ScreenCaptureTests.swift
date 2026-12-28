@@ -53,12 +53,17 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-20-detail-long-title", "app-detail-long", []),
         ("app-21-settings", "app-settings", []),
         ("app-22-settings-stream", "app-settings-stream", []),
-        ("app-23-settings-resolution", "app-settings-mode", []),
+        ("app-22b-settings-mode", "app-settings-mode", []),
+        ("app-22c-settings-save-profile", "app-settings-save-profile", []),
+        ("app-23-settings-resolution", "app-settings-resolution", []),
         ("app-24-settings-codec", "app-settings-codec", []),
         ("app-25-settings-dlss", "app-settings-dlss", []),
+        ("app-25b-settings-multiplier", "app-settings-multiplier", []),
         ("app-26-settings-account", "app-settings-account", []),
         ("app-27-settings-about", "app-settings-about", []),
         ("app-27b-settings-controllers", "app-settings-controllers", []),
+        ("app-27d-settings-link", "app-settings-link", ["-press", "down3"]),
+        ("app-27e-settings-link-lost", "app-settings-link-lost", ["-press", "down"]),
         ("app-27c-settings-debug", "app-settings-debug", []),
         ("app-28-stream-starting", "app-stream-starting", []),
         ("app-29-stream-queued", "app-stream-queued", []),
@@ -68,6 +73,7 @@ final class ScreenCaptureTests: XCTestCase {
         ("app-32-stream-menu", "app-stream-menu", []),
         ("app-33-stream-ended", "app-stream-ended", []),
         ("app-34-stream-error", "app-stream-error", []),
+        ("app-34b-stream-taken", "app-stream-taken", []),
         ("app-35-home-reduced", "app-home", ["-reduceMotion", "1", "-reduceTransparency", "1"]),
         ("app-36-stream-menu-opaque", "app-stream-menu", ["-reduceTransparency", "1"]),
         ("app-37-settings-focused", "app-settings", ["-press", "down1"]),
@@ -109,6 +115,7 @@ final class ScreenCaptureTests: XCTestCase {
             if let i = args.firstIndex(of: "-press") {
                 if args[i + 1] == "down" { presses = [.down, .down] }
                 if args[i + 1] == "down1" { presses = [.down] }
+                if args[i + 1] == "down3" { presses = [.down, .down, .down] }
                 // Past the categories, to Sign Out.
                 if args[i + 1] == "foot" { presses = Array(repeating: .down, count: 10) }
                 args.removeSubrange(i...(i + 1))

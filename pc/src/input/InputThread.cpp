@@ -1,5 +1,7 @@
 #include "input/InputThread.h"
 
+#include "core/Thread.h"
+
 #include <semaphore>
 
 #ifdef _WIN32
@@ -89,6 +91,7 @@ void InputThread::start(std::function<void()> body)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 #else
         pthread_setname_np(pthread_self(), "kumori-input");
+        hurryThread();
 #endif
         body();
     });

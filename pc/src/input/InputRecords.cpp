@@ -72,7 +72,7 @@ bool InputRecords::moveTo(std::uint16_t x, std::uint16_t y, std::uint16_t width,
     big(b, height, 2);
     if (!nvst)
         closeForWebRtc(b, 4, m_link->clockMicros());
-    return put(std::move(b), Framing::Sized, ordered ? InputLink::Lane::Ordered : InputLink::Lane::Unordered);
+    return put(std::move(b), Framing::Sized, ordered ? InputLink::Lane::Ordered : InputLink::Lane::Newest);
 }
 
 bool InputRecords::moveBy(std::int16_t dx, std::int16_t dy)

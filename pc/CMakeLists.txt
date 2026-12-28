@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Kumori VERSION 1.7.0 LANGUAGES CXX)
+project(Kumori VERSION 2.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,6 +70,7 @@ if(UNIX AND NOT APPLE)
             stable/tablet/tablet-v2
             stable/viewporter/viewporter
             unstable/idle-inhibit/idle-inhibit-unstable-v1
+            staging/color-management/color-management-v1
             staging/cursor-shape/cursor-shape-v1
             staging/pointer-warp/pointer-warp-v1
             staging/tearing-control/tearing-control-v1
@@ -123,14 +124,14 @@ set(KUMORI_LIBRARIES ${USRSCTP_LIBRARY} kumori_input Qt6::Quick Qt6::Qml Qt6::Sv
     Qt6::WebSockets QCoro::Core QCoro::Network ${KEYCHAIN}
     SDL3::SDL3 LibDataChannel::LibDataChannel OpenSSL::SSL OpenSSL::Crypto PkgConfig::SRTP PkgConfig::MEDIA PkgConfig::QR)
 if(UNIX AND NOT APPLE)
-    find_package(Qt6 REQUIRED COMPONENTS DBus)
-    list(APPEND KUMORI_LIBRARIES PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus
+    find_package(Qt6 REQUIRED COMPONENTS DBus WaylandCompositor)
+    list(APPEND KUMORI_LIBRARIES PkgConfig::LINUX_MEDIA PkgConfig::INPUT_LIBS Qt6::DBus Qt6::WaylandCompositor
         # That library keeps its state in globals, so the two copies must not find each other.
         -Wl,--exclude-libs,libusrsctp.a)
 endif()
 # Textures the decoder made and the small pictures filters need go through Qt's own graphics layer.
-find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
-list(APPEND KUMORI_LIBRARIES Qt6::GuiPrivate)
+find_package(Qt6 REQUIRED COMPONENTS GuiPrivate QuickPrivate)
+list(APPEND KUMORI_LIBRARIES Qt6::GuiPrivate Qt6::QuickPrivate)
 if(WIN32)
     list(APPEND KUMORI_LIBRARIES d3d11 dxgi dwmapi winmm crypt32 ws2_32)
     enable_language(RC)
@@ -178,6 +179,10 @@ if(BUILD_TESTING)
     target_include_directories(rtp_test PRIVATE src)
     target_link_libraries(rtp_test PRIVATE Qt6::Test Qt6::Gui Qt6::Network QCoro::Core QCoro::Network PkgConfig::MEDIA)
     add_test(NAME rtp COMMAND rtp_test)
+    add_executable(loss_test tests/loss_test.cpp src/stream/nvst/Pictures.cpp src/stream/nvst/Fec.cpp)
+    target_include_directories(loss_test PRIVATE src)
+    target_link_libraries(loss_test PRIVATE Qt6::Test Qt6::Gui PkgConfig::MEDIA)
+    add_test(NAME loss COMMAND loss_test)
     add_executable(audio_test tests/audio_test.cpp)
     target_include_directories(audio_test PRIVATE src)
     target_link_libraries(audio_test PRIVATE Qt6::Test)
@@ -222,10 +227,15 @@ if(BUILD_TESTING)
     target_include_directories(transports PUBLIC src src/core src/gfn src/stream src/stream/media)
     target_include_directories(transports SYSTEM PUBLIC ${USRSCTP_INCLUDE})
     target_link_libraries(transports PUBLIC ${KUMORI_LIBRARIES})
-    foreach(name rig webrig)
+    foreach(name rig webrig paths)
         add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
         target_link_libraries(${name} PRIVATE transports)
     endforeach()
+    if(UNIX AND NOT APPLE)
+        add_executable(chip EXCLUDE_FROM_ALL tests/chip.cpp)
+        target_link_libraries(chip PRIVATE transports ${CMAKE_DL_LIBS})
+        set_target_properties(chip PROPERTIES ENABLE_EXPORTS TRUE) # so that FFmpeg finds its functions
+    endif()
     # Going back to a running game, against pretend session services.
     add_executable(session_test EXCLUDE_FROM_ALL tests/session_test.cpp)
     target_link_libraries(session_test PRIVATE transports Qt6::Test)

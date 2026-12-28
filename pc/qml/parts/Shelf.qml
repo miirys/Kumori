@@ -22,6 +22,13 @@ Item {
     readonly property real headHeight: title ? heading.height + Theme.group : Theme.medium
     readonly property real rest: count * pitch - gap
     readonly property real room: width - 2 * Theme.safeX
+    // The places on screen or about to be. They change once for each place it slides and not on every
+    // frame, so the cards far along a long row cost nothing.
+    readonly property int from: Math.floor((slide.value - Theme.safeX - posterWidth) / pitch)
+    readonly property int till: Math.ceil((slide.value - Theme.safeX + width + posterWidth) / pitch) - 1
+    // At rest, those that one turn would bring are made as well, a little at a time.
+    property int ahead: 0
+    Timer { interval: 250; running: !shelf.out && !slide.moving && since.time >= since.end && !Nav.scrolling && (over.hovered || activeFocus); onTriggered: shelf.ahead = shelf.till + shelf.columns }
     property int openIndex: -1
     property int current: 0
     property int revision: 0
@@ -41,6 +48,12 @@ Item {
     property real edge: 0
     property point fold: Qt.point(120, 1e4) // where it lies from the top and the foot of the window
     readonly property bool out: Math.abs(edge) >= 1
+    // Worked out once for all of its cards: how the window's edges melt their pictures, and their letters.
+    readonly property vector3d melt: Qt.vector3d(fold.x, fold.y, App.reduced || !App.rich ? 0 : 1)
+    readonly property real letters: {
+        const q = Math.max(0, Math.min(1, Math.min((fold.x + posterHeight * 0.6) / 120, (fold.y - posterHeight * 0.9) / 84)));
+        return q * q * (3 - 2 * q);
+    }
     property bool known: false // it has come in before, and does so with less ado
     property bool light: false
     property int side: 1 // where it came in, -1 for the top
@@ -75,6 +88,7 @@ Item {
     onVisibleChanged: if (visible) begin()
     Component.onCompleted: begin()
 
+    readonly property bool still: !out && since.time >= since.end // nothing of it is
     // How much of a card that lies `left` is still to come.
     function veil(left) {
         if (out) return 1;
@@ -210,7 +224,7 @@ Item {
 
         Repeater {
             id: cards
-            model: shelf.count
+            model: Places { count: shelf.count }
             // They can be made in any order, so each is joined to its neighbours as it comes.
             onItemAdded: (i, item) => {
                 item.before = i > 0 ? itemAt(i - 1) : null;
@@ -223,21 +237,24 @@ Item {
                 property Item before: null
                 readonly property var game: { shelf.revision; return shelf.games.at(shelf.first + index); }
                 readonly property alias card: loader.item
-                readonly property real about: Theme.safeX + index * shelf.pitch - slide.value
+                readonly property bool near: index >= shelf.from && index <= shelf.till
+                readonly property real about: near ? Theme.safeX + index * shelf.pitch - slide.value : 1e5
                 x: before ? before.x + before.width + shelf.gap : index * shelf.pitch
                 // The card sinks by 30 of its own; the rest is here, and up where it goes that way.
-                readonly property real veiled: card ? shelf.veil(about) : 0
+                readonly property real veiled: card && !shelf.still ? shelf.veil(about) : 0
                 y: veiled > 0 && !App.reduced ? (54 * shelf.side - 30) * card.dim : 0
                 width: card ? card.width : shelf.posterWidth
                 height: shelf.posterHeight
                 z: card ? card.z : 0
                 // How far out over either safe edge it is.
-                readonly property real out: Math.max(x + width - slide.value - shelf.room, slide.value - x) / width
+                readonly property real out: near ? Math.max(x + width - slide.value - shelf.room, slide.value - x) / width : 1
                 opacity: Math.max(0, Math.min(1, 1 - 1.5 * (out - 0.02)))
                 Loader {
                     id: loader
                     // Only what is on screen or about to be.
-                    active: slot.about < shelf.width + shelf.posterWidth && slot.about + shelf.pitch > -shelf.posterWidth || shelf.openIndex === slot.index || shelf.current === slot.index
+                    active: slot.near || early || shelf.openIndex === slot.index || shelf.current === slot.index
+                    readonly property bool early: slot.index > shelf.till && slot.index <= shelf.ahead
+                    asynchronous: early // no other, or a new row would be there before its cards
                     sourceComponent: Card {
                         game: slot.game
                         source: shelf.place + "|" + slot.game.id
@@ -249,7 +266,6 @@ Item {
                         row: shelf
                         place: slot
                         veil: slot.veiled
-                        fold: shelf.fold
                         there: slot.veiled > 0 ? shelf.there(slot.about) : 1
                         activeFocusOnTab: false
                         onOpened: {
@@ -291,7 +307,7 @@ Item {
     function push(e) {
         const end = Math.max(0, rest - room);
         const d = e.angleDelta.x || e.angleDelta.y;
-        if (e.pixelDelta.x !== 0) { slide.snap(Math.max(0, Math.min(end, slide.value - e.pixelDelta.x / Theme.unit))); gather.restart(); }
+        if (e.pixelDelta.x !== 0) { slide.follow(-e.pixelDelta.x / Theme.unit, end); gather.restart(); }
         else if (d) { slide.wheel(-d / 120, pitch, end); gather.restart(); }
     }
 

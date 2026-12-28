@@ -37,8 +37,15 @@ jobs:
       # What people type, and the modules for NixOS and Home Manager.
       - run: |
           QT_QPA_PLATFORM=offscreen nix run . -- --version
-          nix eval --impure --expr 'let k = builtins.getFlake (toString ./.); n = k.inputs.nixpkgs; in (n.lib.nixosSystem { system = "x86_64-linux"; modules = [ k.nixosModules.default { programs.kumori.enable = true; boot.isContainer = true; system.stateVersion = "25.11"; } ]; }).config.system.build.toplevel.drvPath'
+          nix eval --impure --expr 'let k = builtins.getFlake (toString ./.); n = k.inputs.nixpkgs; in (n.lib.nixosSystem { system = "x86_64-linux"; modules = [ k.nixosModules.default { programs.kumori = { enable = true; accountPlaytime = true; }; boot.isContainer = true; system.stateVersion = "25.11"; } ]; }).config.system.build.toplevel.drvPath'
           nix eval --impure --expr 'builtins.isFunction ((builtins.getFlake (toString ./.)).homeModules.default)' | grep true
+      # The helper for playtime: started by its name on the bus, and with a web engine that is found.
+      - run: |
+          nix build .#account
+          echo 'import QtQuick; import QtWebEngine; Item { Component.onCompleted: Qt.exit(7) }' > try.qml
+          result/libexec/qml6 -platform offscreen try.qml || test $? = 7
+          sudo apt-get install -y -qq dbus libglib2.0-bin
+          XDG_DATA_DIRS="$PWD/result/share:/usr/share" dbus-run-session gdbus introspect --session --dest app.kumori.Kumori.Account --object-path / | grep SignIn
 
   flatpak:
     name: Flatpak
@@ -112,7 +119,7 @@ jobs:
           export PATH="$PATH:$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/10."*/x64 | sort -V | tail -1)"
           command -v fxc
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(cygpath -m "$PWD/build/deps")" -DKUMORI_COMMIT="${GITHUB_SHA::7}"
-          ninja -C build all picture_test
+          ninja -C build -k 0 all picture_test
 
       - name: Test
         run: |

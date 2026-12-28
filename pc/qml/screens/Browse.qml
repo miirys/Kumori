@@ -62,8 +62,9 @@ Item {
         part = "";
         if (i >= 0) page.show(i);
     }
-    // One that takes longer to make is finished at once, by now with nothing moving.
-    Timer { id: late; interval: 180; onTriggered: browse.hurry = true }
+    // Finishing one at once holds up everything, so it is only for one that takes far too long.
+    Timer { id: late; interval: 900; onTriggered: browse.hurry = true }
+    Timer { interval: 4; repeat: true; running: late.running; onTriggered: App.make(2) } // no more at a time than fits beside a frame
 
     Connections {
         target: Nav
@@ -71,15 +72,19 @@ Item {
         function onOpenGame(game, source) { browse.open(game, source); }
     }
 
-    // How many of the pages have been made or are being made ahead of time.
+    // How many of the pages have been made or are being made ahead of time. It begins under the
+    // opening, or whoever goes to another tab right after it is there before the page is.
     property int ahead: -1
+    property int putOff: 0
     Timer {
         id: soon
-        interval: 400
-        running: App.model.loaded && !growth.artVisible && !App.player.active && !Nav.opening
+        interval: Nav.opening ? 30 : 200
+        running: !growth.artVisible && !App.player.active
         onTriggered: {
             if (growth.artVisible || App.player.active) return;
-            if (Nav.scrolling || !App.atRest()) { restart(); return; }
+            // Something always moves while the player looks round, so it does not wait for long.
+            if (Nav.scrolling || !Nav.opening && !App.atRest() && ++browse.putOff < 3) { restart(); return; }
+            browse.putOff = 0;
             while (browse.ahead < pages.count - 1) {
                 browse.ahead++;
                 if (pages.itemAt(browse.ahead).status !== Loader.Ready) return;
@@ -162,6 +167,7 @@ Item {
 
             // Drawn once, unseen, so that the first change of tab does not wait for its shader.
             Turn { width: 1; height: 1; source: copy; carry: Carry { Component.onCompleted: put(0, 0, 1) } }
+            Ride { visible: Nav.opening; link: ({ blur: 1, opacity: 0.5, scaleX: 1, scaleY: 1, dy: 0 }); Words { text: "K" } } // and the first game's page not for this
 
             Repeater {
                 id: pages
@@ -179,7 +185,7 @@ Item {
                     readonly property Carry carry: Carry { parent: place }
                     Component.onCompleted: carry.put(0, 0, now ? 0 : 1)
                     enabled: now
-                    layer.enabled: carry.moving && visible
+                    layer.enabled: (carry.moving || carry.here < 0.99) && visible // also while it waits, drawn back
                     layer.live: now
                     layer.smooth: true
                     layer.mipmap: App.rich && !App.reduced
@@ -192,7 +198,8 @@ Item {
                     asynchronous: browse.landed && !(now && browse.hurry)
                     onStatusChanged: if (status === Loader.Ready && index <= browse.ahead) soon.restart()
                     onLoaded: if (browse.landed && now && browse.up !== index) browse.turn()
-                    visible: now || carry.shown
+                    // While it is made some of it is there already, which nobody should see.
+                    visible: now && status === Loader.Ready || carry.shown
                     source: modelData + ".qml"
                     Binding { target: item; property: "current"; value: now && !growth.artVisible; when: item !== null }
                 }
@@ -220,17 +227,20 @@ Item {
                 wanted = false;
                 if (Nav.scope === browse) App.enter(tabs);
             }
-            shown: wanted || at < 60 || upward && App.mouse || near || pointed && App.mouse || activeFocus || account.active || face.over || face.activeFocus && !App.mouse
+            shown: wanted || at < 60 || upward && App.mouse || near || activeFocus || account.active || face.activeFocus && !App.mouse
             onChosen: i => browse.choose(i, App.mouse, true)
             // Down lands on the category on show, never somewhere in its page.
             Keys.onDownPressed: e => { if (browse.settings && browse.page) browse.page.first(); else e.accepted = false; }
             // The arrows choose as they go, so past the last tab it is always Settings that is open.
             Keys.onRightPressed: e => { if (browse.settings) face.call(); else e.accepted = false; }
             Keys.onUpPressed: face.call()
+            // It lies over the bar, which would else take the pointer from it on its way past, go
+            // back for want of it, and so on.
             Item {
                 parent: under
                 width: under.width
-                height: 110
+                height: tabs.height + 46
+                z: 11
                 HoverHandler { id: edge }
             }
         }
@@ -313,7 +323,7 @@ Item {
         sourceComponent: PictureCrop { onClosed: Profile.leave() }
     }
 
-    GameStage { id: picture; anchors.fill: parent; game: browse.game; motion: growth; visible: growth.artVisible && browse.game !== null }
+    GameStage { id: picture; anchors.fill: parent; game: browse.game; motion: growth; visible: growth.artVisible && browse.game !== null || first }
     Loader {
         id: gamePage
         active: false

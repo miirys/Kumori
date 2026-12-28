@@ -9,6 +9,7 @@ Item {
     property real at: 0 // how far the page is scrolled
     property bool placed: false
     property bool moving: false
+    readonly property bool awaited: moving && seen && loader.status === Loader.Loading
     property alias sourceComponent: loader.sourceComponent
     property alias item: loader.item
     readonly property real onPage: y - at
@@ -52,7 +53,7 @@ Item {
     Loader {
         id: loader
         active: slot.warm
-        asynchronous: slot.moving || !slot.seen
+        asynchronous: slot.moving || !slot.seen || !slot.visible // or on a page nobody is looking at
         visible: slot.seen || item && item.activeFocus
         onLoaded: { item.known = slot.known; item.edge = Qt.binding(() => slot.edge); item.fold = Qt.binding(() => slot.fold); }
     }

@@ -19,6 +19,14 @@ enum NvstSctpRuntime {
         if !isInitialized {
             usrsctp_init(0, opennowSctpOutput, nil)
             usrsctp_sysctl_set_sctp_ecn_enable(0)
+            // As in the PC app: a lost message is noticed and sent again soon, and a line that is
+            // gone for a few seconds doesn't end the association.
+            usrsctp_sysctl_set_sctp_delayed_sack_time_default(20)
+            usrsctp_sysctl_set_sctp_rto_min_default(50)
+            usrsctp_sysctl_set_sctp_rto_initial_default(300)
+            usrsctp_sysctl_set_sctp_rto_max_default(1000)
+            usrsctp_sysctl_set_sctp_assoc_rtx_max_default(40)
+            usrsctp_sysctl_set_sctp_path_rtx_max_default(40)
             isInitialized = true
         }
         nextToken += 1
@@ -173,12 +181,13 @@ public final class NvstSctpAssociation: @unchecked Sendable {
         lock.withLock { openStreams.contains(streamID) }
     }
 
-    public func send(_ payload: Data, streamID: UInt16, ppid: UInt32) throws {
+    /// `inTurn` false lets a message overtake one that was lost, instead of waiting for it.
+    public func send(_ payload: Data, streamID: UInt16, ppid: UInt32, inTurn: Bool = true) throws {
         lock.lock()
         defer { lock.unlock() }
         guard let socket, isEstablished else { throw AssociationError.notConnected }
         guard !payload.isEmpty else { return }
-        var info = Self.sendParameters(streamID: streamID, ppid: ppid)
+        var info = Self.sendParameters(streamID: streamID, ppid: ppid, inTurn: inTurn)
         let sent = payload.withUnsafeBytes { bytes in
             usrsctp_sendv(socket, bytes.baseAddress, bytes.count, nil, 0, &info,
                           socklen_t(MemoryLayout<sctp_sendv_spa>.size), UInt32(SCTP_SENDV_SPA), 0)
@@ -281,11 +290,12 @@ public final class NvstSctpAssociation: @unchecked Sendable {
         return status.sstat_state
     }
 
-    static func sendParameters(streamID: UInt16, ppid: UInt32) -> sctp_sendv_spa {
+    static func sendParameters(streamID: UInt16, ppid: UInt32, inTurn: Bool = true) -> sctp_sendv_spa {
         var info = sctp_sendv_spa()
         info.sendv_flags = UInt32(SCTP_SEND_SNDINFO_VALID | SCTP_SEND_PRINFO_VALID)
         info.sendv_sndinfo.snd_sid = streamID
         info.sendv_sndinfo.snd_ppid = ppid.bigEndian
+        if !inTurn { info.sendv_sndinfo.snd_flags |= UInt16(SCTP_UNORDERED) }
         guard ppid != NvstDataChannelProtocol.ppid,
               let definition = NvstSctpChannelProfile.official.first(where: { $0.streamID == streamID }) else { return info }
         switch definition.reliability {

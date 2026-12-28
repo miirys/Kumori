@@ -78,8 +78,11 @@ Item {
                 ]
             }
             // The next one is ready before it is asked for.
+            // Drawn a point large and under everything, it is on the graphics card by then too.
             Image {
-                visible: false
+                z: -1
+                width: 1; height: 1
+                visible: status === Image.Ready && art.opacity === 1
                 asynchronous: true
                 mipmap: true
                 readonly property var game: home.turns > 1 ? home.app.banners.at((home.turn + 1) % home.turns) : null
@@ -305,7 +308,7 @@ Item {
         property string icon
         width: 68
         height: 68
-        y: Math.round(banner.height * 0.5)
+        y: Math.round(Math.min(banner.height * 0.5, banner.height - 440)) // above a name of two lines, on small screens too
         activeFocusOnTab: false
         followsPointer: false
         enabled: home.turns > 1 && !banner.opening

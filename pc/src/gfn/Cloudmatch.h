@@ -33,6 +33,8 @@ struct CloudSession {
     bool adsRequired = false;
     bool finerHud = false; // the service lets the rig spend more on the game's own signs and text
     bool tenBit = false;   // the service agreed to ten bits
+    QJsonObject dlss;      // what it agreed to change about the game's DLSS
+    bool hdr = false;      // and to HDR
     QStringList nativeEndpoints;
     Transport transport = Transport::WebRtc;
 

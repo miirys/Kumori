@@ -30,6 +30,9 @@ public:
     bool offer(std::span<std::uint8_t> datagram);
     // One that the bundle could open with its own key. Called on the bundle's thread as well.
     void give(View packet);
+    // Asks for what is missing where nothing else would for a while. How many milliseconds that can
+    // wait again. Called on the bundle's thread.
+    int attend();
     // Waits for the thread. After this nothing more is called.
     void stop();
     void setRtt(double ms) { m_rtt = ms; }

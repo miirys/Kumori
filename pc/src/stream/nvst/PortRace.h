@@ -1,0 +1,46 @@
+#pragma once
+
+#include "stream/nvst/Udp.h"
+
+#include <QByteArray>
+
+#include <atomic>
+#include <memory>
+#include <thread>
+#include <vector>
+
+namespace kumori {
+
+// A provider with several paths side by side picks one by the addresses and ports of a stream, and
+// they can differ by many milliseconds. This opens a few sockets, times each one's path towards the
+// rig, and keeps the best. A router that answers readily sorts out the slow ones; the ways can part once
+// more behind it, so the rest are timed at the farthest one that answers at all. Its packets have a limited number of hops: they end at a router on the way
+// and never reach the rig, so the rig cannot take one of them for the stream's own.
+// Linux only. Other systems keep a router's answer to themselves, and then the first socket stays.
+class PortRace {
+public:
+    ~PortRace();
+    // Opens the sockets and begins. Until `take` it goes on by itself.
+    void start(const Peer& rig);
+    // Ends it. The fastest at the far router, or at the near one if none was heard from there, or else
+    // the first. Null when none would open.
+    std::unique_ptr<Udp> take();
+    const Peer& rig() const { return m_rig; }
+    // For the log: numbers only.
+    QByteArray told() const { return m_told; }
+
+private:
+    struct Runner {
+        std::unique_ptr<Udp> socket;
+        double atNear = -1, atFar = -1; // milliseconds to either router and back, or -1 without an answer
+    };
+    void run();
+    Peer m_rig;
+    std::vector<Runner> m_runners;
+    int m_near = 0, m_far = 0; // how many hops away the routers are
+    std::atomic<bool> m_quit{false};
+    std::thread m_thread;
+    QByteArray m_told;
+};
+
+} // namespace kumori
