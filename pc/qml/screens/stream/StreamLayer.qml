@@ -39,9 +39,8 @@ Item {
     states: State { name: "on"; when: show.on || show.held; PropertyChanges { show.opacity: 1 } }
     transitions: [
         Transition { to: "on"; NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 280; easing.type: Easing.InOutQuad } },
-        // First what was drawn over the game goes, then the game's last picture gives way to the page, the
-        // way it came.
-        Transition { from: "on"; SequentialAnimation { PauseAnimation { duration: App.reduced ? 0 : 130 } NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 680; easing.type: Easing.InOutQuad } } }
+        // The renderer retains the last frame. Let the page appear under it as the menu clears.
+        Transition { from: "on"; NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 330; easing.type: Easing.InOutSine } }
     ]
     onOpacityChanged: { covers = on && opacity >= 1; if (opacity === 0 && !on) { face = Player.None; menu.active = false; hdr = false; } }
     // It fades as one picture. Piece by piece, each would show what lies behind it.
@@ -49,14 +48,6 @@ Item {
     layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * Theme.ratio)), Math.max(1, Math.ceil(height * Theme.ratio)))
     layer.format: hdr ? ShaderEffectSource.RGBA16F : ShaderEffectSource.RGBA8
     layer.smooth: true
-    layer.mipmap: !on
-    layer.samplerName: "page"
-    layer.effect: ShaderEffect {
-        fragmentShader: "qrc:/shaders/part.frag.qsb"
-        readonly property size size: Qt.size(width / Theme.unit, height / Theme.unit)
-        readonly property real density: Theme.density
-        readonly property real go: show.on || App.reduced ? -1 : 1 - show.opacity
-    }
 
     onOnChanged: {
         // The last game's menu may still be on its way out, and the picture may not have begun to go.
@@ -108,10 +99,7 @@ Item {
             id: screen
             width: parent.width
             height: parent.height
-            // As the page before it goes past, the game behind it comes to rest from a hair larger.
-            readonly property real near: show.live && waitingPage.item?.drawing ? 1 + 0.04 * Math.pow(1 - waitingPage.item.gone, 3) : 1
             transform: [
-                Scale { origin.x: screen.width / 2; origin.y: screen.height / 2; xScale: screen.near; yScale: screen.near },
                 Scale { xScale: showcase.scaleX; yScale: showcase.scaleY },
                 Translate { x: showcase.now.x - showcase.full.x * showcase.scaleX; y: showcase.now.y - showcase.full.y * showcase.scaleY }
             ]
@@ -210,7 +198,7 @@ Item {
             }
         }
 
-        Fade { id: waitingPage; anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; held: show.live && (item?.drawing ?? false); sourceComponent: StreamWaiting { } }
+        Fade { id: waitingPage; anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; span: 320; sourceComponent: StreamWaiting { release: show.live ? 1 - waitingPage.opacity : 0 } }
         Fade { id: endedPage; anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
 
         // ---- Over the game ----
@@ -220,7 +208,7 @@ Item {
             visible: show.live
             readonly property bool clear: show.live && !App.player.menuOpen
             GamePointer { id: pointer; visible: up && !(menu.item?.visible ?? false) }
-            StreamStats { id: stats; source: scene; shown: over.clear || show.live && (menu.item?.previews ?? false); indent: menu.item ? Math.max(0, menu.item.covered) : 0 }
+            StreamStats { id: stats; source: scene; shown: over.clear && waitingPage.opacity < 0.2 || show.live && (menu.item?.previews ?? false); indent: menu.item ? Math.max(0, menu.item.covered) : 0 }
             Rise {
                 id: idling
                 on: over.clear && App.player.idleLeft >= 0
@@ -263,7 +251,7 @@ Item {
             active: false
             enabled: false // on its way out it takes no presses: the session may be someone else's by now
             opacity: show.on ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 170; easing.type: Easing.OutQuad } }
+            Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 130; easing.type: Easing.OutQuad } }
             layer.enabled: opacity < 1 && opacity > 0
             layer.textureSize: Theme.pixels(width, height)
             onOnChanged: {

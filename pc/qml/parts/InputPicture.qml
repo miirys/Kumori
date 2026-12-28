@@ -1,7 +1,7 @@
 import QtQuick
 import Kumori
 
-// Positions are in the view box of controller.svg. Follow the last pad that moved.
+// Follow the last pad that moved.
 Item {
     id: picture
     property int player: -1
@@ -16,7 +16,7 @@ Item {
     readonly property bool sony: device?.kind === "playstation"
     readonly property bool nintendo: device?.kind === "nintendo"
     width: parent ? parent.width : 0
-    height: face.height * face.scale
+    height: controls.height + 56
     Accessible.role: Accessible.Graphic
     Accessible.name: "Controller inputs"
 
@@ -30,77 +30,125 @@ Item {
         }
     }
 
-    Image {
-        id: face
-        width: 900
-        height: 560
-        anchors.horizontalCenter: parent.horizontalCenter
-        transformOrigin: Item.Top
-        scale: Math.min(1.15, picture.width / width, Math.max(0.6, (Theme.h - 520) / height))
-        source: "qrc:/assets/controller.svg"
-        sourceSize: Theme.pixels(width * scale, height * scale)
-        Pull { x: 148; label: picture.sony ? "L2" : picture.nintendo ? "ZL" : "LT"; amount: picture.lt }
-        Pull { x: 576; label: picture.sony ? "R2" : picture.nintendo ? "ZR" : "RT"; amount: picture.rt }
-        Key { x: 148; y: 72; width: 176; label: picture.sony ? "L1" : picture.nintendo ? "L" : "LB"; bit: 0x100 }
-        Key { x: 576; y: 72; width: 176; label: picture.sony ? "R1" : picture.nintendo ? "R" : "RB"; bit: 0x200 }
-        Key { x: 423; y: 166; symbol: "game-controller"; bit: 0x400 }
-        Key { x: 339; y: 210; symbol: "copy"; bit: 0x20 }
-        Key { x: 507; y: 210; symbol: "list"; bit: 0x10 }
-        Stick { x: picture.sony ? 288 : 161; y: picture.sony ? 280 : 179; dx: picture.lx; dy: picture.ly; clicked: picture.buttons & 0x40 }
-        Stick { x: 482; y: 280; dx: picture.rx; dy: picture.ry; clicked: picture.buttons & 0x80 }
-        Item {
-            x: picture.sony ? 232 : 358
-            y: picture.sony ? 249 : 350
-            Key { x: -23; y: -68; width: 46; height: 45; radius: 10; label: "↑"; bit: 1 }
-            Key { x: -23; y: 23; width: 46; height: 45; radius: 10; label: "↓"; bit: 2 }
-            Key { x: -68; y: -23; width: 45; height: 46; radius: 10; label: "←"; bit: 4 }
-            Key { x: 23; y: -23; width: 45; height: 46; radius: 10; label: "→"; bit: 8 }
+    Column {
+        id: controls
+        x: 28; y: 28
+        width: picture.width - 56
+        spacing: Theme.gutter
+
+        Row {
+            width: parent.width
+            spacing: Theme.section
+            Pull { label: picture.sony ? "L2" : picture.nintendo ? "ZL" : "LT"; amount: picture.lt }
+            Pull { label: picture.sony ? "R2" : picture.nintendo ? "ZR" : "RT"; amount: picture.rt }
         }
-        Key { x: 642; y: 163; label: picture.sony ? "△" : picture.nintendo ? "X" : "Y"; bit: 0x8000 }
-        Key { x: 642; y: 287; label: picture.sony ? "×" : picture.nintendo ? "B" : "A"; bit: 0x1000 }
-        Key { x: 580; y: 225; label: picture.sony ? "□" : picture.nintendo ? "Y" : "X"; bit: 0x4000 }
-        Key { x: 704; y: 225; label: picture.sony ? "○" : picture.nintendo ? "A" : "B"; bit: 0x2000 }
+        Item {
+            width: parent.width
+            height: 64
+            Key { width: parent.width / 4; label: picture.sony ? "L1" : picture.nintendo ? "L" : "LB"; bit: 0x100 }
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.group
+                Key { symbol: "copy"; bit: 0x20 }
+                Key { symbol: "game-controller"; bit: 0x400 }
+                Key { symbol: "list"; bit: 0x10 }
+            }
+            Key { anchors.right: parent.right; width: parent.width / 4; label: picture.sony ? "R1" : picture.nintendo ? "R" : "RB"; bit: 0x200 }
+        }
+        Row {
+            width: parent.width
+            Pad {
+                Key { anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter; symbol: "caret-up"; bit: 1 }
+                Key { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; symbol: "caret-up"; rotation: 180; bit: 2 }
+                Key { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; symbol: "caret-up"; rotation: -90; bit: 4 }
+                Key { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; symbol: "caret-up"; rotation: 90; bit: 8 }
+            }
+            Stick { label: "L3"; dx: picture.lx; dy: picture.ly; clicked: picture.buttons & 0x40 }
+            Stick { label: "R3"; dx: picture.rx; dy: picture.ry; clicked: picture.buttons & 0x80 }
+            Pad {
+                Key { anchors.top: parent.top; anchors.horizontalCenter: parent.horizontalCenter; label: picture.sony ? "△" : picture.nintendo ? "X" : "Y"; bit: 0x8000 }
+                Key { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; label: picture.sony ? "×" : picture.nintendo ? "B" : "A"; bit: 0x1000 }
+                Key { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; label: picture.sony ? "□" : picture.nintendo ? "Y" : "X"; bit: 0x4000 }
+                Key { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; label: picture.sony ? "○" : picture.nintendo ? "A" : "B"; bit: 0x2000 }
+            }
+        }
     }
 
+    component Pad: Item {
+        default property alias keys: cross.data
+        width: controls.width / 4
+        height: 216
+        Item { id: cross; width: 216; height: 216; anchors.centerIn: parent }
+    }
     component Key: Rectangle {
         id: key
         property string label
         property string symbol
         required property int bit
-        readonly property bool held: picture.buttons & bit
-        width: 54
-        height: 54
-        radius: height / 2
-        readonly property color rest: width > 100 ? "#36383b" : "#18191b"
-        color: Theme.mix(rest, Theme.primary, press.value)
-        scale: App.reduced ? 1 : 1 - 0.08 * press.value
-        Spring { id: press; to: key.held ? 1 : 0; response: App.reduced ? 0.08 : 0.14; damping: 0.9 }
-        Words { anchors.centerIn: parent; text: key.label; size: Theme.detail; weight: Font.DemiBold; color: press.value > 0.5 ? "black" : Theme.secondary }
-        Icon { anchors.centerIn: parent; name: key.symbol; size: 28; color: press.value > 0.5 ? "black" : Theme.secondary }
+        readonly property color ink: Theme.mix(Theme.primary, Theme.ink, press.value)
+        width: 64; height: 64
+        radius: symbol || width > height ? Theme.buttonRadius : height / 2
+        color: Theme.mix(Theme.grouped, Theme.primary, press.value)
+        scale: App.reduced ? 1 : 1 - 0.06 * press.value
+        Spring { id: press; to: picture.buttons & key.bit ? 1 : 0; response: App.reduced ? 0.08 : 0.14; damping: 0.9 }
+        Words { anchors.centerIn: parent; text: key.label; size: Theme.caption; weight: Font.DemiBold; color: key.ink }
+        Icon { anchors.centerIn: parent; name: key.symbol; size: 30; color: key.ink }
     }
-    component Stick: Rectangle {
+    component Reading: Words {
+        size: Theme.detail
+        color: Theme.secondary
+        font.features: ({ "tnum": 1 })
+    }
+    component Stick: Item {
         id: stick
-        property real dx
-        property real dy
-        property bool clicked
-        width: 140; height: 140; radius: 70
-        color: "#18191b"
+        required property string label
+        required property real dx
+        required property real dy
+        required property bool clicked
+        readonly property real travel: Math.hypot(dx, dy)
+        width: controls.width / 4
+        height: 216
         Rectangle {
-            width: 86; height: 86; radius: 43
-            x: 27 + stick.dx * 26
-            y: 27 - stick.dy * 26
-            color: Theme.mix(Qt.rgba(0.4, 0.408, 0.42, 1), Theme.primary, stick.clicked ? 1 : Math.hypot(stick.dx, stick.dy) * 0.55)
-            scale: App.reduced ? 1 : 1 - 0.1 * click.value
-            Spring { id: click; to: stick.clicked ? 1 : 0; response: 0.14; damping: 0.9 }
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 168; height: 168; radius: 84
+            color: Theme.ink
+            Rectangle {
+                // Some pads report full travel on both axes in a corner.
+                readonly property real range: (parent.radius - radius) / Math.max(1, stick.travel)
+                width: 72; height: 72; radius: 36
+                x: parent.radius - radius + stick.dx * range
+                y: parent.radius - radius - stick.dy * range
+                color: Theme.mix(Theme.placeholder, Theme.primary, stick.clicked ? 1 : stick.travel * 0.4)
+                Words { anchors.centerIn: parent; text: stick.label; size: Theme.detail; weight: Font.DemiBold; color: stick.clicked ? Theme.ink : Theme.primary }
+            }
+        }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            spacing: Theme.group
+            Reading { width: 86; text: "X  " + Math.round(stick.dx * 100) }
+            Reading { width: 86; text: "Y  " + Math.round(stick.dy * 100) }
         }
     }
-    component Pull: Rectangle {
+    component Pull: Item {
         id: pull
-        property string label
-        property real amount
-        width: 176; height: 54; radius: 27
-        color: "#292a2c"
-        Rectangle { width: parent.width * pull.amount; height: parent.height; radius: 27 }
-        Words { anchors.centerIn: parent; text: pull.label; size: Theme.detail; color: pull.amount > 0.5 ? "black" : Theme.secondary }
+        required property string label
+        required property real amount
+        width: (controls.width - Theme.section) / 2
+        height: 36
+        Words { anchors.verticalCenter: parent.verticalCenter; text: pull.label; size: Theme.caption; weight: Font.DemiBold }
+        Rectangle {
+            x: 60; width: parent.width - x - 92
+            anchors.verticalCenter: parent.verticalCenter
+            height: 10; radius: 5
+            color: Theme.grouped
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(1, pull.amount))
+                height: parent.height
+                radius: Math.min(width, height) / 2
+                color: Theme.primary
+            }
+        }
+        Reading { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: Math.round(pull.amount * 100) + "%" }
     }
 }

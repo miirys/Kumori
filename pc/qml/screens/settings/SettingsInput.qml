@@ -19,10 +19,6 @@ PanePage {
         function onStateChanged() { if (Qt.application.state !== Qt.ApplicationActive) App.pads.testing = false; }
     }
 
-    InputPicture {
-        id: picture
-        visible: App.pads.count > 0
-    }
     Group {
         title: picture.device?.name ?? ""
         Entry {
@@ -43,10 +39,15 @@ PanePage {
             }
             Rectangle {
                 visible: App.pads.testing && page.leaving > 0
-                height: visible ? 6 : 0
+                height: 6
+                color: Theme.primary
                 width: parent.width * page.leaving
                 radius: 3
             }
+        }
+        InputPicture {
+            id: picture
+            visible: App.pads.count > 0
         }
     }
 }

@@ -4,6 +4,24 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### Continuous vibration stopped early on PC
+- Symptom: a wireless controller could go quiet with continuous vibration on.
+- Cause: the switch only armed the next press. SDL also coalesced identical requests for longer than a motor pulse.
+- Fix: the switch starts and stops the test. Alternate the lowest bit of the active motor levels so SDL forwards each renewal.
+- Avoid: count actual callbacks on the virtual pad. The last nonzero value can stay in memory after the motors stop.
+
+### Stream settings showed through the Game tab on PC
+- Symptom: a clipped Stream page said "Not in your plan" on Ultimate while the lower drawer lagged behind.
+- Cause: the old page kept drawing after it lost input. Its children took the disabled state for a plan restriction. The drawer followed a second spring.
+- Fix: draw the active page alone, read eligibility directly and size both surfaces together.
+- Avoid: replay rapid tab changes and check the frames in between.
+
+### A light bar stuck out of the controller trigger on PC
+- Symptom: a small pull drew a tall white strip outside the rounded end.
+- Cause: the fill was a separate rectangle as tall as the entire key.
+- Fix: show travel on a thin track beside the reading. Keep the exit progress space reserved while testing.
+- Avoid: check partial travel and holding the exit button as well as rest and full travel.
+
 ### Controller tests could keep running after changing tabs on PC
 - Symptom: the controller could keep vibrating or stop moving the menus on another tab.
 - Cause: a settings page can stay alive while another tab is open.
