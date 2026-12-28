@@ -11,11 +11,21 @@ FocusScope {
     // As it last was, on its way out.
     property int remains: 0
     property bool held: false
+    // Up to its button and back down. The page has only one of its own, and leaves the arrows alone.
+    function steer(e) {
+        if (!ads.showing || e.key !== Qt.Key_Up && e.key !== Qt.Key_Down) return;
+        e.accepted = true;
+        App.move(parent, e.key);
+    }
+    property bool taken: false // its button has the keys, which go back to the page with the ad
     function read() { if (ads.showing) { remains = ads.left; held = ads.held; } }
     Component.onCompleted: read()
     Connections {
         target: ad.ads
-        function onChanged() { ad.read(); }
+        function onChanged() {
+            ad.read();
+            if (!ad.ads.showing && ad.taken) { ad.taken = false; App.enter(ad.parent); }
+        }
         function onLeftChanged() { ad.read(); }
     }
     Spring { id: here; to: ad.ads.showing ? 1 : 0; response: App.reduced ? 0.09 : 0.5; damping: 1; near: 0.002 }
@@ -78,6 +88,7 @@ FocusScope {
         textSize: Theme.caption
         icon: ad.ads.muted ? "speaker-slash" : "speaker-high"
         text: ad.ads.muted ? "Unmute" : "Mute"
+        onActiveFocusChanged: if (activeFocus || ad.ads.showing) ad.taken = activeFocus
         onClicked: ad.ads.muted = !ad.ads.muted
     }
 }
