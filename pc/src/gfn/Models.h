@@ -27,6 +27,7 @@ public:
     QDateTime lastPlayed;
     bool selected = false; // picked on the account
     bool owned = false;    // in the player's library on that store
+    QString status;        // "AVAILABLE", "PATCHING" or "SERVER_MAINTENANCE", where the service says so
     bool operator==(const Variant&) const = default;
 };
 
@@ -47,11 +48,14 @@ struct Game {
     Q_PROPERTY(QString line READ line)
     Q_PROPERTY(bool valid READ valid)
     Q_PROPERTY(int stores READ stores)
+    Q_PROPERTY(bool favorite MEMBER favorite)
 public:
     QString id;
     QString title;
     QString publisher;
     QStringList genres;
+    QStringList kinds;     // the genres as the catalogue names them, "FREE_TO_PLAY" among them
+    bool favorite = false; // marked on the account
     QString hero;   // wide art for backgrounds
     QString boxArt; // portrait
     QString banner; // landscape art for tiles

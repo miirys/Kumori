@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QObject>
 #include <QSettings>
+#include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -53,6 +54,8 @@ class Settings : public QObject {
     Q_PROPERTY(QStringList streamProfiles READ streamProfiles NOTIFY streamModeChanged)
     // Goes up when a game's store is changed.
     Q_PROPERTY(int storeRevision READ storeRevision NOTIFY changed)
+    // "title" or "played".
+    Q_PROPERTY(QString librarySort READ librarySort WRITE setLibrarySort NOTIFY changed)
     Q_PROPERTY(bool reduceMotion READ reduceMotion WRITE setReduceMotion NOTIFY changed)
     // The background takes after the game last looked at.
     Q_PROPERTY(bool dynamicBackground READ dynamicBackground WRITE setDynamicBackground NOTIFY changed)
@@ -110,6 +113,7 @@ public:
     QString statsCorner() const { return value("statsCorner", QStringLiteral("topRight")).toString(); }
     int deadZone() const { return value("deadZone", 10).toInt(); }
     int vibration() const { return value("vibration", 100).toInt(); }
+    QString librarySort() const { return value("librarySort", QStringLiteral("title")).toString(); }
     bool reduceMotion() const { return value("reduceMotion", false).toBool(); }
     bool dynamicBackground() const { return value("dynamicBackground", true).toBool(); }
 
@@ -137,6 +141,7 @@ public:
     void setDlssFramesModel(const QString& v);
     void setDlssFrames(const QString& v);
     void setFullscreen(bool v) { set("fullscreen", v); }
+    void setLibrarySort(const QString& v) { set("librarySort", v); }
     void setDiscord(bool v) { set("showOnDiscord", v); }
     void setVolume(int v) { set("volume", v); }
     void setMuteAway(bool v) { set("muteAway", v); }
@@ -166,6 +171,10 @@ public:
     Q_INVOKABLE QString storeName(const kumori::Game& g) const;
     Q_INVOKABLE QString storeShortName(const kumori::Game& g) const;
     // "Steam, also Epic Games Store".
+    // Its page in the store it is played from, or nothing.
+    Q_INVOKABLE QUrl storePage(const kumori::Game& g) const;
+    // Why it can't be played right now, where the service says so.
+    Q_INVOKABLE QString standing(const kumori::Game& g) const;
     Q_INVOKABLE QString storeLine(const kumori::Game& g) const;
     Q_INVOKABLE void cycleStore(const kumori::Game& g);
 

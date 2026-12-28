@@ -49,6 +49,23 @@ void GameList::set(const QList<Game>& games)
     if (before != m_games.size()) emit countChanged();
 }
 
+void GameList::add(const QList<Game>& games)
+{
+    QSet<QString> had;
+    for (const auto& g : m_games) had << g.id;
+    QList<Game> fresh;
+    for (const auto& g : games) {
+        if (had.contains(g.id)) continue;
+        had << g.id;
+        fresh << g;
+    }
+    if (fresh.isEmpty()) return;
+    beginInsertRows({}, int(m_games.size()), int(m_games.size() + fresh.size()) - 1);
+    m_games += fresh;
+    endInsertRows();
+    emit countChanged();
+}
+
 void Places::setCount(int count)
 {
     count = std::max(0, count);
@@ -112,6 +129,10 @@ AppModel::AppModel(Settings* settings, QObject* parent)
     connect(&m_distances, &RegionPing::changed, this, [this] { if (!m_distances.running()) emit regionsChanged(); });
     m_planAgain.setSingleShot(true);
     connect(&m_planAgain, &QTimer::timeout, this, &AppModel::readMembership);
+    m_searchFilters.offerAll();
+    connect(&m_libraryFilters, &GameFilters::changed, this, &AppModel::sift);
+    connect(&m_searchFilters, &GameFilters::changed, this, [this] { searchAgain(60ms); });
+    connect(settings, &Settings::changed, this, [this] { if (m_sort != m_settings->librarySort()) sift(); });
 }
 
 QString AppModel::signInAddress() const { return QString(m_challenge.uri).remove(u"https://"_s); }
@@ -295,6 +316,13 @@ void AppModel::endSignIn(const QString& note, bool)
     m_regions.clear();
     m_challenge = {};
     m_sorted.set({});
+    m_libraryFilters.clear();
+    m_libraryFilters.offer({});
+    m_favorites.clear();
+    m_searchText.clear();
+    m_searchNext.clear();
+    m_searchFilters.clear();
+    m_shown.set({});
     m_results.set({});
     m_searchState = u"idle"_s;
     setProblem({});
@@ -555,9 +583,10 @@ QString AppModel::planLine() const
 
 void AppModel::openMemberships() { QDesktopServices::openUrl(QUrl(u"https://www.nvidia.com/en-us/geforce-now/memberships/"_s)); }
 
-void AppModel::setLibrary(const QList<Game>& games)
+void AppModel::setLibrary(QList<Game> games)
 {
     m_libraryAt = now();
+    if (!m_favorites.isEmpty()) for (auto& g : games) g.favorite = isFavorite(g);
     if (m_library != games) {
         m_library = games;
         auto sorted = games;
@@ -566,14 +595,54 @@ void AppModel::setLibrary(const QList<Game>& games)
         c.setCaseSensitivity(Qt::CaseInsensitive);
         std::ranges::sort(sorted, [&](const Game& a, const Game& b) { return c.compare(a.title, b.title) < 0; });
         m_sorted.set(sorted);
+        m_libraryFilters.offer(sorted);
+        sift();
     }
     arrange();
 }
 
+void AppModel::setFavorite(const Game& g, bool on)
+{
+    if (!g.valid() || isFavorite(g) == on) return;
+    markFavorite(g, on);
+    if (!m_fixtures) keepFavorite(g, on);
+}
+
+QCoro::Task<void> AppModel::keepFavorite(Game g, bool on)
+{
+    const int epoch = m_epoch;
+    try {
+        co_await nvidia::setFavorite(co_await serviceToken(), g.id, on);
+    } catch (const ApiError& e) {
+        qCInfo(accountLog) << "a favourite wasn't kept" << e.code();
+        if (epoch == m_epoch && isFavorite(g) == on) markFavorite(g, !on);
+    }
+}
+
+void AppModel::markFavorite(const Game& g, bool on)
+{
+    m_favorites[g.id] = on;
+    ++m_favoriteRevision;
+    emit favoritesChanged();
+    const auto at = m_libraryAt;
+    setLibrary(m_library);
+    m_libraryAt = at;
+}
+
+void AppModel::sift()
+{
+    m_sort = m_settings->librarySort();
+    auto games = m_sorted.games();
+    const auto& f = m_libraryFilters.now();
+    if (f.any()) games.removeIf([&](const Game& g) { return !f.lets(g); });
+    // Those never played come last, and stay in order.
+    if (m_sort == u"played") std::ranges::stable_sort(games, [](const QDateTime& a, const QDateTime& b) { return b.isValid() ? a.isValid() && a > b : a.isValid(); }, &Game::lastPlayed);
+    m_shown.set(games);
+}
+
 Game AppModel::featured() const
 {
-    // The player's own games only, never the catalogue's promotions: the one streamed the most
-    // here, then the last one played, then the first in the library.
+    // The player's own games: the one streamed the most here, then the last one played.
     const auto streamed = m_settings->value("streamed").toMap();
     const Game* top = nullptr;
     int most = 0;
@@ -588,14 +657,14 @@ Game AppModel::featured() const
         if (played.isValid() && (!latest || played > latest->lastPlayed())) latest = &g;
     }
     if (top) return *top;
-    if (latest) return *latest;
-    return m_library.isEmpty() ? Game() : m_library.first();
+    return latest ? *latest : Game();
 }
 
 void AppModel::arrange()
 {
-    const Game hero = m_sessions.isEmpty() ? featured() : gameFor(m_sessions.first().appId).value_or(Game());
-    m_hero = hero;
+    // What runs may not be in the catalogue. The banner then goes on with the player's own games, and
+    // there is bannerToEnd() for the session.
+    const Game hero = (m_sessions.isEmpty() ? std::nullopt : gameFor(m_sessions.first().appId)).value_or(featured());
     QList<Shelf> rows;
     Shelf also{u"running"_s, u"Also running"_s, {}};
     for (const auto& s : m_sessions.mid(1)) if (const auto g = gameFor(s.appId)) also.games << *g;
@@ -606,10 +675,26 @@ void AppModel::arrange()
     m_recentList.set(recent.games.mid(0, 12));
     // On Home the game in the banner is not shown twice.
     recent.games.removeIf([&](const Game& g) { return g.id == hero.id; });
-    if (hero.valid() || !m_sessions.isEmpty()) m_banners.set(QList<Game>{hero} + recent.games.mid(0, 5));
-    else m_banners.set({});
+    QList<Game> banners = recent.games.mid(0, 5);
+    if (hero.valid()) banners.prepend(hero);
+    // Nothing has been played yet: what NVIDIA puts first, and without that the library.
+    const auto fill = [&](const QList<Game>& from) {
+        for (const auto& g : from) if (banners.size() < 6 && !g.hero.isEmpty() && std::ranges::find(banners, g.id, &Game::id) == banners.end()) banners << g;
+    };
+    if (banners.isEmpty()) for (const auto& s : m_shelves) fill(s.games);
+    if (banners.isEmpty()) fill(m_library);
+    if (banners.isEmpty()) banners = m_library.mid(0, 1);
+    m_banners.set(banners);
+    m_hero = banners.value(0);
     recent.games = recent.games.mid(0, 12);
     if (!recent.games.isEmpty()) rows << recent;
+    Shelf favorites{u"favorites"_s, u"Favorites"_s, {}};
+    const auto mark = [&](const QList<Game>& from) {
+        for (const auto& g : from) if (isFavorite(g) && std::ranges::find(favorites.games, g.id, &Game::id) == favorites.games.end()) favorites.games << g;
+    };
+    mark(m_sorted.games());
+    for (const auto& s : m_shelves) mark(s.games);
+    if (!favorites.games.isEmpty()) rows << favorites;
     for (auto s : m_shelves) {
         if (s.title.isEmpty()) s.title = u"More to play"_s;
         rows << s;
@@ -793,33 +878,41 @@ QVariantList AppModel::regions() const
 
 void AppModel::search(const QString& text)
 {
-    const QString t = text.trimmed();
+    m_searchText = text.trimmed();
+    searchAgain(280ms);
+}
+
+void AppModel::searchAgain(std::chrono::milliseconds pause)
+{
     const int run = ++m_searchRun;
-    if (t.isEmpty()) {
+    m_searchNext.clear();
+    if (m_searchText.isEmpty() && !m_searchFilters.any()) {
         m_results.set({});
+        m_found = 0;
         m_searchState = u"idle"_s;
         emit searchChanged();
         return;
     }
     if (m_fixtures) {
         QList<Game> hits;
-        for (const auto& g : m_library) if (g.title.contains(t, Qt::CaseInsensitive)) hits << g;
+        for (const auto& g : m_sorted.games()) if (g.title.contains(m_searchText, Qt::CaseInsensitive) && m_searchFilters.now().lets(g)) hits << g;
         m_results.set(hits);
+        m_found = int(hits.size());
         m_searchState = hits.isEmpty() ? u"none"_s : u"found"_s;
         emit searchChanged();
         return;
     }
-    searchNow(t, run);
+    searchNow(m_searchText, run, pause);
 }
 
-QCoro::Task<void> AppModel::searchNow(QString text, int run)
+QCoro::Task<void> AppModel::searchNow(QString text, int run, std::chrono::milliseconds pause)
 {
     // What was found last stays up while the next answer is on its way.
     if (m_results.count() == 0) {
         m_searchState = u"searching"_s;
         emit searchChanged();
     }
-    co_await QCoro::sleepFor(280ms);
+    co_await QCoro::sleepFor(pause);
     if (run != m_searchRun) co_return;
     QString state;
     try {
@@ -828,10 +921,12 @@ QCoro::Task<void> AppModel::searchNow(QString text, int run)
             const auto info = co_await nvidia::serverInfo(m_base, token);
             m_vpc = info.vpcId;
         }
-        const auto found = co_await nvidia::search(token, m_vpc, text);
+        const auto found = co_await nvidia::find(token, m_vpc, text, m_searchFilters.now().fields());
         if (run != m_searchRun) co_return;
-        m_results.set(found);
-        state = found.isEmpty() ? u"none"_s : u"found"_s;
+        m_results.set(found.games);
+        m_searchNext = found.next;
+        m_found = std::max(found.total, int(found.games.size()));
+        state = found.games.isEmpty() ? u"none"_s : u"found"_s;
     } catch (const ApiError&) {
         state = u"failed"_s;
     }
@@ -839,6 +934,28 @@ QCoro::Task<void> AppModel::searchNow(QString text, int run)
     if (state == u"failed") m_results.set({});
     m_searchState = state;
     emit searchChanged();
+}
+
+void AppModel::moreResults()
+{
+    if (!m_readingMore && !m_searchNext.isEmpty()) moreNow(m_searchRun);
+}
+
+QCoro::Task<void> AppModel::moreNow(int run)
+{
+    m_readingMore = true;
+    try {
+        const auto found = co_await nvidia::find(co_await serviceToken(), m_vpc, m_searchText, m_searchFilters.now().fields(), m_searchNext);
+        if (run == m_searchRun) {
+            m_results.add(found.games);
+            m_searchNext = found.next;
+            if (m_searchNext.isEmpty()) m_found = m_results.count();
+            emit searchChanged();
+        }
+    } catch (const ApiError&) {
+        // Asked for again when the page is scrolled on.
+    }
+    m_readingMore = false;
 }
 
 // ---- Time ----

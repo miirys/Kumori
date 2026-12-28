@@ -239,7 +239,17 @@ private slots:
         model->m_listed = {{u"s1"_s, u"100"_s, 3, {}, {}}, {u"s2"_s, u"200"_s, 3, {}, {}}};
         model->showSessions();
         QVERIFY(model->heroRunning());
-        QVERIFY(!model->hero().valid());
+        QCOMPARE(model->m_banners.count(), 0);
+        // The banner shows games all the same, and never an empty place.
+        Game game;
+        game.id = u"1"_s;
+        game.title = u"A game"_s;
+        game.hero = u"picture"_s;
+        model->m_shelves = {{u"new"_s, u"New"_s, {game}}};
+        model->arrange();
+        QCOMPARE(model->hero().id, u"1"_s);
+        QCOMPARE(model->m_banners.count(), 1);
+        QVERIFY(!model->isRunning(model->hero()));
         const auto target = model->bannerToEnd();
         std::reverse(model->m_listed.begin(), model->m_listed.end());
         model->showSessions();
@@ -248,6 +258,27 @@ private slots:
         QCOMPARE(session->sessionId, u"s1"_s);
         model->hideWhileEnding(u"s1"_s);
         QVERIFY(!model->sessionFor(target));
+    }
+
+    void favorites()
+    {
+        Game a, b;
+        a.id = a.title = u"a"_s;
+        b.id = b.title = u"b"_s;
+        b.favorite = true;
+        model->setLibrary({a, b});
+        model->markFavorite(a, true);
+        QVERIFY(model->isFavorite(a) && model->m_library[0].favorite);
+        model->m_libraryFilters.toggle(u"favorite"_s);
+        QCOMPARE(model->shown()->count(), 2);
+        model->markFavorite(b, false);
+        QCOMPARE(model->shown()->count(), 1);
+        // The next answer may not know of it yet.
+        model->setLibrary({a, b});
+        QVERIFY(model->m_library[0].favorite && !model->m_library[1].favorite);
+        model->markFavorite(a, false); // and with none left the filter goes too
+        QCOMPARE(model->shown()->count(), 2);
+        QVERIFY(!model->libraryFilters()->any());
     }
 
     // Nothing has been played by one who has just signed in, and that is known rather than waited for.

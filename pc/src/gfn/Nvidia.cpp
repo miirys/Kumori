@@ -308,7 +308,7 @@ QCoro::Task<J> ask(QString token, QString text, QJsonObject variables)
     co_return co_await askOnce(token, text.replace(u" shortDescription"_s, QString()), variables);
 }
 
-static QCoro::Task<QList<Game>> apps(QString token, QString vpcId, QJsonObject filters, QString sort, int pages, int count, QString text = {})
+static QCoro::Task<Found> page(QString token, QString vpcId, QJsonObject filters, QString sort, int count, QString cursor, QString text)
 {
     const bool searching = !text.isEmpty();
     const QString q = uR"(query Apps($vpcId: String!, $locale: String!, $sortString: String!, $fetchCount: Int!, $cursor: String!, %1$filters: AppFilterFields!) {
@@ -317,26 +317,40 @@ static QCoro::Task<QList<Game>> apps(QString token, QString vpcId, QJsonObject f
     items { %3 }
   }
 })"_s.arg(searching ? u"$searchString: String!, "_s : QString(), searching ? u"searchQuery: $searchString, "_s : QString(), appFields);
+    QJsonObject vars{{u"vpcId"_s, vpcId}, {u"locale"_s, u"en_US"_s}, {u"sortString"_s, sort}, {u"fetchCount"_s, count}, {u"cursor"_s, cursor}, {u"filters"_s, filters}};
+    if (searching) vars[u"searchString"_s] = text;
+    const J a = (co_await ask(token, q, vars))["apps"];
+    if (!a.isObject()) throw ApiError(u"GeForce NOW sent an empty answer. Try again."_s);
+    Found out;
+    for (const auto& item : a["items"].array()) if (auto g = Game::from(item)) out.games << *g;
+    out.total = int(a["pageInfo"]["totalCount"].integer().value_or(0));
+    const QString next = a["pageInfo"]["endCursor"].string();
+    if (a["pageInfo"]["hasNextPage"].isTrue() && next != cursor) out.next = next;
+    co_return out;
+}
+
+static QCoro::Task<QList<Game>> apps(QString token, QString vpcId, QJsonObject filters, QString sort, int pages, int count, QString text = {})
+{
     QList<Game> games;
     QSet<QString> seen;
     QString cursor;
-    for (int page = 0; page < pages; ++page) {
-        QJsonObject vars{{u"vpcId"_s, vpcId}, {u"locale"_s, u"en_US"_s}, {u"sortString"_s, sort}, {u"fetchCount"_s, count}, {u"cursor"_s, cursor}, {u"filters"_s, filters}};
-        if (searching) vars[u"searchString"_s] = text;
-        const J a = (co_await ask(token, q, vars))["apps"];
-        if (!a.isObject()) throw ApiError(u"GeForce NOW sent an empty answer. Try again."_s);
-        for (const auto& item : a["items"].array()) {
-            // A list that changes between two pages can hand the same game over twice.
-            if (auto g = Game::from(item); g && !seen.contains(g->id)) {
-                seen.insert(g->id);
-                games << *g;
-            }
+    for (int i = 0; i < pages; ++i) {
+        const Found f = co_await page(token, vpcId, filters, sort, count, cursor, text);
+        // A list that changes between two pages can hand the same game over twice.
+        for (const auto& g : f.games) {
+            if (seen.contains(g.id)) continue;
+            seen.insert(g.id);
+            games << g;
         }
-        const QString next = a["pageInfo"]["endCursor"].string();
-        if (!a["pageInfo"]["hasNextPage"].isTrue() || next.isEmpty() || next == cursor) break;
-        cursor = next;
+        cursor = f.next;
+        if (cursor.isEmpty()) break;
     }
     co_return games;
+}
+
+QCoro::Task<Found> find(QString token, QString vpcId, QString text, QJsonObject filters, QString cursor)
+{
+    return page(token, vpcId, filters, text.isEmpty() ? u"sortName:ASC"_s : u"itemMetadata.relevance:DESC,sortName:ASC"_s, 60, cursor, text);
 }
 
 QCoro::Task<QList<Game>> library(QString token, QString vpcId)
@@ -348,6 +362,13 @@ QCoro::Task<QList<Game>> library(QString token, QString vpcId)
 QCoro::Task<QList<Game>> search(QString token, QString vpcId, QString text)
 {
     return apps(token, vpcId, {}, u"itemMetadata.relevance:DESC,sortName:ASC"_s, 1, 60, text);
+}
+
+QCoro::Task<void> setFavorite(QString token, QString appId, bool on)
+{
+    const QString name = on ? u"addFavoriteApp"_s : u"removeFavoriteApp"_s;
+    const J a = co_await askOnce(token, u"mutation Favorite($appId: String!, $locale: String!) { %1(language: $locale, appId: $appId) { app { id } } }"_s.arg(name), {{u"appId"_s, appId}, {u"locale"_s, u"en_US"_s}});
+    if (!a[name.toUtf8().constData()].isObject()) throw ApiError(u"GeForce NOW sent an empty answer. Try again."_s);
 }
 
 QCoro::Task<QList<Shelf>> shelves(QString token, QString vpcId)

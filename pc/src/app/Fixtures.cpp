@@ -15,6 +15,7 @@ static Game make(const char* id, const char* title, const char* store, const cha
     g.title = QString::fromUtf8(title);
     g.publisher = u"Fixture Games"_s;
     g.genres = {QString::fromLatin1(genre)};
+    g.kinds = {g.genres.first().toUpper().replace(u'-', u'_')};
     g.summary = QString::fromUtf8(summary);
     Variant v;
     v.id = g.id + u"-v"_s;
@@ -31,7 +32,7 @@ static Game make(const char* id, const char* title, const char* store, const cha
     return g;
 }
 
-QList<Game> games()
+static QList<Game> plain()
 {
     return {
         make("lanternfall", "Lanternfall", "STEAM", "Action", 0, 2, "Carry the last light through a drowned city, one lantern at a time. Every flame you leave behind changes the map."),
@@ -52,6 +53,21 @@ QList<Game> games()
         make("deep-current", "Deep Current", "XBOX", "Action", 16, -1),
         make("pollen", "Pollen", "EPIC", "Casual", 17, -1),
     };
+}
+
+QList<Game> games()
+{
+    auto out = plain();
+    for (auto& g : out) {
+        if (g.id == u"tidebreaker" || g.id == u"copperline" || g.id == u"pollen") {
+            g.genres << u"Free to Play"_s;
+            g.kinds << u"FREE_TO_PLAY"_s;
+        }
+        g.favorite = g.id == u"quiet-orbit" || g.id == u"saltmarsh" || g.id == u"moth-and-key";
+        if (g.id == u"wildfrost") g.variants.first().status = u"PATCHING"_s;
+        g.variants.first().url = u"https://store.example/"_s + g.id;
+    }
+    return out;
 }
 
 // As the service words it, with what isn't in the plan listed too.
@@ -180,8 +196,19 @@ void AppModel::useFixtures(const QString& state)
             const bool many = state == u"many";
             m_shelves = many ? fixtures::manyShelves() : fixtures::shelves();
             if (state == u"running") m_sessions = m_listed = {{u"s1"_s, u"tidebreaker-v"_s, 3, {}, {}}, {u"s2"_s, u"quiet-orbit-v"_s, 3, {}, {}}};
-            setLibrary(many ? fixtures::manyGames() : fixtures::games());
-            m_history = PlayHistory::of(fixtures::sessions());
+            // An account that has never played anything, and one with a game NVIDIA doesn't list.
+            if (state == u"elsewhere") m_sessions = m_listed = {{u"s1"_s, u"unlisted"_s, 3, {}, {}}};
+            const bool fresh = state == u"nohistory";
+            auto games = many ? fixtures::manyGames() : fixtures::games();
+            if (fresh) for (auto& g : games) g.variants.first().lastPlayed = {};
+            setLibrary(games);
+            if (!fresh) m_history = PlayHistory::of(fixtures::sessions());
+            // Nothing in the library, or in the catalogue, is all of this.
+            if (state == u"nomatch") {
+                const GameFilter f{.free = true, .stores = {u"GOG"_s}};
+                m_libraryFilters.set(f);
+                m_searchFilters.set(f);
+            }
         }
         // "stores" has one of each kind, "nostores" has none connected.
         m_stores->showFixture(u"ready"_s, fixtures::links(state != u"nostores" && state != u"empty", state == u"stores"));

@@ -2,6 +2,7 @@
 
 #include "gfn/Ads.h"
 #include "app/StoreSignIn.h"
+#include "gfn/GameFilter.h"
 #include "gfn/Plan.h"
 #include "gfn/Stores.h"
 
@@ -97,6 +98,33 @@ private slots:
         QVERIFY(!plan::refused(plan::State::Known, u"Free"_s, false).contains(u"won\u2019t help"));
     }
 
+    void filtersLocally()
+    {
+        const auto g = Game::from(json("{'id':'1','title':'A','genres':['FREE_TO_PLAY','ACTION'],'library':{'favorited':true},'variants':["
+            "{'id':'10','appStore':'STEAM','gfn':{'status':'PATCHING','library':{'status':'NOT_OWNED'}}},"
+            "{'id':'11','appStore':'EPIC','gfn':{'library':{'status':'MANUAL','lastPlayedDate':'2026-01-01T00:00:00Z'}}},"
+            "{'id':'12','appStore':'NONE'}]}"));
+        QVERIFY(g && g->favorite);
+        QCOMPARE(g->variants[0].status, u"PATCHING"_s);
+        const auto lets = [&](GameFilter f) { return f.lets(*g); };
+        QVERIFY(lets({}) && lets({.free = true, .owned = true, .favorite = true}));
+        QVERIFY(!lets({.unplayed = true}));
+        QVERIFY(lets({.stores = {u"EPIC"_s}}));
+        QVERIFY(!lets({.stores = {u"STEAM"_s}})); // it is there, but not owned there
+        QVERIFY(!lets({.stores = {u"OTHER"_s}}));
+        QVERIFY(lets({.stores = {u"STEAM"_s, u"EPIC"_s}}));
+        QVERIFY(lets({.genres = {u"ACTION"_s}}));
+        QVERIFY(!lets({.genres = {u"ACTION"_s, u"PUZZLE"_s}}));
+    }
+    void filtersForTheCatalogue()
+    {
+        const auto text = [](GameFilter f) { return QJsonDocument(f.fields()).toJson(QJsonDocument::Compact); };
+        QCOMPARE(text({}), "{}");
+        QCOMPARE(text({.free = true}), QByteArray("{'genres':{'hasAll':['FREE_TO_PLAY']}}").replace(char(39), '"'));
+        QCOMPARE(text({.owned = true, .rays = true, .stores = {u"STEAM"_s, u"OTHER"_s}, .genres = {u"RACING"_s}}),
+            QByteArray("{'genres':{'hasAll':['RACING']},'variants':{'appStore':{'in':['STEAM','NONE']},"
+                "'gfn':{'features':{'hasAll':[{'key':'RTX_ENABLED'}]},'library':{'status':{'notEquals':'NOT_OWNED'}}}}}").replace(char(39), '"'));
+    }
     void storesOfAnAccount()
     {
         using L = stores::Link;
@@ -145,7 +173,7 @@ private slots:
                 QTest::qWait(50);
                 c.write(all.sliced(9));
             }
-            QTest::qWaitFor([&] { return c.state() == QAbstractSocket::UnconnectedState; }, 2000);
+            (void)QTest::qWaitFor([&] { return c.state() == QAbstractSocket::UnconnectedState; }, 2000);
             return c.readAll();
         };
         QVERIFY(ask("/favicon.ico").startsWith("HTTP/1.1 204"));

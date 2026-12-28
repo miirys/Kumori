@@ -309,7 +309,7 @@ Item {
                                 readonly property real p: Math.max(0, Math.min(1, raw))
                                 readonly property real gap: 20
                                 height: from ? mix(from.height, 86) : 86
-                                width: play.full + (end.visible ? end.width + gap : 0) + (store.visible ? store.width + gap : 0) + tune.width + gap
+                                width: play.full + (end.visible ? end.width + gap : 0) + (store.visible ? store.width + gap : 0) + heart.width + tune.width + 2 * gap
                                 function place(item, before) {
                                     const settled = play.full + gap + before;
                                     const drop = height * 1.575 - item.width / 2;
@@ -362,9 +362,25 @@ Item {
                                     onClicked: if (!page.turnBack()) App.settings.cycleStore(page.game)
                                 }
                                 Action {
+                                    id: heart
+                                    readonly property real before: (end.visible ? end.width + buttons.gap : 0) + (store.visible ? store.width + buttons.gap : 0)
+                                    readonly property bool on: { App.model.favoriteRevision; return App.model.isFavorite(page.game); }
+                                    opacity: page.late(0.3, 0.5)
+                                    x: buttons.place(heart, before)
+                                    scale: 0.62 + 0.38 * buttons.p + rise
+                                    icon: on ? "heart-fill" : "heart"
+                                    under: shade
+                                    label: on ? "Remove from Favorites" : "Add to Favorites"
+                                    inset: 26
+                                    width: 86
+                                    height: 86
+                                    onActiveFocusChanged: if (activeFocus) page.toButtons()
+                                    onClicked: if (!page.turnBack()) App.model.setFavorite(page.game, !on)
+                                }
+                                Action {
                                     id: tune
                                     opacity: page.late(0.3, 0.5)
-                                    x: buttons.place(tune, (end.visible ? end.width + buttons.gap : 0) + (store.visible ? store.width + buttons.gap : 0))
+                                    x: buttons.place(tune, heart.before + heart.width + buttons.gap)
                                     scale: 0.62 + 0.38 * buttons.p + rise
                                     icon: "sliders-horizontal"
                                     under: shade
@@ -387,7 +403,7 @@ Item {
                                 id: history
                                 spacing: 4
                                 Words {
-                                    text: page.running ? "Still running" : App.model.playedLine(page.game)
+                                    text: { App.settings.storeRevision; return page.running ? "Still running" : App.settings.standing(page.game) || App.model.playedLine(page.game); }
                                     size: Theme.caption
                                     weight: Font.DemiBold
                                     color: "#e0ffffff"
@@ -547,13 +563,13 @@ Item {
                         id: info
                         width: parent.width
                         height: columns.height
-                        activeFocusOnTab: true
+                        activeFocusOnTab: !shop.visible // which has the focus then
                         onActiveFocusChanged: if (activeFocus) { page.near(page.infoSection); if (!App.mouse) scroller.scrollTo(scroller.most); }
                         Item {
                             id: columns
                             // The text takes two of the columns where there are more than three.
                             readonly property int wordy: page.game.summary === "" ? 0 : Math.min(2, page.shotColumns - 2)
-                            height: Math.max(wordy ? about.height : 0, facts.height, service.height)
+                            height: Math.max(wordy ? about.height : 0, facts.height, served.height)
                             Reveal {
                                 visible: page.game.summary !== ""
                                 motion: page.motion; section: page.infoSection; item: 0
@@ -578,16 +594,31 @@ Item {
                             }
                             Reveal {
                                 motion: page.motion; section: page.infoSection; item: 2
-                                x: (columns.wordy + 1) * page.pitch; width: page.column; height: service.height
-                                Facts {
-                                    id: service
+                                x: (columns.wordy + 1) * page.pitch; width: page.column; height: served.height
+                                Column {
+                                    id: served
                                     width: parent.width
-                                    title: "On GeForce NOW"
-                                    rows: [
-                                        ["Launches from", (App.settings.storeRevision, App.settings.storeLine(page.game))],
-                                        ["Your stream", page.mode.lines + ", " + page.mode.fps + " fps" + (App.settings.codec === "auto" || page.running ? "" : ", " + ({ av1: "AV1", hevc: "HEVC", h264: "H.264" })[App.settings.codec])],
-                                        ["Last played", App.model.playedLine(page.game).replace(/^Played (.)/, (m, c) => c.toUpperCase())]
-                                    ]
+                                    spacing: Theme.group
+                                    Facts {
+                                        width: parent.width
+                                        title: "On GeForce NOW"
+                                        rows: [
+                                            ["Launches from", (App.settings.storeRevision, App.settings.storeLine(page.game))],
+                                            ["Your stream", page.mode.lines + ", " + page.mode.fps + " fps" + (App.settings.codec === "auto" || page.running ? "" : ", " + ({ av1: "AV1", hevc: "HEVC", h264: "H.264" })[App.settings.codec])],
+                                            ["Last played", App.model.playedLine(page.game).replace(/^Played (.)/, (m, c) => c.toUpperCase())]
+                                        ]
+                                    }
+                                    Action {
+                                        id: shop
+                                        readonly property url at: { App.settings.storeRevision; return App.settings.storePage(page.game); }
+                                        visible: at.toString() !== ""
+                                        text: "View Store Page"
+                                        icon: "arrow-square-out"
+                                        textSize: Theme.caption
+                                        inset: 28
+                                        height: 64
+                                        onClicked: App.openLink(at)
+                                    }
                                 }
                             }
                         }

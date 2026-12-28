@@ -67,6 +67,14 @@ QCoro::Task<ServerInfo> serverInfo(QString streamingBase, QString token);
 QCoro::Task<Membership> membership(QString token, QString userId, QString vpcId);
 QCoro::Task<QList<Game>> library(QString token, QString vpcId);
 QCoro::Task<QList<Game>> search(QString token, QString vpcId, QString text);
+// One page of the whole catalogue, by text, filters or both. A cursor carries on where the last ended.
+struct Found {
+    QList<Game> games;
+    int total = 0;
+    QString next; // empty at the end
+};
+QCoro::Task<Found> find(QString token, QString vpcId, QString text, QJsonObject filters, QString cursor = {});
+QCoro::Task<void> setFavorite(QString token, QString appId, bool on);
 QCoro::Task<QList<Shelf>> shelves(QString token, QString vpcId);
 QCoro::Task<QList<ActiveSession>> activeSessions(QString streamingBase, QString token, QString deviceId);
 

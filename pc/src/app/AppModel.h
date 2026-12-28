@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/GameFilters.h"
 #include "app/GameStores.h"
 #include "app/RegionPing.h"
 #include "core/Settings.h"
@@ -32,6 +33,7 @@ public:
     int count() const { return int(m_games.size()); }
     const QList<Game>& games() const { return m_games; }
     void set(const QList<Game>& games);
+    void add(const QList<Game>& games); // at the end, those that are not there yet
     Q_INVOKABLE kumori::Game at(int i) const { return m_games.value(i); }
 
 signals:
@@ -119,11 +121,16 @@ class AppModel : public QObject {
     Q_PROPERTY(bool heroRunning READ heroRunning NOTIFY heroChanged)
     Q_PROPERTY(kumori::ShelfList* home READ home CONSTANT)
     Q_PROPERTY(kumori::GameList* library READ library CONSTANT)
+    // Of the library, what its filters let through, sorted as it was asked for.
+    Q_PROPERTY(kumori::GameList* shown READ shown CONSTANT)
+    Q_PROPERTY(kumori::GameFilters* libraryFilters READ libraryFilters CONSTANT)
+    Q_PROPERTY(kumori::GameFilters* searchFilters READ searchFilters CONSTANT)
     Q_PROPERTY(kumori::GameList* recent READ recent CONSTANT)
     Q_PROPERTY(kumori::GameList* banners READ banners CONSTANT)
     Q_PROPERTY(bool empty READ empty NOTIFY heroChanged)
     Q_PROPERTY(kumori::GameList* results READ results CONSTANT)
     Q_PROPERTY(QString searchState READ searchState NOTIFY searchChanged)
+    Q_PROPERTY(int found READ found NOTIFY searchChanged) // in all, of which `results` holds those read so far
 
     Q_PROPERTY(kumori::GameStores* stores READ stores CONSTANT)
     Q_PROPERTY(QVariantList regions READ regions NOTIFY regionsChanged)
@@ -131,6 +138,7 @@ class AppModel : public QObject {
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
     Q_PROPERTY(QVariantList playedDays READ playedDays NOTIFY historyChanged)
     Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
+    Q_PROPERTY(int favoriteRevision READ favoriteRevision NOTIFY favoritesChanged) // goes up when a game is marked or not
     // The account's own list of sessions: "none" without the helper that reads it, "sign-in", "reading", "ok",
     // "error", or "expired" when it was read before and needs that sign-in again.
     Q_PROPERTY(QString accountHistory MEMBER m_accountHistory NOTIFY accountHistoryChanged)
@@ -169,6 +177,10 @@ public:
     bool heroRunning() const { return !m_sessions.isEmpty(); }
     ShelfList* home() { return &m_home; }
     GameList* library() { return &m_sorted; }
+    GameList* shown() { return &m_shown; }
+    GameFilters* libraryFilters() { return &m_libraryFilters; }
+    GameFilters* searchFilters() { return &m_searchFilters; }
+    int found() const { return m_found; }
     GameList* recent() { return &m_recentList; }
     // What Home's banner turns through: the game it opens on, then the last ones played.
     GameList* banners() { return &m_banners; }
@@ -191,6 +203,10 @@ public:
     Q_INVOKABLE void openMemberships();
     Q_INVOKABLE void readMembership() { refreshMembership(); }
     Q_INVOKABLE void search(const QString& text);
+    Q_INVOKABLE bool isFavorite(const kumori::Game& g) const { return m_favorites.value(g.id, g.favorite); }
+    Q_INVOKABLE void setFavorite(const kumori::Game& g, bool on);
+    int favoriteRevision() const { return m_favoriteRevision; }
+    Q_INVOKABLE void moreResults(); // the next ones, if there are any
     // The window is back in front after a while: the running games and the time left have moved on.
     Q_INVOKABLE void cameBack();
     Q_INVOKABLE kumori::Game bannerToEnd() const;
@@ -236,6 +252,7 @@ public:
     void useFixtures(const QString& state);
 
 signals:
+    void favoritesChanged();
     void signedInChanged();
     void startingChanged();
     void loadingChanged();
@@ -258,7 +275,12 @@ private:
     QCoro::Task<void> readPlan(QString token, int epoch);
     void setPlan(plan::State state, const std::optional<Membership>& m, bool failed = false);
     QCoro::Task<void> loadAll(QString token, int epoch);
-    QCoro::Task<void> searchNow(QString text, int run);
+    void searchAgain(std::chrono::milliseconds pause);
+    QCoro::Task<void> searchNow(QString text, int run, std::chrono::milliseconds pause);
+    QCoro::Task<void> moreNow(int run);
+    QCoro::Task<void> keepFavorite(Game g, bool on);
+    void markFavorite(const Game& g, bool on);
+    void sift(); // the library through its filters
     QCoro::Task<void> comeBack();
 
     void sameSignIn(int epoch) const;
@@ -267,7 +289,7 @@ private:
     void claimHistory(const QString& userId);
     void enter(); // into the account the tokens are for
     void setProblem(const QString& p);
-    void setLibrary(const QList<Game>& games);
+    void setLibrary(QList<Game> games);
     void showSessions();
     void arrange(); // the hero and Home's shelves, from the library, the rails and the sessions
     Game featured() const;
@@ -307,7 +329,14 @@ private:
     ShelfList m_home;
     GameList m_recentList{this};
     GameList m_banners{this};
-    GameList m_sorted, m_results;
+    GameList m_sorted, m_shown, m_results;
+    GameFilters m_libraryFilters, m_searchFilters;
+    QString m_searchText, m_searchNext;
+    int m_found = 0;
+    bool m_readingMore = false;
+    QHash<QString, bool> m_favorites; // changed here, which the catalogue can be slow to follow
+    int m_favoriteRevision = 0;
+    QString m_sort;
 
     QString m_searchState = QStringLiteral("idle");
     int m_searchRun = 0;

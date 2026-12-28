@@ -99,8 +99,12 @@ std::optional<Game> Game::from(const J& j)
     g.publisher = j["publisherName"].string();
     if (g.publisher.isEmpty()) g.publisher = j["developerName"].string();
     for (const auto& e : j["genres"].array()) {
-        if (const auto s = e.string(); !s.isEmpty()) g.genres << genreLabel(s);
+        const auto s = e.string();
+        if (s.isEmpty()) continue;
+        g.genres << genreLabel(s);
+        g.kinds << s.trimmed().toUpper().replace(u' ', u'_');
     }
+    g.favorite = j["library"]["favorited"].isTrue();
     // The marquee is a strip only 620 lines high for most games, which the image server enlarges to
     // whatever is asked for. The hero has the shape of a screen, and every game has one.
     g.hero = image(3840, {"HERO_IMAGE", "MARQUEE_HERO_IMAGE", "SCREENSHOTS", "KEY_ART", "FEATURE_IMAGE"});
@@ -120,6 +124,7 @@ std::optional<Game> Game::from(const J& j)
         out.url = v["storeUrl"].string();
         out.lastPlayed = isoDate(lib["lastPlayedDate"].string());
         out.selected = lib["selected"].isTrue();
+        out.status = v["gfn"]["status"].string();
         const auto status = lib["status"].string();
         out.owned = status == u"MANUAL" || status == u"PLATFORM_SYNC" || status == u"IN_LIBRARY";
         g.variants << out;

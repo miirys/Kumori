@@ -4,7 +4,7 @@ import Kumori
 
 // The choices for one row, on glass that runs out of the row's edge like a drop and back into it:
 // beside the panel the row is in, or under or over a row in Settings. It never lies on the row
-// itself, and closes with the choice.
+// itself, and closes with the choice. Where several can be chosen it stays for the next.
 FocusScope {
     id: pick
     property Item row               // where it opens
@@ -15,7 +15,10 @@ FocusScope {
     property real edge: -1          // of the panel it opens beside, if there is one
     readonly property bool aside: edge >= 0
     readonly property var value: read ? read() : null
-    readonly property int chosen: options.findIndex(o => o.value === value)
+    property bool several: false    // `value` is a list, and `write` turns one of them on or off
+    readonly property int chosen: options.findIndex(o => has(o.value))
+    function has(v) { return several ? value.includes(v) : v === value; }
+    readonly property bool pill: row instanceof Action // which has its words on the left, and round ends
     property int start: 0           // the one it opened on
     readonly property real each: 58
     property rect from: Qt.rect(0, 0, 0, 0)
@@ -54,7 +57,7 @@ FocusScope {
     function take(o) {
         if (done || o.can === false) return;
         write(o.value);
-        leave();
+        if (!several) leave();
     }
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
@@ -91,10 +94,10 @@ FocusScope {
 
     // The row it belongs to stays lit.
     Rectangle {
-        readonly property real inset: pick.aside ? 0 : 6
+        readonly property real inset: pick.aside || pick.pill ? 0 : 6
         x: pick.from.x + inset; y: pick.from.y + inset
         width: pick.from.width - 2 * inset; height: pick.from.height - 2 * inset
-        radius: pick.aside ? 32 : 18
+        radius: pick.pill ? height / 2 : pick.aside ? 32 : 18
         color: "#ffffff"
         opacity: (pick.aside ? 0.13 : 0.085) * Math.max(0, Math.min(1, out.value))
     }
@@ -125,7 +128,7 @@ FocusScope {
                 const level = pick.from.y + pick.from.height / 2 - 10 - pick.each / 2 - (pick.start * pick.each - list.first);
                 return Qt.rect(Math.round(pick.edge + gap), Math.round(Math.max(40, Math.min(pick.height - tall - 40, level))), wide, tall);
             }
-            return Qt.rect(Math.round(Math.max(Theme.medium, pick.from.x + pick.from.width - wide - 10)),
+            return Qt.rect(Math.round(pick.pill ? Math.min(pick.from.x, pick.width - wide - Theme.medium) : Math.max(Theme.medium, pick.from.x + pick.from.width - wide - 10)),
                 Math.round(down ? pick.from.y + pick.from.height + gap : pick.from.y - gap - tall), wide, tall);
         }
         x: pick.aside ? pick.edge : home.x - spare
@@ -138,7 +141,7 @@ FocusScope {
         function between(a, b, t) { return a + (b - a) * t; }
         // It starts just out of sight behind the edge.
         readonly property vector4d seed: pick.aside ? Qt.vector4d(-70, pick.from.y + pick.from.height / 2 - y - 28, 60, 56)
-            : Qt.vector4d(width - spare - 220, down ? -60 : height + 10, 220, 50)
+            : Qt.vector4d(pick.pill ? spare : width - spare - 220, down ? -60 : height + 10, pick.pill ? pick.from.width : 220, 50)
         readonly property vector4d shape: {
             const a = seed, bx = home.x - x, by = home.y - y;
             if (App.reduced) return Qt.vector4d(bx, by, home.width, home.height);
@@ -149,7 +152,7 @@ FocusScope {
         readonly property real neck: App.reduced ? 0 : Math.max(0, 4 * out.value * (1 - out.value))
         readonly property vector4d root: neck <= 0 ? Qt.vector4d(0, 0, 0, 0)
             : pick.aside ? Qt.vector4d(-60, seed.y - 6, 50 + 16 * neck, 68)
-            : down ? Qt.vector4d(seed.x, -60, 220, 50 + 16 * neck) : Qt.vector4d(seed.x, height + 10 - 16 * neck, 220, 60)
+            : down ? Qt.vector4d(seed.x, -60, seed.z, 50 + 16 * neck) : Qt.vector4d(seed.x, height + 10 - 16 * neck, seed.z, 60)
 
         Glass {
             anchors.fill: parent
@@ -241,14 +244,14 @@ FocusScope {
                                 required property int index
                                 readonly property var option: pick.options[index]
                                 readonly property bool can: option.can !== false
-                                readonly property bool checked: index === pick.chosen
+                                readonly property bool checked: pick.has(option.value)
                                 readonly property bool glides: true
                                 width: column.width
                                 height: pick.each
                                 enabled: can && !pick.done
                                 opacity: can ? 1 : 0.4
                                 label: option.text + (option.note ? ", " + option.note : "")
-                                Accessible.role: Accessible.RadioButton
+                                Accessible.role: pick.several ? Accessible.CheckBox : Accessible.RadioButton
                                 Accessible.checked: checked
                                 onClicked: pick.take(option)
                                 Icon { x: 18; anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 24; opacity: one.checked ? 1 : 0; scale: one.checked || App.reduced ? 1 : 0.6; Behavior on opacity { NumberAnimation { duration: 90 } } Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutBack } } }

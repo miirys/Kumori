@@ -47,6 +47,21 @@ QString Settings::storeShortName(const Game& g) const
     return v ? stores::shortLabel(v->store, g.publisher) : QString();
 }
 
+QUrl Settings::storePage(const Game& g) const
+{
+    const Variant* v = variantFor(g);
+    const QUrl url(v ? v->url : QString(), QUrl::StrictMode);
+    return url.scheme() == u"https" && !url.host().isEmpty() ? url : QUrl();
+}
+
+QString Settings::standing(const Game& g) const
+{
+    const Variant* v = variantFor(g);
+    if (v && v->status == u"PATCHING") return u"Being updated"_s;
+    if (v && v->status == u"SERVER_MAINTENANCE") return u"Down for maintenance"_s;
+    return {};
+}
+
 QString Settings::storeLine(const Game& g) const
 {
     const QString chosen = storeName(g);
