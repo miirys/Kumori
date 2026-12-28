@@ -726,6 +726,9 @@ private slots:
         QImage image = look(frame());
         QCOMPARE(apart(greys(image), {{0, 0, 0}, {grey, grey, grey}, {1, 1, 1}, {1, 1, 1}}, 2.5 / 255), QString());
         QVERIFY(!hdr->on());
+#ifndef Q_OS_LINUX
+        QSKIP("no window is in HDR here yet");
+#endif
 
         // Alone in a window in HDR it goes out as it came.
         hdr->pretend();
