@@ -37,9 +37,9 @@ class LinkActivity : Activity(), InputManager.InputDeviceListener {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var focused = true
     /** What [screen] was built for. Text sizes are fixed when it is built. */
-    private var builtFor = Triple(0f, 0f, 0)
+    private var builtFor = Triple(0f, 0f, 0f)
 
-    private fun scale() = resources.configuration.let { Triple(resources.displayMetrics.density, it.fontScale, minOf(it.screenHeightDp, it.screenWidthDp)) }
+    private fun scale() = resources.configuration.let { Triple(resources.displayMetrics.density, it.fontScale, LinkScreen.scale(it)) }
 
     /**
      * Held for everything that touches [pads]: the USB driver reads its pads on threads of their

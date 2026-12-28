@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.text.LineBreaker
 import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
@@ -38,6 +39,7 @@ class Words(context: Context, size: Float, color: Int, face: android.graphics.Ty
         typeface = face
         includeFontPadding = false
         maxLines = lines
+        if (lines > 1) breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
         ellipsize = TextUtils.TruncateAt.END
     }
 
@@ -84,6 +86,7 @@ class Step(context: Context) : TextView(context) {
 
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+        setTextColor(Look.primary)
         typeface = Look.bold
         includeFontPadding = false
         gravity = android.view.Gravity.CENTER
@@ -132,6 +135,8 @@ class Players(context: Context) : ViewGroup(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
     private var rowHeight = 0
+    /** Where the names begin. */
+    private var indent = 0
 
     init { setWillNotDraw(false); visibility = GONE }
 
@@ -142,7 +147,7 @@ class Players(context: Context) : ViewGroup(context) {
         ids = now; names = called
         removeAllViews(); rows.clear()
         for ((i, p) in pads.withIndex()) {
-            val row = Row(Words(context, 15f, Look.tertiary, Look.bold), Words(context, 15f, Look.secondary))
+            val row = Row(Words(context, 15f, Look.tertiary, Look.bold), Words(context, 15f, Look.secondary, lines = 2))
             row.number.say("${p.slot + 1}"); row.name.say(called[i])
             row.name.contentDescription = "Player ${p.slot + 1}, ${called[i]}"
             row.number.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -179,9 +184,10 @@ class Players(context: Context) : ViewGroup(context) {
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec)
         rowHeight = dpi(38f)
+        for (row in rows) row.number.measure(0, 0)
+        indent = dpi(32f) + (rows.maxOfOrNull { it.number.measuredWidth } ?: 0)
         for (row in rows) {
-            row.number.measure(0, 0)
-            row.name.measure(MeasureSpec.makeMeasureSpec(w - dpi(58f), MeasureSpec.AT_MOST), 0)
+            row.name.measure(MeasureSpec.makeMeasureSpec(w - indent - dpi(16f), MeasureSpec.AT_MOST), 0)
             rowHeight = max(rowHeight, row.name.measuredHeight + dpi(18f))
         }
         setMeasuredDimension(w, rowHeight * rows.size)
@@ -190,7 +196,7 @@ class Players(context: Context) : ViewGroup(context) {
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         for ((i, row) in rows.withIndex()) {
             fun put(v: View, x: Int) { val y = i * rowHeight + (rowHeight - v.measuredHeight) / 2; v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight) }
-            put(row.number, dpi(16f)); put(row.name, dpi(42f))
+            put(row.number, dpi(16f)); put(row.name, indent)
         }
         if (!top.moving && !foot.moving) land()
     }
@@ -289,12 +295,15 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
 
     // Layout.
 
+    private fun safeX(w: Int) = if (w < dpi(600f)) dpi(24f) else dpi(Look.SAFE_X)
+
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = MeasureSpec.getSize(wSpec); val h = MeasureSpec.getSize(hSpec)
         setMeasuredDimension(w, h)
         fun exact(v: View, a: Int, b: Int) = v.measure(MeasureSpec.makeMeasureSpec(a, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(b, MeasureSpec.EXACTLY))
-        val sx = dpi(Look.SAFE_X); val sy = dpi(Look.SAFE_Y)
+        val sx = safeX(w); val sy = dpi(Look.SAFE_Y)
         exact(ambient, w, h)
+        column.high = h > w
         name.measure(MeasureSpec.makeMeasureSpec(w - 2 * sx, MeasureSpec.AT_MOST), 0)
         quiet.measure(MeasureSpec.makeMeasureSpec(w - 2 * sx, MeasureSpec.AT_MOST), 0)
         val top = sy + name.measuredHeight + dpi(16f)
@@ -312,7 +321,7 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val w = r - l; val h = b - t
-        val sx = dpi(Look.SAFE_X); val sy = dpi(Look.SAFE_Y)
+        val sx = safeX(w); val sy = dpi(Look.SAFE_Y)
         fun put(v: View, x: Int, y: Int) = v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight)
         put(ambient, 0, 0)
         put(name, sx, sy)
@@ -542,20 +551,27 @@ class LinkScreen(context: Context) : ViewGroup(context), Choreographer.FrameCall
         /** The shorter side everything here is laid out for: a TV's. */
         private const val TV_HEIGHT = 540f
 
+        /** How much larger or smaller. A phone held upright has the height, and is read from close by. */
+        fun scale(c: Configuration): Float {
+            val scale = min(c.screenHeightDp, c.screenWidthDp) / TV_HEIGHT
+            return if (scale > 0.9f && scale < 1.1f || scale < 1 && c.screenHeightDp > c.screenWidthDp) 1f else scale.coerceIn(0.72f, 1.3f)
+        }
+
         /** [context], with everything smaller on a screen with less room than a TV, like a phone's. */
         fun fit(context: Context): Context {
             val c = context.resources.configuration
-            val scale = (min(c.screenHeightDp, c.screenWidthDp) / TV_HEIGHT).coerceIn(0.72f, 1.3f)
-            if (scale > 0.9f && scale < 1.1f) return context
+            val scale = scale(c)
+            if (scale == 1f) return context
             return context.createConfigurationContext(Configuration(c).apply { densityDpi = (c.densityDpi * scale).toInt() })
         }
     }
 }
 
-/** The words and rows, one under another, in the middle of the height there is. What moves up or down does so on a spring. */
+/** The words and rows, one under another, in the middle of the height there is, or right under the controller. What moves up or down does so on a spring. */
 @SuppressLint("ViewConstructor")
 private class Column(context: Context) : ViewGroup(context) {
     private val slides = HashMap<View, Spring>()
+    var high = false
 
     init { clipChildren = false }
 
@@ -575,7 +591,7 @@ private class Column(context: Context) : ViewGroup(context) {
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val seen = (0 until childCount).map(::getChildAt).filter { it.visibility != GONE }
-        var y = (b - t - seen.sumOf { it.measuredHeight } - seen.drop(1).sumOf(::gap)) / 2
+        var y = if (high) 0 else (b - t - seen.sumOf { it.measuredHeight } - seen.drop(1).sumOf(::gap)) / 2
         for ((i, v) in seen.withIndex()) {
             if (i > 0) y += gap(v)
             val slide = slides.getOrPut(v) { Spring(0f, 0.5f, 0.9f, near = 0.3f) }

@@ -55,7 +55,7 @@ class PadView(context: Context) : View(context) {
     )
 
     companion object {
-        private const val UX0 = -4f; private const val UY0 = -5f; private const val UW = 108f; private const val UH = 78f
+        private const val UX0 = -4f; private const val UY0 = -3f; private const val UW = 108f; private const val UH = 76f
         /** Its shape, wide by high. */
         const val ASPECT = UW / UH
 
@@ -92,10 +92,10 @@ class PadView(context: Context) : View(context) {
             lsx = 22.4f, lsy = 24.5f, rsx = 63.6f, rsy = 38.4f, dx = 36.4f, dy = 38.4f, fx = 77.6f, fy = 24.5f,
             viewX = 42.6f, viewY = 25f, homeX = 50f, homeY = 16f, touchpad = false,
             bumper = Path().apply {
-                moveTo(8.5f, 14f); cubicTo(9.5f, 6f, 14f, 3.2f, 20f, 2.8f); cubicTo(28f, 2.3f, 34.5f, 3.6f, 39.5f, 5.8f)
-                lineTo(40f, 14f); close()
+                moveTo(7.6f, 15f); cubicTo(9f, 7.6f, 13.4f, 4.4f, 20f, 3.8f); cubicTo(28f, 3.2f, 35f, 4.4f, 40.4f, 6.6f)
+                lineTo(41f, 14f); close()
             },
-            trigger = Path().apply { moveTo(11.5f, 8f); cubicTo(11f, 0f, 14.6f, -3.6f, 20.6f, -3.9f); cubicTo(27f, -4.2f, 29.6f, -1.6f, 30.2f, 3f); lineTo(30.6f, 8f); close() },
+            trigger = Path().apply { moveTo(9.6f, 10f); cubicTo(10f, 2.6f, 13.4f, -0.4f, 20f, -0.8f); cubicTo(27.6f, -1.2f, 31.6f, 0f, 32.8f, 3.6f); lineTo(33.4f, 10f); close() },
         )
 
         private val PLAYSTATION = Form(
@@ -113,10 +113,10 @@ class PadView(context: Context) : View(context) {
             lsx = 34f, lsy = 40.6f, rsx = 66f, rsy = 40.6f, dx = 19.6f, dy = 24.5f, fx = 80.4f, fy = 24.5f,
             viewX = 30.4f, viewY = 13.6f, homeX = 50f, homeY = 41f, touchpad = true,
             bumper = Path().apply {
-                moveTo(8.5f, 14f); cubicTo(9f, 6.4f, 13f, 3.4f, 19f, 3.2f); cubicTo(24.5f, 3f, 28f, 3.6f, 30.5f, 5f)
-                lineTo(31f, 14f); close()
+                moveTo(7.6f, 15f); cubicTo(8.6f, 7.8f, 12.6f, 4.6f, 18.6f, 4.2f); cubicTo(24.6f, 3.9f, 28.6f, 4.4f, 31.4f, 5.8f)
+                lineTo(32f, 14f); close()
             },
-            trigger = Path().apply { moveTo(11f, 8f); cubicTo(10.6f, 0f, 13.6f, -3.8f, 19f, -4f); cubicTo(24.6f, -4.2f, 27.4f, -1.6f, 27.8f, 3f); lineTo(28f, 8f); close() },
+            trigger = Path().apply { moveTo(9.4f, 10f); cubicTo(9.6f, 2.6f, 12.8f, -0.8f, 18.6f, -1f); cubicTo(25f, -1.2f, 28.2f, 0.2f, 28.8f, 3.6f); lineTo(29f, 10f); close() },
         )
     }
 
@@ -227,7 +227,7 @@ class PadView(context: Context) : View(context) {
         // Buttons and sticks are domes lit from above, one gradient each, moved to where it is needed.
         key = RadialGradient(-0.1f, -0.7f, 1.7f, intArrayOf(0xFF4B484B.toInt(), 0xFF29272A.toInt(), 0xFF171618.toInt()), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
         cap = RadialGradient(0f, -0.75f, 1.7f, intArrayOf(0xFF5A575A.toInt(), 0xFF312F32.toInt(), 0xFF151416.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-        shoulder = LinearGradient(0f, Y(-4f), 0f, Y(11f), 0xFF3B383B.toInt(), 0xFF141315.toInt(), Shader.TileMode.CLAMP)
+        shoulder = LinearGradient(0f, Y(-1f), 0f, Y(11f), 0xFF454245.toInt(), 0xFF141315.toInt(), Shader.TileMode.CLAMP)
         round = SweepGradient(0f, 0f, intArrayOf(0, 0, -1, 0, 0, -1, 0, 0), floatArrayOf(0f, 0.03f, 0.105f, 0.18f, 0.53f, 0.605f, 0.68f, 1f))
         lights.shader = round
         lights.strokeWidth = 0.55f * s
@@ -270,7 +270,7 @@ class PadView(context: Context) : View(context) {
                 moveTo(X(34.5f), Y(7f)); lineTo(X(65.5f), Y(7f)); lineTo(X(63.6f), Y(26f))
                 quadTo(X(63.2f), Y(29f), X(60f), Y(29f)); lineTo(X(40f), Y(29f)); quadTo(X(36.8f), Y(29f), X(36.4f), Y(26f)); close()
             }
-            p.color = 0x73000000; p.maskFilter = blur(0.7f); c.drawPath(pad, p); p.maskFilter = null
+            p.color = 0x73000000; p.maskFilter = blur(0.7f); c.drawPath(pad, p); p.maskFilter = null; p.color = -1
             p.shader = LinearGradient(0f, Y(7f), 0f, Y(29f), 0xFF383538.toInt(), 0xFF242225.toInt(), Shader.TileMode.CLAMP)
             c.drawPath(pad, p); p.shader = null
         }
@@ -286,7 +286,7 @@ class PadView(context: Context) : View(context) {
             // The far lip catches the light.
             p.color = 0x2EFFF4F0; p.maskFilter = blur(0.35f)
             c.drawCircle(X(u), Y(v) + 0.45f * s, WELL * s, p)
-            p.maskFilter = null
+            p.maskFilter = null; p.color = -1
             p.shader = LinearGradient(0f, Y(v - WELL), 0f, Y(v + WELL), 0xFF030303.toInt(), 0xFF131214.toInt(), Shader.TileMode.CLAMP)
             c.drawCircle(X(u), Y(v), WELL * s, p)
             p.shader = null
@@ -322,7 +322,7 @@ class PadView(context: Context) : View(context) {
         // Two lights at opposite corners of the edge, fading out along it.
         val a = shine.value * on
         if (a > 0.01f) {
-            place.setRotate(-128f + 360f * run.value - turnY * 14f)
+            place.setRotate(-176f + 360f * run.value - turnY * 14f)
             place.postScale(1f, 0.62f)
             place.postTranslate(X(50f), Y(36f))
             round?.setLocalMatrix(place)
@@ -358,7 +358,7 @@ class PadView(context: Context) : View(context) {
         fill.shader = null
         if (v > 0f) {
             fill.color = lit
-            c.clipRect(0f, Y(4.5f - 9f * v), width.toFloat(), height.toFloat())
+            c.clipRect(0f, Y(5f - 6.4f * v), width.toFloat(), height.toFloat())
             c.drawPath(path, fill)
         }
         c.restore()
