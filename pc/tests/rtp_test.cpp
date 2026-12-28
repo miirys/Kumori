@@ -101,6 +101,26 @@ private slots:
         QCOMPARE(e.take().late, 0);
     }
 
+    // The graph moves on by itself, keeps a pause in all of the time it took, and forgets.
+    void tracesSteps()
+    {
+        Trace t;
+        auto now = Trace::Clock::time_point(1h);
+        const auto last = [&](int back) { return t.bars()[std::size_t(Trace::Bars - 1 - back)]; };
+        for (int i = 0; i < 100; ++i) t.step(now += 10ms, 10);
+        QCOMPARE(t.longest(), 10.0);
+        QCOMPARE(last(6), 0.f);
+        t.step(now += 600ms, 600);
+        QCOMPARE(last(0), 600.f);
+        QCOMPARE(last(2), 600.f);
+        QCOMPARE(last(4), 10.f);
+        t.advance(now += 1s);
+        QCOMPARE(last(0), 0.f);
+        QCOMPARE(t.longest(), 600.0);
+        t.advance(now += 1min);
+        QCOMPARE(t.longest(), 0.0);
+    }
+
     // A packet that comes after the report on its neighbours must not make them read as lost.
     void lateArrivals()
     {

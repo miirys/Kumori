@@ -36,6 +36,7 @@ class Player : public QObject {
     Q_PROPERTY(kumori::StreamStats stats READ stats NOTIFY statsChanged)
     Q_PROPERTY(QString modeText READ modeText NOTIFY statsChanged)
     Q_PROPERTY(QString rig READ rig NOTIFY statsChanged)
+    Q_PROPERTY(QString region READ region NOTIFY statsChanged) // where that is, if it was asked for from here
     Q_PROPERTY(QString shortfall READ shortfall NOTIFY shortfallChanged)
     Q_PROPERTY(double idleLeft READ idleLeft NOTIFY idleChanged)
     // Seconds without input before the session ends, or -1 with the timer off.
@@ -81,6 +82,7 @@ public:
     StreamStats stats() const { return m_stats; }
     QString modeText() const;
     QString rig() const;
+    QString region() const;
     QString shortfall() const { return m_shortfallWords; }
     double idleLeft() const { return m_idleLeft; }
     double idleIn() const { return m_idle.on() ? m_idle.left(m_clock.elapsed() / 1000.0) : -1; }
@@ -237,6 +239,7 @@ private:
     void setRefresh(double hz);
 
     Route m_route = Route::Web;
+    QString m_place; // the region that gave the rig
     Mode m_asked;
     int m_mbps = 0;
     bool m_reflex = true;

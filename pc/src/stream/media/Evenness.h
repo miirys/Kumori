@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <optional>
 #include <utility>
@@ -40,17 +41,21 @@ public:
     };
 
     double usualMs() const { return m_usual > 0 ? m_usual : m_step; }
+    double askedMs() const { return m_step; }
     void setFps(double fps) { m_step = fps > 0 ? 1000 / fps : 0; }
-    void picture(Clock::time_point now)
+    // Gives the step to this one in milliseconds, or 0 where there was none before it.
+    double picture(Clock::time_point now)
     {
+        double ms = 0;
         if (m_last) {
-            const double ms = std::chrono::duration<double, std::milli>(now - *m_last).count();
+            ms = std::chrono::duration<double, std::milli>(now - *m_last).count();
             m_report.longestMs = std::max(m_report.longestMs, ms);
             // A game can run slower than was asked for and still be even.
             if (m_step > 0 && ms >= std::max(m_step, m_usual) * 1.5) ++m_report.late;
             m_usual = m_usual > 0 ? m_usual * 0.95 + std::min(ms, m_usual * 2) * 0.05 : ms;
         }
         m_last = now;
+        return ms;
     }
     // What has happened since this was last asked.
     Report take() { return std::exchange(m_report, {}); }
@@ -67,6 +72,37 @@ private:
     double m_step = 0, m_usual = 0;
     std::optional<Clock::time_point> m_last;
     Report m_report;
+};
+
+// The longest step in each quarter of a second, over the last twelve seconds.
+class Trace {
+public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr int Bars = 48;
+    static constexpr std::chrono::milliseconds Span{250};
+
+    void step(Clock::time_point now, double ms)
+    {
+        advance(now);
+        // A long one was going on in all of the time it took.
+        const int over = std::min(Bars - 1, int(ms / double(Span.count())));
+        for (int i = 0; i <= over; ++i) m_bars[std::size_t(Bars - 1 - i)] = std::max(m_bars[std::size_t(Bars - 1 - i)], float(ms));
+    }
+    void advance(Clock::time_point now)
+    {
+        if (now - m_from >= Span * Bars) m_bars = {}, m_from = now;
+        for (; now - m_from >= Span; m_from += Span) {
+            std::ranges::rotate(m_bars, m_bars.begin() + 1);
+            m_bars.back() = 0;
+        }
+    }
+    // The oldest first, 0 where nothing was drawn.
+    const std::array<float, Bars>& bars() const { return m_bars; }
+    double longest() const { return *std::ranges::max_element(m_bars); }
+
+private:
+    std::array<float, Bars> m_bars{};
+    Clock::time_point m_from{};
 };
 
 } // namespace kumori

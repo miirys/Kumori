@@ -29,6 +29,10 @@ struct StreamStats {
     Q_PROPERTY(double decodeMs MEMBER decodeMs)
     Q_PROPERTY(double mbps MEMBER mbps)
     Q_PROPERTY(double lossPct MEMBER lossPct)
+    Q_PROPERTY(double ageMs MEMBER ageMs)
+    Q_PROPERTY(double longestMs MEMBER longestMs)
+    Q_PROPERTY(int bits MEMBER bits)
+    Q_PROPERTY(bool hdr MEMBER hdr)
     Q_PROPERTY(qlonglong dropped MEMBER framesDropped)
     Q_PROPERTY(qlonglong lost MEMBER packetsLost)
     Q_PROPERTY(qlonglong received MEMBER packetsReceived)
@@ -41,6 +45,10 @@ public:
     // Negative while unknown.
     double fps = -1, shownFps = -1, decodedFps = -1, refreshHz = -1;
     double rttMs = -1, jitterMs = -1, decodeMs = -1, mbps = -1, lossPct = -1;
+    double ageMs = -1;     // from a picture's first packet to its drawing
+    double longestMs = -1; // that a picture took to follow the one before, over the last seconds
+    int bits = 0;          // of a colour in the pictures, 0 while unknown
+    bool hdr = false;      // the pictures are in it
     qint64 framesDecoded = 0, framesShown = 0, framesDropped = 0;
     qint64 packetsReceived = 0, packetsLost = 0;
     qint64 framesWaited = 0; // that stood still for a packet to be sent again
