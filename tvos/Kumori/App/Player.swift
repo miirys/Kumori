@@ -48,7 +48,17 @@ final class Player: ObservableObject {
     @Published private(set) var belowTarget: BelowTargetReason?
     /// Seconds until the idle timer ends the session, while its warning is up.
     @Published private(set) var idleLeft: Double?
+    /// What the running game takes of the DLSS settings, a line each.
+    @Published private(set) var dlss: [DlssLine] = []
+    /// What this launch asked for. Nothing for a session picked up from elsewhere, which keeps
+    /// what it was started with.
+    private var dlssAsked = DlssOverrides()
+    private var dlssState: DlssState?
     private var health = FrameHealth()
+    private var way = RouteHealth()
+    private var waySaid = false
+    /// When a controller was last used, on the system's uptime clock.
+    private var touchedAt: Double = 0
     private var idle: IdleClock?
     private var idleTicker: Timer?
     private var tally = StreamTally()
@@ -210,7 +220,8 @@ final class Player: ObservableObject {
 
     /// Someone used a controller or Kumori's menu: the idle timer starts again.
     func touched() {
-        idle?.touched(at: ProcessInfo.processInfo.systemUptime)
+        touchedAt = ProcessInfo.processInfo.systemUptime
+        idle?.touched(at: touchedAt)
         if idleLeft != nil { idleLeft = nil }
     }
 
@@ -460,6 +471,8 @@ final class Player: ObservableObject {
         framesShown = 0
         game = g
         stats = StreamStats()
+        dlssState = nil
+        dlss = []
         menuOpen = false
         notice = nil
         sizeChecks = 0
@@ -473,6 +486,7 @@ final class Player: ObservableObject {
                 let s = try await obtain(cm)
                 if Task.isCancelled { return }
                 session = s
+                noteDlss()
                 sessionSince = Self.since(s.id, fresh: lastResume == nil)
                 if let a = asked { Self.remember(s.id, route: route, mode: a) }
                 // The stream screen waits for the one before it to finish leaving, and a rig
@@ -503,6 +517,11 @@ final class Player: ObservableObject {
                 end(error.localizedDescription, error: true, fallback: e.map { !$0.gone || otherWayFrom?.fresh == true } ?? false)
             }
         }
+    }
+
+    private func noteDlss() {
+        let lines = DlssLine.lines(asked: dlssAsked, granted: session?.dlss ?? DlssGrant(), state: dlssState)
+        if dlss != lines { dlss = lines }
     }
 
     // MARK: What each session was started with
@@ -567,6 +586,8 @@ final class Player: ObservableObject {
         nativeWay = nil
         otherWayFrom = nil
         claimed = false
+        waySaid = false
+        way = RouteHealth()
         lastLive = nil
         playingSince = nil
         endMark = nil
@@ -592,6 +613,9 @@ final class Player: ObservableObject {
             ask.accountLinked = v?.owned ?? true
             // The safe retry asks for nothing the rig could fail to apply.
             ask.dlss = safeAttempt ? DlssOverrides() : settings.dlss
+            dlssAsked = ask.dlss
+            ask.finerHud = !safeAttempt && settings.finerHud
+            ask.reflex = settings.reflex
             ask.saveSettings = settings.saveGameSettings
             askedHeight = t.height
             var s: CloudSession?
@@ -710,6 +734,11 @@ final class Player: ObservableObject {
     /// Takes over a session running elsewhere (or left running here). `failed` is the mode it
     /// was just asked for without a picture coming up, when this is the next way to try.
     func resume(_ a: ActiveSession, game g: Game?, insteadOf failed: (width: Int, height: Int, fps: Int)? = nil) {
+        if session?.id != a.sessionId {
+            // What it was asked for when it began isn't known any more.
+            dlssAsked = DlssOverrides()
+            way = RouteHealth()
+        }
         lastResume = a
         nativeWay = nil
         otherWayFrom = nil
@@ -786,6 +815,8 @@ final class Player: ObservableObject {
         ask.route = route
         ask.saveSettings = settings.saveGameSettings
         ask.audioChannels = nativeAudio
+        ask.finerHud = !safeAttempt && settings.finerHud
+        ask.reflex = settings.reflex
         asked = (ask.width, ask.height, ask.fps)
         claimed = true
         return ask
@@ -959,7 +990,7 @@ final class Player: ObservableObject {
             // could take: the rig paces its frames to the refresh we report, and 7a1adc8
             // reported 120 Hz to a 60 Hz output.
             audioChannelCount: nativeAudio, displayFPS: Self.displayRate(for: fps), muted: muted,
-            way: nativeWay ?? .preferred
+            way: nativeWay ?? .preferred, finerHud: s.finerHud
         )
         screen.reset()
         screen.refreshNanos = UInt64(1_000_000_000 / Self.displayRate(for: fps))
@@ -995,6 +1026,11 @@ final class Player: ObservableObject {
         }
         n.onTimeLeft = { [weak self, weak n] left in
             if let self, let n, self.native === n { self.sessionEnds(in: left) }
+        }
+        n.onDlssState = { [weak self, weak n] state in
+            guard let self, let n, self.native === n else { return }
+            self.dlssState = state
+            self.noteDlss()
         }
         n.onRumble = { [weak self, weak n] slot, low, high, seconds in
             if let self, let n, self.native === n { self.pads.rumble(slot: slot, low: low, high: high, seconds: seconds) }
@@ -1073,6 +1109,7 @@ final class Player: ObservableObject {
         tally = StreamTally()
         lastTallyAt = nil
         health.reset()
+        way.begin(now: ProcessInfo.processInfo.systemUptime)
         belowTarget = nil
         lowNoticeShown = false
         StreamHistory.shared.clearSamples()
@@ -1105,7 +1142,10 @@ final class Player: ObservableObject {
         }
         if let shown = s.shownFps { s.fps = shown }
         stats = s
-        if phase == .live { judge(s, now: now) }
+        if phase == .live {
+            judge(s, now: now)
+            if judgeWay(s, now: now) { return }
+        }
         if s.packetsReceived > 0 { trace?.once(.firstPackets, TraceFields(codec: s.codec)) }
         if s.framesDecoded > 0 {
             trace?.once(.firstDecoded, TraceFields(width: s.width, height: s.height, codec: s.codec))
@@ -1227,6 +1267,33 @@ final class Player: ObservableObject {
         guard let s = session, s.ready, let phase, !isEnded(phase) else { return }
         pendingNote = nil
         reconnect(s, rate > 0 ? "Reconnecting at \(rate) Mbps" : "Reconnecting", mode: asked)
+    }
+
+    /// Makes the stream again as it is, on the same rig.
+    func renew() {
+        guard phase == .live, let s = session, s.ready else { return }
+        menuOpen = false
+        pendingNote = nil
+        reconnect(s, "Reconnecting", mode: asked)
+    }
+
+    /// Takes another way to the rig when this one keeps losing packets: by itself while nobody
+    /// plays yet, and only with a word about it once a game has gone on for a while. True when
+    /// the stream is being made again.
+    private func judgeWay(_ s: StreamStats, now: Double) -> Bool {
+        guard native != nil, session?.ready == true, way.update(now: now, heldUp: s.packetsHeldUp) else { return false }
+        if !menuOpen, way.free(now: now, touched: touchedAt) {
+            way.take(now: now)
+            Self.log.notice("packets keep getting lost, taking another way before anyone plays")
+            renew()
+            return true
+        }
+        let playedFor = playingSince.map { Date().timeIntervalSince($0) } ?? 0
+        if !waySaid, playedFor >= RouteHealth.quietSeconds, notice == nil {
+            waySaid = true
+            notice = "High packet loss. Try Reconnect in the menu"
+        }
+        return false
     }
 
     /// Changes the resolution. With a game running, the stream reconnects to the same rig at
@@ -1654,7 +1721,7 @@ private final class BackgroundGrant {
 extension Player {
     func applyFixture(phase: Phase?, game: Game?, stats: StreamStats = StreamStats(),
                       menuOpen: Bool = false, notice: String? = nil, liveFor: TimeInterval? = nil,
-                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil,
+                      lastStats: StreamStats? = nil, lastInput: InputStats? = nil, sampleDlss: [DlssLine] = [],
                       resumed: ActiveSession? = nil, idleLeft: Double? = nil) {
         self.lastStats = lastStats
         self.lastInput = lastInput
@@ -1668,6 +1735,7 @@ extension Player {
         self.idleLeft = idleLeft
         sessionSince = liveSince
         sampleGpu = "4080h / L40S"
+        dlss = sampleDlss
         filters.edit { $0 = FilterBook() }
     }
 }

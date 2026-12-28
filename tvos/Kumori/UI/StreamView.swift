@@ -327,7 +327,7 @@ struct StreamOverlay: View {
             }
             if player.phase == .live {
                 if settings.showStats, !player.menuOpen || player.showsStats {
-                    StreamStatsPanel().transition(reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                    StreamStatsPanel().transition(StreamStatsPanel.arrival(low: settings.statsCorner.low, large: settings.statsDetailed, reduced: reduced))
                 }
                 // Held at the bottom by a stack around them, so each is only as tall as itself
                 // and slides in by its own height. Framed to the screen, they came in from a
@@ -355,7 +355,6 @@ struct StreamOverlay: View {
         .animation(reduced ? TVMotion.reducedFade : .easeInOut(duration: 0.25), value: player.phase)
         .animation(TVMotion.panel(reduced: reduced), value: player.notice)
         .animation(TVMotion.panel(reduced: reduced), value: settings.showStats)
-        .animation(TVMotion.panel(reduced: reduced), value: settings.statsDetailed)
         .animation(TVMotion.panel(reduced: reduced), value: player.idleLeft == nil)
         .animation(TVMotion.panel(reduced: reduced), value: player.belowTarget)
     }

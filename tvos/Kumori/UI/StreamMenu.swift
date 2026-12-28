@@ -271,6 +271,10 @@ struct StreamMenu: View {
             .buttonStyle(StreamRowStyle())
             .focused($focus, equals: "menu-refresh")
             .accessibilityIdentifier("menu-refresh")
+        Button { player.renew() } label: { StreamRowLabel(title: "Reconnect", icon: "arrow.triangle.2.circlepath") }
+            .buttonStyle(StreamRowStyle())
+            .focused($focus, equals: "menu-reconnect")
+            .accessibilityIdentifier("menu-reconnect")
     }
 
     // MARK: Stream
@@ -312,6 +316,8 @@ struct StreamMenu: View {
         }
         .padding(.top, 14)
         StreamHeading(text: "From the next launch")
+        toggle("HUD Sharpness", settings.finerHud, "menu-hud") { settings.finerHud.toggle() }
+        toggle("NVIDIA Reflex", settings.reflex, "menu-reflex") { settings.reflex.toggle() }
         toggle("Save Game Settings", settings.saveGameSettings, "menu-save") { settings.saveGameSettings.toggle() }
     }
 

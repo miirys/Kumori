@@ -91,3 +91,39 @@ final class StreamSafetyTests: XCTestCase {
         XCTAssertEqual(t.lowSeconds, 1)
     }
 }
+
+final class RouteHealthTests: XCTestCase {
+    func testABurstIsNotABadWay() {
+        var h = RouteHealth()
+        h.begin(now: 0)
+        XCTAssertFalse(h.update(now: 1, heldUp: 400))
+        XCTAssertFalse(h.update(now: 2, heldUp: 400))
+    }
+
+    func testSteadyLossIs() {
+        var h = RouteHealth()
+        h.begin(now: 0)
+        for t in 1...5 { XCTAssertFalse(h.update(now: Double(t) * 8, heldUp: t)) }
+        XCTAssertTrue(h.update(now: 48, heldUp: 6))
+        XCTAssertFalse(h.update(now: 120, heldUp: 6), "A minute later it is forgotten")
+    }
+
+    func testAnotherWayOnlyBeforeAnyonePlays() {
+        var h = RouteHealth()
+        h.begin(now: 100)
+        XCTAssertFalse(h.free(now: 102, touched: 0), "Not at once")
+        XCTAssertTrue(h.free(now: 110, touched: 0))
+        XCTAssertFalse(h.free(now: 110, touched: 107), "Someone plays")
+        XCTAssertFalse(h.free(now: 200, touched: 0), "The game has loaded by now")
+        h.take(now: 110)
+        h.begin(now: 112)
+        XCTAssertFalse(h.free(now: 120, touched: 0), "Not again so soon")
+        h.begin(now: 500)
+        XCTAssertTrue(h.free(now: 510, touched: 0))
+        h.take(now: 510)
+        h.begin(now: 900)
+        XCTAssertFalse(h.free(now: 910, touched: 0), "Twice is enough")
+    }
+
+    func testNothingIsSaidForTenMinutes() { XCTAssertEqual(RouteHealth.quietSeconds, 600) }
+}
