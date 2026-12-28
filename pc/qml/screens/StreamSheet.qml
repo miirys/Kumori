@@ -6,6 +6,7 @@ FocusScope {
     id: sheet
     signal closed()
     readonly property alias behind: behind
+    readonly property string plan: App.model.plan + App.model.tier
     Component.onCompleted: { Nav.push(sheet); swell.open = true; App.enter(sheet); }
     Component.onDestruction: Nav.pop(sheet)
     function leave() { swell.open = false; }
@@ -32,13 +33,13 @@ FocusScope {
             Words { text: "Stream Settings"; size: Theme.heading; weight: Font.Bold }
             Choice {
                 title: "Resolution"
-                options: [720, 1080, 1440, 2160].map(n => ({ value: n, text: n === 2160 ? "4K" : n + "p", can: App.player.modeAllowed(n, 60) }))
+                options: [720, 1080, 1440, 2160].map(n => ({ value: n, text: n === 2160 ? "4K" : n + "p", can: (sheet.plan, App.player.modeAllowed(n, 60)) }))
                 value: App.settings.lines
                 onPicked: v => { App.settings.lines = v; App.settings.fps = App.player.rateFor(v, App.settings.fps); }
             }
             Choice {
                 title: "Frame Rate"
-                options: Name.rates.toReversed().map(n => ({ value: n, text: n + " fps", can: App.player.modeAllowed(App.settings.lines, n) }))
+                options: Name.rates.slice().reverse().map(n => ({ value: n, text: n + " fps", can: (sheet.plan, App.player.modeAllowed(App.settings.lines, n)) }))
                 value: App.settings.fps
                 onPicked: v => App.settings.fps = v
             }

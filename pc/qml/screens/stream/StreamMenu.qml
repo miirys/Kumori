@@ -364,7 +364,7 @@ FocusScope {
                 onClicked: menu.choose(title, Name.options(Name.upscaling), () => menu.s.upscaling, v => menu.s.upscaling = v)
             }
             Note { text: "From the Next Launch" }
-            Line { title: "HUD Sharpness"; toggles: true; on: menu.s.hudSharpness; onClicked: menu.s.hudSharpness = !menu.s.hudSharpness }
+            Line { title: "HUD Sharpness"; enabled: { App.model.plan; App.model.tier; return App.player.finerHudAllowed(); } detail: enabled ? "" : (App.model.plan, App.player.lockedNote()); toggles: true; on: enabled && menu.s.hudSharpness; onClicked: menu.s.hudSharpness = !menu.s.hudSharpness }
             Line { title: "NVIDIA Reflex"; toggles: true; on: menu.s.reflex; onClicked: menu.s.reflex = !menu.s.reflex }
         }
     }

@@ -10,6 +10,7 @@
 #include "pads/Pads.h"
 #include "ui/Awake.h"
 #include "ui/HdrWindow.h"
+#include "ui/Notice.h"
 #include "ui/Spring.h"
 
 #include <QElapsedTimer>
@@ -192,6 +193,7 @@ private:
     bool m_rushing = false, m_moving = false;
     QElapsedTimer m_moved;
     QTimer m_slowed, m_still;
+    Notice m_notice;
     QString m_startPage, m_windowed;
     bool m_scrolls = false; // what is watched is a scroll
     // Coming back from another window or desktop.

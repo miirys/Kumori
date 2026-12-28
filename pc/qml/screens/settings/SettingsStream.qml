@@ -6,6 +6,7 @@ PanePage {
     title: "Stream"
     readonly property var s: App.settings
     readonly property var rates: [0, 15, 20, 30, 40, 50, 60, 75, 85, 100] // Mbps, 0 is automatic
+    readonly property string plan: App.model.plan + App.model.tier // what the plan allows is asked again with it
     function allowed(lines, fps) { return App.player.modeAllowed(lines, fps); }
 
     readonly property bool saved: s.streamMode.startsWith("saved/")
@@ -20,7 +21,7 @@ PanePage {
         Entry {
             title: "Mode"; value: Name.mode(page.s.streamMode); picks: true
             onClicked: page.host.choose(title, Name.modes.order.map(m => ({ value: m, text: Name.modes[m], note: page.about(App.player.streamFor(m)) }))
-                .concat(page.s.streamProfiles.map(n => ({ value: "saved/" + n, text: n })), page.s.streamMode === "" || page.s.hasCustom() ? [{ value: "", text: "Custom" }] : []),
+                .concat(page.s.streamProfiles.map(n => { const v = page.s.profile(n), can = page.allowed(v.lines, v.fps); return { value: "saved/" + n, text: n, can: can, note: can ? "" : App.player.lockedNote() }; }), page.s.streamMode === "" || page.s.hasCustom() ? [{ value: "", text: "Custom" }] : []),
                 () => page.s.streamMode, v => page.use(v))
         }
         Fold { open: page.s.streamMode === ""; Entry { title: "Save as Profile\u2026"; onClicked: page.host.ask("ProfileSheet.qml") } }
@@ -33,6 +34,7 @@ PanePage {
         title: "Picture"
         Entry {
             title: "Resolution"; value: Name.lines(page.s.lines); picks: true
+            detail: App.player.heldTo === "" ? "" : App.model.plan === "known" ? "Your plan plays this in " + App.player.heldTo : "Games start in " + App.player.heldTo + " until your membership is known"
             onClicked: page.host.choose(title, [2160, 1440, 1080, 720].map(n => ({ value: n, text: Name.lines(n), can: page.allowed(n, 60), note: App.player.modeNote(n, 60) })),
                 () => page.s.lines, v => { page.s.lines = v; page.s.fps = App.player.rateFor(v, page.s.fps); })
         }
@@ -45,11 +47,17 @@ PanePage {
             title: "Upscaling"; value: Name.upscaling[page.s.upscaling]; picks: true
             onClicked: page.host.choose(title, Name.options(Name.upscaling), () => page.s.upscaling, v => page.s.upscaling = v)
         }
-        Entry { title: "HUD Sharpness"; detail: "Clearer menus and text in games, with Ultimate"; toggles: true; on: page.s.hudSharpness; onClicked: page.s.hudSharpness = !page.s.hudSharpness }
         Entry {
+            readonly property bool can: { page.plan; return App.player.finerHudAllowed(); }
+            title: "HUD Sharpness"; toggles: true; on: can && page.s.hudSharpness; enabled: can
+            detail: can ? "Clearer menus and text in games, with Ultimate" : (page.plan, App.player.lockedNote())
+            onClicked: page.s.hudSharpness = !page.s.hudSharpness
+        }
+        Entry {
+            readonly property bool can: { page.plan; return App.player.hdrAllowed(); }
             visible: App.offersHdr
-            title: "HDR"; toggles: true; on: page.s.hdr
-            detail: !App.player.hdrAllowed() ? "Not in your plan" : !App.showsHdr ? "Turn on HDR for this display in your system settings" : page.s.codec !== "auto" && page.s.codec !== "hevc" ? "Needs the Automatic or HEVC video codec" : ""
+            title: "HDR"; toggles: true; on: can && page.s.hdr; enabled: can
+            detail: !can ? (page.plan, App.player.lockedNote()) : !App.showsHdr ? "Turn on HDR for this display in your system settings" : page.s.codec !== "auto" && page.s.codec !== "hevc" ? "Needs the Automatic or HEVC video codec" : ""
             onClicked: page.s.hdr = !page.s.hdr
         }
     }

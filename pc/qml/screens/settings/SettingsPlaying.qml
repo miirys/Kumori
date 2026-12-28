@@ -5,6 +5,7 @@ PanePage {
     id: page
     title: "While Playing"
     readonly property var s: App.settings
+    readonly property bool keeps: { App.model.plan; App.model.tier; return App.player.keepingAllowed(); }
 
     Group {
         title: "Screen"
@@ -20,10 +21,10 @@ PanePage {
     }
     Group {
         title: "Session"
-        Entry { title: "Save Game Settings"; detail: "Graphics changes you make in a game are there next time"; toggles: true; on: page.s.saveGameSettings; onClicked: page.s.saveGameSettings = !page.s.saveGameSettings }
+        Entry { title: "Save Game Settings"; enabled: page.keeps; detail: enabled ? "Graphics changes you make in a game are there next time" : (App.model.plan, App.player.lockedNote()); toggles: true; on: enabled && page.s.saveGameSettings; onClicked: page.s.saveGameSettings = !page.s.saveGameSettings }
         Entry {
             title: "End Idle Sessions"; detail: "Ends a game you have left alone, to save playtime"; value: page.s.idleMinutes > 0 ? "After " + Name.minutes(page.s.idleMinutes) : "Off"; picks: true
-            onClicked: page.host.choose(title, [0, 15, 30, 60].map(n => ({ value: n, text: Name.minutes(n), note: n === 30 ? "Default" : "" })), () => page.s.idleMinutes, v => page.s.idleMinutes = v)
+            onClicked: page.host.choose(title, [0, 5, 15, 30, 60].map(n => ({ value: n, text: Name.minutes(n), note: n === 30 ? "Default" : "" })), () => page.s.idleMinutes, v => page.s.idleMinutes = v)
         }
     }
 }

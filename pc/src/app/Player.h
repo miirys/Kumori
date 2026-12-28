@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/AdBreak.h"
 #include "app/AppModel.h"
 #include "app/StreamHealth.h"
 #include "pads/Pads.h"
@@ -27,10 +28,15 @@ class Player : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY phaseChanged)
     Q_PROPERTY(int queue READ queue NOTIFY phaseChanged)
     Q_PROPERTY(int setupMs READ setupMs NOTIFY phaseChanged)
+    Q_PROPERTY(kumori::AdBreak* ads READ ads CONSTANT) // the ads in a free plan's queue
     Q_PROPERTY(bool failed READ failed NOTIFY phaseChanged)
     Q_PROPERTY(bool holdsSession READ holdsSession NOTIFY phaseChanged)
     Q_PROPERTY(bool takenOver READ takenOver NOTIFY phaseChanged)
     Q_PROPERTY(bool offersSafeMode READ offersSafeMode NOTIFY phaseChanged)
+    // It ended because the account has no membership, not even the free one, which NVIDIA's website has.
+    Q_PROPERTY(bool needsMembership READ needsMembership NOTIFY phaseChanged)
+    // What the plan makes of the picture in Settings: "1080p at 60 fps", or nothing when it has it.
+    Q_PROPERTY(QString heldTo READ heldTo NOTIFY planChanged)
     Q_PROPERTY(bool resuming READ resuming NOTIFY phaseChanged)
     Q_PROPERTY(kumori::Game game READ game NOTIFY gameChanged)
     Q_PROPERTY(kumori::StreamStats stats READ stats NOTIFY statsChanged)
@@ -71,10 +77,13 @@ public:
     int queue() const { return m_queue; }
     // How long the service says a rig takes to set up: 0 when it does not say, and -1 while no rig is.
     int setupMs() const { return m_setupMs; }
+    AdBreak* ads() const { return m_ads; }
     bool failed() const { return m_failed; }
     bool holdsSession() const { return m_session.valid() || m_resumed; }
     // Another device has the game that was on here.
     bool takenOver() const { return m_takenOver; }
+    bool needsMembership() const { return m_phase == Phase::Ended && m_failed && m_notEntitled && m_app->plan() == plan::State::None; }
+    QString heldTo() const;
     bool resuming() const { return m_resumed.has_value(); }
     bool offersSafeMode() const;
     Game game() const { return m_game; }
@@ -132,8 +141,15 @@ public:
     Q_INVOKABLE bool modeAllowed(int lines, int fps) const;
     Q_INVOKABLE QString modeNote(int lines, int fps) const;
     Q_INVOKABLE bool hdrAllowed() const;
-    // The highest rate a size can have, up to this one.
     Q_INVOKABLE bool framesAllowed(const QString& frames) const;
+    Q_INVOKABLE bool scalingAllowed() const { return plan::scaling(m_app->membership()); }
+    Q_INVOKABLE bool raysAllowed() const { return plan::rays(m_app->membership()); }
+    Q_INVOKABLE bool framingAllowed() const { return plan::framing(m_app->membership()); }
+    Q_INVOKABLE bool finerHudAllowed() const { return plan::finerHud(m_app->membership()); }
+    Q_INVOKABLE bool keepingAllowed() const { return plan::keepsSettings(m_app->membership()); }
+    // Why something is locked: "Not in your plan", or that the plan isn't known.
+    Q_INVOKABLE QString lockedNote() const;
+    // The highest rate a size can have, up to this one.
     Q_INVOKABLE int rateFor(int lines, int fps) const;
     // All that a mode sets: balanced, cinematic, competitive or saver.
     Q_INVOKABLE QVariantMap streamFor(const QString& mode) const;
@@ -149,6 +165,7 @@ public:
 
 signals:
     void phaseChanged();
+    void planChanged();
     void gameChanged();
     void statsChanged();
     void shortfallChanged();
@@ -158,6 +175,7 @@ signals:
     void notice(const QString& text);
     void linkChanged();
     void quitReady();
+    void queueOver(); // there is a rig after waiting for one
 
 private:
     using Obtain = std::function<QCoro::Task<CloudSession>(std::shared_ptr<Cloudmatch>, int run)>;
@@ -167,6 +185,7 @@ private:
     void touched();
 
     Mode chosen() const;
+    DlssOverrides dlssInPlan() const { return plan::fit(m_app->membership(), m_settings->dlss()); }
     Mode target();
     void start(const Game& g);
     // `instead` is the mode it was just asked for without a picture, when this is the next way to try.
@@ -179,6 +198,8 @@ private:
     QCoro::Task<CloudSession> obtainFresh(std::shared_ptr<Cloudmatch> cm, int run, Game g);
     QCoro::Task<CloudSession> tryLadder(std::shared_ptr<Cloudmatch> cm, int run, LaunchRequest base, QList<Mode> modes);
     QCoro::Task<CloudSession> waitForSeat(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s);
+    void followAds(const std::shared_ptr<Cloudmatch>& cm, int run, const CloudSession& s);
+    QCoro::Task<void> reportAds(std::shared_ptr<Cloudmatch> cm, int run, CloudSession s);
     LaunchRequest claimRequest(const QString& appId, std::optional<Route> keep, std::optional<Mode> mode);
     void reconnect(const QString& step, std::optional<Mode> mode);
 
@@ -214,6 +235,8 @@ private:
     Pads* m_pads;
     QPointer<StreamInput> m_input;
     std::shared_ptr<PictureFeed> m_feed;
+    AdBreak* m_ads;
+    bool m_adsBusy = false; // something about them is on its way to the service
     int speakers() const;
     StreamEngine* m_engine = nullptr;
     QFuture<void> m_closing;
@@ -223,6 +246,7 @@ private:
 
     Phase m_phase = Phase::None;
     QString m_message;
+    bool m_inLine = false;
     int m_queue = 0, m_setupMs = -1;
     bool m_failed = false, m_takenOver = false, m_menuOpen = false, m_muted = false, m_away = false;
     Game m_game;
@@ -244,6 +268,7 @@ private:
     QJsonObject m_dlssState; // empty until the rig says something about it
     bool m_fresh = false, m_claimed = false, m_safe = false;
     bool m_noNative = false;
+    bool m_notEntitled = false, m_plainRefused = false; // the account was turned down, and so at 1080p at 60 fps with nothing on top
     bool m_pickedUp = false; // the game was running before Play was pressed here
     bool wantsDeep(Mode m) const;
     bool m_deep = false; // this stream was asked for with ten bits

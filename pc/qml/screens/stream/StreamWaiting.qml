@@ -108,6 +108,8 @@ FocusScope {
         readonly property real shown: words.there
         readonly property real go: page.gone
     }
+    Keys.onPressed: e => film.steer(e)
+    StreamAd { id: film; x: words.x; width: words.width; anchors.bottom: words.top; anchors.bottomMargin: Theme.group; under: shade; strength: words.there * words.away }
     Column {
         id: words
         x: Theme.safeX

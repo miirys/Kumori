@@ -66,6 +66,8 @@ const QHash<QString, Glyph>& glyphs()
         {u"game-controller"_s, {0xe26e, true}},
         {u"gauge"_s, {0xe628, false}},
         {u"globe"_s, {0xe288, false}},
+        {u"heart"_s, {0xe2a8, true}},
+        {u"heart-fill"_s, {0xe2a8, false}},
         {u"hourglass"_s, {0xe2b2, false}},
         {u"info"_s, {0xe2ce, true}},
         {u"keyboard"_s, {0xe2d8, true}},
@@ -91,6 +93,7 @@ const QHash<QString, Glyph>& glyphs()
         {u"speaker-slash"_s, {0xe45a, true}},
         {u"stack"_s, {0xe466, false}},
         {u"stop"_s, {0xe46c, false}},
+        {u"storefront"_s, {0xe470, true}},
         {u"sun"_s, {0xe472, false}},
         {u"television"_s, {0xe754, false}},
         {u"text-aa"_s, {0xe6ee, true}},
@@ -125,6 +128,9 @@ Shell::Shell() : m_model(&m_settings), m_player(&m_model, &m_settings, &m_pads)
     connect(&m_player, &Player::menuChanged, this, &Shell::share);
     connect(&m_player, &Player::linkChanged, this, &Shell::share);
     connect(&m_player, &Player::phaseChanged, this, &Shell::tellDiscord);
+    connect(&m_player, &Player::queueOver, this, [this] {
+        if (m_window && !m_window->isActive()) m_notice.show(m_window, m_player.game().title, u"Your turn has come. The game is starting"_s);
+    });
     connect(&m_settings, &Settings::changed, this, &Shell::tellDiscord);
     m_idle.setSingleShot(true);
     m_idle.setInterval(60000);
@@ -238,6 +244,7 @@ void Shell::attach(QQuickWindow* window)
     });
     connect(window, &QWindow::visibilityChanged, this, &Shell::checkView);
     checkView();
+    m_player.ads()->seen = [this] { return m_window && m_window->isExposed() && m_window->isVisible() && m_window->visibility() != QWindow::Minimized; };
     connect(window, &QQuickWindow::afterAnimating, this, [this] {
         if (m_return.on) m_return.moves = Frames::shared().state() == QAbstractAnimation::Running;
     });
@@ -250,6 +257,7 @@ void Shell::attach(QQuickWindow* window)
         checkView();
         m_player.setAway(m_window && !m_window->isActive());
         if (!m_window || !m_window->isActive()) return m_catchUp.stop();
+        m_notice.close();
         // Nothing is on show yet that asking right away could disturb.
         if (!m_model.loaded()) return m_model.cameBack();
         m_putOff = 0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Http.h"
+#include "gfn/Ads.h"
 #include "gfn/Launch.h"
 #include "gfn/Models.h"
 
@@ -30,7 +31,7 @@ struct CloudSession {
     QString gpu;
     Mode mode;                 // zero when the service gave none
     bool modeFromServer = false; // false when it only echoes what was asked for
-    bool adsRequired = false;
+    QueueAds ads;
     bool finerHud = false; // the service lets the rig spend more on the game's own signs and text
     bool tenBit = false;   // the service agreed to ten bits
     QJsonObject dlss;      // what it agreed to change about the game's DLSS
@@ -51,6 +52,8 @@ public:
     Refusal refusal() const { return classify(m_status, code(), m_detail); }
     // Kumori's own status for a session whose listing says that it is over.
     static constexpr int Over = -1;
+    // And for a queue whose ads can't be played here.
+    static constexpr int BrowserAds = -2;
     // The session is no longer there: nothing left to connect to or to end.
     bool ended() const { return code() == 404 || m_status == Over; }
 
@@ -84,6 +87,10 @@ public:
     bool cancelled() const { return m_cancelled; }
 
     std::function<void(int)> onQueue;
+    // Each time a session that is taken over was still waiting.
+    std::function<void(const CloudSession&)> onWait;
+    // What became of the queue's ads.
+    QCoro::Task<void> report(CloudSession session, QList<AdUpdate> updates);
     // What the last claim really asked for.
     const std::optional<LaunchRequest>& claimed() const { return m_claimed; }
 
