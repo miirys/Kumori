@@ -91,6 +91,9 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 - The same pages, order and words as the PC: Stream, Sound, While Playing and DLSS, then Controllers, then Appearance, Playtime and About. Icon and name only; the groups are set apart by space, without headings.
 - At the foot of the list: the hours left over a bar (amber under a tenth), the account with its picture and plan, and Sign Out, last and red only under focus.
 - Each group of rows lies on one quiet surface. A row is the white platter under focus and nothing at rest. On and off is a switch. A row has a second line only where its name can't say enough.
+- One platter for the whole list (`tvPlatterList`, `TVGlide.swift`): it goes along with focus behind the rows. A row outside such a list brings its own.
+- Stream starts with Mode: Balanced, Cinematic, Competitive and Data Saver, then the player's own profiles, then Custom once something is changed by hand (`StreamProfiles`). A mode only sets the same settings a person could.
+- Playtime is the PC's page: the month at a glance, then By Day or By Game. A game played several times in a day unfolds its sessions.
 - Selected choices are a brighter fill. No outlines.
 - A picture for the account is chosen from the art of the player's own games, since it needs no other device. It is swapped once it is in memory, so every place that shows it changes in the same frame.
 - The About page has its own layout and shows only what matters: the app, the build, the display and the decoders. Advanced and diagnostic detail lives on the Debug page, which opens from About (stream stats, connection and server info, codec support, HDMI chain).
