@@ -47,14 +47,14 @@ Get the files from the [latest release](https://github.com/miirys/Kumori/release
 
 ```nix
 {
-  inputs.kumori.url = "github:miirys/Kumori/v1.7.0";
+  inputs.kumori.url = "github:miirys/Kumori/v2.0.0";
   # in your system's modules:
   #   inputs.kumori.nixosModules.default
   #   { programs.kumori.enable = true; }
 }
 ```
 
-With Home Manager, use `homeModules.default` instead. To try it once: `nix run github:miirys/Kumori/v1.7.0`.
+With Home Manager, use `homeModules.default` instead. To try it once: `nix run github:miirys/Kumori/v2.0.0`.
 
 **Other Linux distributions:** `flatpak install --user Kumori-*-linux-x86_64.flatpak`. A coding agent can do all of it for you: give it [this prompt](pc/packaging/linux-setup-prompt.md).
 
