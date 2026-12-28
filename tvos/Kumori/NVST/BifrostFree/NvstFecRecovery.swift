@@ -68,6 +68,8 @@ public final class NvstFecRecovery: @unchecked Sendable {
         var templateSequence: UInt16 = 0
         var templateStreamSequence: UInt32 = 0
         var recoveryDone = false
+        /// Its missing source packets were made again.
+        var isRepaired = false
     }
 
     let lock = NSLock()
@@ -111,6 +113,15 @@ public final class NvstFecRecovery: @unchecked Sendable {
         ingest(plaintext: plaintext, packet: packet, into: &block, sourceCount: sourceCount)
         verifyIfComplete(&block)
         return recover(&block, sourceCount: sourceCount, parityCount: parityCount)
+    }
+
+    /// Whether every source packet of a block is here, so that its repair packets no longer matter.
+    /// Added for Kumori.
+    public func isWhole(frameIndex: UInt32, block: UInt8) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let held = blocks[UInt64(frameIndex) << 8 | UInt64(block)] else { return false }
+        return held.isRepaired || held.sourcesHeld >= held.sourceCount
     }
 
     /// Registers a block never seen before, evicting the oldest once the retention window is full.
@@ -166,6 +177,7 @@ public final class NvstFecRecovery: @unchecked Sendable {
             return []
         }
         block.recoveryDone = true
+        block.isRepaired = true
         findings.recoveredPackets += recovered.count
         let rebuilt = block
         return recovered.keys.sorted().compactMap { index in

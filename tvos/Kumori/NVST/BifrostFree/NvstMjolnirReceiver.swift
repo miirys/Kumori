@@ -211,6 +211,30 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
         handle(opened, isOpened: true)
     }
 
+    /// Looks after missing packets while none arrive. One look at a time is under way, and none
+    /// while the picture is whole.
+    private let pollLock = NSLock()
+    private var isPolling = false
+    private static let pollInterval = DispatchTimeInterval.milliseconds(2)
+
+    private func pollIfWaiting() {
+        guard receiver.isWaiting() else { return }
+        let begins = pollLock.withLock {
+            defer { isPolling = true }
+            return !isPolling
+        }
+        if begins { pollSoon() }
+    }
+
+    private func pollSoon() {
+        queue.asyncAfter(deadline: .now() + Self.pollInterval) { [weak self] in
+            guard let self, !isStopRequested else { return }
+            deliver(receiver.poll())
+            pollLock.withLock { isPolling = false }
+            pollIfWaiting()
+        }
+    }
+
     /// How long a packet that was asked for again takes to come, for a receiver that cannot
     /// measure it itself.
     public func updateRoundTrip(milliseconds: Double) { receiver.updateRoundTrip(milliseconds: milliseconds) }
@@ -385,6 +409,11 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
             counters.handlerNanoseconds += done - handlerStart
             counterLock.unlock()
         }
+        deliver(events)
+        pollIfWaiting()
+    }
+
+    private func deliver(_ events: [NvstReceiveEvent]) {
         for event in events {
             switch event {
             case .frame(let unit):
@@ -436,8 +465,12 @@ public final class NvstMjolnirReceiver: @unchecked Sendable {
     /// Loss events are rare, but a misbehaving path could produce one per packet, so the lines
     /// that describe them are capped for the session.
     private func logLossDiagnostic(_ message: @autoclosure () -> String) {
-        guard let onDiagnostic, diagnosticsLogged < Self.maximumLoggedDiagnostics else { return }
-        diagnosticsLogged += 1
+        guard let onDiagnostic else { return }
+        counterLock.lock()
+        let isCapped = diagnosticsLogged >= Self.maximumLoggedDiagnostics
+        if !isCapped { diagnosticsLogged += 1 }
+        counterLock.unlock()
+        guard !isCapped else { return }
         onDiagnostic(message())
     }
 
