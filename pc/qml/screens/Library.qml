@@ -12,7 +12,7 @@ Item {
         return (app.libraryFilters.any ? say(few) + " of " : "") + say(all) + (all === 1 ? " game" : " games");
     }
     function toTop() { view.scrollTo(0); }
-    function first() { App.enter(rows.visible ? rows : library); }
+    function first() { if (!rows.visible || !App.enter(rows)) App.enter(library); }
 
     Status {
         anchors.centerIn: parent

@@ -26,7 +26,7 @@ PanePage {
             if (v === "sync") stores.sync(s.code);
             else if (v === "connect") stores.connectTo(s.code);
             // Once the menu has given the keys back.
-            else Qt.callLater(() => host.ask("Confirm.qml", { question: "Disconnect " + s.name + "?", about: "Games you own there leave your GeForce NOW library. They stay yours on " + s.name + ".", yes: "Disconnect" }, () => stores.leave(s.code)));
+            else Qt.callLater(() => host.ask("Confirm.qml", { question: "Disconnect " + s.name + "?", about: "Games you own there leave your GeForce NOW library. They stay yours on " + s.name + "." + (s.links ? "" : " To connect it again you need the GeForce NOW app."), yes: "Disconnect" }, () => stores.leave(s.code)));
         });
     }
 
@@ -65,7 +65,7 @@ PanePage {
         property var store
         title: store.name
         detail: store.doing === "browser" ? "Finish signing in to " + store.name + " in your browser" : store.problem || store.about
-        value: page.word(store) ?? (store.expired ? "Expired" : store.connected ? "" : "Connect")
+        value: page.word(store) ?? (store.expired ? "Expired" : store.connected ? "" : store.links ? "Connect" : "Open GeForce NOW")
         picks: store.connected && store.doing === ""
         chevron: !store.connected && store.doing === ""
         enabled: !page.busy || store.doing !== ""

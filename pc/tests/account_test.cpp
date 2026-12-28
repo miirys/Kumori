@@ -131,16 +131,17 @@ private slots:
         const auto all = stores::links(json("{'appStoreDefinitions':["
             "{'store':'XBOX','sortOrder':3,'accountLinkingMetadata':{'isSupported':true},'features':[{'__typename':'AccountLinkingSso','supported':true},{'__typename':'AccountGamesSyncing','supported':true}]},"
             "{'store':'EPIC','sortOrder':1,'features':[{'__typename':'AccountLinkingSso','supported':true},{'__typename':'AccountGamesSyncing','supported':false}]},"
-            "{'store':'EA_APP','sortOrder':2,'features':[]},{'store':'NONE','sortOrder':0}],"
+            "{'store':'EA_APP','sortOrder':2,'features':[]},{'store':'UPLAY','sortOrder':9,'features':[{'__typename':'AccountGamesSyncing','supported':true}]},{'store':'NONE','sortOrder':0}],"
             "'userAccount':{'storesData':["
             "{'store':'EPIC','accountLinkingData':null},"
             "{'store':'XBOX','accountLinkingData':{'userDisplayName':'Someone','expiresIn':'-86400','accountSyncingData':{'totalNumberOfSyncedGfnGames':12,'syncState':'SYNC_SUCCESS','syncDate':'2026-12-01T10:00:00.000Z'}}},"
             "{'store':'STEAM','accountLinkingData':{'expiresIn':'-1','accountSyncingData':{'syncState':'SYNC_DENIED'}}}]}}"));
-        QCOMPARE(all.size(), 3);
+        QCOMPARE(all.size(), 4);
+        QVERIFY(all[2].code == u"UPLAY" && !all[2].links && all[2].syncs);
         QCOMPARE(all[0].code, u"EPIC"_s);
         QVERIFY(all[0].state == L::State::Connected && all[0].links && !all[0].syncs && !all[0].games);
         QVERIFY(all[1].state == L::State::Expired && all[1].syncs && all[1].account == u"Someone" && all[1].games == 12 && all[1].synced.isValid());
-        QVERIFY(all[2].code == u"STEAM" && all[2].state == L::State::Connected && all[2].sync == L::Sync::Private);
+        QVERIFY(all[3].code == u"STEAM" && all[3].state == L::State::Connected && all[3].sync == L::Sync::Private);
         QVERIFY(stores::links(json("{}")).isEmpty());
     }
     void returnsFromAStore()

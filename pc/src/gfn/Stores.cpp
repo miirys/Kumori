@@ -46,7 +46,7 @@ QList<Link> links(const J& data)
         l->sync = how == u"SYNC_SUCCESS" ? Link::Sync::Done : how == u"SYNC_DENIED" ? Link::Sync::Private : how == u"PROFILE_NOT_CREATED" ? Link::Sync::NoProfile
             : how == u"SYNC_FAILED" ? Link::Sync::Failed : Link::Sync::Unknown;
     }
-    out.removeIf([](const Link& l) { return l.state == Link::State::Apart && !l.links; });
+    out.removeIf([](const Link& l) { return l.state == Link::State::Apart && !l.links && !l.syncs; });
     std::ranges::stable_sort(out, {}, [](const Link& l) { return l.order; });
     return out;
 }

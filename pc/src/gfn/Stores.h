@@ -27,7 +27,8 @@ struct Link {
 };
 
 // From the stores NVIDIA lists and what it has about the account. Those that can neither be
-// connected nor synced are left out, unless they are connected already.
+// connected nor synced are left out, unless they are connected already. Steam syncs, but is only
+// connected in NVIDIA's own app.
 QList<Link> links(const J& data);
 
 QCoro::Task<QList<Link>> read(QString token);

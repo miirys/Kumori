@@ -123,7 +123,7 @@ static QList<stores::Link> links(bool connected, bool troubled)
         L l;
         l.code = QString::fromLatin1(code);
         l.name = stores::label(l.code);
-        l.links = true;
+        l.links = l.code != u"STEAM";
         l.syncs = l.code != u"EPIC";
         out << l;
     }

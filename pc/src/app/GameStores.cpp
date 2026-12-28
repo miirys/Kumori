@@ -33,8 +33,8 @@ static QString dayOf(const QDateTime& at)
 QString GameStores::about(const stores::Link& l) const
 {
     using Link = stores::Link;
-    if (l.state == Link::State::Apart) return {};
-    if (l.state == Link::State::Expired) return u"The connection has expired. Connect again to keep your games up to date"_s;
+    if (l.state == Link::State::Apart) return !l.links ? u"Connected in the GeForce NOW app"_s : l.syncs ? QString() : u"Signs you in when you play. Its games aren\u2019t synced"_s;
+    if (l.state == Link::State::Expired) return u"The connection has expired. Connect again to keep it working"_s;
     if (l.sync == Link::Sync::NoProfile) return u"There is no profile on %1 yet. Create one there, then sync again"_s.arg(l.name);
     if (l.sync == Link::Sync::Private) return u"Your games can\u2019t be read. Make your profile and game details public on %1, then sync again"_s.arg(l.name);
     if (l.sync == Link::Sync::Failed) return u"The last sync didn\u2019t work"_s;
@@ -107,7 +107,12 @@ QCoro::Task<void> GameStores::readNow()
 
 void GameStores::connectTo(const QString& store)
 {
-    if (!find(store) || !m_doing.isEmpty()) return;
+    const auto* l = find(store);
+    if (!l || !m_doing.isEmpty()) return;
+    if (!l->links) {
+        QDesktopServices::openUrl(QUrl(u"https://play.geforcenow.com/"_s));
+        return;
+    }
     doing(store, u"opening"_s);
     if (!m_fixture) openSignIn(store, ++m_run);
 }
