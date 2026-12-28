@@ -152,7 +152,7 @@ void AppModel::useFixtures(const QString& state)
             m_history = PlayHistory::of(fixtures::sessions());
         }
         m_historyChecked = true;
-        m_accountHistory = state == u"many" ? u"sign-in"_s : u"ok"_s;
+        m_accountHistory = state == u"many" ? u"sign-in"_s : state == u"expired" ? state : u"ok"_s;
     }
     arrange();
     emit startingChanged();

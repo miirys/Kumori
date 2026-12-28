@@ -131,22 +131,27 @@ QCoro::Task<void> AppModel::startUp()
         m_profile = Profile::from(t.id.isEmpty() ? t.access : t.id);
         if (!m_profile.valid()) m_profile = Profile::from(t.access);
         if (!m_profile.valid()) m_profile = {t.user, u"Player"_s, {}, false};
-        m_signedIn = true;
-        claimHistory(m_profile.userId);
+        enter();
         emit signedInChanged();
         emit accountChanged();
-        // The saved history can hold a year of sessions. It is read beside the first load.
-        const int epoch = m_epoch;
-        QtConcurrent::run(&PlayHistory::remembered).then(this, [this, epoch](PlayHistory h) {
-            if (epoch != m_epoch) return;
-            if (m_history.sessions.isEmpty()) m_history = std::move(h);
-            m_historyChecked = true;
-            emit historyChanged();
-        });
         co_await reload(m_epoch);
     }
     m_starting = false;
     emit startingChanged();
+}
+
+void AppModel::enter()
+{
+    m_signedIn = true;
+    claimHistory(m_profile.userId);
+    // The saved history can hold a year of sessions. It is read beside the first load.
+    const int epoch = m_epoch;
+    QtConcurrent::run(&PlayHistory::remembered).then(this, [this, epoch](PlayHistory h) {
+        if (epoch != m_epoch) return;
+        if (m_history.sessions.isEmpty()) m_history = std::move(h);
+        m_historyChecked = true;
+        emit historyChanged();
+    });
 }
 
 // The history kept here belongs to one account. Another one signing in starts empty. The account
@@ -159,6 +164,8 @@ void AppModel::claimHistory(const QString& userId)
     if (!last.isEmpty()) {
         PlayHistory::forget();
         m_settings->keep("accountHistory", false);
+        if (m_accountHistory != u"none") m_accountHistory = u"sign-in"_s;
+        emit accountHistoryChanged();
         m_history = {};
         m_settings->keep("streamed", {});
         emit historyChanged();
@@ -227,9 +234,8 @@ QCoro::Task<void> AppModel::signIn(int run)
                 }
                 if (over()) co_return;
                 store(t);
-                claimHistory(m_profile.userId);
                 m_starting = true;
-                m_signedIn = true;
+                enter();
                 m_challenge = {};
                 m_note.clear();
                 m_noteExplains = false;
@@ -904,36 +910,26 @@ void AppModel::endAccountSignIn()
 {
     if (m_accountHistory == u"ok") return;
     ++m_accountCall; // its answer comes too late
-    m_accountHistory = u"sign-in"_s;
+    m_accountHistory = m_settings->value("accountHistory").toBool() ? u"expired"_s : u"sign-in"_s;
     emit accountHistoryChanged();
 }
 
 void AppModel::askHelper(const QString& display)
 {
-    m_accountHistory = u"reading"_s;
+    // With a list to show already it is read again quietly.
+    const bool quietly = display.isEmpty() && m_accountHistory == u"ok";
+    if (!quietly) m_accountHistory = u"reading"_s;
     emit accountHistoryChanged();
     auto call = QDBusMessage::createMethodCall(u"app.kumori.Kumori.Account"_s, u"/"_s, u"app.kumori.Kumori.Account"_s, display.isEmpty() ? u"Read"_s : u"SignIn"_s);
     if (!display.isEmpty()) call << display;
     const int epoch = m_epoch, serial = ++m_accountCall;
     auto* w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, display.isEmpty() ? 60000 : 20 * 60000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch, serial] {
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, epoch, serial, quietly] {
         w->deleteLater();
         if (epoch != m_epoch || serial != m_accountCall) return;
         const QDBusPendingReply<QString> r = *w;
-        const J j = r.isError() ? J() : J::parse(r.value().toUtf8());
-        const QString state = j["state"].string();
-        const auto list = playtime::parse(j);
-        qCInfo(playtimeLog).noquote() << "account list:" << (r.isError() ? r.error().name() : state) << j["why"].string() << "|" << list.size() << "sessions";
-        if (state == u"ok") {
-            m_settings->keep("accountHistory", true);
-            m_accountHistoryAt = now();
-            m_history = PlayHistory::account(list);
-            m_historyChecked = true;
-            emit historyChanged();
-            findPlayed();
-        }
-        m_accountHistory = state == u"ok" || state == u"sign-in" ? state : u"error"_s;
-        emit accountHistoryChanged();
+        if (r.isError()) qCInfo(playtimeLog).noquote() << "account list:" << r.error().name();
+        heardFromHelper(r.isError() ? J() : J::parse(r.value().toUtf8()), quietly);
     });
 }
 
@@ -955,6 +951,28 @@ void AppModel::endAccountSignIn() {}
 void AppModel::askHelper(const QString&) {}
 void AppModel::findHelper() {}
 #endif
+
+// A list that was read before stays, whatever comes of reading it again.
+void AppModel::heardFromHelper(const J& j, bool quietly)
+{
+    const QString state = j["state"].string();
+    const auto list = playtime::parse(j);
+    qCInfo(playtimeLog).noquote() << "account list:" << state << j["why"].string() << "|" << list.size() << "sessions";
+    m_accountHistoryAt = now();
+    if (state == u"ok") {
+        m_settings->keep("accountHistory", true);
+        m_history = PlayHistory::account(list);
+        m_historyChecked = true;
+        emit historyChanged();
+        findPlayed();
+        m_accountHistory = state;
+    } else if (state == u"sign-in") {
+        m_accountHistory = m_settings->value("accountHistory").toBool() ? u"expired"_s : state;
+    } else if (!quietly) {
+        m_accountHistory = u"error"_s;
+    }
+    emit accountHistoryChanged();
+}
 
 QString AppModel::playedLine(const Game& g) const
 {

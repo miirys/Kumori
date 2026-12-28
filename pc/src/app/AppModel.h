@@ -129,7 +129,8 @@ class AppModel : public QObject {
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
     Q_PROPERTY(QVariantList playedDays READ playedDays NOTIFY historyChanged)
     Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
-    // The account's own list of sessions: "none" without the helper that reads it, "sign-in", "reading", "ok" or "error".
+    // The account's own list of sessions: "none" without the helper that reads it, "sign-in", "reading", "ok",
+    // "error", or "expired" when it was read before and needs that sign-in again.
     Q_PROPERTY(QString accountHistory MEMBER m_accountHistory NOTIFY accountHistoryChanged)
 
 public:
@@ -260,6 +261,7 @@ private:
     void endSignIn(const QString& note, bool byPerson);
     void store(Tokens t);
     void claimHistory(const QString& userId);
+    void enter(); // into the account the tokens are for
     void setProblem(const QString& p);
     void setLibrary(const QList<Game>& games);
     void showSessions();
@@ -309,6 +311,7 @@ private:
     void findHelper();
     QCoro::Task<void> findPlayed();
     void askHelper(const QString& display);
+    void heardFromHelper(const J& answer, bool quietly);
     int m_accountCall = 0;
     QString m_accountHistory = QStringLiteral("none");
     QDateTime m_accountHistoryAt;

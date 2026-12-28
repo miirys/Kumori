@@ -51,6 +51,9 @@ class StartTest : public QObject {
     bool m_hdr = false;      // the same for HDR
     bool m_hdrFails = false, m_hdrDeclined = false;
     QString m_clip;
+    QJsonArray m_ads; // while there are any the queue stands still
+    int m_provider = 0;
+    QJsonArray m_told; // what became of them
     QJsonObject m_place;
 
     std::unique_ptr<Settings> settings;
@@ -93,6 +96,17 @@ class StartTest : public QObject {
     QByteArray answer(const QByteArray& method, const QByteArray& head, const QByteArray& body)
     {
         if (method == "DELETE") m_alive = false;
+        if (head.startsWith("GET /ad.mp4")) {
+            QFile film(u":/ad.mp4"_s);
+            return film.open(QIODevice::ReadOnly) ? film.readAll() : QByteArray();
+        }
+        if (const auto told = QJsonDocument::fromJson(body).object(); told[u"action"_s].toInt() == 6) {
+            for (const auto& u : told[u"adUpdates"_s].toArray()) {
+                m_told << u;
+                if (u[u"adAction"_s].toInt() >= 4) m_ads = {};
+            }
+            return R"({"requestStatus":{"statusCode":1}})";
+        }
         if (method == "POST" || method == "PUT") {
             const bool native = !body.contains("GSStreamerType");
             m_asked << QString::fromUtf8(method) + (native ? u" native"_s : u" web"_s);
@@ -103,9 +117,8 @@ class StartTest : public QObject {
         } else if (method != "GET") {
             m_asked << QString::fromUtf8(method);
         }
-        const QJsonObject s{{u"sessionId"_s, u"s1"_s}, {u"sessionRequestData"_s, QJsonObject{{u"appId"_s, u"100"_s}}}, {u"status"_s, m_alive ? m_status : 0}, {u"connectionInfo"_s, QJsonArray{m_place}}, {u"finalizedStreamingFeatures"_s, QJsonObject{{u"bitDepth"_s, m_deep ? 1 : 0}}}, {u"monitorSettings"_s, QJsonArray{QJsonObject{{u"sdrHdrMode"_s, m_hdr ? 1 : 0}}}},
+        const QJsonObject s{{u"sessionId"_s, u"s1"_s}, {u"sessionRequestData"_s, QJsonObject{{u"appId"_s, u"100"_s}}}, {u"sessionAdsRequired"_s, !m_ads.isEmpty()}, {u"sessionAds"_s, m_ads}, {u"adProvider"_s, m_provider}, {u"status"_s, !m_alive ? 0 : m_ads.isEmpty() ? m_status : 1}, {u"connectionInfo"_s, QJsonArray{m_place}}, {u"finalizedStreamingFeatures"_s, QJsonObject{{u"bitDepth"_s, m_deep ? 1 : 0}}}, {u"monitorSettings"_s, QJsonArray{QJsonObject{{u"sdrHdrMode"_s, m_hdr ? 1 : 0}}}},
                             {u"iceServerConfiguration"_s, QJsonObject{{u"iceServers"_s, QJsonArray{QJsonObject{{u"urls"_s, u"stun:127.0.0.1:9"_s}}}}}}};
-        Q_UNUSED(head)
         return QJsonDocument(QJsonObject{{u"requestStatus"_s, QJsonObject{{u"statusCode"_s, 1}}}, {u"session"_s, s}, {u"sessions"_s, m_alive ? QJsonArray{s} : QJsonArray()}}).toJson(QJsonDocument::Compact);
     }
 
@@ -132,6 +145,7 @@ class StartTest : public QObject {
         model->m_base = u"https://127.0.0.1:%1/"_s.arg(m_cloud.serverPort());
         model->m_tokens.access = u"token"_s;
         model->m_tokens.expiresAt = QDateTime::currentDateTimeUtc().addDays(1);
+        model->setPlan(plan::State::Known, plan::parse(J::parse(R"({"membershipTier":"ULTIMATE"})")));
         model->m_clientCheckedAt = QDateTime::currentDateTimeUtc();
         pads = std::make_unique<Pads>();
         player = std::make_unique<Player>(model.get(), settings.get(), pads.get());
@@ -143,6 +157,13 @@ class StartTest : public QObject {
         pads.reset();
         model.reset();
         settings.reset();
+    }
+
+    static QByteArray playedList(const char* state) { return QByteArray("{\"state\":\"") + state + "\"}"; }
+    void askFor(const char* file)
+    {
+        m_ads = {QJsonObject{{u"adId"_s, u"ad1"_s}, {u"adState"_s, 1}, {u"adLengthInSeconds"_s, 3},
+                             {u"adMediaFiles"_s, QJsonArray{QJsonObject{{u"encodingProfile"_s, u"mp4deinterlaced720p"_s}, {u"mediaFileUrl"_s, u"https://127.0.0.1:%1/%2"_s.arg(m_cloud.serverPort()).arg(QLatin1String(file))}}}}}};
     }
 
 private slots:
@@ -199,6 +220,8 @@ private slots:
         m_checksUntilReturn = 0;
         m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = false;
         m_clip = qEnvironmentVariable("CLIP");
+        m_ads = m_told = {};
+        m_provider = 0;
         open();
     }
     void cleanup()
@@ -225,6 +248,73 @@ private slots:
         QCOMPARE(session->sessionId, u"s1"_s);
         model->hideWhileEnding(u"s1"_s);
         QVERIFY(!model->sessionFor(target));
+    }
+
+    // Nothing has been played by one who has just signed in, and that is known rather than waited for.
+    void historyAfterSigningIn()
+    {
+        model->m_profile = {u"someone"_s, u"Someone"_s, {}, false};
+        QVERIFY(!model->historyChecked());
+        model->enter();
+        QVERIFY(model->signedIn());
+        QVERIFY(wait([this] { return model->historyChecked(); }, 3000));
+    }
+    void playtimeSignInThatExpired()
+    {
+        const auto state = [this] { return model->property("accountHistory").toString(); };
+        model->heardFromHelper(J::parse(playedList("sign-in")), false);
+        QCOMPARE(state(), u"sign-in"_s);
+        model->heardFromHelper(J::parse(playedList("ok")), false);
+        QCOMPARE(state(), u"ok"_s);
+        model->heardFromHelper({}, true); // one failed look says nothing
+        QCOMPARE(state(), u"ok"_s);
+        model->m_history = PlayHistory::remember({{u"A game"_s, u"2026-01-01T10:00:00.000Z"_s, 600, QDateTime::currentDateTimeUtc(), true}});
+        model->heardFromHelper(J::parse(playedList("sign-in")), true);
+        QCOMPARE(state(), u"expired"_s);
+        QVERIFY(!model->m_history.sessions.isEmpty());
+        // Another account has neither the list nor the sign-in.
+        model->claimHistory(u"first"_s);
+        model->claimHistory(u"second"_s);
+        QCOMPARE(state(), u"sign-in"_s);
+        QVERIFY(model->m_history.sessions.isEmpty());
+    }
+
+    void adInTheQueue()
+    {
+        askFor("ad.mp4");
+        player->play(game());
+        QVERIFY(wait([this] { return player->ads()->showing(); }, 8000));
+        QVERIFY(!player->ads()->picture().isNull());
+        bool quiet = false;
+        connect(player.get(), &Player::phaseChanged, this, [&] { if (player->phase() == Player::Phase::Connecting) quiet = !player->ads()->showing(); });
+        QVERIFY(wait([this] { return live(); }, 20000));
+        QVERIFY(quiet);
+        QCOMPARE(m_told.size(), 2);
+        QCOMPARE(m_told[0][u"adAction"_s].toInt(), 1);
+        QCOMPARE(m_told[1][u"adAction"_s].toInt(), 4);
+        const int watched = m_told[1][u"watchedTimeInMs"_s].toInt();
+        QVERIFY2(watched >= 2900 && watched < 3600, QByteArray::number(watched));
+    }
+    void adThatIsMissing()
+    {
+        askFor("nothing.mp4");
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 20000));
+        QCOMPARE(m_told.size(), 1);
+        QCOMPARE(m_told[0][u"adAction"_s].toInt(), 5);
+        QCOMPARE(m_told[0][u"watchedTimeInMs"_s].toInt(), 0);
+    }
+    void adForABrowser()
+    {
+        askFor("ad.mp4");
+        m_provider = 1;
+        player->play(game());
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 8000));
+        QVERIFY(player->failed());
+        QVERIFY(player->message().contains(u"web browser"));
+        QVERIFY(wait([this] { return m_asked.contains(u"DELETE"_s); }, 3000));
+        QVERIFY(m_told.isEmpty());
+        QCOMPARE(m_asked, QStringList({u"POST native"_s, u"DELETE"_s}));
     }
 
     void theRigNamesItsPointer()
