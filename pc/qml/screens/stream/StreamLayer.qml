@@ -39,14 +39,24 @@ Item {
     states: State { name: "on"; when: show.on || show.held; PropertyChanges { show.opacity: 1 } }
     transitions: [
         Transition { to: "on"; NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 280; easing.type: Easing.InOutQuad } },
-        // First what was drawn over the game goes, then the game's last picture gives way to the page.
-        Transition { from: "on"; SequentialAnimation { PauseAnimation { duration: App.reduced ? 0 : 130 } NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 460; easing.type: Easing.InOutSine } } }
+        // First what was drawn over the game goes, then the game's last picture gives way to the page, the
+        // way it came.
+        Transition { from: "on"; SequentialAnimation { PauseAnimation { duration: App.reduced ? 0 : 130 } NumberAnimation { property: "opacity"; duration: App.reduced ? 90 : 680; easing.type: Easing.InOutQuad } } }
     ]
     onOpacityChanged: { covers = on && opacity >= 1; if (opacity === 0 && !on) { face = Player.None; menu.active = false; hdr = false; } }
     // It fades as one picture. Piece by piece, each would show what lies behind it.
     layer.enabled: opacity > 0 && opacity < 1
     layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * Theme.ratio)), Math.max(1, Math.ceil(height * Theme.ratio)))
     layer.format: hdr ? ShaderEffectSource.RGBA16F : ShaderEffectSource.RGBA8
+    layer.smooth: true
+    layer.mipmap: !on
+    layer.samplerName: "page"
+    layer.effect: ShaderEffect {
+        fragmentShader: "qrc:/shaders/part.frag.qsb"
+        readonly property size size: Qt.size(width / Theme.unit, height / Theme.unit)
+        readonly property real density: Theme.density
+        readonly property real go: show.on || App.reduced ? -1 : 1 - show.opacity
+    }
 
     onOnChanged: {
         // The last game's menu may still be on its way out, and the picture may not have begun to go.
@@ -98,7 +108,10 @@ Item {
             id: screen
             width: parent.width
             height: parent.height
+            // As the page before it goes past, the game behind it comes to rest from a hair larger.
+            readonly property real near: show.live && waitingPage.item?.drawing ? 1 + 0.04 * Math.pow(1 - waitingPage.item.gone, 3) : 1
             transform: [
+                Scale { origin.x: screen.width / 2; origin.y: screen.height / 2; xScale: screen.near; yScale: screen.near },
                 Scale { xScale: showcase.scaleX; yScale: showcase.scaleY },
                 Translate { x: showcase.now.x - showcase.full.x * showcase.scaleX; y: showcase.now.y - showcase.full.y * showcase.scaleY }
             ]

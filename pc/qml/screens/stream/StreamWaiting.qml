@@ -2,7 +2,8 @@ import QtQuick
 import Kumori
 
 // From Play to the first picture: the game, a bar that says how far along it is, one line with what
-// is happening now, and Cancel. The bar then runs on and draws the game in behind it.
+// is happening now, and Cancel. Then the bar fills, its light goes out into the picture, and the picture
+// gives way to the game that is there behind it.
 FocusScope {
     id: page
     // As they last were, once it is over.
@@ -35,8 +36,10 @@ FocusScope {
         over = drawn = connecting = false;
         aim = from = setUp = since = joined = 0;
         setupMs = -1;
-        lead.snap(0);
-        trail.snap(0);
+        // The game is no longer there to be seen, so it starts back from where the picture is still whole.
+        coming.stop();
+        gone = Math.min(gone, 0.2);
+        coming.to = 0; coming.duration = 300; coming.restart();
         progress.snap(0);
         cancel.forceActiveFocus(Qt.OtherFocusReason);
     }
@@ -78,32 +81,32 @@ FocusScope {
 
     property bool drawn: false
     // Whether the page is still partly there, on top of the game.
-    readonly property bool drawing: drawn && trail.value < 0.999
+    readonly property bool drawing: drawn && gone < 1
+    property real gone: 0
+    NumberAnimation { id: coming; target: page; property: "gone" }
     function draw() {
         if (drawn || App.reduced) return;
         drawn = true;
         aim = 1;
-        lead.to = 1;
+        coming.to = 1; coming.duration = 1000 * (1 - gone); coming.restart();
     }
 
-    Spring { id: progress; to: page.aim; response: 0.8; near: 0.00002 }
-    Spring { id: lead; to: 0; response: 1 }
-    Spring { id: trail; to: lead.value; response: 0.34 }
+    Spring { id: progress; to: page.aim; response: page.drawn ? 0.2 : 0.8; near: 0.00002 }
     readonly property real head: Theme.safeX + Math.max(bar.height, progress.value * bar.width)
 
     Under { id: shade; sourceItem: backdrop }
-    StreamBackdrop { id: backdrop; anchors.fill: parent; visible: false; layer.enabled: true; layer.textureSize: Theme.pixels(width, height) }
+    StreamBackdrop { id: backdrop; anchors.fill: parent; visible: false; layer.enabled: true; layer.smooth: true; layer.mipmap: true; layer.textureSize: Theme.pixels(width, height) }
     ShaderEffect {
         anchors.fill: parent
-        fragmentShader: "qrc:/shaders/pull.frag.qsb"
+        visible: !page.drawn || page.drawing
+        fragmentShader: "qrc:/shaders/arrive.frag.qsb"
         readonly property real density: Theme.density
         readonly property size size: Qt.size(width, height)
         readonly property variant page: backdrop
         readonly property vector4d slot: Qt.vector4d(words.x + bar.x, words.y + bar.y, bar.width, bar.height)
         readonly property real end: parent.head
-        readonly property real swell: App.reduced ? 0 : lead.value * 6
         readonly property real shown: words.there
-        readonly property point edge: Qt.point(-300 + lead.value * (width + 900), -600 + trail.value * (width + 900))
+        readonly property real go: page.gone
     }
     Column {
         id: words
@@ -113,7 +116,7 @@ FocusScope {
         width: 900
         spacing: Theme.group
         // The words go first, so they never lie over the page's own or the game.
-        readonly property real away: Math.max(0, 1 - lead.value * 4)
+        readonly property real away: Math.max(0, 1 - page.gone * 7)
         property real there: App.player.phase === Player.None ? 0 : 1
         Behavior on there { NumberAnimation { duration: App.reduced ? 90 : 150; easing.type: Easing.OutQuad } }
         Words { width: parent.width; opacity: words.there * words.away; text: App.player.game.valid ? App.player.game.title : "Starting your game"; size: Theme.title; weight: Font.Bold; wrapMode: Text.WordWrap; maximumLineCount: 2; Accessible.role: Accessible.Heading }
