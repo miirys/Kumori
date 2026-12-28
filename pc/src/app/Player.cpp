@@ -214,9 +214,8 @@ QString Player::lockedNote() const { return m_app->plan() == plan::State::Unknow
 
 QString Player::modeNote(int lines, int fps) const
 {
-    if (fps > fastest(lines)) return fps > 240 ? u"Up to 1080p"_s : u"Up to 1440p"_s;
     if (!modeAllowed(lines, fps)) {
-        // The plan may have this rate, only not with a picture this large.
+        // It may be there with a smaller picture.
         for (int l : {1440, 1080, 720}) if (l < lines && modeAllowed(l, fps)) return u"Up to %1"_s.arg(linesName(l));
         return lockedNote();
     }
