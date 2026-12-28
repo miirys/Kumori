@@ -9,6 +9,7 @@ Item {
     id: glide
     property bool on: true          // its list is in use
     property bool carried: false    // the list is being scrolled, and it along with its row
+    property bool held: false       // the rows are changing: it lets go, and asks where they are once they rest
     property bool seeks: true       // else it is told its target
     property Item target: null      // the row it belongs on
     property Item other: null       // another mark, which it never adds to: where both lie, only that one shows
@@ -22,7 +23,7 @@ Item {
     // ---- Which row ----
     HoverHandler { id: over; parent: glide.parent; enabled: glide.seeks && glide.on; margin: 12; onPointChanged: if (glide.pointed) glide.seek() }
     readonly property bool pointed: over.hovered && App.mouse
-    readonly property var places: pointed ? gather(parent, 0, 0, Infinity, []) : []
+    readonly property var places: pointed && !held ? gather(parent, 0, 0, Infinity, []) : []
     readonly property Item focused: seeks && on && !App.mouse ? Window.activeFocusItem : null
     onPlacesChanged: seek()
     onFocusedChanged: seek()

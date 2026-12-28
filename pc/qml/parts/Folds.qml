@@ -22,13 +22,17 @@ Item {
     readonly property real melt: fresh.value
     readonly property bool moving: fresh.moving // the last to come to rest
     // As the shader reads them: eight tops, then eight bottoms, in the window. Once a frame and not by a
-    // binding, which each of the springs would set off again.
+    // binding, which each of the springs would set off again, and without lists, which leave so much behind
+    // that clearing it away took a frame in every twenty.
     property matrix4x4 faces
+    property var ends: null
     function draw() {
-        const at = page ? page.at : 0, v = [];
-        for (const s of tops) v.push(s.value - at);
-        for (const s of bottoms) v.push(s.value - at);
-        faces = Qt.matrix4x4(...v);
+        if (!ends) ends = Array.from(tops).concat(Array.from(bottoms));
+        const e = ends, at = page ? page.at : 0;
+        faces = Qt.matrix4x4(e[0].value - at, e[1].value - at, e[2].value - at, e[3].value - at,
+                             e[4].value - at, e[5].value - at, e[6].value - at, e[7].value - at,
+                             e[8].value - at, e[9].value - at, e[10].value - at, e[11].value - at,
+                             e[12].value - at, e[13].value - at, e[14].value - at, e[15].value - at);
     }
 
     // One that a page does not have lies on its last.

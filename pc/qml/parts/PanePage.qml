@@ -16,6 +16,7 @@ Page {
     // Where one of its rows ends and the next begins, and where the surfaces they lie on do, from the
     // top of the page. Only worked out while it is on its way.
     property bool carried: false
+    property bool changing: false // rows come and go in it
     readonly property var parts: carried ? measure(list, topSpace) : { ends: [], faces: [] }
     function measure(list, topSpace) {
         const ends = [], faces = [];
@@ -79,6 +80,6 @@ Page {
             }
         }
         // One highlight for all its groups, over the rows.
-        Glide { on: page.current; carried: page.quick; radius: 18 }
+        Glide { on: page.current; held: page.changing; carried: page.quick; radius: 18 }
     }
 }

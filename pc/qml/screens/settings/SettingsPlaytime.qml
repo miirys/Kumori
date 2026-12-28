@@ -5,6 +5,7 @@ import Kumori
 // month at a glance, then day by day, or the games by hours.
 PanePage {
     id: page
+    changing: stage.turning && tall.moving
     title: "Playtime"
     property bool byGame: false
     property int at1: 0
