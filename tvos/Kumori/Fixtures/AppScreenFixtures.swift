@@ -57,6 +57,9 @@ struct AppScreenFixture: View {
         case "app-settings": MainView(tab: .settings)
         case "app-settings-stream": MainView(tab: .settings, settingsPath: [.stream])
         case "app-settings-mode": MainView(tab: .settings, settingsPath: [.stream, .mode])
+        case "app-settings-resolution": MainView(tab: .settings, settingsPath: [.stream, .resolution])
+        case "app-settings-save-profile": MainView(tab: .settings, settingsPath: [.stream, .saveProfile])
+        case "app-settings-multiplier": MainView(tab: .settings, settingsPath: [.dlss, .dlssFrames])
         case "app-settings-codec": MainView(tab: .settings, settingsPath: [.stream, .codec])
         case "app-settings-dlss": MainView(tab: .settings, settingsPath: [.dlss])
         case "app-settings-account": MainView(tab: .settings, settingsPath: [.account])
@@ -100,7 +103,7 @@ struct AppScreenFixture: View {
     private static let membership = Membership(
         tier: "Ultimate",
         modes: [AllowedMode(width: 3840, height: 2160, fps: 120), AllowedMode(width: 2560, height: 1440, fps: 120)],
-        hoursLeft: 86, hoursTotal: 115, unlimited: false
+        hoursLeft: 86, hoursTotal: 115, unlimited: false, frameMultipliers: ["3X", "4X"]
     )
 
     private static let regions = [
@@ -129,7 +132,8 @@ struct AppScreenFixture: View {
         settings.statsDetailed = name == "app-stream-live"
         settings.dlssModel = .recommended
         settings.dlssQuality = .quality
-        settings.dlssRays = false
+        settings.dlssRays = .game
+        settings.dlssFramesModel = .game
         settings.dlssFrames = .game
         settings.dynamicBackground = name != "app-settings-appearance"
         settings.portraits = name == "app-settings-picture" ? [CatalogueFixtures.profile.userId: "fixture://art/4"] : [:]
@@ -210,7 +214,9 @@ struct AppScreenFixture: View {
                 stats.rttMs = 64
             }
             player.applyFixture(phase: .live, game: game, stats: stats,
-                                notice: "Your Performance membership goes up to 1440p at 60 fps", liveFor: 1_560)
+                                notice: "Your Performance membership goes up to 1440p at 60 fps", liveFor: 1_560,
+                                sampleDlss: [DlssLine(name: "Super Resolution", value: "Preset K, on"),
+                                             DlssLine(name: "Frame Generation", value: "Recommended, 3x")])
         case "app-stream-menu":
             player.applyFixture(phase: .live, game: game, menuOpen: true, liveFor: 2_700)
         case "app-stream-menu-filters":
@@ -259,7 +265,8 @@ enum AppScreenNames {
         "app-library", "app-library-empty",
         "app-search", "app-search-start", "app-search-none", "app-search-error",
         "app-detail", "app-detail-running", "app-detail-long",
-        "app-settings", "app-settings-stream", "app-settings-mode", "app-settings-codec",
+        "app-settings", "app-settings-stream", "app-settings-mode", "app-settings-resolution", "app-settings-save-profile",
+        "app-settings-multiplier", "app-settings-codec",
         "app-settings-dlss", "app-settings-account", "app-settings-about", "app-settings-controllers",
         "app-settings-debug", "app-opening", "app-settings-playing", "app-settings-appearance", "app-settings-picture",
         "app-stream-starting", "app-stream-queued", "app-stream-connecting",

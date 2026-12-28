@@ -10,8 +10,8 @@ import SwiftUI
 enum SettingsRoute: Hashable {
     case stream, sound, playing, dlss, controllers, appearance, playtime, about, account
     case debug, picture
-    case mode, fps, codec, bitrate, region
-    case dlssModel, dlssQuality, dlssRays, dlssFrames
+    case mode, saveProfile, resolution, fps, codec, bitrate, region
+    case dlssModel, dlssQuality, dlssScale, dlssRays, dlssFramesModel, dlssFrames
     case launchLog
     case idle
     case audio
@@ -34,7 +34,8 @@ struct SettingsView: View {
     @State private var category: SettingsRoute
     /// Pages opened inside the category, deepest last.
     @State private var path: [SettingsRoute]
-    @State private var motion = PaneMotion.category(down: true)
+    /// Where the groups' surfaces lie, handed from the page going to the one coming.
+    @State private var folds = SettingsFolds()
     /// While a page slides in or out, focus briefly lands wherever the engine puts it; that
     /// mustn't count as choosing a category.
     @State private var settling = false
@@ -89,7 +90,7 @@ struct SettingsView: View {
         .padding(.top, SettingsMetrics.top)
         // Down from the tab bar lands on the category on show, never somewhere in the pane.
         .defaultFocus($focus, .rail(category), priority: .userInitiated)
-        .environment(\.settingsNav, SettingsNav(open: open, page: { [category] + path }, focus: $focus))
+        .environment(\.settingsNav, SettingsNav(open: open, leave: leave, page: { [category] + path }, focus: $focus))
         .alert("Sign out of GeForce NOW?", isPresented: $signingOut) {
             Button("Cancel", role: .cancel) {}
             Button("Sign Out", role: .destructive) { app.signOut() }
@@ -150,10 +151,15 @@ struct SettingsView: View {
 
     private var paneContent: some View {
         ZStack(alignment: .topLeading) {
+            let key = PaneKey(category: category, path: path)
             SettingsDestination(route: current)
-                .id(PaneKey(category: category, path: path))
-                .transition(motion.transition(reduced: reduced))
+                .environment(\.settingsFold, SettingsFold(folds: folds, page: key))
+                .id(key)
+                // The rows and the surfaces under them bring the motion themselves. The old
+                // page's words only make way, while its surfaces hand over to the new ones.
+                .transition(reduced ? .opacity : .asymmetric(insertion: .identity, removal: .opacity.animation(.linear(duration: SettingsFolds.handOver))))
         }
+        .coordinateSpace(.named(SettingsFolds.space))
     }
 
     private func link(_ route: SettingsRoute, _ title: String, _ icon: String) -> some View {
@@ -171,7 +177,7 @@ struct SettingsView: View {
     /// Focus moved to another category: its page replaces the pane's, rising a little from
     /// the side focus came from.
     private func show(category route: SettingsRoute) {
-        change(.category(down: route.railOrder >= category.railOrder)) {
+        change(y: route.railOrder >= category.railOrder ? 1 : -1) {
             category = route
             path = []
         }
@@ -182,7 +188,7 @@ struct SettingsView: View {
     /// row that opened it.
     private func enterPane() {
         if let opened = path.first {
-            change(.pop) { path = [] }
+            change(x: -1, back: opened) { path = [] }
             settle { focus = .row(opened) }
             return
         }
@@ -193,7 +199,7 @@ struct SettingsView: View {
         // The choice page puts focus on the choice in use itself, once it is on screen.
         // A second press while the page is still coming in mustn't stack it twice, or Back
         // would need two presses to leave it.
-        change(.push) { if path.last != route { path.append(route) } }
+        change(x: 1) { if path.last != route { path.append(route) } }
         settle { if let first = Self.firstRow[route] { focus = .row(first) } }
     }
 
@@ -209,16 +215,22 @@ struct SettingsView: View {
             return
         }
         // Two quick presses both see the same last page: only one pop may take it.
-        change(.pop) { if path.last == last { path.removeLast() } }
+        change(x: -1, back: last) { if path.last == last { path.removeLast() } }
         settle { focus = .row(last) }
     }
 
-    /// Sets the motion first, so the page leaving takes the right exit too, then changes.
-    private func change(_ m: PaneMotion, _ update: @escaping () -> Void) {
-        motion = m
-        DispatchQueue.main.async {
-            withAnimation(paneAnimation, update)
-        }
+    /// Out of a page once it has done what it was for, to the first row of the category: the
+    /// row that opened it may be gone.
+    private func leave() {
+        change(x: -1) { path = [] }
+        settle { if let first = Self.firstRow[category] { focus = .row(first) } }
+    }
+
+    /// The new page's rows come from the side `x` and `y` say, the one that opened the old
+    /// page first.
+    private func change(x: CGFloat = 0, y: CGFloat = 0, back: SettingsRoute? = nil, _ update: @escaping () -> Void) {
+        folds.turn(from: PaneKey(category: category, path: path), x: x, y: y, back: back)
+        withAnimation(paneAnimation, update)
     }
 
     /// Holds category changes off while a page slides, and puts focus where it belongs once
@@ -259,79 +271,85 @@ extension SettingsRoute {
     }
 }
 
-private struct PaneKey: Hashable {
+struct PaneKey: Hashable {
     let category: SettingsRoute
     let path: [SettingsRoute]
 }
 
-/// How the pane's page changes.
-private enum PaneMotion {
-    case category(down: Bool)
-    case push
-    case pop
+/// The surfaces the groups of a page lie on, while one page takes the place of another. They
+/// stay in sight all the way: each goes from where it lay in the old page to where it lies in
+/// the new one, and what the new page has more of is drawn out of the last.
+@MainActor final class SettingsFolds {
+    static let space = "settings-pane"
+    /// How long the old page's words and surfaces take to go.
+    static let handOver = 0.12
 
-    /// The page coming in comes into focus (blur clearing, a breath of scale) while the one
-    /// leaving softens and goes. Its rows then arrive one after another (`SettingsReveal`).
-    func transition(reduced: Bool) -> AnyTransition {
-        if reduced { return .opacity }
-        switch self {
-        case .category(let down):
-            // The rows bring the motion themselves; the page only makes way.
-            return .asymmetric(
-                insertion: .opacity.animation(.linear(duration: 0.01)),
-                removal: .pane(y: down ? -36 : 36, scale: 1, blur: 10).animation(.easeOut(duration: 0.22))
-            )
-        case .push:
-            return .asymmetric(insertion: .pane(x: 96, scale: 0.99, blur: 14),
-                               removal: .pane(x: -72, scale: 0.98, blur: 10))
-        case .pop:
-            return .asymmetric(insertion: .pane(x: -96, scale: 0.99, blur: 14),
-                               removal: .pane(x: 72, scale: 0.98, blur: 10))
-        }
+    /// As drawn, by page and by group. Written while drawing, so nothing watches it.
+    fileprivate var places: [PaneKey: [Int: CGRect]] = [:]
+    /// Which row of a page opens another, counted from the top.
+    fileprivate var orders: [SettingsRoute: Int] = [:]
+    fileprivate private(set) var from: [CGRect] = []
+    fileprivate private(set) var way = CGSize.zero
+    /// The row the others come in after.
+    fileprivate private(set) var lead = 0
+
+    nonisolated init() {}
+
+    fileprivate func turn(from page: PaneKey, x: CGFloat, y: CGFloat, back: SettingsRoute?) {
+        from = (places[page] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+        places = [:]
+        way = CGSize(width: x, height: y)
+        lead = back.flatMap { orders[$0] } ?? 0
     }
 }
 
-private struct PaneState: ViewModifier {
-    let opacity: Double
-    let x: CGFloat
-    let y: CGFloat
-    let scale: CGFloat
-    let blur: CGFloat
+struct SettingsFold {
+    let folds: SettingsFolds
+    let page: PaneKey
+}
 
-    func body(content: Content) -> some View {
-        content
-            .blur(radius: blur)
-            .scaleEffect(scale, anchor: .top)
-            .offset(x: x, y: y)
-            .opacity(opacity)
+private struct SettingsFoldKey: EnvironmentKey {
+    static let defaultValue: SettingsFold? = nil
+}
+
+private struct SettingsOrderKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+    fileprivate var settingsFold: SettingsFold? {
+        get { self[SettingsFoldKey.self] }
+        set { self[SettingsFoldKey.self] = newValue }
+    }
+    /// How far down its page a row is.
+    fileprivate var settingsOrder: Int {
+        get { self[SettingsOrderKey.self] }
+        set { self[SettingsOrderKey.self] = newValue }
     }
 }
 
-private extension AnyTransition {
-    static func pane(x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat, blur: CGFloat) -> AnyTransition {
-        .modifier(active: PaneState(opacity: 0, x: x, y: y, scale: scale, blur: blur),
-                  identity: PaneState(opacity: 1, x: 0, y: 0, scale: 1, blur: 0))
-    }
-}
-
-/// A row arriving on a page that has just come in: a moment after the one above it, it
-/// fades up out of a soft blur. Ten rows in, the rest arrive together.
+/// A row arriving on a page that has just come in: a moment after the one before it, it comes
+/// up out of a soft blur from the side the page came from. Ten rows on, the rest arrive
+/// together.
 private struct SettingsReveal: ViewModifier {
     let order: Int
     @Environment(\.tvReduceMotion) private var reduced
+    @Environment(\.settingsFold) private var fold
     @State private var shown = false
 
     func body(content: Content) -> some View {
         let on = shown || reduced
+        let way = fold?.folds.way ?? .zero
         content
+            .environment(\.settingsOrder, order)
             // Never quite invisible, so focus can land on a row while it arrives.
             .opacity(on ? 1 : 0.02)
             .blur(radius: on ? 0 : 8)
-            .offset(y: on ? 0 : 44)
+            .offset(x: on ? 0 : way.width * 72, y: on ? 0 : way.height * 44)
             .onAppear {
                 guard !reduced, !shown else { return }
-                let delay = 0.06 + Double(min(order, 10)) * 0.055
-                withAnimation(TVMotion.settingsRow.delay(delay)) { shown = true }
+                let steps = order == 0 ? 0 : 1 + abs(order - max(1, fold?.folds.lead ?? 1))
+                withAnimation(TVMotion.settingsRow.delay(0.03 + Double(min(steps, 10)) * 0.028)) { shown = true }
             }
     }
 }
@@ -343,6 +361,8 @@ extension View {
 /// What a page inside the pane needs from Settings: a way to open another page, and focus.
 struct SettingsNav {
     let open: (SettingsRoute) -> Void
+    /// Back to the category's own page.
+    let leave: () -> Void
     /// The category and the pages open inside it, now.
     let page: () -> [SettingsRoute]
     let focus: FocusState<SettingsFocus?>.Binding
@@ -503,7 +523,7 @@ struct SettingsPage<Content: View>: View {
                         ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                             // Each group starts its rows a beat after the previous group's
                             // first row, so a long page doesn't wait on its first group.
-                            SettingsGroupView(section: section, firstOrder: 1 + index * 2)
+                            SettingsGroupView(section: section, index: index, firstOrder: 1 + index * 2)
                         }
                     }
                 }
@@ -577,6 +597,7 @@ enum SettingsMetrics {
 @available(tvOS 18.0, *)
 private struct SettingsGroupView: View {
     let section: SectionConfiguration
+    let index: Int
     var firstOrder = 1
 
     var body: some View {
@@ -600,10 +621,9 @@ private struct SettingsGroupView: View {
             // One surface for the whole group, so a list is one calm thing.
             .background {
                 if !section.containerValues.settingsBare {
-                    SettingsGroupSurface()
+                    SettingsFoldingSurface(index: index)
                         .padding(.horizontal, -SettingsMetrics.platterOutset - SettingsMetrics.groupInset)
                         .padding(.vertical, -SettingsMetrics.groupInset)
-                        .settingsReveal(firstOrder)
                 }
             }
             if !section.footer.isEmpty {
@@ -638,6 +658,66 @@ struct SettingsGroupSurface: View {
     var body: some View {
         RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous)
             .fill(Color.white.opacity(opaque ? 0.1 : 0.075))
+    }
+}
+
+/// A group's surface, coming from where the one before it lay.
+private struct SettingsFoldingSurface: View {
+    let index: Int
+    @Environment(\.settingsFold) private var fold
+    @Environment(\.tvReduceMotion) private var reduced
+    @State private var top: CGFloat = 0
+    @State private var bottom: CGFloat = 0
+    @State private var shown = 0.0
+
+    var body: some View {
+        if let fold, !reduced {
+            GeometryReader { geo in
+                Sheet(top: top, bottom: bottom, own: geo.frame(in: .named(SettingsFolds.space)), index: index, fold: fold)
+            }
+            .opacity(shown)
+            .onAppear {
+                // Its two ends are on springs of their own, the lower one behind, so that it is
+                // drawn out on the way. What the old page still shows of it goes meanwhile.
+                let late = Double(min(index, 7))
+                withAnimation(.linear(duration: SettingsFolds.handOver)) { shown = 1 }
+                withAnimation(.spring(response: 0.34 + 0.012 * late, dampingFraction: 0.92)) { top = 1 }
+                withAnimation(.spring(response: 0.4 + 0.014 * late, dampingFraction: 0.84)) { bottom = 1 }
+            }
+        } else {
+            SettingsGroupSurface()
+        }
+    }
+
+    private struct Sheet: View, Animatable {
+        var top: CGFloat
+        var bottom: CGFloat
+        let own: CGRect
+        let index: Int
+        let fold: SettingsFold
+
+        var animatableData: AnimatablePair<CGFloat, CGFloat> {
+            get { .init(top, bottom) }
+            set { top = newValue.first; bottom = newValue.second }
+        }
+
+        var body: some View {
+            let from = start
+            let y0 = from.minY + (own.minY - from.minY) * top
+            let y1 = max(y0 + SettingsMetrics.groupRadius, from.maxY + (own.maxY - from.maxY) * bottom)
+            let place = CGRect(x: own.minX, y: y0, width: own.width, height: top == 1 && bottom == 1 ? own.height : y1 - y0)
+            fold.folds.places[fold.page, default: [:]][index] = place
+            return SettingsGroupSurface()
+                .frame(width: place.width, height: place.height)
+                .offset(y: place.minY - own.minY)
+        }
+
+        /// One the old page didn't have comes out from under its last.
+        private var start: CGRect {
+            let old = fold.folds.from
+            guard let last = old.last else { return own.offsetBy(dx: 0, dy: fold.folds.way.height * 44) }
+            return index < old.count ? old[index] : CGRect(x: last.minX, y: last.maxY - 1, width: last.width, height: 1)
+        }
     }
 }
 
@@ -697,10 +777,13 @@ extension View {
 private struct SettingsFocusModifier: ViewModifier {
     let target: SettingsFocus
     @Environment(\.settingsNav) private var nav
+    @Environment(\.settingsFold) private var fold
+    @Environment(\.settingsOrder) private var order
 
     func body(content: Content) -> some View {
         if let nav {
             content.focused(nav.focus, equals: target)
+                .onAppear { if case .row(let route) = target { fold?.folds.orders[route] = order } }
         } else {
             content
         }
@@ -871,6 +954,18 @@ private struct SettingsDestination: View {
         case .about: aboutPage
         case .mode:
             ChoiceList(
+                symbol: "slider.horizontal.3", title: "Mode",
+                options: settings.streamNames, label: \.label,
+                detail: { name in
+                    guard case .preset = name, let v = settings.values(of: name, membership: app.membership) else { return nil }
+                    return "\(Self.lines(v.lines)), \(v.fps) fps"
+                },
+                selection: Binding(get: { settings.streamName }, set: { settings.use($0, membership: app.membership) })
+            )
+        case .saveProfile:
+            SaveProfilePage()
+        case .resolution:
+            ChoiceList(
                 symbol: "rectangle.on.rectangle", title: "Resolution",
                 options: Resolution.allCases, label: { $0.label },
                 // Judged at 60 fps; a faster rate that doesn't fit drops back to 60 below.
@@ -914,30 +1009,25 @@ private struct SettingsDestination: View {
                 selection: $settings.bitrateChoice
             )
         case .region:
-            ChoiceList(
-                symbol: "globe", title: "Server Location",
-                options: [""] + app.regions.map(\.name), label: { $0.isEmpty ? "Automatic" : $0 },
-                // A saved location that is no longer offered streams as Automatic, so that is
-                // the choice in use.
-                selection: Binding(
-                    get: { app.regions.contains { $0.name == settings.region } ? settings.region : "" },
-                    set: { settings.region = $0 }
-                )
-            )
+            RegionPage()
         case .dlssModel:
-            ChoiceList(symbol: "cpu", title: "DLSS Model", options: DlssModel.allCases, label: \.label,
+            ChoiceList(symbol: "cpu", title: "Super Resolution Model", options: DlssModel.scaling, label: \.label,
                        selection: $settings.dlssModel)
         case .dlssQuality:
             ChoiceList(symbol: "dial.medium", title: "DLSS Quality", options: DlssQuality.allCases, label: \.label,
                        selection: $settings.dlssQuality)
         case .dlssRays:
-            ChoiceList(symbol: "light.max", title: "Ray Reconstruction", options: [false, true],
-                       label: { $0 ? "Recommended model" : "Game\u{2019}s choice" },
-                       detail: { $0 ? "Performance or Ultimate" : nil },
+            ChoiceList(symbol: "light.max", title: "Ray Reconstruction Model", options: DlssModel.rays, label: \.label,
                        selection: $settings.dlssRays)
+        case .dlssScale:
+            ChoiceList(symbol: "percent", title: "Input Resolution", options: DlssQuality.scales, label: Self.percent,
+                       selection: $settings.dlssScale)
+        case .dlssFramesModel:
+            ChoiceList(symbol: "square.stack.3d.up", title: "Frame Generation Model", options: DlssModel.framing, label: \.label,
+                       selection: $settings.dlssFramesModel)
         case .dlssFrames:
-            ChoiceList(symbol: "square.stack.3d.up", title: "Frame Generation", options: DlssFrames.allCases, label: \.label,
-                       detail: { $0.multiplier > 0 ? "Ultimate, RTX 5080" : nil },
+            ChoiceList(symbol: "square.stack.3d.up", title: "Frame Generation Multiplier", options: DlssFrames.allCases, label: \.label,
+                       blocked: { $0.allowed(app.membership?.frameMultipliers ?? []) ? nil : "Not in your plan" },
                        selection: $settings.dlssFrames)
         case .debug:
             DebugPage()
@@ -983,13 +1073,30 @@ private struct SettingsDestination: View {
 
     @ViewBuilder private var streamPage: some View {
         SettingsPage(symbol: "play.tv", title: "Stream") {
+            Section {
+                link(.mode, "Mode", value: settings.streamName.label)
+                switch settings.streamName {
+                case .custom:
+                    Button { nav?.open(.saveProfile) } label: { SettingsRow(title: "Save as Profile\u{2026}") }
+                        .settingsFocus(.row(.saveProfile))
+                        .accessibilityIdentifier("settings-saveProfile")
+                case .saved(let name):
+                    DeleteProfileRow(name: name)
+                case .preset:
+                    EmptyView()
+                }
+            }
             Section("Picture") {
-                link(.mode, "Resolution", value: settings.mode.resolution.label)
+                link(.resolution, "Resolution", value: settings.mode.resolution.label)
                 link(.fps, "Frame Rate", value: "\(settings.mode.fps) fps")
+                SettingsToggleRow(title: "HUD Sharpness", detail: "Clearer menus and text in games, with Ultimate", isOn: $settings.finerHud)
+                    .accessibilityIdentifier("settings-hud")
             }
             Section("Connection") {
                 link(.bitrate, "Bitrate", value: Settings.bitrateLabel(settings.bitrateChoice))
                 link(.codec, "Video Codec", value: settings.codec.label)
+                SettingsToggleRow(title: "NVIDIA Reflex", detail: settings.mode.fps < 120 ? "Works at 120 fps and up" : nil, isOn: $settings.reflex)
+                    .accessibilityIdentifier("settings-reflex")
                 if !app.regions.isEmpty {
                     link(.region, "Server Location", value: settings.regionLabel(app.regions))
                 }
@@ -1047,14 +1154,24 @@ private struct SettingsDestination: View {
 
     @ViewBuilder private var dlssPage: some View {
         SettingsPage(symbol: "arrow.up.left.and.arrow.down.right", title: "DLSS") {
-            Section {
+            Section("Super Resolution") {
                 link(.dlssModel, "Model", value: settings.dlssModel.label)
                 link(.dlssQuality, "Quality", value: settings.dlssQuality.label)
-                link(.dlssRays, "Ray Reconstruction", value: settings.dlssRays ? "Recommended model" : "Game\u{2019}s choice")
-                link(.dlssFrames, "Frame Generation", value: settings.dlssFrames.label)
+                if settings.dlssQuality == .custom {
+                    link(.dlssScale, "Input Resolution", value: Self.percent(settings.dlssScale))
+                }
+            }
+            Section("Ray Reconstruction") {
+                link(.dlssRays, "Model", value: settings.dlssRays.label)
+            }
+            Section("Frame Generation") {
+                link(.dlssFramesModel, "Model", value: settings.dlssFramesModel.label)
+                link(.dlssFrames, "Multiplier", value: settings.dlssFrames.label)
             }
         }
     }
+
+    private static func percent(_ n: Int) -> String { "\(n)%" }
 
     @ViewBuilder private var accountPage: some View {
         SettingsPage(symbol: "person.crop.circle", title: "Account") {
@@ -1138,6 +1255,100 @@ private struct SettingsDestination: View {
                 .accessibilityIdentifier("settings-legal")
             }
         }
+    }
+}
+
+/// Where the rig stands, with how far away each place is.
+private struct RegionPage: View {
+    @EnvironmentObject private var settings: Settings
+    @EnvironmentObject private var app: AppModel
+    @StateObject private var ping = RegionPing()
+
+    var body: some View {
+        ChoiceList(
+            symbol: "globe", title: "Server Location",
+            options: [""] + app.regions.map(\.name), label: { $0.isEmpty ? "Automatic" : $0 },
+            detail: { name in
+                guard case .ms? = ping.rows.first(where: { $0.name == name })?.result else { return nil }
+                return ping.rows.first { $0.name == name }.map { RegionPing.label($0.result) }
+            },
+            // A saved location that is no longer offered streams as Automatic, so that is
+            // the choice in use.
+            selection: Binding(
+                get: { app.regions.contains { $0.name == settings.region } ? settings.region : "" },
+                set: { settings.region = $0 }
+            )
+        )
+        .onAppear {
+            #if DEBUG
+            if app.fixtureMode { return }
+            #endif
+            ping.run(app.regions)
+        }
+        .onDisappear { ping.stop() }
+    }
+}
+
+/// Gives the stream settings in use a name, to have them again later. The Apple TV's own
+/// keyboard takes it, and with it a phone's.
+private struct SaveProfilePage: View {
+    @EnvironmentObject private var settings: Settings
+    @Environment(\.settingsNav) private var nav
+    @State private var name = ""
+
+    var body: some View {
+        SettingsPage(symbol: nil, title: "Save as Profile") {
+            Section {
+                TextField("Name", text: $name)
+                    .onSubmit(save)
+                    .settingsFocus(.item(.saveProfile, 0))
+                    .accessibilityIdentifier("profile-name")
+            }
+            .settingsBare()
+            Section {
+                Button(action: save) { SettingsRow(title: settings.profiles.has(name) ? "Replace" : "Save") }
+                    .accessibilityIdentifier("profile-save")
+                Button { nav?.leave() } label: { SettingsRow(title: "Cancel") }
+                    .accessibilityIdentifier("profile-cancel")
+            }
+        }
+        .task {
+            // Asked twice, as the focus engine may not take it while the page still comes in.
+            for wait in [80, 240] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled { return }
+                if case .item(.saveProfile, _)? = nav?.focus.wrappedValue { return }
+                nav?.focus.wrappedValue = .item(.saveProfile, 0)
+            }
+        }
+    }
+
+    private func save() {
+        guard !StreamProfiles.tidy(name).isEmpty else { return }
+        settings.saveProfile(name)
+        nav?.leave()
+    }
+}
+
+private struct DeleteProfileRow: View {
+    let name: String
+    @EnvironmentObject private var settings: Settings
+    @Environment(\.settingsNav) private var nav
+    @State private var asking = false
+
+    var body: some View {
+        Button { asking = true } label: { SettingsRow(title: "Delete Profile\u{2026}") }
+            .accessibilityIdentifier("settings-deleteProfile")
+            .alert("Delete \u{201C}\(name)\u{201D}?", isPresented: $asking) {
+                Button("Delete", role: .destructive) {
+                    // Off the row first, which goes with the profile.
+                    nav?.focus.wrappedValue = .row(.mode)
+                    settings.deleteProfile(name)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The stream settings stay as they are.")
+            }
     }
 }
 

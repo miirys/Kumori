@@ -59,73 +59,6 @@ enum CodecChoice: String, CaseIterable {
     }
 }
 
-/// Which DLSS model the cloud rig runs a game's upscaling with.
-enum DlssModel: String, CaseIterable {
-    case game, recommended, k, l, m
-
-    var label: String {
-        switch self {
-        case .game: return "Game\u{2019}s choice"
-        case .recommended: return "Recommended"
-        case .k: return "Preset K"
-        case .l: return "Preset L"
-        case .m: return "Preset M"
-        }
-    }
-
-    var wire: Int {
-        switch self {
-        case .game: return 0
-        case .recommended: return 1
-        case .k: return 12
-        case .l: return 13
-        case .m: return 14
-        }
-    }
-}
-
-/// How much DLSS upscales.
-enum DlssQuality: String, CaseIterable {
-    case game, dlaa, quality, balanced, performance, ultra
-
-    var label: String {
-        switch self {
-        case .game: return "Game\u{2019}s choice"
-        case .dlaa: return "DLAA"
-        case .quality: return "Quality"
-        case .balanced: return "Balanced"
-        case .performance: return "Performance"
-        case .ultra: return "Ultra Performance"
-        }
-    }
-
-    var wire: Int {
-        switch self {
-        case .game: return 0
-        case .dlaa: return 5
-        case .quality: return 3
-        case .balanced: return 2
-        case .performance: return 1
-        case .ultra: return 4
-        }
-    }
-}
-
-enum DlssFrames: String, CaseIterable {
-    case game, recommended, x3, x4
-
-    var label: String {
-        switch self {
-        case .game: return "Game\u{2019}s choice"
-        case .recommended: return "Recommended model"
-        case .x3: return "Dynamic, up to 3x"
-        case .x4: return "Dynamic, up to 4x"
-        }
-    }
-
-    var multiplier: Int { self == .x3 ? 3 : self == .x4 ? 4 : 0 }
-}
-
 /// Which surround layout to ask the rig for. GeForce NOW offers stereo, 5.1 and 7.1, with
 /// no separate 5.1.2 (Atmos height) layout, so a player who doesn't want 7.1 can
 /// pin it to 5.1 or stereo here. Automatic takes the most the HDMI audio route reports.
@@ -181,7 +114,7 @@ final class Settings: ObservableObject {
     private let store = UserDefaults.standard
 
     /// What Settings offers. 0 is Automatic.
-    static let bitrates = [0, 15, 20, 30, 40, 50, 60, 75, 90, 100]
+    static let bitrates = [0, 12, 15, 20, 30, 40, 50, 60, 75, 90, 100]
 
     @Published var mode: StreamMode { didSet { store.set(mode.resolution.rawValue, forKey: "resolution"); store.set(mode.fps, forKey: "fps") } }
     /// The bitrate picked in Settings, or 0 for Automatic: each mode's own balanced rate.
@@ -284,21 +217,77 @@ final class Settings: ObservableObject {
         }
     }
     @Published var dlssModel: DlssModel { didSet { store.set(dlssModel.rawValue, forKey: "dlssModel") } }
-    @Published var dlssQuality: DlssQuality { didSet { store.set(dlssQuality.rawValue, forKey: "dlssQuality") } }
-    /// Whether Ray Reconstruction runs NVIDIA's recommended model in place of the game's.
-    @Published var dlssRays: Bool { didSet { store.set(dlssRays, forKey: "dlssRays") } }
-    @Published var dlssFrames: DlssFrames { didSet { store.set(dlssFrames.rawValue, forKey: "dlssFrames") } }
-
-    /// What the next new session asks the rig to force. A quality mode needs a model, so it gets the recommended one.
-    var dlss: DlssOverrides {
-        DlssOverrides(
-            srModel: dlssModel == .game && dlssQuality != .game ? 1 : dlssModel.wire,
-            srMode: dlssQuality.wire,
-            rrModel: dlssRays ? 1 : 0,
-            fgModel: dlssFrames == .game ? 0 : 1,
-            fgMultiplier: dlssFrames.multiplier
-        )
+    /// A quality of one's own needs models to carry it out, so those left to the game become
+    /// NVIDIA's recommended ones.
+    @Published var dlssQuality: DlssQuality {
+        didSet {
+            store.set(dlssQuality.rawValue, forKey: "dlssQuality")
+            guard dlssQuality != .game else { return }
+            if dlssModel == .game { dlssModel = .recommended }
+            if dlssRays == .game { dlssRays = .recommended }
+        }
     }
+    /// The input resolution with the Custom quality, in percent.
+    @Published var dlssScale: Int { didSet { store.set(dlssScale, forKey: "dlssScale") } }
+    @Published var dlssRays: DlssModel { didSet { store.set(dlssRays.rawValue, forKey: "dlssRaysModel") } }
+    /// A frame generation model left to the game leaves the number of frames to it too.
+    @Published var dlssFramesModel: DlssModel {
+        didSet {
+            store.set(dlssFramesModel.rawValue, forKey: "dlssFramesModel")
+            if dlssFramesModel == .game, dlssFrames != .game { dlssFrames = .game }
+        }
+    }
+    @Published var dlssFrames: DlssFrames {
+        didSet {
+            store.set(dlssFrames.rawValue, forKey: "dlssFrames")
+            if dlssFrames != .game, dlssFramesModel == .game { dlssFramesModel = .recommended }
+        }
+    }
+
+    /// What the next new session asks the rig to force.
+    var dlss: DlssOverrides {
+        DlssOverrides(model: dlssModel, quality: dlssQuality, scale: dlssScale, rays: dlssRays, framesModel: dlssFramesModel, frames: dlssFrames)
+    }
+
+    /// Has the rig mark what the game draws on top of its picture and encode that finer.
+    @Published var finerHud: Bool { didSet { store.set(finerHud, forKey: "finerHud") } }
+    @Published var reflex: Bool { didSet { store.set(reflex, forKey: "reflex") } }
+
+    /// The modes and profiles, by name.
+    @Published private(set) var profiles: StreamProfiles {
+        didSet { if let data = try? JSONEncoder().encode(profiles) { store.set(data, forKey: "streamProfiles") } }
+    }
+
+    var streamValues: StreamValues {
+        StreamValues(lines: mode.height, fps: mode.fps, bitrate: bitrateChoice, codec: codec.rawValue, finerHud: finerHud, reflex: reflex)
+    }
+    var streamName: StreamName { profiles.name(for: streamValues) }
+    var streamNames: [StreamName] { profiles.choices(for: streamValues) }
+
+    /// What a name stands for on this TV with this plan.
+    @MainActor func values(of name: StreamName, membership: Membership?) -> StreamValues? {
+        switch name {
+        case .preset(let p):
+            return p.values(displayLines: Self.nativeResolution.height, displayHz: Capabilities.displayHz) { lines, fps in
+                Resolution(rawValue: lines).map { !Capabilities.check(StreamMode(resolution: $0, fps: fps), membership: membership).blocked } ?? false
+            }
+        case .saved(let n): return profiles.saved[n]
+        case .custom: return streamName == .custom ? streamValues : profiles.custom
+        }
+    }
+
+    @MainActor func use(_ name: StreamName, membership: Membership?) {
+        guard name != streamName, let v = values(of: name, membership: membership) else { return }
+        profiles.use(name, v, now: streamValues)
+        mode = StreamMode(resolution: Resolution(rawValue: v.lines) ?? .fhd, fps: v.fps)
+        bitrateChoice = v.bitrate
+        codec = CodecChoice(rawValue: v.codec) ?? .auto
+        finerHud = v.finerHud
+        reflex = v.reflex
+    }
+
+    func saveProfile(_ name: String) { profiles.save(name, streamValues) }
+    func deleteProfile(_ name: String) { profiles.delete(name) }
 
     /// The way of asking for 4K that last gave a real 4K picture.
     @Published private(set) var route4k: Route?
@@ -328,10 +317,18 @@ final class Settings: ObservableObject {
         mouseSensitivity = (store.object(forKey: "mouseSensitivity") as? Double).flatMap { Self.mouseSensitivities.contains($0) ? $0 : nil } ?? 1.0
         portraits = store.dictionary(forKey: "portraits") as? [String: String] ?? [:]
         dynamicBackground = store.object(forKey: "dynamicBackground") as? Bool ?? true
-        dlssModel = DlssModel(rawValue: store.string(forKey: "dlssModel") ?? "") ?? .game
+        dlssModel = Self.model(store.string(forKey: "dlssModel"), of: DlssModel.scaling)
         dlssQuality = DlssQuality(rawValue: store.string(forKey: "dlssQuality") ?? "") ?? .game
-        dlssRays = store.bool(forKey: "dlssRays")
-        dlssFrames = DlssFrames(rawValue: store.string(forKey: "dlssFrames") ?? "") ?? .game
+        dlssScale = (store.object(forKey: "dlssScale") as? Int).flatMap { DlssQuality.scales.contains($0) ? $0 : nil } ?? 65
+        // Until 2.0 Ray Reconstruction was on or off, and the recommended frame generation model
+        // was one of the numbers of frames.
+        dlssRays = Self.model(store.string(forKey: "dlssRaysModel") ?? (store.bool(forKey: "dlssRays") ? "recommended" : nil), of: DlssModel.rays)
+        let frames = store.string(forKey: "dlssFrames") ?? ""
+        dlssFrames = DlssFrames(rawValue: frames) ?? .game
+        dlssFramesModel = Self.model(store.string(forKey: "dlssFramesModel") ?? (["recommended", "x3", "x4"].contains(frames) ? "recommended" : nil), of: DlssModel.framing)
+        finerHud = store.bool(forKey: "finerHud")
+        reflex = store.object(forKey: "reflex") as? Bool ?? true
+        profiles = store.data(forKey: "streamProfiles").flatMap { try? JSONDecoder().decode(StreamProfiles.self, from: $0) } ?? StreamProfiles()
         // From shape 2 the PC client is asked for the way OpenNOW's Android app asks. How the
         // older ways of asking did says nothing about it, so their record is dropped once.
         if store.integer(forKey: "routeShape") < 2 {
@@ -343,6 +340,10 @@ final class Settings: ObservableObject {
         // NVIDIA's side should not rule it out for good.
         failedRoutes = Self.recentFailures(store)
         log4k = store.stringArray(forKey: "log4k") ?? []
+    }
+
+    private static func model(_ kept: String?, of choices: [DlssModel]) -> DlssModel {
+        kept.map(DlssModel.init(rawValue:)).flatMap { choices.contains($0) ? $0 : nil } ?? .game
     }
 
     /// Failed ways of asking for 4K, less the ones that failed more than a day ago.
