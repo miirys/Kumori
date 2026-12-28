@@ -33,6 +33,7 @@
 #include <shobjidl.h>
 #endif
 #ifdef Q_OS_LINUX
+#include <malloc.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #undef None
@@ -145,6 +146,16 @@ static void dress(QWindow* window)
 
 int main(int argc, char** argv)
 {
+    // Qt first puts a picture into one large shared texture, and the glass and the cards, which read
+    // smaller and smaller copies of it, then have it copied out again. Straight into its own is quicker,
+    // and the shared one, 32 MB for a window of 1440 lines, is never made.
+    if (!qEnvironmentVariableIsSet("QSG_ATLAS_SIZE_LIMIT")) qputenv("QSG_ATLAS_SIZE_LIMIT", "0");
+#ifdef __GLIBC__
+    // Decoded pictures go back to the system when they are let go. By itself the C library starts to
+    // keep them among everything else after the first few, and the gaps are never closed.
+    mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+    mallopt(M_TRIM_THRESHOLD, 16 * 1024 * 1024);
+#endif
 #ifdef Q_OS_WIN
     // Run from a terminal, answers go there.
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
@@ -171,6 +182,9 @@ int main(int argc, char** argv)
     // For desktops that leave the title bar to the app, as GNOME does. The other one Qt has draws a
     // shadow, which turns solid black in a window of ten bits.
     if (!qEnvironmentVariableIsSet("QT_WAYLAND_DECORATION")) qputenv("QT_WAYLAND_DECORATION", "bradient");
+    // A picture on the graphics card needs no second copy here. Windows keeps it, for when a driver
+    // starts over and everything has to be brought to the card again.
+    if (!qEnvironmentVariableIsSet("QSG_TRANSIENT_IMAGES")) qputenv("QSG_TRANSIENT_IMAGES", "1");
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #endif
     QGuiApplication::setApplicationName(u"kumori"_s);
