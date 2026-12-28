@@ -81,7 +81,7 @@ Press {
                 anchors.verticalCenter: parent.verticalCenter
             }
             Words { visible: text !== ""; text: entry.note; size: Theme.caption; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }
-            Toggle { visible: entry.toggles; on: entry.on; anchors.verticalCenter: parent.verticalCenter }
+            Toggle { visible: entry.toggles; on: entry.on; held: entry.pressed && entry.lit; anchors.verticalCenter: parent.verticalCenter }
             Icon { visible: entry.chevron || entry.picks; name: entry.picks ? "caret-down" : "caret-right"; size: 22; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }
         }
     }
