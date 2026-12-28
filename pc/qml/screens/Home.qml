@@ -62,7 +62,7 @@ Item {
         Item {
             id: banner
             width: view.width
-            height: Theme.h - home.shelfHeight - Theme.medium
+            height: Math.min(Theme.h, Theme.w * 9 / 16) - home.shelfHeight - Theme.medium // a taller window shows more rows
 
             // The banner's picture fills the window from the top, just as the game's page draws it,
             // so opening the page moves nothing. It steps back while another game is looked at.

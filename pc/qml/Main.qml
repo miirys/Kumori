@@ -14,10 +14,11 @@ Window {
     visible: true
     readonly property bool full: visibility === Window.FullScreen
 
-    // The stage never has fewer points than a television. A window at a desk is read from closer
-    // than one, so there a larger window shows more, and only slightly larger, full screen or not.
+    // A desk's stage is as many points across or down at every size, so a page is the same picture in any
+    // window: a wider one has more tiles in a row and a taller one more rows. Below what 1280 by 720 has,
+    // points stop shrinking and there are fewer of them, or the words could not be read.
     readonly property real fit: Math.min(width / 1920, height / 1080)
-    readonly property real unit: Math.max(0.5, App.couch ? fit : Math.min(fit, 0.8 + 0.25 * Math.max(0, fit - 0.8)))
+    readonly property real unit: App.couch ? Math.max(0.5, fit) : Math.max(0.7 * 2 / 3, 0.7 * fit)
     Binding { target: Theme; property: "couch"; value: App.couch }
     Binding { target: Theme; property: "unit"; value: window.unit }
     Binding { target: Theme; property: "ratio"; value: window.Screen.devicePixelRatio }

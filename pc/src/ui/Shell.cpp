@@ -468,6 +468,9 @@ bool Shell::couch() const
     if (!s) return false;
     // From about 48 inches. The widest desk monitors are as broad, but far less tall.
     const QSizeF mm = s->physicalSize();
+    // One that does not say how large it is counts as 96 dots an inch, which makes a television of any
+    // with enough of them.
+    for (const double k : {1.0, s->devicePixelRatio()}) if (std::abs(mm.width() - s->size().width() * k * 25.4 / 96) < 2) return false;
     return mm.width() >= 1050 && mm.height() >= 580;
 }
 
