@@ -32,7 +32,8 @@ Press {
     height: implicitHeight
     z: lit ? 1 : 0
     opacity: enabled || !parent || !parent.enabled ? 1 : 0.38 // not for a page that is on its way out
-    scale: App.reduced ? 1 : 1 - 0.012 * push.value
+    // The knob of a switch gives way by itself, and its track has to stay where it is.
+    scale: App.reduced || toggles ? 1 : 1 - 0.012 * push.value
 
     // A new value comes up into its place. One that only tells changes too often for that.
     onValueChanged: if (set && !told && value !== "") { fresh.snap(0.25); fresh.to = 1; }
