@@ -1,5 +1,4 @@
 #include "stream/media/Hardware.h"
-#include "stream/media/PictureFeed.h"
 #include "ui/Images.h"
 #include "ui/Shell.h"
 #include "ui/StreamPicture.h"
@@ -73,12 +72,6 @@ static void showStream(kumori::Shell* shell, const QStringList& page)
         s.fps = s.shownFps = 119.6, s.decodedFps = 120, s.refreshHz = 120, s.rttMs = 14, s.jitterMs = 0.8, s.decodeMs = 2.4, s.mbps = 48.2, s.lossPct = 0.02;
         s.framesDropped = 3, s.packetsLost = 12, s.codec = u"AV1"_s, s.decoder = u"Hardware"_s, s.transport = u"Native"_s, s.audio = u"Stereo"_s;
         s.ageMs = 5.1, s.longestMs = 9.4, s.bits = 10;
-        // Pictures that nobody sees, for the graph of how they follow each other.
-        p->feed()->setPace(s.targetFps, s.refreshHz);
-        auto* pictures = new QTimer(p);
-        pictures->setTimerType(Qt::PreciseTimer);
-        QObject::connect(pictures, &QTimer::timeout, p, [p] { p->feed()->shown(); });
-        pictures->start(1000 / s.targetFps);
         p->showFixture(Phase::Live, {}, 0, g, s, false);
         if (state == u"menu" || state == u"overlay") p->setMenuOpen(true);
         if (state == u"idle") p->showFixtureWarning(42, {});

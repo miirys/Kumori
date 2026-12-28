@@ -11,7 +11,7 @@ FocusScope {
     property string message
     property bool safe: false
     property bool held: false
-    property bool join: false // nothing to play with yet, not even the free plan
+    property bool join: false
     property int steps: 0
     function read() {
         failed = App.player.failed;
@@ -19,14 +19,14 @@ FocusScope {
         message = App.player.message;
         safe = failed && !elsewhere && App.player.offersSafeMode;
         // The game is still on, but it is the other device's to end.
-        held = failed && !elsewhere && App.player.holdsSession;
         join = App.player.needsMembership;
+        held = failed && !elsewhere && App.player.holdsSession;
     }
     Component.onCompleted: {
         read();
         Nav.push(page);
         swell.open = true;
-        alert.enter();
+        (join ? membership : failed && !elsewhere ? again : close).forceActiveFocus(Qt.OtherFocusReason);
     }
     Component.onDestruction: Nav.pop(page)
     // The panel goes first, so its words never lie over the page's own. A new try can fail before it
@@ -38,28 +38,35 @@ FocusScope {
     Swell { id: swell }
     StreamBackdrop { id: art; anchors.fill: parent }
     Behind { id: behind; page: art }
-    Alert {
-        id: alert
+    Item {
         anchors.centerIn: parent
+        width: 1000
+        height: words.height + 108
         opacity: swell.shown
         scale: swell.grow
-        behind: page.behind
-        above: App.player.game.valid ? App.player.game.title : ""
-        title: page.elsewhere ? "Playing on another device" : page.join ? "No membership yet" : page.failed ? "The stream stopped" : "Session ended"
-        message: page.elsewhere ? "Playing here takes it back from there." : page.message
-        choices: {
-            const out = [];
-            if (page.join) out.push({ what: "join", text: "Join GeForce NOW" });
-            if (page.failed) out.push({ what: "again", text: page.elsewhere ? "Play Here" : "Try Again" });
-            if (page.safe) out.push({ what: "safe", text: "Try 1080p at 60 fps" });
-            if (page.held) out.push({ what: "end", text: "End Game", danger: true });
-            out.push({ what: "close", text: page.failed ? "Close" : "Done" });
-            return out;
-        }
-        first: page.join ? "join" : page.failed && !page.elsewhere ? "again" : "close"
-        onChosen: what => {
-            const p = App.player;
-            if (what === "join") App.model.openMemberships(); else if (what === "again") p.retry(); else if (what === "safe") p.retrySafe(); else if (what === "end") p.quit(); else p.dismiss();
+        Sheet { anchors.fill: parent; behind: page.behind }
+        Column {
+            id: words
+            y: 52
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width - 128
+            Icon { name: page.elsewhere ? "monitor" : page.failed ? "warning" : "check"; size: 88; anchors.horizontalCenter: parent.horizontalCenter }
+            Item { width: 1; height: 28 }
+            Words { width: parent.width; text: App.player.game.valid ? App.player.game.title : ""; visible: text !== ""; size: Theme.callout - 1; weight: Font.DemiBold; color: Theme.secondary; horizontalAlignment: Text.AlignHCenter; bottomPadding: 8 }
+            Words { width: parent.width; text: page.elsewhere ? "Playing on another device" : page.join ? "No membership yet" : page.failed ? "The stream stopped" : "Session ended"; size: Theme.title; weight: Font.Bold; horizontalAlignment: Text.AlignHCenter; Accessible.role: Accessible.Heading }
+            Words { width: parent.width; topPadding: 14; text: page.elsewhere ? "Playing here takes it back from there." : page.message; color: Theme.secondary; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; lineHeight: 1.15 }
+            Item { width: 1; height: 44 }
+            Grid {
+                anchors.horizontalCenter: parent.horizontalCenter
+                readonly property bool stacked: page.join || page.safe && page.held
+                columns: stacked ? 1 : 4
+                spacing: stacked ? 16 : 20
+                Action { id: membership; under: behind.clear; over: behind.frost; visible: page.join; text: "Join GeForce NOW"; minimum: 520; onClicked: App.model.openMemberships() }
+                Action { id: again; under: behind.clear; over: behind.frost; visible: page.failed; text: page.elsewhere ? "Play Here" : "Try Again"; icon: page.elsewhere ? "play" : "arrow-clockwise"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retry() }
+                Action { under: behind.clear; over: behind.frost; visible: page.safe; text: "Try 1080p at 60 fps"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retrySafe() }
+                Action { under: behind.clear; over: behind.frost; visible: page.held; text: "End Game"; danger: true; minimum: parent.stacked ? 520 : 0; onClicked: App.player.quit() }
+                Action { id: close; under: behind.clear; over: behind.frost; text: page.failed ? "Close" : "Done"; minimum: parent.stacked ? 520 : 200; onClicked: App.player.dismiss() }
+            }
         }
     }
 }

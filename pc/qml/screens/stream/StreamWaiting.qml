@@ -2,8 +2,7 @@ import QtQuick
 import Kumori
 
 // From Play to the first picture: the game, a bar that says how far along it is, one line with what
-// is happening now, and Cancel. Then the bar fills, its light goes out into the picture, and the picture
-// gives way to the game that is there behind it.
+// is happening now, and Cancel. On the first frame the bar finishes as the controls fall away.
 FocusScope {
     id: page
     // As they last were, once it is over.
@@ -15,7 +14,7 @@ FocusScope {
     property string message
     function read() {
         const p = App.player;
-        if (p.phase === Player.Live) { over = true; draw(); return; }
+        if (p.phase === Player.Live) { aim = 1; over = true; return; }
         if (p.phase === Player.None || p.phase === Player.Ended) return;
         if (over) again();
         queued = p.phase === Player.Queued;
@@ -33,13 +32,9 @@ FocusScope {
     // The stream was lost before this page was gone, and it is needed once more.
     property bool over: false
     function again() {
-        over = drawn = connecting = false;
+        over = connecting = false;
         aim = from = setUp = since = joined = 0;
         setupMs = -1;
-        // The game is no longer there to be seen, so it starts back from where the picture is still whole.
-        coming.stop();
-        gone = Math.min(gone, 0.2);
-        coming.to = 0; coming.duration = 300; coming.restart();
         progress.snap(0);
         cancel.forceActiveFocus(Qt.OtherFocusReason);
     }
@@ -60,7 +55,7 @@ FocusScope {
     readonly property real eta: setupMs > 0 ? setupMs / 1000 : 20
     function along(x) { return x < 0.8 ? x : 0.8 + 0.18 * (1 - Math.exp(-(x - 0.8) / 0.18)); }
     FrameAnimation {
-        running: page.visible && !page.drawn && page.enabled && !page.queued // a queue only moves when it says so
+        running: page.visible && !page.over && page.enabled && !page.queued // a queue only moves when it says so
         onTriggered: {
             const dt = Math.min(frameTime, 0.1);
             page.since += dt;
@@ -77,36 +72,19 @@ FocusScope {
         return s > 5 ? "About " + s + " seconds" : "A few seconds";
     }
 
-    // ---- The game comes in ----
-
-    property bool drawn: false
-    // Whether the page is still partly there, on top of the game.
-    readonly property bool drawing: drawn && gone < 1
-    property real gone: 0
-    NumberAnimation { id: coming; target: page; property: "gone" }
-    function draw() {
-        if (drawn || App.reduced) return;
-        drawn = true;
-        aim = 1;
-        coming.to = 1; coming.duration = 1000 * (1 - gone); coming.restart();
-    }
-
-    Spring { id: progress; to: page.aim; response: page.drawn ? 0.2 : 0.8; near: 0.00002 }
+    // One fade driven by the parent, so reconnecting reverses the same motion.
+    property real release: 0
+    Spring { id: progress; to: page.aim; response: page.over ? 0.16 : 0.8; bounded: true; near: 0.00002 }
     readonly property real head: Theme.safeX + Math.max(bar.height, progress.value * bar.width)
 
     Under { id: shade; sourceItem: backdrop }
-    StreamBackdrop { id: backdrop; anchors.fill: parent; visible: false; layer.enabled: true; layer.smooth: true; layer.mipmap: true; layer.textureSize: Theme.pixels(width, height) }
-    ShaderEffect {
+    StreamBackdrop {
+        id: backdrop
         anchors.fill: parent
-        visible: !page.drawn || page.drawing
-        fragmentShader: "qrc:/shaders/arrive.frag.qsb"
-        readonly property real density: Theme.density
-        readonly property size size: Qt.size(width, height)
-        readonly property variant page: backdrop
-        readonly property vector4d slot: Qt.vector4d(words.x + bar.x, words.y + bar.y, bar.width, bar.height)
-        readonly property real end: parent.head
-        readonly property real shown: words.there
-        readonly property real go: page.gone
+        // Composite the art and its scrims together so the black base never shows through.
+        layer.enabled: true
+        layer.textureSize: Theme.pixels(width, height)
+        layer.smooth: true
     }
     Keys.onPressed: e => film.steer(e)
     StreamAd { id: film; x: words.x; width: words.width; anchors.bottom: words.top; anchors.bottomMargin: Theme.group; under: shade; strength: words.there * words.away }
@@ -118,11 +96,22 @@ FocusScope {
         width: 900
         spacing: Theme.group
         // The words go first, so they never lie over the page's own or the game.
-        readonly property real away: Math.max(0, 1 - page.gone * 7)
+        readonly property real away: Math.max(0, 1 - page.release * 3)
+        transform: Translate { y: App.reduced ? 0 : 12 * (1 - words.away) }
         property real there: App.player.phase === Player.None ? 0 : 1
         Behavior on there { NumberAnimation { duration: App.reduced ? 90 : 150; easing.type: Easing.OutQuad } }
         Words { width: parent.width; opacity: words.there * words.away; text: App.player.game.valid ? App.player.game.title : "Starting your game"; size: Theme.title; weight: Font.Bold; wrapMode: Text.WordWrap; maximumLineCount: 2; Accessible.role: Accessible.Heading }
-        Item { id: bar; width: parent.width; height: 10; Accessible.role: Accessible.ProgressBar; Accessible.name: said.text }
+        Rectangle {
+            id: bar
+            width: parent.width
+            height: 10
+            radius: height / 2
+            color: "#38ffffff"
+            opacity: words.there * Math.max(0, 1 - page.release * 1.6)
+            Accessible.role: Accessible.ProgressBar
+            Accessible.name: said.text
+            Rectangle { width: page.head - Theme.safeX; height: parent.height; radius: parent.radius }
+        }
         Item {
             width: parent.width
             height: said.height
