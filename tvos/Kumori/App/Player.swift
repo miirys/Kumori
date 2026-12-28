@@ -1564,11 +1564,12 @@ final class Player: ObservableObject {
     private func askWhoPlays(packets: Int) {
         let now = ProcessInfo.processInfo.systemUptime
         if packets != packetsAt.count || packetsAt.at == 0 { packetsAt = (packets, now); return }
-        guard phase == .live, !askingWhoPlays, now - packetsAt.at >= 10, let id = session?.id else { return }
+        guard phase == .live, !askingWhoPlays, now - packetsAt.at >= 12, let id = session?.id else { return }
         askingWhoPlays = true
         Task {
-            await app.refreshSessions()
-            if phase == .live, session?.id == id, packetsAt.count == packets, let s = app.listedSession(id), (1...3).contains(s.status) { taken() }
+            // Without an answer it is this Apple TV's own connection that is down.
+            let isAnswered = await app.refreshSessions()
+            if isAnswered, phase == .live, session?.id == id, packetsAt.count == packets, let s = app.listedSession(id), (1...3).contains(s.status) { taken() }
             // Another look a little later, not one after the other.
             try? await Task.sleep(for: .seconds(3))
             askingWhoPlays = false

@@ -60,7 +60,7 @@ Fixes that made native streams smooth. Keep them:
 - Native mouse input goes on the control channel. It was once not sent at all because the call was missing.
 - On Apple TV movement without a button goes unordered on the partially reliable channel, so it never waits for a lost packet. Clicks, and movement while a button is down, stay in order on the control channel.
 - `RouteHealth` counts the seconds with pictures held up. While nobody plays yet, the Apple TV makes the stream again by itself for another way through the network, twice at most. After that it only says so, never in the first 10 minutes of a game, and Reconnect in the menu does the same by hand.
-- Another device can take a session without the rig saying so. When packets stop for 10 seconds and the service still lists the session as running, the stream ends as "Playing on another device" and is not asked for back until the player does.
+- Another device can take a session without the rig saying so. When packets stop for 12 seconds and the service still lists the session as running, the stream ends as "Playing on another device" and is not asked for back until the player does.
 - Everything sent to the native stream goes through one ordered queue in `NativeEngine`. Do not start a task for each controller report: tasks can overtake each other, and a release that lands before its press leaves the button held.
 - The parts of `NvstNativeBundle` are used from the transport's queue, the audio render thread and the driver at once. Read them through their properties, which take the lock, and stop or close them outside it.
 - Close a socket only when nothing can be reading or sending on it. The number of a closed socket is given to the next thing that opens one, in this app or in a library.
