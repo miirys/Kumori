@@ -237,6 +237,49 @@ private slots:
         }
     }
 
+    // "End this game?" was called off, and is asked again before it has faded.
+    void askedAgain_data()
+    {
+        QTest::addColumn<int>("after");
+        QTest::addColumn<int>("by");
+        for (const int after : {0, 60, 120, 200})
+            for (const int by : {0, 1, 2}) QTest::addRow("%s, %d ms", by == 0 ? "pointer" : by == 1 ? "keyboard" : "controller", after) << after << by;
+    }
+    void askedAgain()
+    {
+        QFETCH(int, after);
+        QFETCH(int, by);
+        menu();
+        const QPoint end = middle(u"End Game"_s);
+        const auto off = [&] { if (by) press(Qt::Key_Escape, by == 2); else click(end); }; // beside the question
+        const auto on = [&] { if (by) press(Qt::Key_Return, by == 2); else click(end); };
+        if (by) {
+            QTest::mouseMove(m_window, QPoint(m_window->width() - 4, m_window->height() / 2)); // out of its way
+            QTest::qWait(300);
+            named(u"End Game"_s)->forceActiveFocus();
+        }
+        on();
+        QTRY_VERIFY(named(u"Cancel"_s));
+        QTest::qWait(Gone);
+        QVERIFY(!by || lit() == u"Cancel");
+        off();
+        QTest::qWait(after);
+        on();
+        QTest::qWait(Gone);
+        QVERIFY(named(u"Cancel"_s));
+        QVERIFY(!by || lit() == u"Cancel"); // the pointer here never leaves the row, as a real one does under the question
+        // Left alone it goes, and Cancel pressed twice is no new question.
+        named(u"Cancel"_s)->forceActiveFocus();
+        press(Qt::Key_Return, by == 2);
+        QTest::qWait(60);
+        press(Qt::Key_Return, by == 2);
+        QTest::qWait(Gone);
+        QVERIFY(!named(u"Cancel"_s));
+        QCOMPARE(m_player->phase(), Phase::Live);
+        QVERIFY(m_player->menuOpen());
+        noMenu();
+    }
+
     // The highlight of a row does not stay behind over the next page.
     void highlightGoesWithItsPage()
     {
