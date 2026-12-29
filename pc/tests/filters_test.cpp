@@ -333,7 +333,7 @@ private slots:
         const auto kept = [this](const char* key) {
             QFile f(m_home.path() + u"/kumori/kumori.ini"_s); // not by QSettings, which shares what it has not written
             if (!f.open(QIODevice::ReadOnly)) return QString();
-            for (const auto& line : f.readAll().split('\n')) if (line.startsWith(QByteArray(key) + '=')) return QString::fromUtf8(line.sliced(qsizetype(strlen(key)) + 1));
+            for (const auto& line : f.readAll().split('\n')) if (line.startsWith(QByteArray(key) + '=')) return QString::fromUtf8(line.sliced(qsizetype(strlen(key)) + 1).trimmed()); // Windows ends its lines with two
             return QString();
         };
         {
