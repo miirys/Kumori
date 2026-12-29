@@ -1,5 +1,6 @@
 #include "stream/webrtc/WebRtcEngine.h"
 
+#include "core/Thread.h"
 #include "stream/RemoteInput.h"
 #include "stream/Rumble.h"
 #include "stream/media/AudioOut.h"
@@ -102,6 +103,9 @@ public:
 
     void incoming(rtc::message_vector& messages, const rtc::message_callback&) override
     {
+        // The library's own thread, which reads the socket. It goes ahead like those of the native route.
+        thread_local const bool hurried = (hurryThread(), true);
+        (void)hurried;
         const auto now = Clock::now();
         for (const auto& m : messages) {
             const View v = viewOf(*m);
@@ -168,6 +172,7 @@ private:
 
     void chase()
     {
+        nameStreamThread("kumori-web");
         // Opening the sound device can take a moment, so it happens here.
         std::unique_lock hold(m_lock);
         const float volume = m_volume;
