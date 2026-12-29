@@ -232,7 +232,7 @@ private slots:
         c.setData("import QtQuick; import KumoriTest\n"
                   "Item { width: 200; height: 100; property alias ink: under.color; property alias still: still.of\n"
                   "  Rectangle { id: under; width: 100; height: 100; color: 'red' }\n"
-                  "  ShaderEffectSource { id: copy; sourceItem: under; visible: false; InStep { id: still } }\n"
+                  "  ShaderEffectSource { id: copy; sourceItem: under; visible: false; property InStep step: InStep { id: still } }\n"
                   "  ShaderEffect { x: 100; width: 100; height: 100; property var source: copy } }", {});
         std::unique_ptr<QQuickItem> item(qobject_cast<QQuickItem*>(c.create()));
         QVERIFY2(item, qPrintable(c.errorString()));
