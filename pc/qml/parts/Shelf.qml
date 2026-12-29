@@ -43,17 +43,17 @@ Item {
     // ---- Coming into sight ----
 
     // A row that comes in resolves in its own time, however fast the page brings it: its cards rise
-    // into place one after the other, and sharpen last. One that leaves just goes: the edge of the
+    // into place one after the other, as sharp as they stay. One that leaves just goes: the edge of the
     // window melts whatever part of it lies there (`fold`).
     property real edge: 0
     property point fold: Qt.point(120, 1e4) // where it lies from the top and the foot of the window
     readonly property bool out: Math.abs(edge) >= 1
-    // Worked out once for all of its cards: how the window's edges melt their pictures, and their letters.
-    readonly property vector3d melt: Qt.vector3d(fold.x, fold.y, App.reduced || !App.rich ? 0 : 1)
+    // Worked out once for all of its cards: how much of their letters the window's edges leave.
     readonly property real letters: {
         const q = Math.max(0, Math.min(1, Math.min((fold.x + posterHeight * 0.6) / 120, (fold.y - posterHeight * 0.9) / 84)));
         return q * q * (3 - 2 * q);
     }
+    property int bound: 0 // see ShelfSlot
     property bool known: false // it has come in before, and does so with less ado
     property bool light: false
     property int side: 1 // where it came in, -1 for the top
@@ -96,8 +96,8 @@ Item {
         const t = pace * Math.max(0, since.time - late - (App.reduced ? 0 : 0.032 * Math.max(0, Math.min(columns, left / pitch))));
         return (light ? 0.62 : 1) * (1 + t) * Math.exp(-t);
     }
-    // How much of its picture is there. One that comes in is there at once, only out of focus, or a
-    // quick flick goes past empty rows.
+    // How much of its picture is there. One that comes in is there at once, or a quick flick goes
+    // past empty rows.
     function there(left) {
         if (out) return 0;
         if (since.time >= since.end) return 1;

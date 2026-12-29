@@ -14,12 +14,11 @@ layout(std140, binding = 0) uniform buf {
     float glow;
     float deep;         // how far up the words reach
     float lean;         // which part of a picture wider than its frame is kept, 0.5 for the middle
-    float soft;         // how far out of focus, up to 1
     vec3 eye;           // the pointer, from -1 to 1 across the card, and how much it counts
     float rim;          // how much of a glass rim it has
     float head;         // where the light in it is, in rounds clockwise from the middle of the top
     float run;          // how fast that goes, up to 1, and less than 0 the other way round
-    vec3 fold;          // from the top of the window to the card, from there to its foot, and how much it blurs there
+    vec2 fold;          // from the top of the window to the card, and from there to its foot
 };
 layout(binding = 1) uniform sampler2D art;
 
@@ -28,23 +27,6 @@ vec2 fill(vec2 uv)
     float frame = size.x / size.y;
     vec2 keep = aspect > frame ? vec2(frame / aspect, 1.0) : vec2(1.0, aspect / frame);
     return uv * keep + (1.0 - keep) * vec2(lean, 0.5);
-}
-
-// The art, out of focus while it comes into sight. The smaller copies of it are soft already; four
-// looks at one, a little apart, hide its squares.
-vec3 picture(vec2 at, float soft)
-{
-    vec3 c = vec3(0.0);
-    if (soft < 0.0625) c = texture(art, fill(at)).rgb;
-    if (soft <= 0.0) return c;
-    // It is the last thing to go: clearly there still when the fade is nearly over.
-    float level = 5.0 * (1.0 - (1.0 - soft) * (1.0 - soft) * (1.0 - soft));
-    vec2 far = 0.7 * (exp2(level) - 1.0) / size;
-    vec3 s = textureLod(art, fill(at + far * vec2(0.45, 1.0)), level).rgb
-           + textureLod(art, fill(at - far * vec2(0.45, 1.0)), level).rgb
-           + textureLod(art, fill(at + far * vec2(1.0, -0.45)), level).rgb
-           + textureLod(art, fill(at - far * vec2(1.0, -0.45)), level).rgb;
-    return mix(c, s * 0.25, min(1.0, soft * 16.0));
 }
 
 // How much light the edge has here, in three colours: glass splits it a little. There are two of it,
@@ -68,9 +50,8 @@ vec3 glint(vec2 at, vec2 q, float r, float head, float run)
 void main()
 {
     vec2 px = qt_TexCoord0 * size;
-    // Where the window ends a picture melts away bit by bit, whichever way and however fast it goes.
+    // Where the window ends a picture thins out bit by bit, whichever way and however fast it goes.
     float kept = clamp(min((fold.x + px.y) / 120.0, (fold.y - px.y) / 84.0), 0.0, 1.0);
-    float haze = max(soft, 0.8 * fold.z * (1.0 - kept) * (1.0 - kept));
     vec2 mid = px - size * 0.5, q = abs(mid) - size * 0.5 + radius;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
     // The rim is a round edge of glass, which pulls in what lies further inside.
@@ -85,7 +66,7 @@ void main()
         // A little larger under the pointer, by just as much as it is moved.
         vec2 at = seen / size;
         at = (at - 0.5) / (1.0 + 0.022 * eye.z) + 0.5 + eye.xy * eye.z * 0.0105;
-        c = mix(c, vec4(picture(at, haze), 1.0), amount);
+        c = mix(c, vec4(texture(art, fill(at)).rgb, 1.0), amount);
     }
     float up = 1.0 - qt_TexCoord0.y;
     c.rgb *= 1.0 - shade * 0.86 * (1.0 - smoothstep(0.0, deep, up));

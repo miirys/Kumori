@@ -7,6 +7,7 @@ import Kumori
 Item {
     id: slot
     property real at: 0 // how far the page is scrolled
+    property real goal: at // and where it is headed, when that is far off
     property bool placed: false
     property bool moving: false
     readonly property bool awaited: moving && seen && loader.status === Loader.Loading
@@ -18,8 +19,11 @@ Item {
     // Keep a shelf a little longer on the way out in case the wheel turns back.
     // A hard flick goes past several screens in a moment, too fast to make any on the way.
     // While a game is played only what will be there when it ends is kept, with its pictures.
-    readonly property bool near: Nav.resting ? seen : placed && onPage < Theme.h * 4 && onPage + height > -Theme.h * 2
-    readonly property bool far: Nav.resting ? !seen : onPage > Theme.h * 4.5 || onPage + height < -Theme.h * 2.5
+    readonly property bool near: Nav.resting ? seen : placed && (onPage < Theme.h * 4 && onPage + height > -Theme.h * 2 || bound > 0)
+    readonly property bool far: Nav.resting ? !seen : bound <= 0 && (onPage > Theme.h * 4.5 || onPage + height < -Theme.h * 2.5)
+    // A drag of the bar goes past rows by the dozen. Those where it ends are made on the way, with their
+    // pictures: 1 for one of them, -1 for the others meanwhile.
+    readonly property int bound: goal === at ? 0 : placed && y - goal < Theme.h && y - goal + height > 0 ? 1 : -1
     property bool warm: near
     property bool known: false // it has been seen before, also by a shelf made here earlier
 
