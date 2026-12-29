@@ -364,9 +364,10 @@ void Player::start(const Game& g)
 QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, int run, Game g)
 {
     // A session ended a moment ago counts against the account until the server lets it go.
-    for (int i = 0; i < 30 && m_app->isEnding(); ++i) {
+    for (int i = 0; i < 300 && m_app->isEnding(); ++i) {
         setPhase(Phase::Starting, u"Finishing your last session"_s);
-        co_await QCoro::sleepFor(1s);
+        co_await QCoro::sleepFor(100ms); // asks nobody anything
+        if (!m_app->isEnding()) co_await QCoro::sleepFor(500ms); // off NVIDIA's list, but it may still count for a moment
         if (run != m_run) throw Cancelled();
     }
     setPhase(Phase::Starting, u"Requesting a rig"_s);

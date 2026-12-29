@@ -312,6 +312,22 @@ private slots:
         QVERIFY(model->m_history.sessions.isEmpty());
     }
 
+    // A new launch waits for the last session to be gone, and then for half a second.
+    void afterTheLastSession()
+    {
+        model->hideWhileEnding(u"old"_s);
+        player->play(game());
+        QTest::qWait(1250);
+        QCOMPARE(player->message(), u"Finishing your last session"_s);
+        QVERIFY(m_asked.isEmpty());
+        model->doneEnding(u"old"_s);
+        QTest::qWait(350);
+        QVERIFY(m_asked.isEmpty());
+        QVERIFY(wait([this] { return !m_asked.isEmpty(); }, 700));
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QCOMPARE(m_asked, QStringList{u"POST native"_s});
+    }
+
     void adInTheQueue()
     {
         askFor("ad.mp4");
