@@ -66,7 +66,7 @@ FocusScope {
                 spacing: 18
                 anchors.right: parent.right
                 Action { under: own.clear; over: own.frost; text: "Cancel"; minimum: 200; onClicked: panel.leave() }
-                Action { under: own.clear; over: own.frost; text: panel.taken ? "Replace" : "Save"; minimum: 200; bright: true; enabled: panel.name !== "" || activeFocus; onClicked: panel.save() }
+                Action { under: own.clear; over: own.frost; text: panel.taken ? "Replace" : "Save"; minimum: 200; enabled: panel.name !== "" || activeFocus; onClicked: panel.save() }
             }
         }
     }
