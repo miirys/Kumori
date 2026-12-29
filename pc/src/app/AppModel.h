@@ -11,8 +11,11 @@
 
 #include <QAbstractListModel>
 #include <QFuture>
+#include <QPromise>
 #include <QSet>
 #include <QTimer>
+
+#include <memory>
 
 namespace kumori {
 
@@ -271,10 +274,12 @@ private:
     QCoro::Task<void> startUp();
     QCoro::Task<void> signIn(int run);
     QCoro::Task<Tokens> renewal(Tokens t, int epoch);
+    QCoro::Task<void> freshClientToken(std::shared_ptr<QPromise<void>> done);
     QCoro::Task<void> reload(int epoch);
     QCoro::Task<void> readPlan(QString token, int epoch);
     void setPlan(plan::State state, const std::optional<Membership>& m, bool failed = false);
-    QCoro::Task<void> loadAll(QString token, int epoch);
+    // `asked` is what loadAll begins with, where that is on its way already.
+    QCoro::Task<void> loadAll(QString token, int epoch, std::optional<QCoro::Task<nvidia::ServerInfo>> asked = {});
     void searchAgain(std::chrono::milliseconds pause);
     QCoro::Task<void> searchNow(QString text, int run, std::chrono::milliseconds pause);
     QCoro::Task<void> moreNow(int run);
@@ -314,6 +319,7 @@ private:
 
     Tokens m_tokens;
     std::optional<QFuture<Tokens>> m_renewing;
+    QFuture<void> m_freshening;
     // Goes up at every sign-out. Work that began before then lets go of its answer.
     int m_epoch = 0;
 

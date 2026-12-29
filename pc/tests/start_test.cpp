@@ -7,6 +7,7 @@
 
 #include "app/AppModel.h"
 #include "app/Player.h"
+#include "core/Http.h"
 #include "pads/Pads.h"
 #include "pretend.h"
 #include "stream/media/Hardware.h"
@@ -16,6 +17,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QProcess>
 #include <QSemaphore>
 #include <QSslKey>
@@ -326,6 +329,21 @@ private slots:
         QVERIFY(wait([this] { return !m_asked.isEmpty(); }, 700));
         QVERIFY(wait([this] { return live(); }, 15000));
         QCOMPARE(m_asked, QStringList{u"POST native"_s});
+    }
+    // The client token is fetched beside everything else, and only a renewal waits for it.
+    void aSignInThatStillWorks()
+    {
+        // To a place where nobody is, and not to NVIDIA.
+        http::manager()->setProxy({QNetworkProxy::HttpProxy, u"127.0.0.1"_s, 9});
+        model->m_tokens.client = u"client"_s;
+        model->m_clientCheckedAt = {};
+        QString got;
+        [](AppModel* m, QString* got) -> QCoro::Task<void> { *got = co_await m->serviceToken(); }(model.get(), &got);
+        QCOMPARE(got, u"token"_s); // before anything can have answered
+        QVERIFY(model->m_freshening.isRunning());
+        QVERIFY(wait([this] { return !model->m_freshening.isRunning(); }, 5000));
+        QCOMPARE(model->m_tokens.client, u"client"_s); // and the one there was stays
+        http::manager()->setProxy(QNetworkProxy::DefaultProxy);
     }
 
     void adInTheQueue()

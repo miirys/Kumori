@@ -1,5 +1,6 @@
 #include "app/AppModel.h"
 
+#include "core/Http.h"
 #include "core/Secrets.h"
 
 #include <QCollator>
@@ -15,8 +16,9 @@
 #include <QDesktopServices>
 #include <QLocale>
 #include <QLoggingCategory>
+#include <QNetworkAccessManager>
 #include <QRegularExpression>
-#include <QPromise>
+#include <QSslConfiguration>
 #include <QtConcurrentRun>
 
 #include <algorithm>
@@ -31,6 +33,15 @@ static Q_LOGGING_CATEGORY(playtimeLog, "kumori.playtime")
 static Q_LOGGING_CATEGORY(accountLog, "kumori.account")
 
 static QDateTime now() { return QDateTime::currentDateTimeUtc(); }
+
+// A connection that is sure to be needed in a moment, opened while something else is waited for. The
+// far end only sees it a little sooner: the request that comes next goes through it.
+static void reach(const QString& address)
+{
+    auto how = QSslConfiguration::defaultConfiguration();
+    how.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2, QSslConfiguration::NextProtocolHttp1_1});
+    if (const QUrl url(address); url.scheme() == u"https") http::manager()->connectToHostEncrypted(url.host(), quint16(url.port(443)), how);
+}
 
 // ---- Lists ----
 
@@ -123,8 +134,15 @@ void ShelfList::set(const QList<Shelf>& shelves)
 
 // ---- Start and sign-in ----
 
+static QString servedFrom(const Settings* settings)
+{
+    // The sign-in goes along with every question there, so nothing but a place of NVIDIA's will do.
+    const QUrl kept(settings->value("servedFrom").toString(), QUrl::StrictMode);
+    return kept.scheme() == u"https" && kept.host().endsWith(u".nvidiagrid.net") ? kept.toString() : nvidia::defaultStreaming();
+}
+
 AppModel::AppModel(Settings* settings, QObject* parent)
-    : QObject(parent), m_settings(settings), m_stores(new GameStores(this)), m_deviceId(settings->stableId("deviceId")), m_base(nvidia::defaultStreaming())
+    : QObject(parent), m_settings(settings), m_stores(new GameStores(this)), m_deviceId(settings->stableId("deviceId")), m_base(servedFrom(settings))
 {
     connect(&m_distances, &RegionPing::changed, this, [this] { if (!m_distances.running()) emit regionsChanged(); });
     m_planAgain.setSingleShot(true);
@@ -141,6 +159,10 @@ void AppModel::start()
 {
     if (m_fixtures) return;
     findHelper();
+    // Someone has been signed in here before, so the games and the membership are asked for next, once it
+    // is known where the account is served from.
+    if (!m_settings->value("historyOwner").toString().isEmpty())
+        for (const QString& place : {u"https://games.geforce.com"_s, u"https://mes.geforcenow.com"_s}) reach(place);
     startUp();
 }
 
@@ -372,6 +394,18 @@ QCoro::Task<Tokens> AppModel::renewal(Tokens t, int epoch)
     co_return fresh;
 }
 
+QCoro::Task<void> AppModel::freshClientToken(std::shared_ptr<QPromise<void>> done)
+{
+    const int epoch = m_epoch;
+    const Tokens had = m_tokens;
+    try {
+        const Tokens fresh = co_await nvidia::withClientToken(had);
+        if (epoch == m_epoch && m_tokens.access == had.access) store(fresh);
+    } catch (const ApiError&) {
+    }
+    done->finish();
+}
+
 // A token the services accept, renewed when it is about to run out or when one was just refused.
 // Only a refused renewal ends the sign-in. A network failure or a busy server never does.
 QCoro::Task<QString> AppModel::serviceToken(bool force)
@@ -384,12 +418,15 @@ QCoro::Task<QString> AppModel::serviceToken(bool force)
     const int recheck = m_tokens.client.isEmpty() ? 300 : 6 * 3600;
     if (m_tokens.staleAt() > now().addSecs(60) && (!m_clientCheckedAt.isValid() || m_clientCheckedAt.secsTo(now()) > recheck)) {
         m_clientCheckedAt = now();
-        const Tokens had = m_tokens;
-        try {
-            const Tokens fresh = co_await nvidia::withClientToken(had);
-            if (epoch == m_epoch && m_tokens.access == had.access) store(fresh);
-        } catch (const ApiError&) {
-        }
+        const auto done = std::make_shared<QPromise<void>>();
+        m_freshening = done->future();
+        done->start();
+        freshClientToken(done);
+    }
+    // Only a renewal is asked for with it. Everything else goes on with the token there is.
+    if (m_freshening.isRunning() && (force || m_tokens.staleAt() <= now().addSecs(300))) {
+        const auto job = m_freshening;
+        co_await job;
         sameSignIn(epoch);
     }
     const Tokens t = m_tokens;
@@ -465,14 +502,22 @@ QCoro::Task<void> AppModel::reload(int epoch)
     try {
         auto provider = nvidia::defaultProvider();
         const QString token = co_await serviceToken();
+        // Where the account is served from hardly ever changes. The place that was right the last time
+        // is asked beside the question whether it still is, and its answer dropped if it isn't.
+        std::optional<QCoro::Task<nvidia::ServerInfo>> info;
+        if (m_settings->value("servedFrom").toString() == m_base) info = nvidia::serverInfo(m_base, token);
         try {
             const auto p = co_await provider;
-            if (epoch == m_epoch) m_base = p.streamingUrl;
+            if (epoch == m_epoch) {
+                if (m_base != p.streamingUrl) info.reset();
+                m_base = p.streamingUrl;
+                if (m_settings->value("servedFrom").toString() != m_base) m_settings->keep("servedFrom", m_base);
+            }
         } catch (const ApiError&) {
         }
         bool refused = false;
         try {
-            co_await loadAll(token, epoch);
+            co_await loadAll(token, epoch, std::move(info));
         } catch (const ApiError& e) {
             if (e.code() != 401 && e.code() != 403) throw;
             refused = true;
@@ -492,9 +537,9 @@ QCoro::Task<void> AppModel::reload(int epoch)
     emit loadingChanged();
 }
 
-QCoro::Task<void> AppModel::loadAll(QString token, int epoch)
+QCoro::Task<void> AppModel::loadAll(QString token, int epoch, std::optional<QCoro::Task<nvidia::ServerInfo>> asked)
 {
-    const auto info = co_await nvidia::serverInfo(m_base, token);
+    const auto info = asked ? co_await *asked : co_await nvidia::serverInfo(m_base, token);
     if (epoch != m_epoch) co_return;
     m_vpc = info.vpcId;
     if (m_regions != info.regions) {
