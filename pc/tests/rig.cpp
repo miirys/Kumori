@@ -18,6 +18,7 @@
 #include "stream/nvst/Stun.h"
 #include "stream/nvst/Udp.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QProcess>
@@ -442,6 +443,7 @@ static int serve(const QStringList& args)
     rig.prepare();
     if (const auto kept = qgetenv("KEPT").split(' '); kept.size() == 2) rig.capture = kept[0].toInt(), rig.mimic = kept[1].toInt();
     QWebSocketServer server(u"rig"_s, QWebSocketServer::SecureMode);
+    if (!QFile::exists(args[3] + u"/cert.pem"_s)) trustIdentity(args[3]);
     QFile c(args[3] + u"/cert.pem"_s), k(args[3] + u"/key.pem"_s);
     if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return 2;
     auto tls = QSslConfiguration::defaultConfiguration();
@@ -449,11 +451,13 @@ static int serve(const QStringList& args)
     tls.setPrivateKey(QSslKey(&k, QSsl::Ec));
     tls.setPeerVerifyMode(QSslSocket::VerifyNone);
     server.setSslConfiguration(tls);
-    server.listen(QHostAddress::LocalHost);
+    // RIG_AT=address is where it is to be found on a network of its own (internet.h).
+    const QByteArray place = qEnvironmentVariableIsSet("RIG_AT") ? qgetenv("RIG_AT").split(':').first() : QByteArray("127.0.0.1");
+    server.listen(place == "127.0.0.1" ? QHostAddress::LocalHost : QHostAddress::AnyIPv4);
     QObject::connect(&server, &QWebSocketServer::newConnection, [&] {
         auto* s = server.nextPendingConnection();
         fprintf(stderr, "rig: connected, path %s, session header %d\n", qPrintable(s->requestUrl().path()), s->request().rawHeader("x-nv-sessionid") == "session-1");
-        QObject::connect(s, &QWebSocket::textMessageReceived, [&rig, s](const QString& text) {
+        QObject::connect(s, &QWebSocket::textMessageReceived, [&rig, &place, s](const QString& text) {
             const auto method = text.section(u' ', 0, 0);
             const auto header = [&](QLatin1StringView name) {
                 for (const auto& l : text.split(u"\r\n"_s)) if (l.startsWith(name + u':')) return l.sliced(name.size() + 1).trimmed();
@@ -471,7 +475,7 @@ static int serve(const QStringList& args)
             } else if (method == u"SETUP") {
                 if (!text.contains(u"streamid=video/0/0"_s) || header("Session"_L1) != u"abc") code = 400;
                 if (qgetenv("RIG") == "nameless") more = "Transport:\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
-                else more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=127.0.0.1\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
+                else more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=" + place + "\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
             } else if (method == u"ANNOUNCE") {
                 const auto value = [&](const char* name) { return text.section(u"a=x-nv-"_s + QLatin1StringView(name) + u':', 1, 1).section(u"\r\n"_s, 0, 0); };
                 const QByteArray key = QByteArray::fromHex(value("runtime.encryptionKey").toLatin1());
@@ -525,22 +529,32 @@ int main(int argc, char** argv)
     if (args.size() < 2) return 2;
     const int seconds = args.value(2, u"4"_s).toInt();
 
-    QTemporaryDir dir;
-    trustIdentity(dir.path());
+    // RIG_AT=address:port plays from a rig that is up already, whose identity is in RIG_DIR.
+    const QByteArray place = qgetenv("RIG_AT");
+    QTemporaryDir temporary;
+    const QDir dir(place.isEmpty() ? temporary.path() : qEnvironmentVariable("RIG_DIR"));
+    if (place.isEmpty()) trustIdentity(dir.path());
+    else {
+        auto tls = QSslConfiguration::defaultConfiguration();
+        tls.addCaCertificates(QSslCertificate::fromPath(dir.filePath(u"cert.pem"_s)));
+        QSslConfiguration::setDefaultConfiguration(tls);
+    }
 
     QProcess rig;
     rig.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-    rig.start(app.applicationFilePath(), {u"--serve"_s, args[1], dir.path(), args.value(3, u"0"_s), args.value(4, u"0"_s)});
-    if (!rig.waitForReadyRead(5000)) return 3;
-    const auto line = QString::fromUtf8(rig.readLine()).trimmed().split(u' ');
-    const auto port = line.first();
+    if (place.isEmpty()) {
+        rig.start(app.applicationFilePath(), {u"--serve"_s, args[1], dir.path(), args.value(3, u"0"_s), args.value(4, u"0"_s)});
+        if (!rig.waitForReadyRead(5000)) return 3;
+    }
+    const auto line = place.isEmpty() ? QString::fromUtf8(rig.readLine()).trimmed().split(u' ') : QStringList(QString::fromUtf8(place.split(':').last()));
+    const QString where = place.isEmpty() ? u"127.0.0.1:"_s + line.first() : QString::fromUtf8(place);
 
     hardware::describe({.name = u"none"_s, .software = true});
     hardware::look();
     EngineConfig c;
     c.session.id = u"session-1"_s;
     c.session.transport = Transport::Nvst;
-    c.session.nativeEndpoints = {u"rtsps://127.0.0.1:%1"_s.arg(port)};
+    c.session.nativeEndpoints = {u"rtsps://"_s + where};
     c.mode = {1280, 720, 60};
     c.deep = args[1].endsWith(u".h265"_s);
     c.codec = c.deep ? u"auto"_s : u"h264"_s;
@@ -588,7 +602,7 @@ int main(int argc, char** argv)
             fprintf(stderr, "player: closed in %lld ms\n", t->elapsed());
             mouse.stop(); // it speaks to the engine
             e->input()->onCursor({});
-            delete e;
+            e->deleteLater(); // the rig's last answer can be what brought us here
             rig.waitForFinished(1500);
             app.quit();
         });

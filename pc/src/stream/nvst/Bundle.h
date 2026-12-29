@@ -58,6 +58,9 @@ public:
     // by the rig's answers to what opens the way, or else by those on the control channels.
     double rttMs() const { return m_rtt > 0 ? m_rtt : m_channelRtt; }
     double channelRttMs() const { return m_channelRtt; }
+    // How long the rig took to answer each step of the two handshakes, in milliseconds: the first there is
+    // to know of the way there and back on this very socket. Numbers for the log.
+    std::string steps() const;
     int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
     // The rig has said yes to every channel a stream needs.
@@ -114,11 +117,13 @@ private:
     std::thread m_thread;
     bool m_failed = false;
 
-    std::mutex m_tls; // around every use of the connection
+    mutable std::mutex m_tls; // around every use of the connection
     SSL_CTX* m_context = nullptr;
     SSL* m_ssl = nullptr;
     View m_inbox; // the datagram being read
     bool m_shaken = false;
+    std::chrono::steady_clock::time_point m_spoke{}; // the last step on our side, until it is answered
+    std::vector<double> m_steps;
 
     std::shared_mutex m_sctp; // held alone only to take the socket away
     socket* m_association = nullptr;

@@ -232,16 +232,19 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
     // The addresses and ports of a stream decide which of the provider's paths it takes, so the paths
     // are timed while the rest of this waits for the rig.
     m_race.reset();
-    QHostInfo::lookupHost(host, this, [this, rtsps](const QHostInfo& found) {
+    const auto towards = [this, rtsps](const QList<QHostAddress>& found) {
         if (!rtsps || m_over || m_race || m_run) return;
-        for (const auto& a : found.addresses()) {
+        for (const auto& a : found) {
             const Peer to = Peer::of(plainAddress(a), std::uint16_t(usualPort));
             if (!to.valid()) continue;
             m_race = std::make_unique<PortRace>();
             m_race->start(to);
             return;
         }
-    });
+    };
+    // Qt would ask for the name of an address first, which can take longer than all of the rest.
+    if (const QHostAddress address(host); !address.isNull()) towards({address});
+    else QHostInfo::lookupHost(host, this, [towards](const QHostInfo& found) { towards(found.addresses()); });
     const auto with = [this](Rtsps::Headers more) { return m_common + std::move(more); };
 
     try {
@@ -308,6 +311,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         if (const QByteArray fresh = a.headers.value("session").split(';').first().trimmed(); !fresh.isEmpty()) m_common.last().second = fresh;
 
         if (race) qCInfo(nvstLog).noquote() << "paths:" << race->told().constData() << (race->rig().ip != peer.ip ? "| the rig streams from another address" : race->rig().port != peer.port ? "| the rig streams from another port" : "| measured to where the rig streams from");
+        m_way = race ? QString::fromLatin1(race->told().split('|').last().trimmed()) : u"not measured"_s;
         usualPort = peer.port;
 
         step = 4;
@@ -376,7 +380,7 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         waited.start();
         while (!gone() && !m_run->bundle().ready() && waited.elapsed() < 2500) co_await QCoro::sleepFor(10ms);
         if (gone()) co_return refuse(u"called off"_s);
-        qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().ready() ? "open" : m_run->bundle().isOpen(Bundle::Control) ? "partly open" : "closed") << "after" << waited.elapsed() << "ms" << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms";
+        qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().ready() ? "open" : m_run->bundle().isOpen(Bundle::Control) ? "partly open" : "closed") << "after" << waited.elapsed() << "ms" << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms on the control line, steps of the handshake on the stream's own socket" << m_run->bundle().steps().c_str() << "ms";
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
             if (gone()) co_return refuse(u"called off"_s);
@@ -411,6 +415,9 @@ void NvstEngine::watch()
             const auto c = m_run->video().counters();
             qCInfo(nvstLog).noquote() << u"after 5 s: %1 packets, %2 lost, %3 repaired, %4 asked for again, %5 came | the bundle's socket holds %6 kB and has thrown away %7"_s
                 .arg(c.packets).arg(c.lost).arg(c.repaired).arg(c.asked).arg(c.resent).arg(room.bytes / 1024).arg(room.dropped);
+            // Beside each other, so that one start tells whether what was known before it foretold the rig's
+            // own number.
+            qCInfo(nvstLog).noquote() << u"the way: %1 | the rig answered the handshake in %2 ms | the round trip shown is %3 ms"_s.arg(m_way, QString::fromStdString(m_run->bundle().steps())).arg(m_run->rttMs(-1), 0, 'f', 0);
         }
         return;
     }

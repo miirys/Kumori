@@ -62,7 +62,7 @@ private:
     int m_watched = 0; // seconds with new pictures
     bool m_live = false, m_over = false;
     int m_proof = 0, m_played = 0; // for the log
-    QString m_shape;
+    QString m_shape, m_way;
     StatsMeter m_meter;
     QFuture<void> m_down; // the threads ending; needs no event loop
 };

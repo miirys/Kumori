@@ -197,6 +197,13 @@ if(BUILD_TESTING)
     target_include_directories(motion_test PRIVATE src)
     target_link_libraries(motion_test PRIVATE Qt6::Test Qt6::Qml)
     add_test(NAME motion COMMAND motion_test)
+    if(UNIX AND NOT APPLE)
+        # How a way to the rig is picked. It skips itself where it may not have a network of its own.
+        add_executable(ways_test tests/ways_test.cpp tests/internet.h src/stream/nvst/PortRace.cpp src/stream/nvst/Udp.cpp)
+        target_include_directories(ways_test PRIVATE src)
+        target_link_libraries(ways_test PRIVATE Qt6::Test)
+        add_test(NAME ways COMMAND ways_test)
+    endif()
     add_executable(discord_test tests/discord_test.cpp src/app/Discord.cpp src/app/Discord.h src/core/Settings.cpp src/core/Settings.h
         src/core/Http.cpp src/gfn/Models.cpp src/gfn/Models.h src/gfn/Launch.cpp)
     add_dependencies(discord_test kumori-presence)

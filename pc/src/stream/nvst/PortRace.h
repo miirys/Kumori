@@ -5,6 +5,7 @@
 #include <QByteArray>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -16,6 +17,9 @@ namespace kumori {
 // rig, and keeps the best. A router that answers readily sorts out the slow ones; the ways can part once
 // more behind it, so the rest are timed at the farthest one that answers at all. Its packets have a limited number of hops: they end at a router on the way
 // and never reach the rig, so the rig cannot take one of them for the stream's own.
+// What it times is the way out, and each router's own way back. The way back from the rig is chosen
+// far out there by the stream's own addresses and ports, and nothing sent from here tells which one
+// that will be before the rig itself has answered on the socket.
 // Linux only. Other systems keep a router's answer to themselves, and then the first socket stays.
 class PortRace {
 public:
@@ -33,6 +37,8 @@ private:
     struct Runner {
         std::unique_ptr<Udp> socket;
         double atNear = -1, atFar = -1; // milliseconds to either router and back, or -1 without an answer
+        std::uint8_t count = 0;         // the last packet's number
+        std::chrono::steady_clock::time_point asked{}; // when the last one left that no answer came to
     };
     void run();
     Peer m_rig;
