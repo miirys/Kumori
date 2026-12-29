@@ -92,11 +92,17 @@ Item {
         if (drops) {
             if (!open && !card_.poured) { note_.out = false; head.snap(9); tail.snap(39); girth.snap(96); gulp.push(App.reduced ? 0 : -60); }
             slipped = false;
+            if (!open && read.value < 0.01) holds = true;
             open = true;
         } else if (open && more) slipped = false; // wanted again before it was gone
         else if (open && drains) slipped = true;
         else if (!slipped) open = false;
     }
+    // The glass swings a little as it lands. Its words do not swing with it: they come where they will stay.
+    property bool holds: false
+    readonly property bool landed: !head.moving && !tail.moving && !girth.moving
+    onLandedChanged: if (landed) holds = false
+    onOpenChanged: if (!open) holds = false
     // Gone, and as if it had never been out.
     function dry() {
         if (sunk) { sunk = false; come.snap(0); stretch.snap(0); long = false; }
@@ -118,7 +124,7 @@ Item {
     Spring { id: tail; to: stats.open ? stats.cardEnd : stats.gliding ? 39 : stats.lets ? -stats.brink - 130 : stats.cardEnd - 16; response: App.reduced ? 0.09 : stats.open ? 0.62 : 0.72; damping: stats.open && !App.reduced ? 0.66 : 1; near: 0.05 }
     Spring { id: girth; to: stats.open ? stats.wide : stats.gliding ? 96 : 0.34 * stats.wide; response: App.reduced ? 0.09 : stats.open ? 0.66 : 0.8; damping: stats.open && !App.reduced ? 0.7 : 1; near: 0.05 }
     // Its words come once there is room for them, and are not gone at a stroke.
-    Spring { id: read; to: stats.still && tail.value > stats.cardEnd * 0.86 && girth.value > stats.wide * 0.84 ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.3; damping: 1 }
+    Spring { id: read; to: stats.still && tail.value > stats.cardEnd * 0.86 && girth.value > stats.wide * 0.9 ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.3; damping: 1 }
     // The line gives a little as a drop leaves it.
     Spring { id: gulp; to: 0; response: 0.44; damping: 0.5; near: 0.02 }
 
@@ -182,6 +188,11 @@ Item {
             readonly property bool noted: App.reduced ? stats.told : note_.poured
             readonly property bool busy: suck.moving || slide.moving || come.moving || stretch.moving || carded && (head.moving || tail.moving || girth.moving) || noted && (noteHead.moving || noteTail.moving || noteGirth.moving)
             readonly property rect card: App.reduced ? lay(stats.cardAt, stats.listHeight, stats.wide) : run(head.value, tail.value, girth.value, stats.listHeight)
+            // How far its words are from where the card would carry them. Let go of early, they go on with it from there.
+            property point last: Qt.point(0, 0)
+            readonly property rect place: lay(stats.cardAt, stats.listHeight, stats.wide)
+            readonly property point stay: App.reduced ? Qt.point(0, 0) : stats.holds ? Qt.point(place.x - card.x, place.y - card.y) : stats.landed ? Qt.point(0, 0) : last
+            onStayChanged: if (stats.holds) last = stay
             readonly property rect note: App.reduced ? lay(stats.noteAt, stats.wordsHeight, stats.wide) : run(noteHead.value, noteTail.value, noteGirth.value, stats.wordsHeight)
             // What the glass covers and copies: one size while anything in it moves.
             readonly property rect used: {
@@ -300,9 +311,9 @@ Item {
                     id: all
                     function part(turn) { return stats.clamp(1.6 * read.value - 0.15 * turn); } // one after another
                     function clear(at, tall) { return body.clear(y + at, tall); }
-                    x: 28
-                    y: 24
-                    width: Math.max(280, body.card.width - 56)
+                    x: 28 + body.stay.x
+                    y: 24 + body.stay.y
+                    width: stats.holds ? stats.wide - 56 : Math.max(280, body.card.width - 56)
                     onHeightChanged: stats.listHeight = Math.ceil(height) + 48
                     Component.onCompleted: stats.listHeight = Math.ceil(height) + 48
                     RigName { width: parent.width; name: App.player.rig || "GeForce NOW"; on: read.value > 0.05; opacity: all.part(0) * body.clear(all.y, height) }
