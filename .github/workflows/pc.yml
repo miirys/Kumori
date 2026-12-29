@@ -64,27 +64,30 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: pc/.flatpak-builder
-          key: flatpak-${{ hashFiles('pc/packaging/app.kumori.Kumori.yml') }}
+          key: flatpak-${{ hashFiles('pc/packaging/app.kumori.KumoriPreview.yml') }}
 
       - name: Build
         working-directory: pc
         run: |
           flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --ccache --force-clean \
-            --repo=repo build-flatpak packaging/app.kumori.Kumori.yml
-          flatpak build-bundle repo Kumori.flatpak app.kumori.Kumori stable --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+            --repo=repo build-flatpak packaging/app.kumori.KumoriPreview.yml
+          flatpak build-bundle repo Kumori-Preview.flatpak app.kumori.KumoriPreview preview --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
       # Installed and run as a player does. `flatpak-builder --run` can't open the folders of other
       # apps that it asks for. Every library it needs has to be in the runtime or the package.
       - name: Start it
         working-directory: pc
         run: |
-          flatpak install --user -y --noninteractive Kumori.flatpak
-          dbus-run-session flatpak run --command=sh app.kumori.Kumori -c '! ldd /app/bin/kumori | grep "not found" && QT_QPA_PLATFORM=offscreen kumori --version'
+          flatpak install --user -y --noninteractive Kumori-Preview.flatpak
+          dbus-run-session flatpak run --command=sh app.kumori.KumoriPreview -c '! ldd /app/bin/kumori | grep "not found" && QT_QPA_PLATFORM=offscreen kumori --version'
+          flatpak info --user app.kumori.KumoriPreview
+          flatpak info --user --show-metadata app.kumori.KumoriPreview
+          sha256sum Kumori-Preview.flatpak
 
       - uses: actions/upload-artifact@v4
         with:
-          name: kumori-flatpak
-          path: pc/Kumori.flatpak
+          name: kumori-preview-flatpak
+          path: pc/Kumori-Preview.flatpak
           if-no-files-found: error
 
   windows:

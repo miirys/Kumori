@@ -113,7 +113,7 @@ static void openLog()
 #ifdef Q_OS_WIN
 // One Kumori at a time, as two would take the same stream from each other. The one that is open
 // comes to the front. The installer looks for the name as well.
-static constexpr const wchar_t* Here = L"app.kumori.Kumori";
+static constexpr const wchar_t* Here = L"app.kumori.KumoriPreview";
 static bool alreadyOpen()
 {
     CreateMutexW(nullptr, FALSE, Here); // goes away with the process
@@ -169,7 +169,7 @@ int main(int argc, char** argv)
         if (!GetStdHandle(STD_ERROR_HANDLE)) std::freopen("CONOUT$", "w", stderr);
     }
     if (std::none_of(argv, argv + argc, [](const char* a) { return !std::strncmp(a, "--fixtures", 10); }) && alreadyOpen()) return 0;
-    SetCurrentProcessExplicitAppUserModelID(L"app.kumori.Kumori");
+    SetCurrentProcessExplicitAppUserModelID(L"app.kumori.KumoriPreview");
     // One frame waiting at most, as below for OpenGL. And a picture that arrives is drawn at once:
     // Qt would let it wait for the screen's next refresh, and only then draw it for the one after.
     for (const auto& [name, value] : {std::pair{"QT_D3D_MAX_FRAME_LATENCY", "1"}, {"QT_D3D_NO_VBLANK_THREAD", "1"}, {"QT_QPA_UPDATE_IDLE_TIME", "0"}})
@@ -196,7 +196,7 @@ int main(int argc, char** argv)
     QGuiApplication::setApplicationName(u"kumori"_s);
     QGuiApplication::setOrganizationName(u"kumori"_s);
     QGuiApplication::setApplicationVersion(QStringLiteral(KUMORI_VERSION));
-    QGuiApplication::setDesktopFileName(u"app.kumori.Kumori"_s);
+    QGuiApplication::setDesktopFileName(u"app.kumori.KumoriPreview"_s);
 #ifdef Q_OS_WIN
     openLog();
 #endif

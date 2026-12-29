@@ -25,9 +25,9 @@ bool audioReady()
     if (!ready) {
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "256");
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "game");
-        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_ICON_NAME, "app.kumori.Kumori");
+        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_ICON_NAME, "app.kumori.KumoriPreview");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-        SDL_SetAppMetadata("Kumori", nullptr, "app.kumori.Kumori");
+        SDL_SetAppMetadata("Kumori", nullptr, "app.kumori.KumoriPreview");
         ready = SDL_InitSubSystem(SDL_INIT_AUDIO);
     }
     return ready;

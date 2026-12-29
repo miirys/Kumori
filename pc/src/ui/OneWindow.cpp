@@ -9,7 +9,7 @@ namespace kumori {
 
 using namespace Qt::StringLiterals;
 
-static const QString service = u"app.kumori.Kumori"_s, path = u"/app/kumori/Kumori"_s;
+static const QString service = u"app.kumori.KumoriPreview"_s, path = u"/app/kumori/Kumori"_s;
 
 bool OneWindow::handOver()
 {

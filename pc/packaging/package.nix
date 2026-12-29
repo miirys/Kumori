@@ -61,8 +61,8 @@ stdenv.mkDerivation {
       ../shaders
       ../assets
       ../tests
-      ./app.kumori.Kumori.desktop
-      ./app.kumori.Kumori.metainfo.xml
+      ./app.kumori.KumoriPreview.desktop
+      ./app.kumori.KumoriPreview.metainfo.xml
     ];
   };
 

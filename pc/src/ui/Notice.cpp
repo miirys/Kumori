@@ -29,8 +29,8 @@ void Notice::show(QWindow* window, const QString& title, const QString& text)
         bus.connect(service, path, service, u"ActivationToken"_s, this, SLOT(allowed(uint,QString)));
     }
     auto call = QDBusMessage::createMethodCall(service, path, service, u"Notify"_s);
-    call << u"Kumori"_s << m_id << u"app.kumori.Kumori"_s << title << text.toHtmlEscaped() << QStringList{u"default"_s, u"Open Kumori"_s}
-         << QVariantMap{{u"desktop-entry"_s, u"app.kumori.Kumori"_s}} << -1;
+    call << u"Kumori"_s << m_id << u"app.kumori.KumoriPreview"_s << title << text.toHtmlEscaped() << QStringList{u"default"_s, u"Open Kumori"_s}
+         << QVariantMap{{u"desktop-entry"_s, u"app.kumori.KumoriPreview"_s}} << -1;
     auto* w = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
         const QDBusPendingReply<uint> r = *w;

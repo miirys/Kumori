@@ -1,9 +1,9 @@
-# Built with: flatpak-builder --user --install-deps-from=flathub --repo=repo build-flatpak packaging/app.kumori.Kumori.yml
-id: app.kumori.Kumori
+# Built with: flatpak-builder --user --install-deps-from=flathub --repo=repo build-flatpak packaging/app.kumori.KumoriPreview.yml
+id: app.kumori.KumoriPreview
 runtime: org.kde.Platform
 runtime-version: '6.11'
 sdk: org.kde.Sdk
-default-branch: stable
+default-branch: preview
 command: kumori
 finish-args:
   - --share=network
@@ -13,7 +13,6 @@ finish-args:
   - --socket=pulseaudio
   # The graphics card, and controllers with their rumble, motion and lights.
   - --device=all
-  - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.ScreenSaver
   - --talk-name=org.freedesktop.Notifications
 cleanup:
@@ -71,6 +70,7 @@ modules:
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DBUILD_TESTING=OFF
+      - -DKUMORI_COMMIT=4b0b4e6 preview
     sources:
       - type: dir
         path: ..

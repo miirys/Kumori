@@ -21,7 +21,7 @@ using namespace Qt::StringLiterals;
 using namespace std::chrono_literals;
 
 #ifndef Q_OS_WIN
-static const QString service = u"app.kumori.Kumori"_s;
+static const QString service = u"app.kumori.KumoriPreview"_s;
 static const QString key = u"sign-in"_s;
 #endif
 
