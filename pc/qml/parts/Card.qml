@@ -228,6 +228,7 @@ Press {
                 asynchronous: true
                 mipmap: true
                 source: card.game.logo ? "image://logo/" + encodeURIComponent(card.game.logo) : ""
+                sourceSize.width: Math.ceil(card.posterWidth * Theme.density / 80) * 80 // the tile's, not its own
                 readonly property real shape: implicitHeight > 0 ? implicitWidth / implicitHeight : 1
                 // As much of the tile for each, whatever its shape.
                 width: Math.min(Math.sqrt(parent.width * parent.height * 0.125 * shape), parent.width * 0.62, parent.height * 0.36 * shape)

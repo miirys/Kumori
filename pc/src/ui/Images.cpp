@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 
 namespace kumori {
@@ -304,9 +305,44 @@ QImage logo(const QImage& picture)
     return i.copy(left, top, right - left + 1, bottom - top + 1);
 }
 
+// Half as wide and high, each dot the mean of four, as the graphics card makes its smaller copies.
+QImage halved(const QImage& i)
+{
+    const int w = i.width() / 2, h = i.height() / 2;
+    QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < h; ++y) {
+        const QRgb* a = reinterpret_cast<const QRgb*>(i.constScanLine(2 * y));
+        const QRgb* b = reinterpret_cast<const QRgb*>(i.constScanLine(2 * y + 1));
+        QRgb* to = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const std::array<QRgb, 4> four{a[2 * x], a[2 * x + 1], b[2 * x], b[2 * x + 1]};
+            QRgb mean = 0;
+            for (const int shift : {24, 16, 8, 0}) {
+                unsigned sum = 2;
+                for (const QRgb c : four) sum += c >> shift & 0xff;
+                mean |= sum / 4 << shift;
+            }
+            to[x] = mean;
+        }
+    }
+    return out;
+}
+
+// A logo comes 640 wide and is shown a good deal smaller. The card would read only the smaller copies it
+// makes of it, so the large one is not kept: that looks the same and takes a quarter of the memory, or
+// less. `tile` is how many dots wide the tile is, and the rest is as in Card.qml.
+QImage forTile(QImage logo, int tile)
+{
+    if (logo.isNull() || tile <= 0) return logo;
+    const double shape = double(logo.width()) / logo.height(), high = tile * 9 / 16.0, grown = 1.09;
+    const double shown = grown * std::min({std::sqrt(tile * high * 0.125 * shape), tile * 0.62, high * 0.36 * shape});
+    while (logo.width() / 2 >= shown && logo.height() >= 4) logo = halved(logo.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    return logo;
+}
+
 class MadeResponse final : public QQuickImageResponse {
 public:
-    MadeResponse(const QString& id, QImage (*make)(const QImage&))
+    MadeResponse(const QString& id, std::function<QImage(const QImage&)> make)
     {
         if (id.startsWith(u"image://art/")) {
             work([id, make] { return make(drawArt(id.mid(12), QSize(640, 0))); });
@@ -358,11 +394,16 @@ private:
 
 class Made final : public QQuickAsyncImageProvider {
 public:
-    explicit Made(QImage (*make)(const QImage&)) : m_make(make) {}
-    QQuickImageResponse* requestImageResponse(const QString& id, const QSize&) override { return new MadeResponse(QUrl::fromPercentEncoding(id.toUtf8()), m_make); }
+    // `fit` makes what is made as small as the width asked for allows.
+    explicit Made(QImage (*make)(const QImage&), QImage (*fit)(QImage, int) = nullptr) : m_make(make), m_fit(fit) {}
+    QQuickImageResponse* requestImageResponse(const QString& id, const QSize& asked) override
+    {
+        return new MadeResponse(QUrl::fromPercentEncoding(id.toUtf8()), [make = m_make, fit = m_fit, wide = asked.width()](const QImage& i) { return fit ? fit(make(i), wide) : make(i); });
+    }
 
 private:
     QImage (*m_make)(const QImage&);
+    QImage (*m_fit)(QImage, int);
 };
 
 class Art final : public QQuickImageProvider {
@@ -398,7 +439,7 @@ void installImages(QQmlEngine* engine)
     static Factory factory;
     engine->setNetworkAccessManagerFactory(&factory);
     engine->addImageProvider(u"frost"_s, new Made(frost));
-    engine->addImageProvider(u"logo"_s, new Made(logo));
+    engine->addImageProvider(u"logo"_s, new Made(logo, forTile));
     engine->addImageProvider(u"art"_s, new Art);
     engine->addImageProvider(u"qr"_s, new Qr);
 }
