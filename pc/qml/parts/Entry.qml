@@ -31,7 +31,13 @@ Press {
     implicitHeight: Math.max(76, line.height + 24 + (more.height > 0 ? more.height + 14 : 0))
     height: implicitHeight
     z: lit ? 1 : 0
-    opacity: enabled || !parent || !parent.enabled ? 1 : 0.38 // not for a page that is on its way out
+    // A page on its way out is disabled as a whole. That neither greys its rows nor wakes the grey ones,
+    // which used to turn white for a frame or two as their page left.
+    property bool grey: false
+    function look() { if (!parent || parent.enabled) grey = !enabled; }
+    onEnabledChanged: look()
+    Connections { target: entry.parent; function onEnabledChanged() { entry.look(); } }
+    opacity: grey ? 0.38 : 1
     scale: App.reduced || toggles ? 1 : 1 - 0.012 * push.value
 
     // A new value comes up into its place. One that only tells changes too often for that.
@@ -50,7 +56,7 @@ Press {
     property string shown
     property string before
     readonly property alias middle: line
-    Component.onCompleted: { shown = value; set = true; }
+    Component.onCompleted: { look(); shown = value; set = true; }
     Spring { id: turned; to: !entry.list || entry.list.covers ? 1 : 0; response: App.reduced ? 0.09 : 0.16; damping: 1; onMovingChanged: if (!moving && to === 1) entry.before = "" }
     Spring { id: fresh; to: 1; response: 0.34; damping: 0.8 }
     Spring { id: push; to: entry.pressed && entry.lit ? 1 : 0; response: 0.2; damping: 1 }

@@ -10,6 +10,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: retain the loaded image while its replacement loads.
 - Avoid: keep the last usable artwork across changes of display scale.
 
+### A greyed row turned white as its page left on PC
+- Symptom: leaving Stats with the stats off, "Position" was fully white for one or two frames.
+- Cause: a page that leaves is disabled as a whole, and a row in a disabled page was drawn as if it were on.
+- Fix: a row keeps whether it is grey from before its page was disabled (`grey` in `Entry`).
+- Avoid: look at the brightest dot of a grey row in each frame of a page change.
+
 ### Two pages of the in-game menu showed through each other on PC
 - Symptom: for about four frames of a tab change both pages' words were there, rows were cut by the glass, and turning back halfway made the words jump brighter.
 - Cause: a page coming and a page going read their opacity from different curves of one spring, and their side from the tab that was open just then.

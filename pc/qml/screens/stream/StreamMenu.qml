@@ -308,7 +308,7 @@ FocusScope {
     component Leaf: Column { property real room: Infinity; width: parent ? parent.width : 0 }
     // A row is there once the glass has come far enough for it, and gone before the edge would cut its words.
     component Note: Words { opacity: Math.max(0, Math.min(1, ((parent?.room ?? Infinity) - y - height) / 14)); x: 28; topPadding: 20; bottomPadding: 6; size: 21; weight: Font.DemiBold; color: "#c4c4c4"; Accessible.role: Accessible.Heading }
-    component Line: Entry { opacity: (enabled || !parent || !parent.enabled ? 1 : 0.38) * Math.max(0, Math.min(1, ((parent?.room ?? Infinity) - y - height) / 14)); soft: "#dedede"; height: detail ? implicitHeight : 66 }
+    component Line: Entry { opacity: (grey ? 0.38 : 1) * Math.max(0, Math.min(1, ((parent?.room ?? Infinity) - y - height) / 14)); soft: "#dedede"; height: detail ? implicitHeight : 66 }
 
     Component {
         id: game
