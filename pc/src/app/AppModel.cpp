@@ -636,6 +636,8 @@ void AppModel::setLibrary(QList<Game> games)
         m_library = games;
         auto sorted = games;
         QCollator c;
+        // A system with no language set has no order of its own, and would put 100 before 17.
+        if (c.locale().language() == QLocale::C) c.setLocale(QLocale(QLocale::English, QLocale::UnitedStates));
         c.setNumericMode(true);
         c.setCaseSensitivity(Qt::CaseInsensitive);
         std::ranges::sort(sorted, [&](const Game& a, const Game& b) { return c.compare(a.title, b.title) < 0; });

@@ -345,6 +345,23 @@ private slots:
         QCOMPARE(model->m_tokens.client, u"client"_s); // and the one there was stays
         http::manager()->setProxy(QNetworkProxy::DefaultProxy);
     }
+    // Numbers in a name go by how much they are, on a system without a language as well.
+    void libraryInOrder()
+    {
+        const QLocale before;
+        QLocale::setDefault(QLocale::c());
+        QList<Game> games;
+        for (const auto& title : {u"Harbour 100"_s, u"harbour 17"_s, u"Atlas"_s}) {
+            Game g;
+            g.id = g.title = title;
+            games << g;
+        }
+        model->setLibrary(games);
+        QLocale::setDefault(before);
+        QCOMPARE(model->library()->at(0).title, u"Atlas"_s);
+        QCOMPARE(model->library()->at(1).title, u"harbour 17"_s);
+        QCOMPARE(model->library()->at(2).title, u"Harbour 100"_s);
+    }
 
     void adInTheQueue()
     {
