@@ -542,7 +542,11 @@ QFuture<void> WebRtcEngine::close()
     m_link->setVersion(0);
     m_link->setChannels({}, {});
     for (auto* c : {&m_ordered, &m_control, &m_cursors}) if (const auto channel = std::exchange(*c, {})) channel->resetCallbacks();
-    delete std::exchange(m_signaling, nullptr);
+    // It may be its own socket that brought us here, and that still has to finish what it was saying.
+    if (auto* s = std::exchange(m_signaling, nullptr)) {
+        s->disconnect(this);
+        s->deleteLater();
+    }
     if (!m_pc) return QtFuture::makeReadyVoidFuture();
     m_pc->resetCallbacks();
     // Closing waits for the network threads, so it is not done on the interface's.

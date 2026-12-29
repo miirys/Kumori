@@ -14,6 +14,12 @@ Entry shape:
 
 ## Launching and sessions
 
+### Kumori closed itself when a rig could not be reached on PC
+- Symptom: with nothing listening at the rig's address, the app crashed in place of "The stream stopped".
+- Cause: the last failed sign in ends the stream, which deleted the signalling socket while that socket was still telling of its failure.
+- Fix: it is let go of at once and deleted later (`WebRtcEngine::close`). `nobodyThere` in `start_test` covers it.
+- Avoid: never `delete` an object from a slot that one of its own signals may have led to.
+
 ### Asking for 4K or 120 fps got 1080p60
 - Symptom: Settings said 4K or 1440p120, the stream was 1920 by 1080 at 60 fps.
 - Cause: the TV client identity over WebRTC is held to 1080p60 by GFN no matter what is asked. The server accepts the request and streams 1080p60 anyway.

@@ -50,6 +50,7 @@ class StartTest : public QObject {
     bool m_deepFails = false; // but the rig sends no picture then
     bool m_hdr = false;      // the same for HDR
     bool m_hdrFails = false, m_hdrDeclined = false;
+    bool m_nobody = false;   // there is a session, but nothing listens where it is said to be
     QString m_clip;
     QJsonArray m_ads; // while there are any the queue stands still
     int m_provider = 0;
@@ -84,6 +85,7 @@ class StartTest : public QObject {
         const int port = p->readAllStandardOutput().split(' ').first().trimmed().toInt();
         if (native) m_place = {{u"usage"_s, 16}, {u"port"_s, port}, {u"ip"_s, u"127.0.0.1"_s}};
         else m_place = {{u"usage"_s, 14}, {u"port"_s, port}, {u"ip"_s, u"127.0.0.1"_s}, {u"resourcePath"_s, u"wss://127.0.0.1:%1/nvst"_s.arg(port)}};
+        if (m_nobody) p->kill(), p->waitForFinished();
         m_rigs.push_back(std::move(p));
     }
     void read(QProcess& p)
@@ -218,7 +220,7 @@ private slots:
         m_rigMode.clear();
         m_status = 3;
         m_checksUntilReturn = 0;
-        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = false;
+        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = m_nobody = false;
         m_clip = qEnvironmentVariable("CLIP");
         m_ads = m_told = {};
         m_provider = 0;
@@ -586,6 +588,16 @@ private slots:
         ::kill(pid_t(m_rigs.back()->processId()), SIGCONT);
         QTest::qWait(4000);
         QVERIFY(live());
+    }
+    // The answer to each try comes from the very socket that is given up with it.
+    void nobodyThere()
+    {
+        m_nobody = true;
+        player->play(game());
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 60000));
+        QVERIFY(player->failed());
+        QVERIFY(m_asked.contains(u"PUT web"_s) || m_asked.contains(u"POST web"_s));
+        QTest::qWait(500);
     }
     void closingKeepsTheGame()
     {
