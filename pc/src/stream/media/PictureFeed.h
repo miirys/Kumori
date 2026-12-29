@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Evenness.h"
+#include "LateLook.h"
 #include "StandingDelay.h"
 
 #include <QtGlobal>
@@ -13,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <utility>
 
 struct AVFrame;
@@ -64,6 +66,7 @@ public:
         m_deep = displayHz > streamFps * 0.97 ? 2 : 1;
         m_patience = int(displayHz / 3);
         m_refreshMs = displayHz > 0 ? 1000 / displayHz : 0;
+        m_late = {};
         m_came.setFps(streamFps);
         m_drawn.setFps(streamFps);
     }
@@ -110,12 +113,20 @@ public:
     // For a frame that is about to be drawn and has no picture yet, because the interface asked for it.
     // Where pictures come as often as the display shows them, such a frame takes the place of the next
     // picture, which then waits for a whole refresh, and so does every one after it. So it waits for
-    // that picture and they go out together. `now` is when the wait starts.
+    // that picture and they go out together. On a display slower than the stream every frame waits
+    // until it is time to look for its picture. `now` is when the wait starts.
     void await(Clock::time_point now = Clock::now())
     {
         std::unique_lock hold(m_lock);
+        if (m_deep < 2) {
+            // Here one always lies ready, and there will be a newer one before this frame can leave.
+            const auto look = m_handedAt + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(m_late.at()));
+            hold.unlock();
+            if (look > now) std::this_thread::sleep_until(look);
+            return;
+        }
         const double usual = m_came.usualMs();
-        if (!m_waiting.empty() || m_away || !m_presented || m_deep < 2 || m_refreshMs <= 0 || usual <= 0 || usual > m_refreshMs * 1.1) return;
+        if (!m_waiting.empty() || m_away || !m_presented || m_refreshMs <= 0 || usual <= 0 || usual > m_refreshMs * 1.1) return;
         // One that is late by half its time is not waited for, and nor is any while none come.
         const auto until = m_offeredAt + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(usual * 1.5));
         if (now >= until) return;
@@ -128,12 +139,18 @@ public:
     bool handedOver(bool picture, double waited, Clock::time_point now = Clock::now())
     {
         std::scoped_lock hold(m_lock);
+        m_handedAt = now;
+        if (m_deep < 2) {
+            // The display is slower than the stream, so one always waits.
+            m_outSince = {};
+            m_late.handed(waited, m_refreshMs);
+            return false;
+        }
         if (!picture || m_outSince == Clock::time_point{}) {
             m_standing.interrupted();
             return false;
         }
         const double age = std::chrono::duration<double, std::milli>(now - std::exchange(m_outSince, {})).count();
-        if (m_deep < 2) return false; // the display is slower than the stream, so one always waits
         return m_leaveOut = m_standing.handed(waited, age, m_refreshMs, now);
     }
     // How long pictures had waited before one was left out.
@@ -237,6 +254,7 @@ public:
         m_outSince = m_offeredAt = {};
         m_leaveOut = false;
         m_standing = {};
+        m_late = {};
         ++m_generation;
         m_arrived.notify_all();
         if (m_wake) m_wake();
@@ -288,7 +306,9 @@ private:
     double m_refreshMs = 0;
     std::condition_variable m_arrived;
     Clock::time_point m_offeredAt{}, m_outSince{}; // the newest picture, and the one being drawn
+    Clock::time_point m_handedAt{}; // the last frame, with a picture or without
     StandingDelay m_standing;
+    LateLook m_late;
     bool m_leaveOut = false; // the next picture
     bool m_away = false, m_unseen = false; // `m_unseen` until the first picture after coming back
     Clock::time_point m_backAt{};

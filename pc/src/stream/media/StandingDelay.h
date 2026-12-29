@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LateLook.h"
+
 #include <algorithm>
 #include <chrono>
 
@@ -13,10 +15,6 @@ namespace kumori {
 class StandingDelay {
 public:
     using Clock = std::chrono::steady_clock;
-    // This many milliseconds is what each picture has to have waited, or a quarter of a refresh. After
-    // the skip they come that long before the display needs them, so it is also the room they have to
-    // come unevenly. With less than that they would be late again at once.
-    static constexpr double Least = 2;
     // A burst is over sooner than this, and a picture that waited once is not a delay that stays.
     static constexpr std::chrono::milliseconds Patience{1000};
     // Where it comes back soon, each skip has to be earned by twice the time.
@@ -26,8 +24,10 @@ public:
     // many have gone by since it was decoded. True when the next one is best left out.
     bool handed(double waited, double age, double refreshMs, Clock::time_point now = Clock::now())
     {
-        // Nothing waits longer than a refresh for its turn. A covered window or a busy desktop does this.
-        const bool waits = refreshMs > 0 && waited >= std::max(Least, refreshMs / 4) && waited < refreshMs * 1.5;
+        // After the skip pictures come as long before the display needs them as they wait now. With no
+        // room to be uneven in, they would be late again at once. And nothing waits longer than a
+        // refresh for its turn, unless the window is covered or the desktop busy.
+        const bool waits = refreshMs > 0 && waited >= spareMs(refreshMs) && waited < refreshMs * 1.5;
         if (m_checking && ++m_since == 3) {
             // What a skip saves is known. Where it saves nothing time after time, the wait has another reason.
             m_checking = false;

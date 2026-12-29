@@ -563,7 +563,7 @@ Item { id: list; width: 300; height: 600
         QCOMPARE(play(400, 0.4), 400);        // on the beat
         QCOMPARE(play(100, 6), 100);          // a burst is over sooner
         QCOMPARE(play(400, 0.4), 400);
-        QCOMPARE(play(400, 1.5), 400);        // no room to be had: they would be late again at once
+        QCOMPARE(play(400, 2.5), 400);        // no room to be had: they would be late again at once
         QCOMPARE(play(400, 6, true), 400);    // frames of the interface in between are the reason
         QCOMPARE(play(130, 6), 129);          // a second of it
         QCOMPARE(feed.dropped(), 1);
@@ -576,14 +576,54 @@ Item { id: list; width: 300; height: 600
         // Where leaving one out does not help, it is not tried for ever.
         const int given = play(12000, 6);
         QVERIFY2(given >= 11997, qPrintable(QString::number(given)));
-        // A display slower than the stream has one waiting all the time.
-        PictureFeed slow;
-        slow.setPace(120, 60);
-        for (int i = 0; i < 300; ++i, now += 16ms) {
-            slow.offer(picture(AV_PIX_FMT_NV12), {}, now);
-            QVERIFY(slow.take(more, now));
-            QVERIFY(!slow.handedOver(true, 12, now + 12ms));
+    }
+
+    // On a display slower than the stream the picture is looked for as late as the drawing allows.
+    void looksLate()
+    {
+        const double refresh = 1000 / 60.0, room = spareMs(refresh);
+        LateLook look;
+        int missed = 0;
+        const auto play = [&](int n, double drawing) {
+            for (int i = 0; i < n; ++i) {
+                const double left = refresh - look.at() - drawing;
+                missed += left < 0;
+                look.handed(std::max(0.0, left), refresh);
+            }
+            return refresh - look.at() - drawing; // what a frame still waits
+        };
+        QVERIFY(std::abs(play(300, 1) - room) < 0.2);
+        QVERIFY(std::abs(play(300, 3) - room) < 0.2);  // two more milliseconds fit into the room
+        QCOMPARE(missed, 0);
+        look.handed(1, refresh);                       // a close one
+        QVERIFY(refresh - look.at() - 3 > room * 1.9);
+        play(12, 3);
+        QVERIFY(refresh - look.at() - 3 > room * 1.9); // it does not try again right away
+        play(600, 3);
+        QVERIFY(std::abs(refresh - look.at() - 3 - room) < 0.4);
+        play(20, 20);                                  // too much for this computer: as before
+        QCOMPARE(look.at(), 0.0);
+        look.handed(100, refresh);                     // nobody sees the window
+        QCOMPARE(look.at(), 0.0);
+        play(300, 1);
+        QVERIFY(look.at() > 0);
+        for (int i = 0; i < 4; ++i) look.handed(0, refresh); // the game got slower than the display
+        QCOMPARE(look.at(), 0.0);
+
+        PictureFeed feed;
+        feed.setPace(120, 60);
+        bool more = false;
+        auto now = PictureFeed::Clock::now();
+        for (int i = 0; i < 100; ++i) {
+            feed.offer(picture(AV_PIX_FMT_NV12), {}, now);
+            QVERIFY(feed.take(more, now));
+            QVERIFY(!feed.handedOver(true, 12, now)); // nothing is left out for it
         }
+        feed.handedOver(true, 12, now = PictureFeed::Clock::now());
+        feed.await(now);
+        QVERIFY(PictureFeed::Clock::now() - now > std::chrono::milliseconds(4));
+        feed.await(now);
+        QVERIFY(PictureFeed::Clock::now() - now < std::chrono::milliseconds(16));
     }
 
     // A stream that is over leaves its last picture until it has been out of sight.
