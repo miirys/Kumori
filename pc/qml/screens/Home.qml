@@ -139,6 +139,7 @@ Item {
                 property var said: home.hero
                 property int way: 1
                 property real there: 1
+                Component.onCompleted: said = home.hero // no longer bound to it, or the first turn shows the next name at once
                 function settle() { leaving.stop(); coming.stop(); said = home.hero; there = 1; drift.snap(0); }
                 function leave() { coming.stop(); drift.to = -26 * way; leaving.restart(); }
                 NumberAnimation { id: leaving; target: words; property: "there"; to: 0; duration: 130; easing.type: Easing.OutQuad; onFinished: { words.said = home.hero; drift.snap(52 * words.way); drift.to = 0; coming.restart(); } }
