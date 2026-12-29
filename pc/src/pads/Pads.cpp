@@ -1,5 +1,7 @@
 #include "pads/Pads.h"
 
+#include "core/Thread.h"
+
 #include <SDL3/SDL.h>
 
 #include <chrono>
@@ -34,8 +36,9 @@ void Pads::run()
         qWarning("controllers are unavailable: %s", SDL_GetError());
         return;
     }
+    bool hurried = false;
     while (!m_quit) {
-        bool changed = false;
+        bool changed = false, playing = false;
         int wait;
         {
             std::scoped_lock hold(m_lock);
@@ -74,7 +77,10 @@ void Pads::run()
                 m_alternate = !m_alternate;
             }
             wait = m_devices.empty() ? 250 : m_playing ? 1 : 6;
+            playing = m_playing;
         }
+        // It carries the game's input from now on, like the threads of the mouse and the pictures.
+        if (playing && !std::exchange(hurried, true)) nameStreamThread("kumori-pads");
         if (changed) QMetaObject::invokeMethod(this, &Pads::publish, Qt::QueuedConnection);
         std::this_thread::sleep_for(std::chrono::milliseconds(wait));
     }
