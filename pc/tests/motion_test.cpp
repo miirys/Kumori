@@ -95,6 +95,32 @@ private slots:
         goes(-1, 60);
         QVERIFY(!m.artVisible() || m.handover() < 0.01);
     }
+    // A logo turns into the written name while the picture goes fastest: whole on either side, and neither
+    // the one nor the other for so few frames that nobody can see it.
+    void logoMeltsOnTheWay()
+    {
+        GameMotion m;
+        open(m, QStringLiteral("library|a"));
+        const auto goes = [&](int way) {
+            double at = m.melted();
+            int soft = 0;
+            for (int f = 0; f < 60 && m.artVisible(); ++f) {
+                run(m, 1);
+                QVERIFY(way * (m.melted() - at) >= 0);
+                at = m.melted();
+                soft += at > 0.37 && at < 0.93; // where Melt.qml has them out of focus
+            }
+            QCOMPARE(at, way > 0 ? 1.0 : 0.0);
+            QVERIFY2(soft > 0 && soft <= 5, qPrintable(QString::number(soft)));
+        };
+        QCOMPARE(m.melted(), 0.0);
+        goes(1);
+        m.close();
+        goes(-1);
+        GameMotion page;
+        open(page, QStringLiteral("hero|a"));
+        QCOMPARE(page.melted(), page.sinks() ? 1.0 : 0.0);
+    }
     // Turned round, a row that was behind used to run past the one above it.
     void turnsRoundInOrder_data()
     {
@@ -145,6 +171,7 @@ private slots:
         QCOMPARE(m.trail(), 1.0);
         QCOMPARE(m.bud(), 1.0);
         QCOMPARE(m.tileWords(), 0.0);
+        QCOMPARE(m.melted(), 1.0);
         run(m, 30);
         QVERIFY(m.covers());
     }

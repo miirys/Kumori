@@ -63,6 +63,8 @@ class GameMotion : public QObject, public Frames::Client {
     // Over a tile its name and the line under it go all the way with the picture: `handover` is how far
     // they are the page's own by now. The rest of the tile's words goes first, and of the page's comes last.
     Q_PROPERTY(double handover READ handover NOTIFY moved)
+    // How far a name that is drawn as a logo on the tile has become the page's written one.
+    Q_PROPERTY(double melted READ melted NOTIFY moved)
     Q_PROPERTY(double tileWords READ tileWords NOTIFY moved)
     Q_PROPERTY(double glass READ glass NOTIFY moved)
     Q_PROPERTY(double below READ below NOTIFY moved)
@@ -99,6 +101,7 @@ public:
     double trailPull() const { return pull(m_trail); }
     double handover() const;
     double tileWords() const;
+    double melted() const;
     double glass() const { return m_chain[Buttons].x; }
     double below() const { return m_below.x; }
     double cover() const;

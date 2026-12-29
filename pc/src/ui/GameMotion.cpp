@@ -59,6 +59,7 @@ double GameMotion::sinkCover() const { return m_sinks ? smooth(grow() / 0.4) : 1
 // The tile's few lines and the page's are never both there to be read. Between them there is always its name.
 double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) / 0.45) : m_origin.isEmpty() || Frames::reduced ? 1 : smooth((m_art.x - 0.32) / 0.34); }
 double GameMotion::tileWords() const { return m_sinks || m_origin.isEmpty() || Frames::reduced ? 0 : 1 - smooth(m_art.x / 0.3); }
+double GameMotion::melted() const { return m_sinks || m_origin.isEmpty() || Frames::reduced ? 1 : clamp01((m_art.x - 0.02) / 0.36); }
 double GameMotion::handover() const { return m_sinks || m_origin.isEmpty() || Frames::reduced ? 1 : clamp01((m_art.x - 0.02) / 0.3); }
 
 // How much the picture hides the tile it grew from. At the tile it hides nothing, so the tile's

@@ -44,8 +44,9 @@ Item {
     readonly property var lent: stage.fromTile && !App.reduced ? stage.lent : null
     readonly property real rest: lent ? motion.sinkWords : 1
     readonly property bool sameLine: lent !== null && lent.line !== null && lent.line.text === genres.text
-    // How far the middle of the page's name lies over its first line of letters.
-    readonly property real middle: 0.36 * title.fontInfo.pixelSize - (title.lineCount - 1) * title.contentHeight / title.lineCount / 2
+    // How far the last line of the page's name lies under its first, and how high its letters are.
+    readonly property real deep: (title.lineCount - 1) * title.contentHeight / title.lineCount
+    readonly property real high: 0.73 * title.fontInfo.pixelSize
     // From a point on the tile to one on the page, both where a line's letters begin. `size` is how large
     // the page's letters are on the tile; `grown` how much larger the tile's have become since.
     function way(x, y, size, toX, toY, hang) {
@@ -61,9 +62,9 @@ Item {
         if (!lent) return null;
         const y = first.y + name.y + title.baselineOffset, hang = motion.links[GameMotion.Title].dy;
         if (lent.logo) {
-            // A drawn name can have any shape. The written one starts over its middle, no wider and hardly higher.
-            const l = lent.logo, size = Math.min(l.width / title.contentWidth, 1.35 * l.height / (title.contentHeight - 0.35 * title.fontInfo.pixelSize));
-            return way(l.x, l.y + l.height / 2 + size * middle, size, first.x, y, hang);
+            // The name takes the logo's left edge and foot, and its width where that is a size for a name.
+            const l = lent.logo, own = 34 / title.fontInfo.pixelSize, size = Math.max(own, Math.min(1.45 * own, l.width / title.contentWidth));
+            return way(l.x, l.y + l.height - deep * size, size, first.x, y, hang);
         }
         const n = lent.name;
         return way(n.x, n.y + n.base, alike ? written.head / title.head : 34 / title.fontInfo.pixelSize, first.x, y, hang);
@@ -76,7 +77,7 @@ Item {
         if (!lent || !lent.about) return null;
         const about = lent.about.y + lent.about.base, l = lent.logo;
         if (lineWay) return below(lineWay, about - lent.line.y - lent.line.base);
-        return l ? below(nameWay, about - l.y - l.height / 2, nameWay.size * middle) : below(nameWay, about - lent.name.y - lent.name.base);
+        return l ? below(nameWay, about - l.y - l.height, -nameWay.size * deep) : below(nameWay, about - lent.name.y - lent.name.base);
     }
     // With no description between them, the buttons keep clear of the line of genres, which is larger than
     // its frame until the page is there.
@@ -84,8 +85,7 @@ Item {
     function below(on, far, up = 0) { return { x: on.x, y: on.y - up + far * on.grown, size: on.size, grown: on.grown }; }
     // Only one name is ever drawn. Two that lie over each other look doubled, since the tile's letters are
     // lighter and stand a little wider. One takes the other's place between two frames (`own`), at the same
-    // size and while it goes fastest. A logo is another shape: it goes with the tile's other words, and the
-    // written name comes with the page's.
+    // size and while it goes fastest. A logo is another shape, and melts into the name (`Melt.qml`).
     readonly property bool alike: lent !== null && !lent.logo && written.lineCount === title.lineCount && title.head > 0
         && Math.abs(written.head / 34 / (title.head / title.fontInfo.pixelSize) - 1) < 0.08
     readonly property bool own: motion.handover >= 0.5
@@ -223,18 +223,6 @@ Item {
             maximumLineCount: 2
             lineHeight: told && told.lines > 1 ? 0.98 : 1
         }
-        Image {
-            readonly property var told: borrowed.from ? borrowed.from.logo : null
-            visible: told !== null && opacity > 0.002
-            opacity: page.motion.tileWords
-            source: told ? told.source : ""
-            mipmap: true
-            asynchronous: true
-            width: told ? told.width * page.nameWay.grown : 0
-            height: told ? told.height * page.nameWay.grown : 0
-            x: told ? page.nameWay.x : 0
-            y: told ? page.nameWay.y - page.nameWay.size * page.middle - height / 2 : 0
-        }
         Own {
             told: borrowed.from ? borrowed.from.line : null
             way: page.lineWay
@@ -251,6 +239,21 @@ Item {
             lineHeight: 1.16
             maximumLineCount: 3
         }
+    }
+
+    Melt {
+        readonly property var drawnAs: page.lent ? page.lent.logo : null
+        on: drawnAs !== null && page.motion.artVisible
+        opacity: page.stage.spoken
+        turn: page.motion.melted
+        logo: drawnAs ? drawnAs.source : ""
+        asked: drawnAs ? drawnAs.asked : 0 // as the tile asks for it, so that it is there at once
+        name: title
+        lines: title.lineCount
+        ink: Qt.rect(0, title.baselineOffset - page.high, title.contentWidth, page.high + page.deep)
+        to: on ? Qt.rect(page.nameWay.x, page.nameWay.y - page.high * page.nameWay.size, title.contentWidth * page.nameWay.size, (page.high + page.deep) * page.nameWay.size) : Qt.rect(0, 0, 1, 1)
+        // The logo keeps the name's left edge and foot, and grows with it.
+        from: on ? Qt.rect(to.x, to.y + to.height - drawnAs.height * page.nameWay.grown, drawnAs.width * page.nameWay.grown, drawnAs.height * page.nameWay.grown) : Qt.rect(0, 0, 1, 1)
     }
 
     Item {
@@ -335,7 +338,7 @@ Item {
                             verticalAlignment: Text.AlignBottom
                             lineHeight: 0.98
                             Accessible.role: Accessible.Heading
-                            opacity: !page.lent ? 1 : page.lent.logo ? page.rest : page.own ? 1 : 0
+                            opacity: !page.lent || page.lent.logo || page.own ? 1 : 0
                             transform: Carried { way: page.nameWay; base: title.baselineOffset }
                         }
                     }

@@ -44,14 +44,23 @@ Press {
     // Its words while it is held up for its page, which takes them along and brings them back: where they
     // stand in the card and what they say.
     readonly property bool lent: mine && !App.reduced && Nav.motion.artVisible && !Nav.motion.sinks && Nav.motion.origin.width > 0
+    // Where the logo has not come yet, the name goes there and back, and stays until the card is down again.
+    property bool wrote: false
     function lend() {
         const f = words.item;
         if (!f) return null;
-        const at = i => { const o = i.mapToItem(f, 0, 0); return { x: o.x, y: o.y, width: i.width, height: i.height, scale: i.scale }; };
+        const shown = f.name.visible;
+        if (!f.drawn) wrote = true;
+        const at = i => { const o = i.mapToItem(f, 0, 0); return { x: o.x, y: o.y, width: i.width * i.scale, height: i.height * i.scale }; };
         const w = f.about.item, told = i => Object.assign(at(i), { text: i.text, base: i.baselineOffset, drawn: i.contentWidth, lines: i.lineCount, color: i.color });
-        return { width: width, logo: f.drawn ? Object.assign(at(f.logo), { source: f.logo.source }) : null, name: told(f.name),
+        return { width: width, logo: f.drawn ? Object.assign(at(f.logo), { source: f.logo.source, asked: f.asked }) : null, name: Object.assign(told(f.name), { shown: shown }),
             line: w && w.line.text ? told(w.line) : null, about: w && w.summary.text ? told(w.summary) : null, lit: f.lit };
     }
+    // Once it is down and the logo is there, the name goes and the logo comes, one after the other.
+    readonly property bool swaps: wrote && p === 0 && words.item !== null && words.item.logo.status === Image.Ready
+    property real ink: 1
+    onSwapsChanged: if (swaps) swapping.restart(); else { swapping.stop(); ink = 1; }
+    NumberAnimation { id: swapping; target: card; property: "ink"; to: 0; duration: App.reduced ? 90 : 130; easing.type: Easing.OutQuad; onFinished: card.wrote = false }
     // Where it is drawn at this moment, for a page that sets off from it.
     function drawn() {
         const o = mapToItem(Nav.scopeRoot, 0, 0);
@@ -235,13 +244,14 @@ Press {
             readonly property alias name: name
             readonly property alias about: about
             readonly property alias lit: more.opacity
-            readonly property bool drawn: !!card.game.logo && logo.status === Image.Ready
+            readonly property bool drawn: !!card.game.logo && logo.status === Image.Ready && !card.wrote
+            readonly property int asked: Math.ceil(card.posterWidth * Theme.density / 80) * 80
             Image {
                 id: logo
                 asynchronous: true
                 mipmap: true
                 source: card.game.logo ? "image://logo/" + encodeURIComponent(card.game.logo) : ""
-                sourceSize.width: Math.ceil(card.posterWidth * Theme.density / 80) * 80 // the tile's, not its own
+                sourceSize: Qt.size(face.asked, 0) // the tile's, not its own
                 readonly property real shape: implicitHeight > 0 ? implicitWidth / implicitHeight : 1
                 // As much of the tile for each, whatever its shape.
                 width: Math.min(Math.sqrt(parent.width * parent.height * 0.125 * shape), parent.width * 0.62, parent.height * 0.36 * shape)
@@ -251,14 +261,14 @@ Press {
                 scale: 1 - face.up * (1 - Math.min(1, (parent.height - 2 * face.edge - face.room) / Math.max(1, height)))
                 x: face.edge
                 y: parent.height - face.edge - height - face.room * face.up
-                property real seen: status === Image.Ready ? 1 : 0
+                property real seen: face.drawn ? 1 : 0
                 opacity: seen * face.turn
                 Behavior on seen { NumberAnimation { duration: App.reduced ? 90 : 220; easing.type: Easing.OutQuad } }
             }
             Words {
                 id: name
-                visible: !card.game.logo || logo.status === Image.Error
-                opacity: face.turn
+                visible: !card.game.logo || logo.status === Image.Error || card.wrote
+                opacity: face.turn * card.ink
                 x: face.edge
                 y: parent.height - face.edge + 4 - height - face.room * face.up
                 width: parent.width - 2 * face.edge
