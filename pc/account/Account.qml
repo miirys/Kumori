@@ -11,6 +11,7 @@ Window {
     property string state: "loading" // sign-in, reading
     property string pointer: "default"
     property bool over: false
+    readonly property string stop: Qt.application.arguments.find(a => a.startsWith("--stop="))?.slice(7) ?? ""
     readonly property WebEngineView front: popup.item ?? page
     readonly property string host: String(front.url).split("/")[2] ?? ""
     title: [state, host || "-", pointer, popup.active || page.canGoBack && host !== first ? "back" : "-"].join(" ")
@@ -30,7 +31,7 @@ Window {
     function back() { if (popup.active) popup.active = false; else page.goBack(); }
     onClosing: finish({ state: "closed" })
     // The page is slow at times. Reading in the background gives up sooner than someone waiting.
-    Timer { interval: window.ask ? 45000 : 30000; running: window.state !== "sign-in"; onTriggered: window.finish({ state: "error", why: "no answer" }) }
+    Timer { interval: window.ask ? 45000 : 75000; running: window.state !== "sign-in"; onTriggered: window.finish({ state: "error", why: "no answer" }) }
     Shortcut { sequences: ["Back", "Alt+Left"]; onActivated: window.back() }
 
     function source(name) { const r = new XMLHttpRequest(); r.open("GET", Qt.resolvedUrl(name), false); r.send(); return r.responseText; }
@@ -70,7 +71,7 @@ Window {
             if (i.status !== WebEngineView.LoadSucceededStatus) return;
             if (String(i.url).split("/")[2] === "www.nvidia.com") { window.state = "reading"; return; }
             // A sign-in from before passes through here without stopping.
-            settled.restart();
+            if (window.ask) settled.restart();
         }
         onJavaScriptConsoleMessage: (level, message) => {
             said(message);
@@ -93,9 +94,35 @@ Window {
         interval: 700
         onTriggered: {
             if (String(page.url).split("/")[2] === "www.nvidia.com") return;
-            if (!window.ask) { window.finish({ state: "sign-in" }); return; }
             if (!window.first) window.first = String(page.url).split("/")[2];
             window.state = "sign-in";
         }
+    }
+    // Quietly, only a form that is there and stays means that NVIDIA wants them to sign in, and only when
+    // it does so again from the start. Its script can take many seconds to renew a sign-in that is good,
+    // and a page that is empty or never came says nothing about it.
+    Timer {
+        property int stood: 0
+        property bool twice: false
+        interval: 500
+        repeat: true
+        running: !window.ask && !window.over && page.url.toString() !== "" && String(page.url).split("/")[2] !== "www.nvidia.com"
+        onRunningChanged: stood = 0
+        onTriggered: page.runJavaScript(`!!document.querySelector("form input:not([type=hidden], [type=checkbox]), input[type=email], input[type=password]")?.checkVisibility()`, WebEngineScript.ApplicationWorld, there => {
+            if (!running) return;
+            stood = there ? stood + 1 : 0;
+            if (stood < 10) return;
+            stood = 0;
+            if (twice) { window.finish({ state: "sign-in" }); return; }
+            twice = true;
+            page.url = window.home;
+        })
+    }
+    // Asked to stop. Killed, it could lose a sign-in that NVIDIA had only just renewed, and the one before counts no more.
+    Timer {
+        interval: 250
+        repeat: true
+        running: !window.over && window.stop !== ""
+        onTriggered: if (window.source(window.stop) !== "") window.finish({ state: "closed" })
     }
 }

@@ -32,6 +32,7 @@ public:
     StreamStats stats() override;
     qint64 packetsReceived() const override { return m_run ? m_run->video().packetsReceived() : 0; }
     bool letGo() const override { return m_rtsps && m_rtsps->lost(); }
+    bool onTrial() const override;
 
 private:
     struct Refusal {
@@ -43,6 +44,7 @@ private:
     QCoro::Task<std::optional<Refusal>> attempt(QUrl endpoint);
     std::unique_ptr<NvstRun> makeRun();
     void watch();
+    void checkWays();
     void fail(const QString& words, const QString& detail, Ending how = Ending::Broken);
     Codec pick() const;
     void takeDown();
@@ -52,17 +54,18 @@ private:
     std::shared_ptr<NvstLink> m_link;
     std::unique_ptr<NvstRun> m_run;
     std::unique_ptr<PortRace> m_race; // until the sockets are needed
+    std::vector<std::pair<int, std::unique_ptr<Udp>>> m_otherWays; // for the rig to time
     Rtsps* m_rtsps = nullptr;
     Rtsps::Headers m_common;
     QByteArray m_address;
     bool m_agreed = false; // the rig has a session to tear down
     QTimer m_watch;
-    QElapsedTimer m_sincePicture;
+    QElapsedTimer m_sincePicture, m_lived;
     qint64 m_seen = 0;
     int m_watched = 0; // seconds with new pictures
-    bool m_live = false, m_over = false;
+    bool m_live = false, m_over = false, m_trial = false, m_moved = false, m_kept = false;
     int m_proof = 0, m_played = 0; // for the log
-    QString m_shape;
+    QString m_shape, m_way;
     StatsMeter m_meter;
     QFuture<void> m_down; // the threads ending; needs no event loop
 };

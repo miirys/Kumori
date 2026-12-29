@@ -41,6 +41,31 @@ Press {
     signal opened()
     signal closed()
 
+    // Its words while it is held up for its page, which takes them along and brings them back: where they
+    // stand in the card and what they say.
+    readonly property bool lent: mine && !App.reduced && Nav.motion.artVisible && !Nav.motion.sinks && Nav.motion.origin.width > 0
+    // Where the logo has not come yet, the name goes there and back, and stays until the card is down again.
+    property bool wrote: false
+    function lend() {
+        const f = words.item;
+        if (!f) return null;
+        const shown = f.name.visible;
+        if (!f.drawn) wrote = true;
+        const at = i => { const o = i.mapToItem(f, 0, 0); return { x: o.x, y: o.y, width: i.width * i.scale, height: i.height * i.scale }; };
+        const w = f.about.item, told = i => Object.assign(at(i), { text: i.text, base: i.baselineOffset, drawn: i.contentWidth, lines: i.lineCount, color: i.color });
+        return { width: width, logo: f.drawn ? Object.assign(at(f.logo), { source: f.logo.source, asked: f.asked }) : null, name: Object.assign(told(f.name), { shown: shown }),
+            line: w && w.line.text ? told(w.line) : null, about: w && w.summary.text ? told(w.summary) : null, lit: f.lit };
+    }
+    // Once it is down and the logo is there, the name goes and the logo comes, one after the other.
+    readonly property bool swaps: wrote && p === 0 && words.item !== null && words.item.logo.status === Image.Ready
+    property real ink: 1
+    onSwapsChanged: if (swaps) swapping.restart(); else { swapping.stop(); ink = 1; }
+    NumberAnimation { id: swapping; target: card; property: "ink"; to: 0; duration: App.reduced ? 90 : 130; easing.type: Easing.OutQuad; onFinished: card.wrote = false }
+    // Where it is drawn at this moment, for a page that sets off from it.
+    function drawn() {
+        const o = mapToItem(Nav.scopeRoot, 0, 0);
+        return Qt.rect(o.x, o.y, width * scaler.xScale, height * scaler.yScale);
+    }
     function frame() {
         // As it is once open, whatever it is doing now.
         // Only a press still counts, since the page starts from there.
@@ -80,7 +105,7 @@ Press {
     }
     onSourceChanged: enrol()
     onGameChanged: if (open && showsOnBackdrop && known && !Nav.held) Nav.backdrop = game
-    Component.onCompleted: { enrol(); if (open) { warm = true; spring.snap(1); } }
+    Component.onCompleted: { enrol(); if (!passed) stops = true; ask(); if (open) { warm = true; spring.snap(1); } }
     Component.onDestruction: { if (Nav.tiles[known] === card) delete Nav.tiles[known]; if (Nav.looked === known) Nav.looked = ""; }
     onClicked: Nav.openGame(game, source)
 
@@ -128,16 +153,7 @@ Press {
 
     // ---- Under a game's page ----
     readonly property bool mine: Nav.motion && Nav.motion.source === source
-    readonly property real aside: {
-        const m = Nav.motion;
-        if (App.reduced || !m || !m.artVisible || m.sinks || mine || !shelfHolds) return 0;
-        const right = index > shelfHeld;
-        const d = Math.abs(index - shelfHeld);
-        return (right ? 70 : -70) * Math.max(0, Math.min(1, m.grow)) * Math.max(0, Math.min(1, m.presence)) / Math.max(1, d * 0.7);
-    }
     property int index: 0
-    property int shelfHeld: -1
-    readonly property bool shelfHolds: shelfHeld >= 0
     opacity: mine && !App.reduced && Nav.motion.hidesTile ? 0 : (veil === 0 ? 1 : there + (1 - there) * Math.max(0, Math.min(1, lift.value))) * (1 - 0.22 * (row ? row.hush : 0) * (1 - Math.max(p, lift.value)))
 
     // While the page's picture dissolves into this tile, the tile is drawn where the picture is.
@@ -157,7 +173,7 @@ Press {
             yScale: xScale
         },
         Translate {
-            x: card.aside + (card.rides ? Nav.motion.grow * (Theme.w / 2 - Nav.motion.origin.x - Nav.motion.origin.width / 2) : 0)
+            x: (card.rides ? Nav.motion.grow * (Theme.w / 2 - Nav.motion.origin.x - Nav.motion.origin.width / 2) : 0)
             y: card.shift + (card.rides ? Nav.motion.grow * (Theme.h / 2 - Nav.motion.origin.y - Nav.motion.origin.height / 2) : 0)
         }
     ]
@@ -185,13 +201,12 @@ Press {
         readonly property real shade: 0.8 + 0.2 * card.p
         readonly property real deep: 0.72 + 0.7 * card.p
         readonly property real lean: Theme.lean
-        readonly property real soft: App.reduced || !App.rich ? 0 : Math.abs(card.dim)
         // Where the pointer is, from -1 to 1 across the card, and how much it counts.
         readonly property vector3d eye: life.value > 0 && card.row && card.place ? Qt.vector3d(Math.max(-1, Math.min(1, (card.row.eyeX - card.place.about) / card.width * 2 - 1)), Math.max(-1, Math.min(1, card.row.eyeY / card.height * 2 - 1)), life.value) : Qt.vector3d(0, 0, 0)
         readonly property real rim: gleam.amount
         readonly property real head: gleam.head
         readonly property real run: gleam.run
-        readonly property vector3d fold: card.row ? card.row.melt : Qt.vector3d(120, 1e4, 0)
+        readonly property point fold: card.row ? card.row.fold : Qt.point(120, 1e4)
         readonly property real glow: 0.12 * lift.value * (1 - card.p)
     }
     Image {
@@ -202,20 +217,34 @@ Press {
         // Resizing can request several sizes before the new window settles.
         // Keep sampling the loaded texture while a larger copy decodes.
         retainWhileLoading: true
-        source: card.game.card || card.game.poster
-        sourceSize.width: Math.max(1, Theme.wideSource(card.posterHeight))
+        source: { const art = !card.stops ? "" : card.game.card || card.game.poster; return art ? "image://tile/" + encodeURIComponent(art) : ""; }
+        // As card.frag enlarges it under the pointer. While its page is open and comes back into it, it is
+        // larger for a moment, and the page has the picture with all its dots anyway.
+        sourceSize.width: Math.max(card.mine ? 1280 : 0, Theme.wideSource(card.posterHeight * 1.022))
         property real shown: 0
         Behavior on shown { enabled: posterArt.waited; NumberAnimation { duration: App.reduced ? 90 : 180; easing.type: Easing.InOutQuad } }
         property bool waited: false
         onStatusChanged: { if (status === Image.Loading) waited = true; if (status === Image.Ready) shown = 1; }
         Component.onCompleted: if (status === Image.Ready) shown = 1
     }
+    // On a row that a drag of the bar only goes past there is nothing to fetch.
+    readonly property bool passed: row !== null && row.bound < 0
+    property bool stops: false
+    onPassedChanged: if (!passed) stops = true
+    // Of all that is still to come, what is on screen comes first, and what has gone past last.
+    readonly property bool seen: !row || (row.bound > 0 || row.bound === 0 && !row.out) && (!row.page || row.page.current)
+    onSeenChanged: ask()
+    function ask() {
+        if (posterArt.status === Image.Loading) Artwork.first(posterArt.source, seen);
+        if (words.item && words.item.logo.status === Image.Loading) Artwork.first(words.item.logo.source, seen);
+    }
     // The logo lies on the art. When the card comes up it makes room for the words under it.
     Loader {
+        id: words
         width: card.width
         height: card.height
-        // Letters cannot go out of focus with the art, so they are gone sooner.
-        opacity: (card.row ? card.row.letters : 1) * (card.dim === 0 ? 1 : Math.max(0, 1 - 2 * Math.abs(card.dim)))
+        // The window's edge melts the art bit by bit, and letters all at once.
+        opacity: card.lent ? 0 : card.row ? card.row.letters : 1
         sourceComponent: Item {
             id: face
             readonly property real edge: 26
@@ -223,11 +252,18 @@ Press {
             readonly property real up: App.reduced ? (card.p >= 0.5 ? 1 : 0) : spring.value
             readonly property real turn: App.reduced ? Math.abs(2 * card.p - 1) : 1
             property real room: 0
+            readonly property alias logo: logo
+            readonly property alias name: name
+            readonly property alias about: about
+            readonly property alias lit: more.opacity
+            readonly property bool drawn: !!card.game.logo && logo.status === Image.Ready && !card.wrote
+            readonly property int asked: Math.ceil(card.posterWidth * Theme.density / 80) * 80
             Image {
                 id: logo
                 asynchronous: true
                 mipmap: true
-                source: card.game.logo ? "image://logo/" + encodeURIComponent(card.game.logo) : ""
+                source: card.stops && card.game.logo ? "image://logo/" + encodeURIComponent(card.game.logo) : ""
+                sourceSize: Qt.size(face.asked, 0) // the tile's, not its own
                 readonly property real shape: implicitHeight > 0 ? implicitWidth / implicitHeight : 1
                 // As much of the tile for each, whatever its shape.
                 width: Math.min(Math.sqrt(parent.width * parent.height * 0.125 * shape), parent.width * 0.62, parent.height * 0.36 * shape)
@@ -237,13 +273,14 @@ Press {
                 scale: 1 - face.up * (1 - Math.min(1, (parent.height - 2 * face.edge - face.room) / Math.max(1, height)))
                 x: face.edge
                 y: parent.height - face.edge - height - face.room * face.up
-                property real seen: status === Image.Ready ? 1 : 0
+                property real seen: face.drawn ? 1 : 0
                 opacity: seen * face.turn
                 Behavior on seen { NumberAnimation { duration: App.reduced ? 90 : 220; easing.type: Easing.OutQuad } }
             }
             Words {
-                visible: !card.game.logo || logo.status === Image.Error
-                opacity: face.turn
+                id: name
+                visible: !card.game.logo || logo.status === Image.Error || card.wrote
+                opacity: face.turn * card.ink
                 x: face.edge
                 y: parent.height - face.edge + 4 - height - face.room * face.up
                 width: parent.width - 2 * face.edge
@@ -252,10 +289,13 @@ Press {
                 weight: Font.DemiBold
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
-                lineHeight: lineCount > 1 ? 0.98 : 1
+                property int rows: 1 // not bound to it, or Qt takes the two for a loop
+                onLineCountChanged: rows = lineCount
+                lineHeight: rows > 1 ? 0.98 : 1
             }
             // The words come up from under the edge right behind the logo, so the two never meet.
             Item {
+                id: more
                 anchors.fill: parent
                 clip: true
                 visible: opacity > 0.001
@@ -270,7 +310,10 @@ Press {
                     width: parent.width - 2 * face.edge
                     sourceComponent: Column {
                         spacing: 4
+                        readonly property alias line: line
+                        readonly property alias summary: summary
                         Words {
+                            id: line
                             width: parent.width
                             text: card.running ? "Still running" : card.game.line
                             visible: text !== ""
@@ -278,7 +321,7 @@ Press {
                             weight: Font.Medium
                             color: card.running ? Theme.primary : Theme.secondary
                         }
-                        Summary { width: parent.width; whole: card.game.summary; maximumLineCount: 3; color: Theme.primary }
+                        Summary { id: summary; width: parent.width; whole: card.game.summary; maximumLineCount: 3; color: Theme.primary }
                     }
                 }
             }

@@ -70,6 +70,7 @@ struct EngineConfig {
     // recommend for two sockets.
     enum Way { OneSocket, AppleTv, TwoSockets, Ways };
     int way = OneSocket;
+    bool tryWays = false; // the rig is to time a few ways before the game starts
     std::shared_ptr<PictureFeed> feed;
 };
 
@@ -96,6 +97,9 @@ public:
     virtual qint64 packetsReceived() const = 0;
     // The rig has hung up on this device, whatever else still works.
     virtual bool letGo() const { return false; }
+    // It had the rig time several ways, and it is too early to say that the rig doesn't mind. When it fails
+    // now, that says nothing against the mode, the codec or the route.
+    virtual bool onTrial() const { return false; }
     // Another device has the session. From here on the rig is told nothing that could disturb it.
     void handOver() { m_handedOver = true; }
 
@@ -108,6 +112,8 @@ signals:
     void progress(const QString& step);
     void rigAnswered();
     void inputReady();
+    // A rig like this one keeps to the first way whatever is tried.
+    void waysUseless();
     void rumble(int slot, double low, double high, int ms);
     void timeWarning(int seconds);
     // What a rig says beside the stream, as NVIDIA's app gets it: messageType, data and the like.

@@ -28,7 +28,7 @@ inline std::pair<EVP_PKEY*, X509*> identity()
     X509_set_subject_name(x, name);
     X509_set_issuer_name(x, name);
     X509_NAME_free(name);
-    for (auto [nid, value] : {std::pair{NID_subject_alt_name, "IP:127.0.0.1"}, std::pair{NID_basic_constraints, "critical,CA:TRUE"}}) {
+    for (auto [nid, value] : {std::pair{NID_subject_alt_name, "IP:127.0.0.1,IP:198.51.100.7"}, std::pair{NID_basic_constraints, "critical,CA:TRUE"}}) {
         auto* e = X509V3_EXT_conf_nid(nullptr, nullptr, nid, value);
         X509_add_ext(x, e, -1);
         X509_EXTENSION_free(e);

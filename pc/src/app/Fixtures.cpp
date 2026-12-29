@@ -155,8 +155,8 @@ QList<PlayedSession> sessions()
         PlayedSession s;
         s.title = g.title;
         s.start = u"fixture-%1"_s.arg(i);
-        s.seconds = 1500 + i * 900;
-        s.startDate = QDateTime::currentDateTimeUtc().addSecs(-(i + 1) * 16000ll);
+        s.seconds = 1500 + i * 5 % 9 * 900;
+        s.startDate = QDateTime::currentDateTimeUtc().addSecs(-(i + 1) * 16000ll - std::max(0, i - 4) * 20000ll); // some ten days
         out << s;
     }
     return out;
@@ -202,7 +202,11 @@ void AppModel::useFixtures(const QString& state)
             auto games = many ? fixtures::manyGames() : fixtures::games();
             if (fresh) for (auto& g : games) g.variants.first().lastPlayed = {};
             setLibrary(games);
-            if (!fresh) m_history = PlayHistory::of(fixtures::sessions());
+            if (!fresh) {
+                auto played = fixtures::sessions();
+                if (many || state == u"missing") for (auto& s : played) s.own = true;
+                m_history = PlayHistory::of(played);
+            }
             // Nothing in the library, or in the catalogue, is all of this.
             if (state == u"nomatch") {
                 const GameFilter f{.free = true, .stores = {u"GOG"_s}};
@@ -213,7 +217,7 @@ void AppModel::useFixtures(const QString& state)
         // "stores" has one of each kind, "nostores" has none connected.
         m_stores->showFixture(u"ready"_s, fixtures::links(state != u"nostores" && state != u"empty", state == u"stores"));
         m_historyChecked = true;
-        m_accountHistory = state == u"many" ? u"sign-in"_s : state == u"expired" ? state : u"ok"_s;
+        m_accountHistory = state == u"many" ? u"sign-in"_s : state == u"expired" || state == u"missing" ? state : u"ok"_s;
     }
     arrange();
     emit startingChanged();

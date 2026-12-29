@@ -18,6 +18,7 @@
 #include "stream/nvst/Stun.h"
 #include "stream/nvst/Udp.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QProcess>
@@ -82,15 +83,25 @@ struct Rig {
     // RIG=away has the network gone from the third second to the seventh, both ways, with more pictures
     // missed than their numbers can tell.
     std::chrono::steady_clock::time_point playedAt{};
-    std::atomic<bool> back{false};
-    bool gone() const
+    std::atomic<bool> back{false}, offended{false};
+    // What a real rig does when the port changes under way is not known. Without MOVES it keeps to the
+    // first. "1" answers whoever spoke last. "2" takes offence at the second port and is silent from then
+    // on. The others are like "1", but: "3" sends sound and pictures to the first port all the same, "4" sends
+    // none while another port has the word, "5" says two seconds after PLAY that another device came, and
+    // "6" falls silent then. SLOW=ms is how much later it hears the first port than the others.
+    const QByteArray moves = qgetenv("MOVES");
+    const int slow = qEnvironmentVariableIntValue("SLOW");
+    Peer firstPeer;
+    bool moved() const { return bundlePeer.port != firstPeer.port; }
+    bool minds() const { return playing && moved() && std::chrono::steady_clock::now() - playedAt > 2s; }
+    bool gone(bool media = false) const
     {
         static const bool away = qgetenv("RIG") == "away";
         const auto since = std::chrono::steady_clock::now() - playedAt;
-        return away && playing && since >= 3s && since < 7s;
+        return (away && playing && since >= 3s && since < 7s) || (moves == "4" && media && moved()) || (moves == "6" && offended);
     }
 
-    const Peer& pictures() const { return shared ? bundlePeer : videoPeer; }
+    const Peer& pictures() const { return !shared ? videoPeer : moves == "3" ? firstPeer : bundlePeer; }
 
     SSL_CTX* context = nullptr;
     std::string fingerprint;
@@ -247,7 +258,7 @@ struct Rig {
             for (Peer from;;) {
                 auto d = port.read(buffer, &from);
                 if (d.empty()) break;
-                if (gone()) continue;
+                if (gone() || offended) continue;
                 if (stun::isRequest(d)) {
                     Reader r(d);
                     r.skip(22);
@@ -256,10 +267,12 @@ struct Rig {
                     std::scoped_lock hold(lock);
                     if (who == Payload.toStdString() + ":" + user) videoPeer = from;
                     else if (who != expected) ++wrongName;
-                    else if (!punched++) bundlePeer = from;
+                    else if (!punched++) bundlePeer = firstPeer = from;
+                    else if (from.port != bundlePeer.port && !moves.isEmpty()) moves == "2" ? void(offended = true) : void(bundlePeer = from);
                     continue;
                 }
                 if (d[0] < 20 || d[0] > 63) continue;
+                if (slow && shaken && !playing && from.port == firstPeer.port) std::this_thread::sleep_for(std::chrono::milliseconds(slow));
                 std::scoped_lock hold(tls);
                 if (!ssl) {
                     ssl = SSL_new(context);
@@ -308,6 +321,8 @@ struct Rig {
                     if (!(flags & MSG_NOTIFICATION)) hear(info.rcv_sid, ntohl(info.rcv_ppid), View(m.data(), std::size_t(n)));
                 }
             }
+            if (moves == "6" && minds()) offended = true;
+            if (moves == "5" && minds() && !offended.exchange(true)) say(0x109, Writer().be(std::uint32_t(0x8003001e)));
             // Sound: a tone, each packet with a copy of the one before.
             while (audio && std::chrono::steady_clock::now() >= soundAt) {
                 soundAt += 5ms;
@@ -329,7 +344,7 @@ struct Rig {
                 int size = int(out.size());
                 out.resize(out.size() + 32);
                 srtp_protect(audio, out.data(), &size);
-                if (sequence % 40 && !gone()) port.send(View(out.data(), std::size_t(size)), bundlePeer);
+                if (sequence % 40 && !gone(true)) port.send(View(out.data(), std::size_t(size)), moves == "3" ? firstPeer : bundlePeer);
             }
         }
         opus_encoder_destroy(encoder);
@@ -371,7 +386,7 @@ struct Rig {
                 return;
             }
             std::scoped_lock hold(lock);
-            if (!gone()) port.send(packet, pictures());
+            if (!gone(true)) port.send(packet, pictures());
             sent[s] = std::move(packet);
             if (sent.size() > 4000) sent.erase(sent.begin());
         };
@@ -385,7 +400,7 @@ struct Rig {
                     ++resent;
                 }
             }
-            if (!playing || !pictures().port || qgetenv("RIG") == "silent") {
+            if (!playing || !pictures().port || qgetenv("RIG") == "silent" || (moves == "4" && moved())) {
                 due = std::chrono::steady_clock::now();
                 continue;
             }
@@ -442,6 +457,7 @@ static int serve(const QStringList& args)
     rig.prepare();
     if (const auto kept = qgetenv("KEPT").split(' '); kept.size() == 2) rig.capture = kept[0].toInt(), rig.mimic = kept[1].toInt();
     QWebSocketServer server(u"rig"_s, QWebSocketServer::SecureMode);
+    if (!QFile::exists(args[3] + u"/cert.pem"_s)) trustIdentity(args[3]);
     QFile c(args[3] + u"/cert.pem"_s), k(args[3] + u"/key.pem"_s);
     if (!c.open(QIODevice::ReadOnly) || !k.open(QIODevice::ReadOnly)) return 2;
     auto tls = QSslConfiguration::defaultConfiguration();
@@ -449,11 +465,13 @@ static int serve(const QStringList& args)
     tls.setPrivateKey(QSslKey(&k, QSsl::Ec));
     tls.setPeerVerifyMode(QSslSocket::VerifyNone);
     server.setSslConfiguration(tls);
-    server.listen(QHostAddress::LocalHost);
+    // RIG_AT=address is where it is to be found on a network of its own (internet.h).
+    const QByteArray place = qEnvironmentVariableIsSet("RIG_AT") ? qgetenv("RIG_AT").split(':').first() : QByteArray("127.0.0.1");
+    server.listen(place == "127.0.0.1" ? QHostAddress::LocalHost : QHostAddress::AnyIPv4);
     QObject::connect(&server, &QWebSocketServer::newConnection, [&] {
         auto* s = server.nextPendingConnection();
         fprintf(stderr, "rig: connected, path %s, session header %d\n", qPrintable(s->requestUrl().path()), s->request().rawHeader("x-nv-sessionid") == "session-1");
-        QObject::connect(s, &QWebSocket::textMessageReceived, [&rig, s](const QString& text) {
+        QObject::connect(s, &QWebSocket::textMessageReceived, [&rig, &place, s](const QString& text) {
             const auto method = text.section(u' ', 0, 0);
             const auto header = [&](QLatin1StringView name) {
                 for (const auto& l : text.split(u"\r\n"_s)) if (l.startsWith(name + u':')) return l.sliced(name.size() + 1).trimmed();
@@ -471,7 +489,7 @@ static int serve(const QStringList& args)
             } else if (method == u"SETUP") {
                 if (!text.contains(u"streamid=video/0/0"_s) || header("Session"_L1) != u"abc") code = 400;
                 if (qgetenv("RIG") == "nameless") more = "Transport:\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
-                else more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=127.0.0.1\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
+                else more = "Transport: unicast;X-GS-ServerPort=" + QByteArray::number(rig.port.port()) + ";source=" + place + "\r\nX-Nv-Ping-Payload: " + Payload + "\r\n";
             } else if (method == u"ANNOUNCE") {
                 const auto value = [&](const char* name) { return text.section(u"a=x-nv-"_s + QLatin1StringView(name) + u':', 1, 1).section(u"\r\n"_s, 0, 0); };
                 const QByteArray key = QByteArray::fromHex(value("runtime.encryptionKey").toLatin1());
@@ -525,27 +543,38 @@ int main(int argc, char** argv)
     if (args.size() < 2) return 2;
     const int seconds = args.value(2, u"4"_s).toInt();
 
-    QTemporaryDir dir;
-    trustIdentity(dir.path());
+    // RIG_AT=address:port plays from a rig that is up already, whose identity is in RIG_DIR.
+    const QByteArray place = qgetenv("RIG_AT");
+    QTemporaryDir temporary;
+    const QDir dir(place.isEmpty() ? temporary.path() : qEnvironmentVariable("RIG_DIR"));
+    if (place.isEmpty()) trustIdentity(dir.path());
+    else {
+        auto tls = QSslConfiguration::defaultConfiguration();
+        tls.addCaCertificates(QSslCertificate::fromPath(dir.filePath(u"cert.pem"_s)));
+        QSslConfiguration::setDefaultConfiguration(tls);
+    }
 
     QProcess rig;
     rig.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-    rig.start(app.applicationFilePath(), {u"--serve"_s, args[1], dir.path(), args.value(3, u"0"_s), args.value(4, u"0"_s)});
-    if (!rig.waitForReadyRead(5000)) return 3;
-    const auto line = QString::fromUtf8(rig.readLine()).trimmed().split(u' ');
-    const auto port = line.first();
+    if (place.isEmpty()) {
+        rig.start(app.applicationFilePath(), {u"--serve"_s, args[1], dir.path(), args.value(3, u"0"_s), args.value(4, u"0"_s)});
+        if (!rig.waitForReadyRead(5000)) return 3;
+    }
+    const auto line = place.isEmpty() ? QString::fromUtf8(rig.readLine()).trimmed().split(u' ') : QStringList(QString::fromUtf8(place.split(':').last()));
+    const QString where = place.isEmpty() ? u"127.0.0.1:"_s + line.first() : QString::fromUtf8(place);
 
     hardware::describe({.name = u"none"_s, .software = true});
     hardware::look();
     EngineConfig c;
     c.session.id = u"session-1"_s;
     c.session.transport = Transport::Nvst;
-    c.session.nativeEndpoints = {u"rtsps://127.0.0.1:%1"_s.arg(port)};
+    c.session.nativeEndpoints = {u"rtsps://"_s + where};
     c.mode = {1280, 720, 60};
     c.deep = args[1].endsWith(u".h265"_s);
     c.codec = c.deep ? u"auto"_s : u"h264"_s;
     c.volume = 0;
     c.way = qEnvironmentVariableIntValue("WAY");
+    c.tryWays = qgetenv("KUMORI_WAYS") != "0";
     c.session.bundlePort = qEnvironmentVariableIsSet("RIG") ? line.value(1).toInt() : 0;
     c.feed = std::make_shared<PictureFeed>();
     int warnings = 0, rumbles = 0;
@@ -588,7 +617,7 @@ int main(int argc, char** argv)
             fprintf(stderr, "player: closed in %lld ms\n", t->elapsed());
             mouse.stop(); // it speaks to the engine
             e->input()->onCursor({});
-            delete e;
+            e->deleteLater(); // the rig's last answer can be what brought us here
             rig.waitForFinished(1500);
             app.quit();
         });

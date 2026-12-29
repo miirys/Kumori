@@ -71,6 +71,7 @@ Player::Player(AppModel* app, Settings* settings, Pads* pads, QObject* parent)
     });
     connect(m_pads, &Pads::activity, this, &Player::touched);
     connect(m_app, &AppModel::accountChanged, this, &Player::planChanged);
+    connect(this, &Player::phaseChanged, m_app, [this] { m_app->setPlaying(active()); });
     connect(m_settings, &Settings::modeChanged, this, &Player::planChanged);
     connect(m_pads, &Pads::notice, this, [this](const QString& t) { if (m_phase == Phase::Live) emit notice(t); });
 }
@@ -364,9 +365,10 @@ void Player::start(const Game& g)
 QCoro::Task<CloudSession> Player::obtainFresh(std::shared_ptr<Cloudmatch> cm, int run, Game g)
 {
     // A session ended a moment ago counts against the account until the server lets it go.
-    for (int i = 0; i < 30 && m_app->isEnding(); ++i) {
+    for (int i = 0; i < 300 && m_app->isEnding(); ++i) {
         setPhase(Phase::Starting, u"Finishing your last session"_s);
-        co_await QCoro::sleepFor(1s);
+        co_await QCoro::sleepFor(100ms); // asks nobody anything
+        if (!m_app->isEnding()) co_await QCoro::sleepFor(500ms); // off NVIDIA's list, but it may still count for a moment
         if (run != m_run) throw Cancelled();
     }
     setPhase(Phase::Starting, u"Requesting a rig"_s);
@@ -655,6 +657,13 @@ void Player::reconnect(const QString& step, std::optional<Mode> mode)
 
 // ---- The stream ----
 
+// Where the rig is, by the service's name for it. Its rigs are taken to be alike in what they put up with.
+QString Player::zone() const
+{
+    const QString by = Cloudmatch::hostOf(m_session.controlBase), asked = Cloudmatch::hostOf(m_place);
+    return Cloudmatch::isZoneHost(by) ? by : asked.isEmpty() ? u"elsewhere"_s : asked;
+}
+
 // Left to Kumori, it is as many as the sound output has. One that was picked is asked for as it is,
 // and mixed down here if it has to be.
 int Player::speakers() const { return m_settings->audioChannels(m_settings->audioLayout() == u"auto" ? AudioOut::deviceChannels() : 8); }
@@ -682,6 +691,7 @@ void Player::connectTo(const CloudSession& s)
     c.volume = loudness();
     c.feed = m_feed;
     c.way = m_way;
+    c.tryWays = !m_safe && !m_waysTried && !m_settings->waysUseless(zone());
     note(u"connect"_s, u"%1, %2%3"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s, m_hdr ? u", in HDR"_s : wantsHdr(m) ? u", HDR not agreed to"_s : QString()));
 
     auto* e = m_engine = StreamEngine::make(c, this);
@@ -692,6 +702,7 @@ void Player::connectTo(const CloudSession& s)
         if (m_phase == Phase::Connecting) m_watchdog.start(SignalingPolicy().firstPictureMs);
     });
     connect(e, &StreamEngine::inputReady, this, [this] { note(u"input ready"_s); });
+    connect(e, &StreamEngine::waysUseless, this, [this] { m_settings->setWaysUseless(zone()); });
     connect(e, &StreamEngine::rumble, m_pads, &Pads::rumble);
     connect(e, &StreamEngine::timeWarning, this, &Player::sessionEnds);
     connect(e, &StreamEngine::told, this, &Player::heardFromRig);
@@ -1200,8 +1211,16 @@ void Player::afterPause(int ms, std::function<void()> then)
 // client.
 bool Player::fallBack(const QString& detail)
 {
-    if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
-    if (!m_resumed && !m_fresh) return false;
+    if (m_route != Route::Native || !m_game.valid() || m_shutting) return false;
+    // The rig may have minded being asked by several ways, so it is gone back to without that.
+    if (m_engine && m_engine->onTrial() && m_session.ready()) {
+        note(u"several ways failed"_s, detail);
+        m_settings->setWaysUseless(zone());
+        setMenuOpen(false);
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
+    if (m_liveSince.isValid() || (!m_resumed && !m_fresh)) return false;
     // The least to give up is HDR.
     if (m_hdr && m_answered && m_session.ready() && (!m_worked || !m_workedHdr)) {
         note(u"HDR failed"_s, detail);

@@ -12,45 +12,45 @@ FocusScope {
     id: sheet
     signal closed()
     readonly property alias behind: behind
+    readonly property string socket: App.model.accountDisplay() // the screen its page is shown on
     readonly property string list: App.model.accountHistory
     property XdgToplevel web: null
     property WaylandSurface surface: null
     readonly property var said: (web?.title ?? "").split(" ")
-    readonly property bool shown: said[0] === "sign-in" && list === "reading" && swell.open
+    // On the way out it stays as it is, or the wheel would turn up for a moment.
+    readonly property bool shown: swell.open ? said[0] === "sign-in" && list === "reading" : was
+    property bool was: false
     readonly property bool deeper: shown && said[3] === "back"
     readonly property size pixels: Qt.size(Math.round(place.width * Theme.density), Math.round(place.height * Theme.density))
     Component.onCompleted: { Nav.push(sheet); swell.open = true; App.enter(sheet); }
-    Component.onDestruction: { App.model.endAccountSignIn(); Nav.pop(sheet); }
+    Component.onDestruction: { view.shellSurface = null; App.model.endAccountSignIn(); Nav.pop(sheet); }
     onListChanged: if (list === "ok") leave();
+    // The list under it may still follow the pointer and take the focus, and then Escape would go to the page.
+    onActiveFocusChanged: if (!activeFocus) Qt.callLater(hold)
+    function hold() { if (swell.open && !activeFocus && Nav.scope === sheet) App.enter(sheet); }
     onShownChanged: if (shown) view.takeFocus()
-    function leave() { swell.open = false; }
-    function again() { App.model.signInToAccount(place.name); }
+    function leave() { was = shown; swell.open = false; }
+    function again() { late = false; web = null; App.model.signInToAccount(place.name); }
+    // It says so by itself when it fails. This is for when it says nothing at all.
+    property bool late: false
+    onFailedChanged: if (failed && swell.open) retry.forceActiveFocus(Qt.OtherFocusReason)
+    readonly property bool failed: late || list === "error" || list === "broken"
+    Timer { interval: 60000; running: !sheet.failed && !sheet.web; onTriggered: sheet.late = true }
+    Timer { interval: 3000; running: !screen.created; onTriggered: sheet.late = true }
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
 
-    WaylandCompositor {
-        id: screen
-        // Next to the other things the sandbox shares with the computer.
-        socketName: "app/app.kumori.Kumori/" + place.name
-        onCreatedChanged: if (created) sheet.again()
-        WaylandOutput { window: sheet.Window.window; sizeFollowsWindow: true; availableGeometry: Qt.rect(0, 0, sheet.pixels.width, sheet.pixels.height) } // it takes up all of that
-        XdgShell {
-            onToplevelCreated: (toplevel, surface) => {
-                sheet.web = toplevel;
-                sheet.surface = surface.surface;
-                view.shellSurface = surface;
-            }
-        }
-    }
-
-    Swell { id: swell; onGone: sheet.closed() }
+    Swell { id: swell; waits: true; onGone: sheet.closed() }
     Behind { id: behind; page: Nav.page; haze: 64 }
     Shield { onOutside: sheet.leave() }
     TapHandler { acceptedButtons: Qt.BackButton; onTapped: sheet.leave() }
     Rectangle { anchors.fill: parent; color: "black"; opacity: (behind.clear ? 0.42 : 0.6) * swell.shown }
 
+    // On whole pixels, or the page in it, which is a picture, is a little soft.
+    function whole(v) { return Math.round(v * Theme.density) / Theme.density; }
     Item {
-        anchors.centerIn: parent
+        x: sheet.whole((parent.width - width) / 2)
+        y: sheet.whole((parent.height - height) / 2)
         width: 800
         height: Math.min(Theme.h - 96, 1000)
         opacity: swell.shown
@@ -64,11 +64,11 @@ FocusScope {
 
         Item {
             id: place
-            readonly property string name: "account-" + Date.now()
-            x: 72
-            y: 104
-            width: parent.width - 2 * x
-            height: parent.height - y - 36
+            readonly property string name: sheet.socket.split("/").pop()
+            x: sheet.whole(72)
+            y: sheet.whole(104)
+            width: sheet.whole(parent.width - 2 * x)
+            height: sheet.whole(parent.height - y - 36)
             clip: true
             // NVIDIA's page lies on the glass. The others bring a ground of their own, which gets round corners.
             layer.enabled: sheet.shown && !/^login\.(nvgs\.)?nvidia\.com$/.test(sheet.said[1])
@@ -79,7 +79,7 @@ FocusScope {
                 transformOrigin: Item.TopLeft
                 scale: 1 / Theme.density
                 autoCreatePopupItems: true
-                enabled: sheet.shown
+                enabled: sheet.shown && swell.open
                 opacity: sheet.shown ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : 260; easing.type: Easing.OutCubic } }
@@ -105,9 +105,25 @@ FocusScope {
             visible: opacity > 0
             opacity: sheet.shown ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: 180 } }
-            Spinner { visible: sheet.list !== "error"; anchors.horizontalCenter: parent.horizontalCenter }
-            Words { visible: sheet.list === "error" || sheet.said[0] === "reading"; anchors.horizontalCenter: parent.horizontalCenter; text: sheet.list === "error" ? "Can\u2019t reach NVIDIA" : "Loading playtime"; size: Theme.body }
-            Action { visible: sheet.list === "error"; anchors.horizontalCenter: parent.horizontalCenter; under: sheet.behind.clear; over: sheet.behind.frost; text: "Try Again"; onClicked: sheet.again() }
+            Spinner { visible: !sheet.failed; anchors.horizontalCenter: parent.horizontalCenter }
+            Words { visible: sheet.failed || sheet.said[0] === "reading" || sheet.list === "ok"; anchors.horizontalCenter: parent.horizontalCenter; text: !sheet.failed ? "Loading playtime" : sheet.list === "error" ? "Can\u2019t reach NVIDIA" : "The sign-in didn\u2019t start"; size: Theme.body }
+            Action { id: retry; visible: sheet.failed; anchors.horizontalCenter: parent.horizontalCenter; under: sheet.behind.clear; over: sheet.behind.frost; text: "Try Again"; onClicked: sheet.again() }
+        }
+    }
+
+    // After all that shows something of it, since they go in this order: a view that outlives its compositor
+    // asks it who the pointer was on, and that ended Kumori when the sign-in was closed.
+    WaylandCompositor {
+        id: screen
+        socketName: sheet.socket
+        onCreatedChanged: if (created) sheet.again()
+        WaylandOutput { window: sheet.Window.window; sizeFollowsWindow: true; availableGeometry: Qt.rect(0, 0, sheet.pixels.width, sheet.pixels.height) } // it takes up all of that
+        XdgShell {
+            onToplevelCreated: (toplevel, surface) => {
+                sheet.web = toplevel;
+                sheet.surface = surface.surface;
+                view.shellSurface = surface;
+            }
         }
     }
 

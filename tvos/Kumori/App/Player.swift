@@ -997,7 +997,8 @@ final class Player: ObservableObject {
             // could take: the rig paces its frames to the refresh we report, and 7a1adc8
             // reported 120 Hz to a 60 Hz output.
             audioChannelCount: nativeAudio, displayFPS: Self.displayRate(for: fps), muted: muted,
-            way: nativeWay ?? .preferred, finerHud: s.finerHud
+            way: nativeWay ?? .preferred,
+            findsWay: !safeAttempt && otherWayFrom == nil && !WaysMemory.isUseless(waysZone(s)), finerHud: s.finerHud
         )
         screen.reset()
         screen.refreshNanos = UInt64(1_000_000_000 / Self.displayRate(for: fps))
@@ -1030,10 +1031,17 @@ final class Player: ObservableObject {
         }
         n.onTerminated = { [weak self, weak n] message, paused in
             // A paused session is still there to go back to, so its screen offers that.
-            if let self, let n, self.native === n { self.end(message, error: paused || self.liveSince == nil, fallback: !paused) }
+            guard let self, let n, self.native === n else { return }
+            if !paused, n.mayMindWays(endedByRig: true), self.goBackWithoutWays(message) { return }
+            self.end(message, error: paused || self.liveSince == nil, fallback: !paused)
         }
         n.onTaken = { [weak self, weak n] in
-            if let self, let n, self.native === n { self.taken() }
+            guard let self, let n, self.native === n else { return }
+            if n.mayMindWays(endedByRig: true), self.goBackWithoutWays("taken over") { return }
+            self.taken()
+        }
+        n.onWaysUseless = { [weak self, weak n] in
+            if let self, let n, self.native === n { WaysMemory.note(self.waysZone(s)) }
         }
         n.onTimeLeft = { [weak self, weak n] left in
             if let self, let n, self.native === n { self.sessionEnds(in: left) }
@@ -1062,6 +1070,25 @@ final class Player: ObservableObject {
         n.start()
         // The handshake has its own timeouts. This is the backstop for a rig that never answers.
         armNativeWatchdog(n, seconds: SignalingPolicy.standard.preOffer + 10)
+    }
+
+    /// Where a session's rig is, by the service's name for it. The rigs there are taken to be alike in what
+    /// they put up with.
+    private func waysZone(_ s: CloudSession) -> String {
+        let host = Cloudmatch.host(of: s.controlBase)
+        return Cloudmatch.isZoneHost(host) ? host : Cloudmatch.host(of: app.streamingBase)
+    }
+
+    /// The rig may have minded being asked by several ways. It is gone back to without that, and nothing
+    /// else is held against it.
+    private func goBackWithoutWays(_ message: String) -> Bool {
+        guard let s = session, s.ready else { return false }
+        WaysMemory.note(waysZone(s))
+        trace?.record(.failed, TraceFields(codec: native?.codec, note: "native: failed after several ways were asked, going back without"))
+        Self.log.notice("several ways failed: \(message, privacy: .public)")
+        menuOpen = false
+        reconnect(s, "Trying another way", mode: asked)
+        return true
     }
 
     /// The refresh the picture is shown at for a stream at `fps`: the stream's own rate, which
@@ -1207,6 +1234,7 @@ final class Player: ObservableObject {
     /// A stream asked for in one of the 4K ways failed before any picture. Remember that and
     /// start again the next way. A stream that was already playing is left alone.
     private func fallBack(_ message: String) -> Bool {
+        if route == .native, let native, native.mayMindWays(), goBackWithoutWays(message) { return true }
         guard route != .web, liveSince == nil else { return false }
         let g = game
         let (r, fresh) = otherWayFrom ?? (lastResume, routeFresh)

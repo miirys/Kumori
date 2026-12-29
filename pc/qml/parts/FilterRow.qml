@@ -1,12 +1,11 @@
 import QtQuick
 import Kumori
 
-// The filters over a page of games: one row, of which any number can be on at once.
+// The filters over the search in all of GeForce NOW: one row, of which any number can be on at once. The
+// library has its own, in LibraryBar.
 FocusScope {
     id: bar
     property var filters
-    property bool catalogue: false // over all of GeForce NOW, and not the library
-    default property alias aside: end.data // at the other end of the row
     signal taken()                 // the keys have come to it
     width: parent.width
     height: 64
@@ -17,18 +16,16 @@ FocusScope {
         id: chips
         x: Theme.safeX
         spacing: 12
-        Chip { visible: bar.catalogue || bar.filters.anyFree; text: "Free to Play"; selected: bar.filters.free; onClicked: bar.filters.toggle("free") }
-        Chip { visible: bar.catalogue; text: "RTX"; selected: bar.filters.rays; onClicked: bar.filters.toggle("rays") }
-        Chip { visible: bar.catalogue; text: "In Library"; selected: bar.filters.owned; onClicked: bar.filters.toggle("owned") }
-        Chip { visible: !bar.catalogue && bar.filters.anyFavorite; text: "Favorites"; selected: bar.filters.favorite; onClicked: bar.filters.toggle("favorite") }
-        Chip { visible: !bar.catalogue && bar.filters.anyUnplayed; text: "Not Played Yet"; selected: bar.filters.unplayed; onClicked: bar.filters.toggle("unplayed") }
+        Chip { text: "Free to Play"; selected: bar.filters.free; onClicked: bar.filters.toggle("free") }
+        Chip { text: "RTX"; selected: bar.filters.rays; onClicked: bar.filters.toggle("rays") }
+        Chip { text: "In Library"; selected: bar.filters.owned; onClicked: bar.filters.toggle("owned") }
         Chip {
             id: stores
             visible: bar.filters.storeChoices.length > 1
             opens: true
             text: bar.named("Store", "stores", bar.filters.stores, bar.filters.storeChoices)
             selected: bar.filters.stores.length > 0
-            onClicked: bar.choose(stores, bar.filters.storeChoices, () => bar.filters.stores, v => bar.filters.toggleStore(v))
+            onClicked: picks.choose(stores, bar.filters.storeChoices, () => bar.filters.stores, v => bar.filters.toggleStore(v))
         }
         Chip {
             id: genres
@@ -36,31 +33,16 @@ FocusScope {
             opens: true
             text: bar.named("Genre", "genres", bar.filters.genres, bar.filters.genreChoices)
             selected: bar.filters.genres.length > 0
-            onClicked: bar.choose(genres, bar.filters.genreChoices, () => bar.filters.genres, v => bar.filters.toggleGenre(v))
+            onClicked: picks.choose(genres, bar.filters.genreChoices, () => bar.filters.genres, v => bar.filters.toggleGenre(v))
         }
         Chip { id: clear; visible: bar.filters.any; text: "Clear"; icon: "x"; onClicked: { bar.first(); bar.filters.clear(); } }
     }
-    Row { id: end; anchors.right: parent.right; anchors.rightMargin: Theme.safeX }
 
     function named(none, several, on, choices) {
         if (on.length === 0) return none;
         return on.length === 1 ? choices.find(c => c.value === on[0])?.text ?? none : on.length + " " + several;
     }
-    function choose(row, options, read, write) {
-        if (menu.item && !menu.item.done) return;
-        menu.active = false;
-        menu.ask = { row: row, options: options, read: read, write: write };
-        menu.active = true;
-    }
-    Loader {
-        id: menu
-        property var ask: null
-        parent: Nav.scopeRoot
-        anchors.fill: parent
-        active: false
-        z: 90
-        sourceComponent: Pick { several: true; row: menu.ask.row; options: menu.ask.options; read: menu.ask.read; write: menu.ask.write; onClosed: menu.active = false }
-    }
+    Picks { id: picks }
 
     component Chip: Action {
         id: chip

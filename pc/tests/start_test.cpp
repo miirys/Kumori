@@ -7,6 +7,7 @@
 
 #include "app/AppModel.h"
 #include "app/Player.h"
+#include "core/Http.h"
 #include "pads/Pads.h"
 #include "pretend.h"
 #include "stream/media/Hardware.h"
@@ -16,6 +17,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QProcess>
 #include <QSemaphore>
 #include <QSslKey>
@@ -27,11 +30,17 @@
 
 #include <algorithm>
 #include <csignal>
+#include <mutex>
 
 using namespace kumori;
 using namespace Qt::StringLiterals;
 
 namespace kumori {
+
+// What the log said about the ways to the rig.
+static std::mutex s_waysLock;
+static QStringList s_ways;
+static QtMessageHandler s_handler;
 
 class StartTest : public QObject {
     Q_OBJECT
@@ -50,6 +59,7 @@ class StartTest : public QObject {
     bool m_deepFails = false; // but the rig sends no picture then
     bool m_hdr = false;      // the same for HDR
     bool m_hdrFails = false, m_hdrDeclined = false;
+    bool m_nobody = false;   // there is a session, but nothing listens where it is said to be
     QString m_clip;
     QJsonArray m_ads; // while there are any the queue stands still
     int m_provider = 0;
@@ -84,6 +94,7 @@ class StartTest : public QObject {
         const int port = p->readAllStandardOutput().split(' ').first().trimmed().toInt();
         if (native) m_place = {{u"usage"_s, 16}, {u"port"_s, port}, {u"ip"_s, u"127.0.0.1"_s}};
         else m_place = {{u"usage"_s, 14}, {u"port"_s, port}, {u"ip"_s, u"127.0.0.1"_s}, {u"resourcePath"_s, u"wss://127.0.0.1:%1/nvst"_s.arg(port)}};
+        if (m_nobody) p->kill(), p->waitForFinished();
         m_rigs.push_back(std::move(p));
     }
     void read(QProcess& p)
@@ -218,7 +229,7 @@ private slots:
         m_rigMode.clear();
         m_status = 3;
         m_checksUntilReturn = 0;
-        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = false;
+        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = m_nobody = false;
         m_clip = qEnvironmentVariable("CLIP");
         m_ads = m_told = {};
         m_provider = 0;
@@ -308,6 +319,54 @@ private slots:
         model->claimHistory(u"second"_s);
         QCOMPARE(state(), u"sign-in"_s);
         QVERIFY(model->m_history.sessions.isEmpty());
+    }
+
+    // A new launch waits for the last session to be gone, and then for half a second.
+    void afterTheLastSession()
+    {
+        model->hideWhileEnding(u"old"_s);
+        player->play(game());
+        QTest::qWait(1250);
+        QCOMPARE(player->message(), u"Finishing your last session"_s);
+        QVERIFY(m_asked.isEmpty());
+        model->doneEnding(u"old"_s);
+        QTest::qWait(350);
+        QVERIFY(m_asked.isEmpty());
+        QVERIFY(wait([this] { return !m_asked.isEmpty(); }, 700));
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QCOMPARE(m_asked, QStringList{u"POST native"_s});
+    }
+    // The client token is fetched beside everything else, and only a renewal waits for it.
+    void aSignInThatStillWorks()
+    {
+        // To a place where nobody is, and not to NVIDIA.
+        http::manager()->setProxy({QNetworkProxy::HttpProxy, u"127.0.0.1"_s, 9});
+        model->m_tokens.client = u"client"_s;
+        model->m_clientCheckedAt = {};
+        QString got;
+        [](AppModel* m, QString* got) -> QCoro::Task<void> { *got = co_await m->serviceToken(); }(model.get(), &got);
+        QCOMPARE(got, u"token"_s); // before anything can have answered
+        QVERIFY(model->m_freshening.isRunning());
+        QVERIFY(wait([this] { return !model->m_freshening.isRunning(); }, 5000));
+        QCOMPARE(model->m_tokens.client, u"client"_s); // and the one there was stays
+        http::manager()->setProxy(QNetworkProxy::DefaultProxy);
+    }
+    // Numbers in a name go by how much they are, on a system without a language as well.
+    void libraryInOrder()
+    {
+        const QLocale before;
+        QLocale::setDefault(QLocale::c());
+        QList<Game> games;
+        for (const auto& title : {u"Harbour 100"_s, u"harbour 17"_s, u"Atlas"_s}) {
+            Game g;
+            g.id = g.title = title;
+            games << g;
+        }
+        model->setLibrary(games);
+        QLocale::setDefault(before);
+        QCOMPARE(model->library()->at(0).title, u"Atlas"_s);
+        QCOMPARE(model->library()->at(1).title, u"harbour 17"_s);
+        QCOMPARE(model->library()->at(2).title, u"Harbour 100"_s);
     }
 
     void adInTheQueue()
@@ -498,6 +557,72 @@ private slots:
         player->setDisplay({}, 60);
         QVERIFY(!pair());
     }
+    // All that a rig might do when several ports ask it (rig.cpp has the list), none of which may keep the
+    // player out of the game or be held against anything else.
+    void severalWays_data()
+    {
+        QTest::addColumn<QByteArray>("moves");
+        QTest::addColumn<int>("slow");
+        QTest::addColumn<QString>("line");
+        QTest::addColumn<bool>("useless");
+        QTest::addColumn<bool>("again");
+        QTest::newRow("follows") << QByteArray("1") << 6 << u"went on by number"_s << false << false;
+        QTest::newRow("no way is better") << QByteArray("1") << 0 << u"stayed with number"_s << false << false;
+        QTest::newRow("keeps to the first") << QByteArray() << 6 << u"stayed with number"_s << true << false;
+        QTest::newRow("takes offence") << QByteArray("2") << 0 << u"fell silent"_s << true << true;
+        QTest::newRow("pictures stay behind") << QByteArray("3") << 6 << u"back to the first one"_s << true << false;
+        QTest::newRow("no picture by another") << QByteArray("4") << 6 << u"back to the first one"_s << true << false;
+        QTest::newRow("takes it for another device") << QByteArray("5") << 6 << u"went on by number"_s << true << true;
+        QTest::newRow("silent under way") << QByteArray("6") << 6 << u"went on by number"_s << true << true;
+    }
+    void severalWays()
+    {
+        QFETCH(QByteArray, moves);
+        QFETCH(int, slow);
+        QFETCH(QString, line);
+        QFETCH(bool, useless);
+        QFETCH(bool, again);
+        qputenv("MOVES", moves);
+        qputenv("SLOW", QByteArray::number(slow));
+        const auto after = qScopeGuard([] {
+            qunsetenv("MOVES");
+            qunsetenv("SLOW");
+            qInstallMessageHandler(s_handler);
+        });
+        s_ways.clear();
+        s_handler = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& c, const QString& text) {
+            {
+                std::scoped_lock hold(s_waysLock);
+                if (text.startsWith(u"ways:")) s_ways << text;
+            }
+            s_handler(type, c, text);
+        });
+        const auto said = [] {
+            std::scoped_lock hold(s_waysLock);
+            return s_ways;
+        };
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 25000));
+        // Whatever the rig minds, the player gets back into the game without doing anything.
+        const auto asked = again ? QStringList({u"POST native"_s, u"PUT native"_s}) : QStringList{u"POST native"_s};
+        QVERIFY(wait([&] { return m_asked == asked && live(); }, 14000));
+        QTest::qWait(4000);
+        QVERIFY(live());
+        QCOMPARE(m_asked, asked);
+        QCOMPARE(trace().contains(u"several ways failed"), again);
+        QVERIFY2(said().join(u'\n').contains(line), qPrintable(said().join(u'\n')));
+        QCOMPARE(settings->waysUseless(player->zone()), useless);
+        QVERIFY(!settings->deepFailed());
+        QVERIFY(settings->nativeFailedIn().isEmpty());
+        QCOMPARE(player->asked(), QSize(1440, 60));
+        // Known by then, so nobody is asked, or else all are once more.
+        const auto before = said().size();
+        player->renew();
+        QVERIFY(wait([&] { return m_asked.size() > asked.size() && live(); }, 15000));
+        QCOMPARE(said().size() > before, !useless);
+        QTest::qWait(1000);
+        QVERIFY(live());
+    }
     void takenOver()
     {
         m_rigMode = u"taken"_s;
@@ -586,6 +711,16 @@ private slots:
         ::kill(pid_t(m_rigs.back()->processId()), SIGCONT);
         QTest::qWait(4000);
         QVERIFY(live());
+    }
+    // The answer to each try comes from the very socket that is given up with it.
+    void nobodyThere()
+    {
+        m_nobody = true;
+        player->play(game());
+        QVERIFY(wait([this] { return player->phase() == Player::Phase::Ended; }, 60000));
+        QVERIFY(player->failed());
+        QVERIFY(m_asked.contains(u"PUT web"_s) || m_asked.contains(u"POST web"_s));
+        QTest::qWait(500);
     }
     void closingKeepsTheGame()
     {

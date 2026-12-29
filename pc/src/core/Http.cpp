@@ -91,7 +91,7 @@ QCoro::Task<J> read(HttpRequest request)
     } catch (const NetworkError& e) {
         if (!e.passing()) throw;
     } catch (const ApiError& e) {
-        if (e.code() < 500) throw;
+        if (e.code() && e.code() < 500) throw; // without one the answer was cut off on its way
     }
     co_await QCoro::sleepFor(700ms);
     co_return co_await json(std::move(request));

@@ -4,8 +4,10 @@
 #include "gfn/Models.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QObject>
 #include <QSettings>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -63,6 +65,7 @@ class Settings : public QObject {
 
 public:
     explicit Settings(QObject* parent = nullptr);
+    ~Settings() override { write(); }
 
     int lines() const { return value("lines", 1440).toInt(); }
     int fps() const { return value("fps", 60).toInt(); }
@@ -79,6 +82,19 @@ public:
     // Ten bits brought no picture. It is tried again after a week.
     bool deepFailed() const { return value("deepFailedAt").toDateTime().daysTo(QDateTime::currentDateTimeUtc()) < 7 && value("deepFailedAt").isValid(); }
     void setDeepFailed() { keep("deepFailedAt", QDateTime::currentDateTimeUtc()); }
+    // Rigs in this place got nothing out of being asked by several ways, or minded it. A week later they are
+    // asked again.
+    bool waysUseless(const QString& zone) const
+    {
+        const auto at = value("waysUseless").toMap().value(zone).toDateTime();
+        return at.isValid() && at.daysTo(QDateTime::currentDateTimeUtc()) < 7;
+    }
+    void setWaysUseless(const QString& zone)
+    {
+        auto all = value("waysUseless").toMap();
+        all[zone] = QDateTime::currentDateTimeUtc();
+        keep("waysUseless", all);
+    }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
     QString region() const { return value("region").toString(); }
     QString upscaling() const { return value("upscaling", QStringLiteral("enhanced")).toString(); }
@@ -188,8 +204,12 @@ public:
     // that ends it all name the same device.
     QString stableId(const char* key);
 
-    QVariant value(const char* key, const QVariant& fallback = {}) const { return m_store.value(QLatin1String(key), fallback); }
-    void keep(const char* key, const QVariant& v) { m_store.setValue(QLatin1String(key), v); }
+    QVariant value(const char* key, const QVariant& fallback = {}) const { return look(QLatin1String(key), fallback); }
+    void keep(const char* key, const QVariant& v)
+    {
+        m_fresh.remove(QLatin1String(key));
+        m_store.setValue(QLatin1String(key), v);
+    }
 
 signals:
     void changed();
@@ -199,7 +219,14 @@ signals:
 private:
     QVariantMap stream() const;
     void set(const char* key, const QVariant& v, bool mode = false);
+    // What the player sets answers with something that moves, and the file is only safe once the disk says
+    // so, which can hold that up. So it is written a moment later.
+    void later(const QString& key, const QVariant& v);
+    void write();
+    QVariant look(const QString& key, const QVariant& fallback = {}) const;
     QSettings m_store;
+    QHash<QString, QVariant> m_fresh; // not written yet
+    QTimer m_later;
     int m_storeRevision = 0;
 };
 

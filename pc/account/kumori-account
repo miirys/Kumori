@@ -7,11 +7,14 @@ import json, os, re
 import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "kumori-account")
 NAME = "app.kumori.Kumori.Account"
 FACE = f"<node><interface name='{NAME}'><method name='Read'><arg type='s' direction='out'/></method><method name='SignIn'><arg type='s' direction='in'/><arg type='s' direction='out'/></method></interface></node>"
+
+STOP = os.path.join(DATA, "stop")
 
 loop, waiting, running, after = GLib.MainLoop(), [], None, None
 
@@ -19,6 +22,8 @@ def start(ask, display=''):
     global running
     os.makedirs(DATA, mode=0o700, exist_ok=True)
     os.chmod(DATA, 0o700)
+    if os.path.exists(STOP):
+        os.remove(STOP)
     fonts = os.path.join(DATA, "fonts.conf")
     with open(fonts, "w") as f:
         f.write('<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><include>/etc/fonts/fonts.conf</include>'
@@ -30,7 +35,7 @@ def start(ask, display=''):
     p = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDERR_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE)
     p.set_environ([f"{k}={v}" for k, v in env.items()])
     try:
-        running = p.spawnv(["qml6", os.path.join(HERE, "Account.qml"), "--"] + (["--ask"] if ask else ["--quiet"]) + ([] if ask else ["-platform", "offscreen"]))
+        running = p.spawnv(["qml6", os.path.join(HERE, "Account.qml"), "--"] + (["--ask"] if ask else ["--quiet"]) + ["--stop=file://" + quote(STOP)] + ([] if ask else ["-platform", "offscreen"]))
     except GLib.Error:
         ended(None, None)
         return
@@ -68,7 +73,13 @@ def called(bus, sender, path, face, method, args, call):
         waiting.append(call)
     else: # the panel it was shown in is gone
         after = (call, display)
-        running.force_exit()
+        stop(running)
+
+# It goes by itself, so that a sign-in it was just given is kept. Killed only if it doesn't.
+def stop(process):
+    with open(STOP, "w") as f:
+        f.write("stop")
+    GLib.timeout_add_seconds(4, lambda: process.force_exit() if running is process else None)
 
 def ready(bus, name):
     bus.register_object("/", Gio.DBusNodeInfo.new_for_xml(FACE).interfaces[0], called, None, None)

@@ -32,7 +32,11 @@ Item {
     TapHandler {
         id: tap
         gesturePolicy: TapHandler.ReleaseWithinBounds
-        onTapped: press.clicked()
+        // What is pressed has the focus, also when glass that was over it kept the pointer from it until now.
+        onTapped: {
+            if (press.followsPointer && !press.activeFocus) press.forceActiveFocus(Qt.MouseFocusReason);
+            press.clicked();
+        }
     }
     Keys.onPressed: e => {
         if (e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter && e.key !== Qt.Key_Space && e.key !== Qt.Key_Select) return;

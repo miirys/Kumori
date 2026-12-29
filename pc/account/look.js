@@ -8,6 +8,12 @@
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
     // "Log In With Google" is Google here, under "or".
     new MutationObserver(() => {
+        // Without this NVIDIA forgets them soon. Once, so whoever unticks it is left alone.
+        for (const e of document.querySelectorAll("input[type=checkbox]")) {
+            if (sessionStorage.getItem("kumori-stay") || !/^\s*(stay|keep me) (logged|signed) in\b/i.test(e.labels?.[0]?.textContent ?? "")) continue;
+            sessionStorage.setItem("kumori-stay", "seen");
+            if (!e.checked) e.click();
+        }
         for (const e of document.querySelectorAll(".thirdparty-login-item .button-label:not(.seen)")) {
             const name = e.textContent.trim().match(/^Log [Ii]n [Ww]ith (.+)$/);
             e.classList.add("seen");

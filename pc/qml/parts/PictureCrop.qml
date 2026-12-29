@@ -87,7 +87,7 @@ FocusScope {
         e.accepted = true;
     }
 
-    Swell { id: swell; onGone: crop.closed() }
+    Swell { id: swell; waits: true; onGone: crop.closed() }
     Behind { id: behind; page: Nav.page }
     Shield {} // a press beside it would throw away what was just set
     Rectangle { anchors.fill: parent; color: "black"; opacity: (behind.clear ? 0.42 : 0.6) * swell.shown }

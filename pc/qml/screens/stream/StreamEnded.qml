@@ -13,6 +13,7 @@ FocusScope {
     property bool held: false
     property bool join: false
     property int steps: 0
+    readonly property bool stopped: failed && !elsewhere && !join // it can be tried again, in more than one way
     function read() {
         failed = App.player.failed;
         elsewhere = App.player.takenOver;
@@ -22,11 +23,15 @@ FocusScope {
         join = App.player.needsMembership;
         held = failed && !elsewhere && App.player.holdsSession;
     }
-    Component.onCompleted: {
+    property bool made: false
+    Component.onCompleted: { made = true; come(); }
+    // A new try can fail before the page has gone. The one for waiting had the keys by then, and is on its way out.
+    onEnabledChanged: if (enabled && made && parent) come();
+    function come() {
         read();
         Nav.push(page);
         swell.open = true;
-        (join ? membership : failed && !elsewhere ? again : close).forceActiveFocus(Qt.OtherFocusReason);
+        if (stopped) pane.enter(); else (join ? membership : close).forceActiveFocus(Qt.OtherFocusReason);
     }
     Component.onDestruction: Nav.pop(page)
     // The panel goes first, so its words never lie over the page's own. A new try can fail before it
@@ -38,7 +43,32 @@ FocusScope {
     Swell { id: swell }
     StreamBackdrop { id: art; anchors.fill: parent }
     Behind { id: behind; page: art }
+    Question {
+        id: pane
+        visible: page.stopped
+        anchors.centerIn: parent
+        large: true
+        value: swell.value
+        behind: page.behind
+        icon: "warning"
+        above: App.player.game.valid ? App.player.game.title : ""
+        title: "The stream stopped"
+        message: page.message
+        first: "again"
+        choices: {
+            const out = [];
+            if (page.safe) out.push({ what: "safe", text: "Try in Safe Mode", lit: "1080p at 60 fps" });
+            if (page.held) out.push({ what: "end", text: "End Game", danger: true });
+            out.push({ what: "close", text: "Close" }, { what: "again", text: "Try Again" });
+            return out;
+        }
+        onChosen: what => {
+            const p = App.player;
+            if (what === "again") p.retry(); else if (what === "safe") p.retrySafe(); else if (what === "end") p.quit(); else p.dismiss();
+        }
+    }
     Item {
+        visible: !page.stopped
         anchors.centerIn: parent
         width: 1000
         height: words.height + 108
@@ -59,11 +89,12 @@ FocusScope {
             Grid {
                 anchors.horizontalCenter: parent.horizontalCenter
                 readonly property bool stacked: page.join || page.safe && page.held
-                columns: stacked ? 1 : 4
+                // As many as there are: it leaves a gap for a column with nothing in it, and is off centre then.
+                columns: stacked ? 1 : Math.max(1, (page.failed ? 1 : 0) + (page.safe ? 1 : 0) + (page.held ? 1 : 0) + 1)
                 spacing: stacked ? 16 : 20
                 Action { id: membership; under: behind.clear; over: behind.frost; visible: page.join; text: "Join GeForce NOW"; minimum: 520; onClicked: App.model.openMemberships() }
                 Action { id: again; under: behind.clear; over: behind.frost; visible: page.failed; text: page.elsewhere ? "Play Here" : "Try Again"; icon: page.elsewhere ? "play" : "arrow-clockwise"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retry() }
-                Action { under: behind.clear; over: behind.frost; visible: page.safe; text: "Try 1080p at 60 fps"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retrySafe() }
+                Action { under: behind.clear; over: behind.frost; visible: page.safe; text: "Try in Safe Mode"; litText: "1080p at 60 fps"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retrySafe() }
                 Action { under: behind.clear; over: behind.frost; visible: page.held; text: "End Game"; danger: true; minimum: parent.stacked ? 520 : 0; onClicked: App.player.quit() }
                 Action { id: close; under: behind.clear; over: behind.frost; text: page.failed ? "Close" : "Done"; minimum: parent.stacked ? 520 : 200; onClicked: App.player.dismiss() }
             }

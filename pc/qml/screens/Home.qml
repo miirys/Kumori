@@ -127,8 +127,8 @@ Item {
             readonly property real aside: opening ? Math.max(0, 1 - Nav.motion.grow * 5) : 1
             function frames(id) {
                 if (id !== home.hero.id) return null;
-                const t = name.mapToItem(Nav.scopeRoot, 0, 0), p = play.mapToItem(Nav.scopeRoot, play.width / 2, play.height / 2);
-                return { x: t.x, y: t.y, base: name.baselineOffset, size: name.fontInfo.pixelSize, line: tags.mapToItem(Nav.scopeRoot, 0, 0).y, scroll: view.at, play: Qt.rect(p.x - play.width / 2, p.y - play.height / 2, play.width, play.height) };
+                const t = name.mapToItem(Nav.scopeRoot, 0, 0), p = play.mapToItem(Nav.scopeRoot, play.width / 2, play.height / 2), d = details.mapToItem(Nav.scopeRoot, 0, 0);
+                return { x: t.x, y: t.y, base: name.baselineOffset, size: name.fontInfo.pixelSize, line: tags.mapToItem(Nav.scopeRoot, 0, 0).y, scroll: view.at, play: Qt.rect(p.x - play.width / 2, p.y - play.height / 2, play.width, play.height), details: Qt.rect(d.x, d.y, details.width, details.height) };
             }
             Component.onCompleted: Nav.banner = banner
             Component.onDestruction: if (Nav.banner === banner) Nav.banner = null
@@ -139,6 +139,7 @@ Item {
                 property var said: home.hero
                 property int way: 1
                 property real there: 1
+                Component.onCompleted: said = home.hero // no longer bound to it, or the first turn shows the next name at once
                 function settle() { leaving.stop(); coming.stop(); said = home.hero; there = 1; drift.snap(0); }
                 function leave() { coming.stop(); drift.to = -26 * way; leaving.restart(); }
                 NumberAnimation { id: leaving; target: words; property: "there"; to: 0; duration: 130; easing.type: Easing.OutQuad; onFinished: { words.said = home.hero; drift.snap(52 * words.way); drift.to = 0; coming.restart(); } }
@@ -190,6 +191,7 @@ Item {
                         Keys.onLeftPressed: banner.go(-1)
                     }
                     Action {
+                        id: details
                         visible: home.hero.valid
                         opacity: banner.aside
                         icon: "info"

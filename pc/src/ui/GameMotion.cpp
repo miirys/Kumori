@@ -8,6 +8,12 @@ namespace kumori {
 static double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 static double smooth(double t) { return t = clamp01(t), t * t * (3 - 2 * t); }
 
+// A piece goes where the one ahead of it is. Turned round halfway, the order turns too, and the one now
+// ahead may still be behind: then it waits for the picture to come by, or the rows would run into each
+// other. So nothing ever goes out on the way home, or home on the way out.
+static double homeward(double x, double ahead, double lead) { return std::min(std::max(x, 0.0), std::max(ahead, lead)); }
+static double outward(double x, double ahead, double lead) { return std::max(std::min(x, 1.0), std::min(ahead, lead)); }
+
 // The banner's picture is back in place a little before its words.
 static constexpr double Settled = 0.08;
 static constexpr double Quick = 0.09; // the one fade left with motion reduced
@@ -50,8 +56,11 @@ double GameMotion::grow() const
 double GameMotion::sinkOpacity() const { return m_sinks ? smooth(grow() / Settled) : 1; }
 double GameMotion::sinkZoom() const { return m_sinks ? smooth((grow() - Settled) / (1 - Settled)) : 0; }
 double GameMotion::sinkCover() const { return m_sinks ? smooth(grow() / 0.4) : 1; }
-// Over a tile the page's words are gone before the tile's own come up, so a name is never read twice.
-double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) / 0.45) : m_origin.isEmpty() || Frames::reduced ? 1 : smooth((m_art.x - 0.1) / 0.3); }
+// The tile's few lines and the page's are never both there to be read. Between them there is always its name.
+double GameMotion::sinkWords() const { return m_sinks ? smooth((m_art.x - 0.4) / 0.45) : m_origin.isEmpty() || Frames::reduced ? 1 : smooth((m_art.x - 0.32) / 0.34); }
+double GameMotion::tileWords() const { return m_sinks || m_origin.isEmpty() || Frames::reduced ? 0 : 1 - smooth(m_art.x / 0.3); }
+double GameMotion::melted() const { return m_sinks || m_origin.isEmpty() || Frames::reduced ? 1 : clamp01((m_art.x - 0.02) / 0.36); }
+double GameMotion::handover() const { return m_sinks || m_origin.isEmpty() || Frames::reduced ? 1 : clamp01((m_art.x - 0.02) / 0.3); }
 
 // How much the picture hides the tile it grew from. At the tile it hides nothing, so the tile's
 // own words come up through the picture as it lands.
@@ -103,6 +112,8 @@ void GameMotion::open(const QString& source, const QRectF& origin, const QList<i
         m_art.snap(1);
         for (auto& c : m_chain) c.snap(1);
         m_morph.snap(1);
+        m_bud.snap(1);
+        m_trail.snap(1);
         m_presence.set(Frames::reduced ? Quick : 0.46, 1);
         m_presence.snap(0);
         m_presence.target = 1;
@@ -112,6 +123,8 @@ void GameMotion::open(const QString& source, const QRectF& origin, const QList<i
         m_art.target = 1;
         for (auto& c : m_chain) c.snap(0);
         m_morph.snap(0);
+        m_bud.snap(0);
+        m_trail.snap(0);
         m_presence.snap(1);
     }
     measure();
@@ -214,14 +227,22 @@ bool GameMotion::frame(double dt)
     const double lead = m_mode == Mode::Fade ? m_presence.x : m_art.x;
     constexpr int n = PieceCount;
     if (leaving) {
-        m_chain[n - 1].target = lead;
-        for (int i = n - 2; i >= 0; --i) m_chain[std::size_t(i)].target = m_chain[std::size_t(i + 1)].x;
+        for (int i = n - 1; i >= 0; --i) m_chain[std::size_t(i)].target = homeward(m_chain[std::size_t(i)].x, i == n - 1 ? lead : m_chain[std::size_t(i + 1)].x, lead);
     } else {
-        m_chain[0].target = lead;
-        for (int i = 1; i < n; ++i) m_chain[std::size_t(i)].target = m_chain[std::size_t(i - 1)].x;
+        for (int i = 0; i < n; ++i) m_chain[std::size_t(i)].target = outward(m_chain[std::size_t(i)].x, i == 0 ? lead : m_chain[std::size_t(i - 1)].x, lead);
     }
-    m_morph.set(leaving ? 0.22 : 0.34, leaving ? 0.9 : 0.7);
-    m_morph.target = clamp01((m_chain[Buttons].x - 0.6) / 0.4);
+    // The buttons open as the picture grows: Play draws out, the round ones come out of its edge, the
+    // last one behind the others. Leaving, the last one goes in first. On the banner another button is in
+    // their place: they wait for it to go, and are gone before it is back.
+    const double out = clamp01(leaving ? m_sinks ? (m_art.x - 0.6) / 0.32 : (lead - 0.42) / 0.5
+                                       : m_sinks ? (m_art.x - 0.2) / 0.65 : (m_art.x - 0.12) / 0.85);
+    const std::array<SpringMath*, 3> row = leaving ? std::array{&m_trail, &m_bud, &m_morph} : std::array{&m_morph, &m_bud, &m_trail};
+    for (std::size_t i = 0; i < row.size(); ++i) {
+        const double ahead = i ? row[i - 1]->x : out;
+        if (leaving) row[i]->set(m_sinks ? 0.08 : 0.1, 1);
+        else row[i]->set(i ? 0.32 : 0.36, i ? 0.54 : 0.6);
+        row[i]->target = leaving ? homeward(row[i]->x, ahead, out) : outward(row[i]->x, ahead, out);
+    }
     // The tile catches the picture as it comes home.
     if (m_mode == Mode::Close && !m_landed && !m_sinks && m_art.v < 0 && m_art.x < 0.015) {
         m_landed = true;
@@ -258,7 +279,7 @@ bool GameMotion::frame(double dt)
         }
     }
 
-    for (auto* s : {&m_morph, &m_below}) step(*s);
+    for (auto* s : {row[0], row[1], row[2], &m_below}) step(*s);
     if (m_mode == Mode::Fade) m_landing.step(m_presence, dt);
     else step(m_presence);
     if (m_catch.x != 0 || m_catch.v != 0) {
@@ -276,6 +297,8 @@ bool GameMotion::frame(double dt)
         m_art.snap(0);
         for (auto& c : m_chain) c.snap(0);
         m_morph.snap(0);
+        m_bud.snap(0);
+        m_trail.snap(0);
         m_below.snap(0);
         m_presence.snap(1);
     }
@@ -312,14 +335,16 @@ void GameMotion::measure()
             l.scaleY = 1 + stretch;
             l.blur = std::min(3.0, std::abs(lag) * 7 + std::abs(m_follow[i].v) * smear);
             l.opacity = i == Lower ? clamp01((l.q - 0.3) / 0.5) : std::min(1.0, l.q * 2.2);
-            // These were on the banner already. They set off from there whole, and barely trail, so
+            // These were on the banner or the tile already. They set off from there whole, and barely trail, so
             // they land on it without a step.
-            if (m_sinks && (i == Title || i == Genres || i == Buttons)) {
+            if (m_sinks ? i == Title || i == Genres || i == Buttons : !m_origin.isEmpty() && (i == Title || i == Genres)) {
                 l.opacity = 1;
                 l.dy = lag * 16 * smooth(grow() / 0.25) + trail * (m_scroll - m_follow[i].x);
                 l.scaleX = l.scaleY = 1;
                 l.blur = std::min(3.0, std::abs(m_follow[i].v) * smear);
             }
+            // Between the banner's genres and its Play there is little room to hang low in.
+            if (m_sinks && (i == Line1 || i == Line2)) l.dy = lag * 30 + trail * (m_scroll - m_follow[i].x);
         }
         emit l.moved();
     }

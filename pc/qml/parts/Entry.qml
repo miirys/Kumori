@@ -20,6 +20,7 @@ Press {
     property bool danger: false
     readonly property color ink: danger ? Theme.mix(Theme.primary, Theme.danger, near.value) : Theme.primary
     property color soft: Theme.tertiary // its value; lighter on glass, which may lie over anything
+    property bool rises: false      // in a game a new value comes up into its place at once, as its list is beside it
     readonly property color inkSoft: Theme.mix(soft, Theme.secondary, near.value)
     Spring { id: near; to: entry.lit || entry.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
 
@@ -31,13 +32,37 @@ Press {
     implicitHeight: Math.max(76, line.height + 24 + (more.height > 0 ? more.height + 14 : 0))
     height: implicitHeight
     z: lit ? 1 : 0
-    opacity: enabled || !parent || !parent.enabled ? 1 : 0.38 // not for a page that is on its way out
+    // A page on its way out is disabled as a whole. That neither greys its rows nor wakes the grey ones,
+    // which used to turn white for a frame or two as their page left.
+    property bool grey: false
+    function look() { if (!parent || parent.enabled) grey = !enabled; }
+    onEnabledChanged: look()
+    Connections { target: entry.parent; function onEnabledChanged() { entry.look(); } }
+    opacity: grey ? 0.38 : 1
     scale: App.reduced || toggles ? 1 : 1 - 0.012 * push.value
 
-    // A new value comes up into its place. One that only tells changes too often for that.
-    onValueChanged: if (set && !told && value !== "") { fresh.snap(0.25); fresh.to = 1; }
+    // A new value comes into focus where the old one was. One chosen from a list does so as the glass
+    // gets back to it. One that only tells changes too often for that.
+    onValueChanged: if (!list?.taking) become(false)
+    // Its list says so once all is written: choosing a mode writes several settings, and in between them
+    // none of the modes fits.
+    function become(led) {
+        if (value === shown) { before = ""; return; }
+        const says = set && !told && value !== "";
+        if (rises && says) { fresh.snap(0.25); fresh.to = 1; }
+        before = says && !rises ? shown : "";
+        entry.led = led;
+        if (before && !led) { turned.snap(0); turned.to = 1; }
+        shown = value;
+    }
     property bool set: false
-    Component.onCompleted: set = true
+    property var list: null       // the one that is open on it, until its glass is gone
+    property string shown
+    property string before
+    property bool led: false     // by the glass of its list, and not by itself
+    readonly property alias middle: line
+    Component.onCompleted: { look(); shown = value; set = true; }
+    Spring { id: turned; to: 1; response: App.reduced ? 0.09 : 0.36; damping: 1; onMovingChanged: if (!moving && !entry.led) entry.before = "" }
     Spring { id: fresh; to: 1; response: 0.34; damping: 0.8 }
     Spring { id: push; to: entry.pressed && entry.lit ? 1 : 0; response: 0.2; damping: 1 }
 
@@ -66,18 +91,19 @@ Press {
         }
         Row {
             id: ending
+            parent: entry.list?.lifted ?? line // the glass goes behind its words, and not over them
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: 14
-            Words {
-                visible: text !== ""
-                width: Math.min(implicitWidth, line.width * 0.6)
+            Turning {
+                visible: entry.value !== ""
+                text: entry.value
+                before: entry.before
+                along: !entry.led ? turned.value : entry.list ? entry.list.turned : 1
+                color: entry.inkSoft
+                most: line.width * 0.6
                 opacity: Math.max(0, Math.min(1, fresh.value))
                 transform: Translate { y: App.reduced ? 0 : 14 * (1 - fresh.value) }
-                text: entry.value
-                color: entry.inkSoft
-                elide: Text.ElideMiddle
-                font.features: ({ "tnum": 1 })
                 anchors.verticalCenter: parent.verticalCenter
             }
             Words { visible: text !== ""; text: entry.note; size: Theme.caption; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }

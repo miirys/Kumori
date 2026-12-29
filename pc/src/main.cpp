@@ -272,9 +272,10 @@ int main(int argc, char** argv)
             QMetaObject::invokeMethod(shell, [shell, g] { shell->setGraphics(g.software); }, Qt::QueuedConnection);
         }, Qt::DirectConnection);
     });
-    engine.loadFromModule("Kumori", "Main");
+    // First, so that the questions are on their way while the interface is made.
     if (!options.isSet(fixtures)) shell->model()->start();
-    else if (const auto parts = options.value(page).split(u'/'); parts.first() == u"stream") showStream(shell, parts);
+    engine.loadFromModule("Kumori", "Main");
+    if (const auto parts = options.value(page).split(u'/'); options.isSet(fixtures) && parts.first() == u"stream") showStream(shell, parts);
     const int code = QGuiApplication::exec();
     qInfo("quit"); // a log without this line is from a run that crashed or was ended from outside
     return code;

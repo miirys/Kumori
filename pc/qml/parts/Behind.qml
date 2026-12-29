@@ -39,5 +39,6 @@ Item {
         blur: 1
         autoPaddingEnabled: false
     }
+    InStep { of: behind } // what puts it out of focus copies as well
     Under { id: soft; sourceItem: blurred; hideSource: true; seen: behind.seen; edge: 1; mipmap: false; textureSize: behind.coarse }
 }

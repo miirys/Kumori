@@ -114,6 +114,9 @@ public final class NvstNativeBundle: @unchecked Sendable {
     /// Added for Kumori.
     public var onCustomMessage: (@Sendable (Data) -> Void)?
 
+    /// The pictures kept coming by the first way after another was taken. Added for Kumori.
+    var onWayGivenUp: (@Sendable () -> Void)?
+
     // MARK: - State
 
     private static let controlStream: UInt16 = 0
@@ -289,6 +292,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
             openChannelsWhenEstablished()
         }
         transport.onHandshakeComplete = { [weak self] in self?.beginPostHandshake() }
+        transport.onWayGivenUp = { [weak self] in self?.onWayGivenUp?() }
         transport.onHandshakeFailure = { [weak self] error in
             self?.logger?("NVST native bundle DTLS failed: \(error.localizedDescription)")
             self?.onFailure?("Native NVST DTLS failed: \(error.localizedDescription)")
@@ -332,6 +336,22 @@ public final class NvstNativeBundle: @unchecked Sendable {
         receivePipeline?.pull() ?? []
     }
 
+    // MARK: - The way to the rig (added for Kumori)
+
+    /// Has the rig time a few more sockets beside this one, and goes on by the best. Once the channels
+    /// are open and before PLAY. Nil when there was nobody to ask.
+    func findWay() async -> WaysResult? {
+        guard let transport, let association else { return nil }
+        let others = (1..<WayChoice.ways).compactMap { _ in try? NvstUdpPortReservation.bindEphemeral() }
+        return await withCheckedContinuation { waiting in
+            transport.findWay(among: others, beat: { [weak association] in association?.beat() },
+                              done: { waiting.resume(returning: $0) })
+        }
+    }
+
+    /// PLAY was answered.
+    func played() { transport?.played() }
+
     // MARK: - Channels
 
     public func sendControl(_ command: NvstControlCommand) -> Bool {
@@ -352,9 +372,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
         send(command, on: Self.partiallyReliableControlStream, inTurn: false)
     }
 
-    public func sendInput(_ payload: Data) -> Bool {
+    /// `inTurn` false lets a report overtake one that was lost (`PadLane`).
+    public func sendInput(_ payload: Data, inTurn: Bool = true) -> Bool {
         guard let association else { return false }
-        return (try? association.send(payload, streamID: Self.inputStream, ppid: NvstSctpAssociation.PPID.binary)) != nil
+        return (try? association.send(payload, streamID: Self.inputStream, ppid: NvstSctpAssociation.PPID.binary, inTurn: inTurn)) != nil
     }
 
     public func sendReliableInput(_ payload: Data) -> Bool {

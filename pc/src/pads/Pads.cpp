@@ -1,5 +1,7 @@
 #include "pads/Pads.h"
 
+#include "core/Thread.h"
+
 #include <SDL3/SDL.h>
 
 #include <chrono>
@@ -34,8 +36,9 @@ void Pads::run()
         qWarning("controllers are unavailable: %s", SDL_GetError());
         return;
     }
+    bool hurried = false;
     while (!m_quit) {
-        bool changed = false;
+        bool changed = false, playing = false;
         int wait;
         {
             std::scoped_lock hold(m_lock);
@@ -74,7 +77,10 @@ void Pads::run()
                 m_alternate = !m_alternate;
             }
             wait = m_devices.empty() ? 250 : m_playing ? 1 : 6;
+            playing = m_playing;
         }
+        // It carries the game's input from now on, like the threads of the mouse and the pictures.
+        if (playing && !std::exchange(hurried, true)) nameStreamThread("kumori-pads");
         if (changed) QMetaObject::invokeMethod(this, &Pads::publish, Qt::QueuedConnection);
         std::this_thread::sleep_for(std::chrono::milliseconds(wait));
     }
@@ -248,8 +254,8 @@ void Pads::step(Device& d, std::int64_t now)
 void Pads::steer(Device& d, std::int64_t now)
 {
     std::uint16_t b = d.raw.buttons;
-    constexpr int far = 18000, near = 11000;
-    const auto stick = [&](int v, std::uint16_t bit) { if (v > (d.navDown & bit ? near : far)) b |= bit; };
+    constexpr int pressed = 18000, released = 11000;
+    const auto stick = [&](int v, std::uint16_t bit) { if (v > (d.navDown & bit ? released : pressed)) b |= bit; };
     // A stick held diagonally must not start a fresh press with every little wobble.
     const int x = std::abs(d.raw.lx), y = std::abs(d.raw.ly);
     const int margin = d.navDown & (pad::Left | pad::Right) ? -3000 : d.navDown & (pad::Up | pad::Down) ? 3000 : 0;

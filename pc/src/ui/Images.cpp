@@ -1,25 +1,30 @@
 #include "ui/Images.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QImageReader>
 #include <QLinearGradient>
+#include <QMutex>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QRadialGradient>
 #include <QRandomGenerator>
-#include <QSemaphore>
 #include <QStandardPaths>
+#include <QThread>
 #include <QThreadPool>
 #include <QUrl>
 
 #include <qrencode.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <functional>
 #include <memory>
 
 namespace kumori {
@@ -28,21 +33,28 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-QNetworkAccessManager* cached(QObject* parent, const QString& folder, qint64 bytes)
+// Pictures of games never change under one address, so what is on disk is good. There is a folder for the
+// tiles, one for the pictures that fill the window or a panel, and one for what is worked over. Each has a
+// limit of its own, so that a few large ones cannot push out the tiles of a whole library.
+constexpr qint64 Mega = 1024 * 1024;
+struct Folder {
+    const char16_t* name;
+    qint64 most;
+};
+constexpr Folder Tiles{u"tiles", 160 * Mega}, Large{u"art", 240 * Mega}, Others{u"backdrops", 40 * Mega};
+
+void keep(QNetworkAccessManager* m, const Folder& folder)
 {
-    auto* m = new QNetworkAccessManager(parent);
     auto* disk = new QNetworkDiskCache(m);
-    disk->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u'/' + folder);
-    disk->setMaximumCacheSize(bytes);
+    disk->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u'/' + QString::fromUtf16(folder.name));
+    disk->setMaximumCacheSize(folder.most);
     m->setCache(disk);
     m->setTransferTimeout(20000);
-    return m;
 }
 
 QNetworkRequest ask(const QUrl& url)
 {
     QNetworkRequest r(url);
-    // Art never changes under one address, so what is on disk is good.
     r.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
     return r;
 }
@@ -65,11 +77,7 @@ public:
     QNetworkAccessManager* create(QObject* parent) override
     {
         auto* m = new CachingManager(parent);
-        auto* disk = new QNetworkDiskCache(m);
-        disk->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u"/art"_s);
-        disk->setMaximumCacheSize(400ll * 1024 * 1024);
-        m->setCache(disk);
-        m->setTransferTimeout(20000);
+        keep(m, Large);
         return m;
     }
 };
@@ -304,65 +312,249 @@ QImage logo(const QImage& picture)
     return i.copy(left, top, right - left + 1, bottom - top + 1);
 }
 
-class MadeResponse final : public QQuickImageResponse {
-public:
-    MadeResponse(const QString& id, QImage (*make)(const QImage&))
-    {
-        if (id.startsWith(u"image://art/")) {
-            work([id, make] { return make(drawArt(id.mid(12), QSize(640, 0))); });
-            return;
+// Half as wide and high, each dot the mean of four, as the graphics card makes its smaller copies.
+QImage halved(const QImage& i)
+{
+    const int w = i.width() / 2, h = i.height() / 2;
+    QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < h; ++y) {
+        const QRgb* a = reinterpret_cast<const QRgb*>(i.constScanLine(2 * y));
+        const QRgb* b = reinterpret_cast<const QRgb*>(i.constScanLine(2 * y + 1));
+        QRgb* to = reinterpret_cast<QRgb*>(out.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const std::array<QRgb, 4> four{a[2 * x], a[2 * x + 1], b[2 * x], b[2 * x + 1]};
+            QRgb mean = 0;
+            for (const int shift : {24, 16, 8, 0}) {
+                unsigned sum = 2;
+                for (const QRgb c : four) sum += c >> shift & 0xff;
+                mean |= sum / 4 << shift;
+            }
+            to[x] = mean;
         }
-        // The network belongs to the main thread.
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [this, make, url = QUrl(id)] {
-            static QNetworkAccessManager* manager = cached(QCoreApplication::instance(), u"backdrops"_s, 40ll * 1024 * 1024);
-            auto* reply = manager->get(ask(url));
-            QObject::connect(this, &QObject::destroyed, reply, [reply] { reply->abort(); });
-            QObject::connect(reply, &QNetworkReply::finished, this, [this, make, reply] {
-                reply->deleteLater();
-                if (reply->error() != QNetworkReply::NoError) {
-                    m_error = u"unreachable"_s;
-                    emit finished();
-                    return;
-                }
-                work([make, data = reply->readAll()] {
-                    const QImage i = QImage::fromData(data);
-                    return i.isNull() ? i : make(i);
-                });
-            }, Qt::DirectConnection);
+    }
+    return out;
+}
+
+// A logo comes 640 wide and is shown a good deal smaller. The card would read only the smaller copies it
+// makes of it, so the large one is not kept: that looks the same and takes a quarter of the memory, or
+// less. `tile` is how many dots wide the tile is, and the rest is as in Card.qml.
+QImage smaller(QImage logo, int tile)
+{
+    if (logo.isNull() || tile <= 0) return logo;
+    const double shape = double(logo.width()) / logo.height(), high = tile * 9 / 16.0, grown = 1.09;
+    const double shown = grown * std::min({std::sqrt(tile * high * 0.125 * shape), tile * 0.62, high * 0.36 * shape});
+    while (logo.width() / 2 >= shown && logo.height() >= 4) logo = halved(logo.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    return logo;
+}
+
+// A tile's picture, no larger than the tile needs it and never smaller: one wider than a tile is cut at
+// its sides, so there it is the height that counts.
+QImage forTile(const QByteArray& data, int wide)
+{
+    QBuffer from;
+    from.setData(data);
+    QImageReader reader(&from);
+    if (const QSize full = reader.size(); full.isValid() && wide > 0) {
+        const double by = std::max(double(wide) / full.width(), wide * 9 / 16.0 / full.height());
+        if (by < 1) reader.setScaledSize({int(std::ceil(full.width() * by)), int(std::ceil(full.height() * by))});
+    }
+    const QImage i = reader.read();
+    // As the graphics card takes it, so that the window has nothing left to do.
+    return i.isNull() ? i : i.convertToFormat(i.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
+}
+
+// Something to be made of a picture from the network, or of a made-up one.
+struct Job {
+    QUrl url;
+    const Folder* folder = nullptr;
+    std::function<QImage(const QByteArray&)> make;
+    std::function<QImage()> draw; // in place of all that, for one that is made up
+    std::function<void(const QImage&, const QString&)> done;
+    std::atomic<bool> wanted = true;
+    // The fetcher's:
+    quint64 turn = 0;
+    bool begun = false;
+    QNetworkReply* reply = nullptr;
+};
+
+// Fetches on a thread of its own: with the answers for a whole library's pictures, and reading and writing
+// them on disk, the interface would miss frames. A few at a time, and of those that wait the ones on screen
+// come first (`Artwork::first`), then the others as they were asked for. After a long drag of the bar, what
+// was passed on the way would otherwise be fetched before what is there to be seen.
+class Fetcher final : public QThread {
+public:
+    static Fetcher& instance()
+    {
+        static Fetcher one;
+        return one;
+    }
+    void add(const std::shared_ptr<Job>& job, bool first)
+    {
+        QMetaObject::invokeMethod(&m_home, [this, job, first] {
+            job->turn = first ? ++m_turns : m_first.value(job->url);
+            m_waiting.append(job);
+            next();
+        }, Qt::QueuedConnection);
+    }
+    void drop(const std::shared_ptr<Job>& job)
+    {
+        if (!job->wanted.exchange(false)) return;
+        QMetaObject::invokeMethod(&m_home, [this, job] {
+            if (job->reply) job->reply->abort();
+            else if (!job->begun && m_waiting.removeOne(job)) job->done({}, u"not wanted"_s);
+        }, Qt::QueuedConnection);
+    }
+    void first(const QUrl& url, bool on)
+    {
+        QMetaObject::invokeMethod(&m_home, [this, url, on] {
+            // Remembered as well, since it may be on its way here still, or be asked for again at another size.
+            if (m_first.size() > 400) m_first.clear();
+            const quint64 turn = on ? ++m_turns : 0;
+            if (on) m_first[url] = turn;
+            else m_first.remove(url);
+            for (const auto& job : std::as_const(m_waiting)) if (job->url == url) job->turn = turn;
         }, Qt::QueuedConnection);
     }
 
-    ~MadeResponse() override { m_idle->acquire(); }
+private:
+    static constexpr int Most = 10;
 
+    Fetcher()
+    {
+        m_home.moveToThread(this);
+        // Not every core at once.
+        m_pool.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 1, 2, 4));
+        start();
+        qAddPostRoutine([] { // while there still is an app
+            instance().quit();
+            instance().wait();
+            instance().m_pool.clear();
+            instance().m_pool.waitForDone();
+        });
+    }
+    void next()
+    {
+        while (m_busy < Most && !m_waiting.isEmpty()) {
+            const auto best = std::max_element(m_waiting.cbegin(), m_waiting.cend(), [](const auto& a, const auto& b) { return a->turn < b->turn; });
+            const auto job = *best;
+            m_waiting.erase(best);
+            job->begun = true;
+            ++m_busy;
+            if (job->draw) { work(job, job->draw); continue; }
+            job->reply = from(*job->folder)->get(ask(job->url));
+            QObject::connect(job->reply, &QNetworkReply::finished, &m_home, [this, job] {
+                auto* reply = std::exchange(job->reply, nullptr);
+                reply->deleteLater();
+                if (reply->error() == QNetworkReply::NoError) work(job, [job, data = reply->readAll()] { return job->make(data); });
+                else over(job, {}, u"unreachable"_s);
+            });
+        }
+    }
+    void work(const std::shared_ptr<Job>& job, std::function<QImage()> make)
+    {
+        m_pool.start([this, job, make = std::move(make)] {
+            const QImage made = job->wanted ? make() : QImage();
+            QMetaObject::invokeMethod(&m_home, [this, job, made] { over(job, made, made.isNull() ? u"not a picture"_s : QString()); }, Qt::QueuedConnection);
+        });
+    }
+    void over(const std::shared_ptr<Job>& job, const QImage& made, const QString& error)
+    {
+        --m_busy;
+        job->done(made, error);
+        next();
+    }
+    QNetworkAccessManager* from(const Folder& folder)
+    {
+        auto& m = m_managers[&folder];
+        if (!m) {
+            keep(m = new QNetworkAccessManager, folder);
+            connect(this, &QThread::finished, m, &QObject::deleteLater);
+        }
+        return m;
+    }
+
+    QObject m_home; // what is sent here runs on this thread, and all the rest is used there alone
+    QThreadPool m_pool;
+    QHash<const Folder*, QNetworkAccessManager*> m_managers;
+    QList<std::shared_ptr<Job>> m_waiting;
+    QHash<QUrl, quint64> m_first;
+    quint64 m_turns = 0;
+    int m_busy = 0;
+};
+
+// What goes out of sight before its turn has come is let go of: it is neither fetched nor read.
+class MadeResponse final : public QQuickImageResponse {
+public:
+    MadeResponse(const std::shared_ptr<Job>& job, bool first) : m_job(job)
+    {
+        m_out->here = this;
+        job->done = [out = m_out](const QImage& image, const QString& error) {
+            const QMutexLocker lock(&out->guard);
+            if (!out->here) return;
+            out->here->m_image = image;
+            out->here->m_error = error;
+            emit out->here->finished(); // heard on another thread, once this is done
+        };
+        Fetcher::instance().add(job, first);
+    }
+    ~MadeResponse() override
+    {
+        {
+            const QMutexLocker lock(&m_out->guard);
+            m_out->here = nullptr;
+        }
+        cancel();
+    }
+    void cancel() override { Fetcher::instance().drop(m_job); }
     QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
     QString errorString() const override { return m_error; }
 
 private:
-    template <class F> void work(F make)
-    {
-        // Two at a time, so that a large library does not take every core at once.
-        static QThreadPool pool;
-        pool.setMaxThreadCount(2);
-        m_idle->acquire();
-        pool.start([this, idle = m_idle, make = std::move(make)] {
-            m_image = make();
-            if (m_image.isNull()) m_error = u"not a picture"_s;
-            emit finished();
-            idle->release(); // the last thing to touch it, since the other side may delete us now
-        });
-    }
-    std::shared_ptr<QSemaphore> m_idle = std::make_shared<QSemaphore>(1);
+    // Qt may let go of the response while the work goes on.
+    struct Out {
+        QMutex guard;
+        MadeResponse* here = nullptr;
+    };
+    std::shared_ptr<Out> m_out = std::make_shared<Out>();
+    std::shared_ptr<Job> m_job;
     QImage m_image;
     QString m_error;
 };
 
+QUrl named(const QString& id) { return QUrl(QUrl::fromPercentEncoding(id.toUtf8())); }
+QString drawn(const QUrl& url) { return url.scheme() == u"image" && url.host() == u"art" ? url.path().mid(1) : QString(); }
+
 class Made final : public QQuickAsyncImageProvider {
 public:
-    explicit Made(QImage (*make)(const QImage&)) : m_make(make) {}
-    QQuickImageResponse* requestImageResponse(const QString& id, const QSize&) override { return new MadeResponse(QUrl::fromPercentEncoding(id.toUtf8()), m_make); }
+    using Make = QImage (*)(const QImage&, int);
+    Made(Make make, bool first) : m_make(make), m_first(first) {}
+    QQuickImageResponse* requestImageResponse(const QString& id, const QSize& asked) override
+    {
+        auto job = std::make_shared<Job>();
+        job->url = named(id);
+        job->folder = &Others;
+        const auto made = [make = m_make, wide = asked.width()](const QImage& i) { return i.isNull() ? i : make(i, wide); };
+        job->make = [made](const QByteArray& data) { return made(QImage::fromData(data)); };
+        if (const QString art = drawn(job->url); !art.isEmpty()) job->draw = [made, art] { return made(drawArt(art, QSize(640, 0))); };
+        return new MadeResponse(job, m_first);
+    }
 
 private:
-    QImage (*m_make)(const QImage&);
+    Make m_make;
+    bool m_first;
+};
+
+class Tile final : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse* requestImageResponse(const QString& id, const QSize& asked) override
+    {
+        auto job = std::make_shared<Job>();
+        job->url = named(id);
+        job->folder = &Tiles;
+        job->make = [wide = asked.width()](const QByteArray& data) { return forTile(data, wide); };
+        if (const QString art = drawn(job->url); !art.isEmpty()) job->draw = [art, asked] { return drawArt(art, asked); };
+        return new MadeResponse(job, false);
+    }
 };
 
 class Art final : public QQuickImageProvider {
@@ -393,12 +585,19 @@ public:
 
 } // namespace
 
+void Artwork::first(const QString& source, bool on)
+{
+    const auto name = QStringView(source).mid(qMax<qsizetype>(0, source.indexOf(u'/', 8) + 1));
+    if (source.startsWith(u"image://")) Fetcher::instance().first(named(name.toString()), on);
+}
+
 void installImages(QQmlEngine* engine)
 {
     static Factory factory;
     engine->setNetworkAccessManagerFactory(&factory);
-    engine->addImageProvider(u"frost"_s, new Made(frost));
-    engine->addImageProvider(u"logo"_s, new Made(logo));
+    engine->addImageProvider(u"frost"_s, new Made([](const QImage& i, int) { return frost(i); }, true));
+    engine->addImageProvider(u"logo"_s, new Made([](const QImage& i, int wide) { return smaller(logo(i), wide); }, false));
+    engine->addImageProvider(u"tile"_s, new Tile);
     engine->addImageProvider(u"art"_s, new Art);
     engine->addImageProvider(u"qr"_s, new Qr);
 }

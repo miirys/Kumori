@@ -9,9 +9,10 @@ Item {
     property alias sourceComponent: loader.sourceComponent
     property alias item: loader.item
     property int span: 250
+    property bool unseen: false // what holds it cannot be seen, and does the fading
     opacity: on || held ? 1 : 0
     visible: opacity > 0
     enabled: on
-    Behavior on opacity { NumberAnimation { duration: App.reduced ? 90 : fade.span; easing.type: Easing.InOutQuad } }
+    Behavior on opacity { enabled: !fade.unseen; NumberAnimation { duration: App.reduced ? 90 : fade.span; easing.type: Easing.InOutQuad } }
     Loader { id: loader; anchors.fill: parent; active: fade.on || fade.held || fade.opacity > 0 }
 }

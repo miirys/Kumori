@@ -24,6 +24,7 @@ public:
         Ordered,   // arrives, and in order: keys, buttons, wheel, a pad that joins or leaves
         Unordered, // each counts, whenever it comes: movement, pad state
         Newest,    // a lost one is not worth sending again, because the next says more: places
+        Steps,     // as `Unordered`, but none overtakes another: a pad's buttons
     };
 
     // Where a cursor message came from. The layouts differ, so the reader needs to know.

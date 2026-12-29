@@ -198,8 +198,19 @@ Item {
             }
         }
 
-        Fade { id: waitingPage; anchors.fill: parent; on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting; span: 320; sourceComponent: StreamWaiting { release: show.live ? 1 - waitingPage.opacity : 0 } }
-        Fade { id: endedPage; anchors.fill: parent; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
+        Fade {
+            id: waitingPage
+            anchors.fill: parent
+            on: show.face === Player.Starting || show.face === Player.Queued || show.face === Player.Connecting
+            span: 320
+            unseen: show.opacity === 0
+            // It has begun to give way to the game. If the stream is lost before it is gone, it comes back the same way.
+            property bool parting: false
+            Connections { target: show; function onLiveChanged() { if (show.live) waitingPage.parting = true; } }
+            onOpacityChanged: if (opacity === 0 || opacity === 1 && !show.live) parting = false
+            sourceComponent: StreamWaiting { release: waitingPage.parting ? 1 - waitingPage.opacity : 0 }
+        }
+        Fade { id: endedPage; anchors.fill: parent; unseen: show.opacity === 0; on: show.face === Player.Ended; sourceComponent: StreamEnded { } }
 
         // ---- Over the game ----
         Item {

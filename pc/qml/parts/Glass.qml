@@ -26,6 +26,13 @@ Item {
     property vector4d shapeC: Qt.vector4d(0, 0, 0, 0)
     property point corners: Qt.point(radius, radius)
     property point melt: Qt.point(0, 0)
+    // It drains into a point, and its second and third pieces on their own through a slit. `At` is where to
+    // and the way from there to the middle; the other how narrow, how much is gone, over what length, the narrowest.
+    property vector4d sinkAt: Qt.vector4d(0, 0, 0, 1)
+    property vector4d sink: Qt.vector4d(0, 0, 1, 1)
+    property vector4d slitAt: Qt.vector4d(0, 0, 0, 1)
+    property vector4d slit: Qt.vector4d(0, 0, 1, 1)
+    property real aside: 0
     // Where it lies on screen. Reading each step on the way up keeps this true as things move.
     property point nudge: Qt.point(0, 0) // what a transform somewhere above adds
     readonly property point at: {
@@ -70,6 +77,11 @@ Item {
             readonly property real rim: glass.rim + 0.5 * glass.glow
             readonly property real most: glass.most + 0.1 * glass.glow
             readonly property vector4d sheen: glass.sheen
+            readonly property vector4d sinkAt: glass.sinkAt
+            readonly property vector4d sink: glass.sink
+            readonly property vector4d slitAt: glass.slitAt
+            readonly property vector4d slit: glass.slit
+            readonly property real aside: glass.aside
             fragmentShader: "qrc:/shaders/glass.frag.qsb"
         }
     }

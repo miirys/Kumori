@@ -35,11 +35,13 @@ FocusScope {
         over = connecting = false;
         aim = from = setUp = since = joined = 0;
         setupMs = -1;
-        progress.snap(0);
         cancel.forceActiveFocus(Qt.OtherFocusReason);
     }
     Connections { target: App.player; function onPhaseChanged() { page.read(); } }
-    Component.onCompleted: { read(); Nav.push(page); cancel.forceActiveFocus(Qt.OtherFocusReason); }
+    property bool made: false
+    Component.onCompleted: { made = true; read(); come(); }
+    onEnabledChanged: if (enabled && made && parent) come(); // needed again before it was gone
+    function come() { Nav.push(page); cancel.forceActiveFocus(Qt.OtherFocusReason); }
     Component.onDestruction: Nav.pop(page)
     Keys.onEscapePressed: App.player.cancel()
     Keys.onBackPressed: App.player.cancel()

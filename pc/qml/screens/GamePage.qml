@@ -22,6 +22,7 @@ Item {
     readonly property real column: (wide - shotGap * (shotColumns - 1)) / shotColumns
     readonly property real pitch: column + shotGap
     property bool leaving: false
+    property bool choosing: false // another store, and not another game
 
     // Opened from Home's banner, the page starts as the banner: its name, the line under it and
     // Play lie exactly where they were, and grow into their places from there.
@@ -38,7 +39,76 @@ Item {
     // Home's line of genres is a little larger than this one would be there, and a little higher.
     readonly property real lineScale: fromBanner ? 1 + (Theme.detail / (least * genres.size) - 1) * (1 - g) : 1
     readonly property real lineShift: fromBanner ? (((start.line || start.y + least * name.height + Theme.medium) - ty0) / least - first.y - tags.y - genres.y) * (1 - g) : 0
-    function late(from, over) { if (!fromBanner) return 1; const t = Math.max(0, Math.min(1, (g - from) / over)); return t * t * (3 - 2 * t); }
+
+    // Opened from a tile, its name and the line under it are the page's own. They set out from where they
+    // stand on the tile and grow into their places, and the rest of the words comes once there is room.
+    readonly property var lent: stage.fromTile && !App.reduced ? stage.lent : null
+    readonly property real rest: lent ? motion.sinkWords : 1
+    readonly property bool sameLine: lent !== null && lent.line !== null && lent.line.text === genres.text
+    // How far the last line of the page's name lies under its first, and how high its letters are.
+    readonly property real deep: (title.lineCount - 1) * title.contentHeight / title.lineCount
+    readonly property real high: 0.73 * title.fontInfo.pixelSize
+    // From a point on the tile to one on the page, both where a line's letters begin. `size` is how large
+    // the page's letters are on the tile; `grown` how much larger the tile's have become since.
+    function way(x, y, size, toX, toY, hang) {
+        const t = stage.tile, s = t.width / lent.width * (1 + 0.1 * motion.tileCatch);
+        const fromX = t.x + t.width / 2 + (x - lent.width / 2) * s, fromY = t.y + t.height / 2 + (y - t.height / t.width * lent.width / 2) * s;
+        const on = { x: fromX + (toX - fromX) * g, y: fromY + (toY - fromY) * g, size: size * s + (1 - size * s) * g };
+        // And seen from inside the picture's frame, which carries the page's words already.
+        const k = stage.k;
+        return { x: on.x, y: on.y + hang * k, size: on.size, grown: on.size / size,
+            inX: (on.x - stage.at.x) / k - toX, inY: (on.y - stage.at.y - stage.at.height) / k + Theme.h - toY, inSize: on.size / k };
+    }
+    readonly property var nameWay: {
+        if (!lent) return null;
+        const y = first.y + name.y + title.baselineOffset, hang = motion.links[GameMotion.Title].dy;
+        if (lent.logo) {
+            // The name takes the logo's left edge and foot, and its width where that is a size for a name.
+            const l = lent.logo, own = 34 / title.fontInfo.pixelSize, size = Math.max(own, Math.min(1.45 * own, l.width / title.contentWidth));
+            return way(l.x, l.y + l.height - deep * size, size, first.x, y, hang);
+        }
+        const n = lent.name;
+        return way(n.x, n.y + n.base, alike ? written.head / title.head : 34 / title.fontInfo.pixelSize, first.x, y, hang);
+    }
+    readonly property var lineWay: sameLine ? way(lent.line.x, lent.line.y + lent.line.base, lent.line.drawn / genres.contentWidth,
+        first.x, first.y + tags.y + genres.y + genres.baselineOffset, motion.links[GameMotion.Genres].dy) : null
+    readonly property color lineColor: sameLine ? Theme.mix(lent.line.color, Theme.secondary, fade(motion.handover)) : Theme.secondary
+    // The tile's description keeps its place under the line above it.
+    readonly property var aboutWay: {
+        if (!lent || !lent.about) return null;
+        const about = lent.about.y + lent.about.base, l = lent.logo;
+        if (lineWay) return below(lineWay, about - lent.line.y - lent.line.base);
+        return l ? below(nameWay, about - l.y - l.height, -nameWay.size * deep) : below(nameWay, about - lent.name.y - lent.name.base);
+    }
+    // With no description between them, the buttons keep clear of the line of genres, which is larger than
+    // its frame until the page is there.
+    readonly property real clear: lineWay && !game.summary ? Math.max(0, lineWay.inY + 14 * (lineWay.inSize - 1)) : 0
+    function below(on, far, up = 0) { return { x: on.x, y: on.y - up + far * on.grown, size: on.size, grown: on.grown }; }
+    // Only one name is ever drawn. Two that lie over each other look doubled, since the tile's letters are
+    // lighter and stand a little wider. One takes the other's place between two frames (`own`), at the same
+    // size and while it goes fastest. A logo is another shape, and melts into the name (`Melt.qml`).
+    readonly property bool alike: lent !== null && !lent.logo && written.lineCount === title.lineCount && title.head > 0
+        && Math.abs(written.head / 34 / (title.head / title.fontInfo.pixelSize) - 1) < 0.08
+    readonly property bool own: motion.handover >= 0.5
+    function fade(v) { const t = Math.max(0, Math.min(1, v)); return t * t * (3 - 2 * t); }
+
+    function late(from, over) { if (!fromBanner) return rest; const t = Math.max(0, Math.min(1, (g - from) / over)); return t * t * (3 - 2 * t); }
+
+    // Takes the page's words from their place in the picture to where they are on their way.
+    component Carried: Matrix4x4 {
+        property var way: null
+        property real base
+        matrix: !way ? Qt.matrix4x4() : Qt.matrix4x4(way.inSize, 0, 0, way.inX, 0, way.inSize, 0, way.inY + base * (1 - way.inSize), 0, 0, 1, 0, 0, 0, 0, 1)
+    }
+    // Drawn out along the row while it goes, as a drop would be.
+    component Drawn: Scale {
+        property Item item
+        property real pull
+        origin.x: item.width / 2
+        origin.y: item.height / 2
+        xScale: 1 + pull
+        yScale: 1 - 0.6 * pull
+    }
 
     signal back()
 
@@ -70,9 +140,9 @@ Item {
         if (scroller.to > 0 || scroller.at > 0) { scroller.scrollTo(0, 0.22); motion.focusSection(-1); }
         if (motion.sinks) findBanner();
         const t = Nav.held && !motion.sinks ? Nav.tile(Nav.held) : null;
-        const seen = t && t.y + t.height / 2 > 0 && t.y + t.height / 2 < Theme.h;
+        const seen = t && t.y + t.height > 0 && t.y < Theme.h; // any of it: it set off from there too
         if (!App.reduced && (motion.sinks ? start !== null : seen)) {
-            if (seen) stage.tile = t;
+            if (seen) { stage.tile = t; stage.card = Nav.tiles[Nav.held]; stage.lent = stage.card.lend(); }
             motion.close();
         } else {
             motion.fadeOut();
@@ -98,7 +168,14 @@ Item {
     // Leaving the banner, Play's glass still has Home's background in it. On the page it has none,
     // and `shown` makes up for what a button lets through of it.
     Under { id: shade; sourceItem: page.stage; shown: page.fromBanner ? 1 + (1 / 0.7 - 1) * page.g : 1; live: page.visible && !App.player.active && !Nav.scrolling }
-    Shield {}
+    Shield {
+        // A click on what is on its way back, or on the button it came from, is one more change of mind.
+        onClicked: m => {
+            if (!page.leaving) return;
+            const r = page.stage.fromTile ? page.stage.at : page.fromBanner ? page.start.details : null;
+            if (r && m.x >= r.x && m.x <= r.x + r.width && m.y >= r.y && m.y <= r.y + r.height) page.turnBack();
+        }
+    }
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
     TapHandler { acceptedButtons: Qt.BackButton; onTapped: page.leave() }
@@ -114,11 +191,77 @@ Item {
         }
     }
 
+    // The tile's own words, on the same way as the page's, for as long as they are still the tile's.
+    Item {
+        id: borrowed
+        readonly property var from: page.lent
+        readonly property real grown: from ? page.stage.at.width / from.width * (1 + 0.1 * page.motion.tileCatch) : 1
+        function placeX(x) { return page.stage.at.x + page.stage.at.width / 2 + (x - from.width / 2) * grown; }
+        function placeY(y) { return page.stage.at.y + page.stage.at.height / 2 + (y - page.stage.at.height / page.stage.at.width * from.width / 2) * grown; }
+        anchors.fill: parent
+        visible: from !== null && page.motion.artVisible && page.motion.handover < 1
+        component Own: Words {
+            property var told
+            property var way: null
+            property real head // how wide its first line is
+            onLineLaidOut: line => { if (line.number === 0) head = line.implicitWidth; }
+            property real into: way ? way.grown : borrowed.grown
+            visible: !!told && opacity > 0.002
+            text: told ? told.text : ""
+            width: told ? told.width : 0
+            wrapMode: Text.WordWrap
+            transform: Scale { origin.y: baselineOffset; xScale: into; yScale: into }
+            x: way ? way.x : told ? borrowed.placeX(told.x) : 0
+            y: (way ? way.y : told ? borrowed.placeY(told.y + told.base) : 0) - baselineOffset
+        }
+        Own {
+            id: written
+            told: borrowed.from && !borrowed.from.logo ? borrowed.from.name : null
+            way: page.nameWay
+            opacity: page.own ? 0 : 1
+            size: 34
+            weight: Font.DemiBold
+            maximumLineCount: 2
+            lineHeight: told && told.lines > 1 ? 0.98 : 1
+        }
+        Own {
+            told: borrowed.from ? borrowed.from.line : null
+            way: page.lineWay
+            opacity: way ? (page.own ? 0 : 1) : told ? borrowed.from.lit * page.motion.tileWords : 0
+            size: Theme.detail
+            weight: Font.Medium
+            color: told ? page.lineColor : Theme.secondary
+        }
+        Own {
+            told: borrowed.from ? borrowed.from.about : null
+            way: page.aboutWay
+            opacity: told ? borrowed.from.lit * page.motion.tileWords : 0
+            size: Theme.detail
+            lineHeight: 1.16
+            maximumLineCount: 3
+        }
+    }
+
+    Melt {
+        readonly property var drawnAs: page.lent ? page.lent.logo : null
+        on: drawnAs !== null && page.motion.artVisible
+        opacity: page.stage.spoken
+        turn: page.motion.melted
+        logo: drawnAs ? drawnAs.source : ""
+        asked: drawnAs ? drawnAs.asked : 0 // as the tile asks for it, so that it is there at once
+        name: title
+        lines: title.lineCount
+        ink: Qt.rect(0, title.baselineOffset - page.high, title.contentWidth, page.high + page.deep)
+        to: on ? Qt.rect(page.nameWay.x, page.nameWay.y - page.high * page.nameWay.size, title.contentWidth * page.nameWay.size, (page.high + page.deep) * page.nameWay.size) : Qt.rect(0, 0, 1, 1)
+        // The logo keeps the name's left edge and foot, and grows with it.
+        from: on ? Qt.rect(to.x, to.y + to.height - drawnAs.height * page.nameWay.grown, drawnAs.width * page.nameWay.grown, drawnAs.height * page.nameWay.grown) : Qt.rect(0, 0, 1, 1)
+    }
+
     Item {
         id: carrier
         width: Theme.w
         height: Theme.h
-        opacity: page.stage.spoken * (page.fromBanner ? 1 : page.motion.sinkWords) * page.motion.cover
+        opacity: page.stage.spoken * (page.fromBanner || page.lent ? 1 : page.motion.sinkWords * page.motion.cover)
         visible: opacity > 0.001
         // The first screen lives inside the picture's frame, at its scale.
         transform: [
@@ -164,6 +307,8 @@ Item {
                         visible: page.game.publisher !== ""
                         fade: page.late(0.3, 0.5)
                         height: publisher.height + 14
+                        // It keeps clear of the name, which is larger than its frame until the page is there.
+                        lift: page.nameWay ? page.nameWay.inY - 0.74 * title.fontInfo.pixelSize * (page.nameWay.inSize - 1) : 0
                         Words {
                             id: publisher
                             text: page.game.publisher
@@ -179,6 +324,8 @@ Item {
                         height: title.height
                         Words {
                             id: title
+                            property real head
+                            onLineLaidOut: line => { if (line.number === 0) head = line.implicitWidth; }
                             width: Math.min(1300, parent.width)
                             text: page.game.title
                             size: 100
@@ -192,6 +339,8 @@ Item {
                             verticalAlignment: Text.AlignBottom
                             lineHeight: 0.98
                             Accessible.role: Accessible.Heading
+                            opacity: !page.lent || page.lent.logo || page.own ? 1 : 0
+                            transform: Carried { way: page.nameWay; base: title.baselineOffset }
                         }
                     }
                     Item { width: 1; height: 22 }
@@ -203,7 +352,8 @@ Item {
                             height: 38
                             transform: [
                                 Scale { origin.y: genres.y; xScale: page.lineScale; yScale: xScale },
-                                Translate { y: page.lineShift }
+                                Translate { y: page.lineShift },
+                                Carried { way: page.lineWay; base: genres.y + genres.baselineOffset }
                             ]
                             Words {
                                 id: genres
@@ -211,8 +361,9 @@ Item {
                                 text: page.game.genres.slice(0, 2).join(", ")
                                 size: Theme.callout - 2
                                 weight: Font.Medium
-                                color: Theme.secondary
+                                color: page.lineColor
                                 rightPadding: third.visible ? 0 : 20
+                                opacity: page.sameLine ? (page.own ? 1 : 0) : page.lent ? page.rest : 1
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             // Home has room for two.
@@ -268,16 +419,19 @@ Item {
                             }
                             return [text, ""];
                         }
+                        // From the banner there is no room between the genres and Play at first. Play goes ahead,
+                        // and the lines come up in the gap it leaves.
+                        transform: Translate { y: 0.32 * buttons.lift }
                         Ride {
                             link: page.motion.links[GameMotion.Line1]
-                            fade: page.late(0.45, 0.45)
+                            fade: page.late(0.4, 0.4)
                             width: parent.width; height: 41
                             Words { width: parent.width; text: summary.lines[0]; color: Theme.secondary }
                         }
                         Ride {
                             y: 41
                             link: page.motion.links[GameMotion.Line2]
-                            fade: page.late(0.45, 0.45)
+                            fade: page.late(0.4, 0.4)
                             width: parent.width; height: 41
                             Words { width: parent.width; text: summary.lines[1]; color: Theme.secondary }
                         }
@@ -288,33 +442,45 @@ Item {
                         spacing: 42
                         Ride {
                             link: page.motion.links[GameMotion.Buttons]
+                            lift: page.clear
+                            fade: page.rest
                             soft: false
                             least: 0.02
                             width: buttons.width
                             height: buttons.height
-                            // One drop that splits into the row as it lands.
+                            // The round buttons come out from behind Play's edge, one after the other. Each has its
+                            // place from the edge of the one before it, so no two ever touch.
                             Item {
                                 id: buttons
-                                readonly property real raw: App.reduced || page.fromBanner ? 1 : page.motion.morph
+                                readonly property real drawn: App.reduced ? 1 : page.motion.morph
+                                readonly property real raw: App.reduced ? 1 : page.motion.bud
+                                readonly property real last: App.reduced ? 1 : page.motion.trail
+                                readonly property real pull: App.reduced ? 0 : page.motion.budPull
+                                readonly property real tail: App.reduced ? 0 : page.motion.trailPull
                                 // From the banner's Play to the page's, at its true size all the way.
                                 readonly property var from: page.fromBanner ? page.start.play : null
                                 function mix(a, b) { return a + (b - a) * page.g; }
+                                // Play is down in its place a little before the page is.
+                                readonly property real ahead: 1 - Math.pow(Math.max(0, 1 - page.g), 1.5)
+                                function go(a, b) { return a + (b - a) * ahead; }
+                                readonly property real slide: from ? (go(from.x, first.x) - page.tx) / page.ks - first.x : 0
+                                readonly property real lift: from ? (go(from.y, first.y + bottom.y) - page.ty) / page.ks - first.y - bottom.y : 0
                                 transform: [
                                     Scale { xScale: 1 / page.ks; yScale: xScale },
-                                    Translate {
-                                        x: buttons.from ? (buttons.mix(buttons.from.x, first.x) - page.tx) / page.ks - first.x : 0
-                                        y: buttons.from ? (buttons.mix(buttons.from.y, first.y + bottom.y) - page.ty) / page.ks - first.y - bottom.y : 0
-                                    }
+                                    Translate { x: buttons.slide; y: buttons.lift }
                                 ]
-                                readonly property real p: Math.max(0, Math.min(1, raw))
                                 readonly property real gap: 20
                                 height: from ? mix(from.height, 86) : 86
                                 width: play.full + (end.visible ? end.width + gap : 0) + (store.visible ? store.width + gap : 0) + heart.width + tune.width + 2 * gap
-                                function place(item, before) {
-                                    const settled = play.full + gap + before;
-                                    const drop = height * 1.575 - item.width / 2;
-                                    return drop + (settled - drop) * raw;
-                                }
+                                function held(v) { return Math.max(0, Math.min(1, v)); }
+                                function size(v) { return 0.5 + 0.5 * Math.max(0, v); }
+                                function seen(v) { const t = held(v / 0.4); return t * t * (3 - 2 * t); }
+                                function space(v) { return gap * (0.4 + 0.6 * Math.max(0, v)); }
+                                // A wide one draws out by no more than a round one, or its words would.
+                                function tug(item, pull) { return pull * Math.min(1, 86 / item.width); }
+                                // Where one ends as it is drawn, and where another has to lie to begin at `left`.
+                                function edge(item, v, pull) { return item.x + item.width * (1 + size(v) * (1 + tug(item, pull))) / 2; }
+                                function place(item, left, v, pull) { return left - item.width * (1 - size(v) * (1 + tug(item, pull))) / 2; }
                                 Action {
                                     id: play
                                     main: true
@@ -324,21 +490,22 @@ Item {
                                     icon: "play"
                                     under: page.fromBanner && Nav.ground ? Nav.ground : shade
                                     over: under === shade ? null : shade
-                                    nudge: buttons.from ? Qt.point((buttons.from.x - first.x) * (1 - page.g), (buttons.from.y - first.y - bottom.y) * (1 - page.g)) : Qt.point(0, 0)
+                                    nudge: buttons.from ? Qt.point((buttons.from.x - first.x) * (1 - buttons.ahead), (buttons.from.y - first.y - bottom.y) * (1 - buttons.ahead)) : Qt.point(0, 0)
                                     text: page.running ? "Resume" : "Play"
                                     inset: 40
                                     height: buttons.height
-                                    width: buttons.from ? buttons.mix(buttons.from.width, full) : 86 + (full - 86) * buttons.raw
-                                    clip: buttons.p < 1
+                                    width: buttons.from ? buttons.mix(buttons.from.width, full) : full * (0.74 + 0.26 * Math.max(0, buttons.drawn))
                                     onActiveFocusChanged: if (activeFocus) page.toButtons()
                                     onClicked: if (!page.turnBack()) App.player.play(page.game)
                                 }
                                 Action {
                                     id: end
                                     visible: page.running
-                                    opacity: page.late(0.3, 0.5)
-                                    x: buttons.place(end, 0)
-                                    scale: 0.62 + 0.38 * buttons.p + rise
+                                    opacity: buttons.seen(buttons.raw)
+                                    x: buttons.place(end, play.width + buttons.space(buttons.raw), buttons.raw, buttons.pull)
+                                    transform: Drawn { item: end; pull: buttons.tug(end, buttons.pull) }
+                                    y: (buttons.height - height) / 2
+                                    scale: buttons.size(buttons.raw) + rise
                                     under: shade
                                     text: "End Game"
                                     danger: true
@@ -350,9 +517,11 @@ Item {
                                 Action {
                                     id: store
                                     visible: page.game.stores > 1 && !page.running
-                                    opacity: page.late(0.3, 0.5)
-                                    x: buttons.place(store, 0)
-                                    scale: 0.62 + 0.38 * buttons.p + rise
+                                    opacity: buttons.seen(buttons.raw)
+                                    x: buttons.place(store, play.width + buttons.space(buttons.raw), buttons.raw, buttons.pull)
+                                    transform: Drawn { item: store; pull: buttons.tug(store, buttons.pull) }
+                                    y: (buttons.height - height) / 2
+                                    scale: buttons.size(buttons.raw) + rise
                                     icon: "bag"
                                     under: shade
                                     text: { App.settings.storeRevision; return App.settings.storeName(page.game); }
@@ -360,15 +529,21 @@ Item {
                                     inset: 36
                                     height: 86
                                     onActiveFocusChanged: if (activeFocus) page.toButtons()
-                                    onClicked: if (!page.turnBack()) App.settings.cycleStore(page.game)
+                                    turns: true
+                                    still: !page.choosing
+                                    onClicked: if (!page.turnBack()) { page.choosing = true; App.settings.cycleStore(page.game); page.choosing = false; }
                                 }
                                 Action {
                                     id: heart
-                                    readonly property real before: (end.visible ? end.width + buttons.gap : 0) + (store.visible ? store.width + buttons.gap : 0)
+                                    readonly property Item before: end.visible ? end : store.visible ? store : null
                                     readonly property bool on: { App.model.favoriteRevision; return App.model.isFavorite(page.game); }
-                                    opacity: page.late(0.3, 0.5)
-                                    x: buttons.place(heart, before)
-                                    scale: 0.62 + 0.38 * buttons.p + rise
+                                    opacity: buttons.seen(buttons.raw)
+                                    x: buttons.place(heart, (before ? buttons.edge(before, buttons.raw, buttons.pull) : play.width) + buttons.space(buttons.raw), buttons.raw, buttons.pull)
+                                    transform: Drawn { item: heart; pull: buttons.pull }
+                                    y: (buttons.height - height) / 2
+                                    scale: buttons.size(buttons.raw) + rise
+                                    // Only for a pointer that goes to it, not one it slides under.
+                                    followsPointer: App.moving
                                     icon: on ? "heart-fill" : "heart"
                                     under: shade
                                     label: on ? "Remove from Favorites" : "Add to Favorites"
@@ -380,9 +555,12 @@ Item {
                                 }
                                 Action {
                                     id: tune
-                                    opacity: page.late(0.3, 0.5)
-                                    x: buttons.place(tune, heart.before + heart.width + buttons.gap)
-                                    scale: 0.62 + 0.38 * buttons.p + rise
+                                    opacity: buttons.seen(buttons.last)
+                                    x: buttons.place(tune, buttons.edge(heart, buttons.raw, buttons.pull) + buttons.space(buttons.last), buttons.last, buttons.tail)
+                                    transform: Drawn { item: tune; pull: buttons.tail }
+                                    y: (buttons.height - height) / 2
+                                    scale: buttons.size(buttons.last) + rise
+                                    followsPointer: App.moving
                                     icon: "sliders-horizontal"
                                     under: shade
                                     label: "Stream Settings"
@@ -396,6 +574,7 @@ Item {
                         }
                         Ride {
                             link: page.motion.links[GameMotion.Caption]
+                            lift: page.clear
                             fade: page.late(0.45, 0.45)
                             soft: false
                             anchors.verticalCenter: parent.verticalCenter
@@ -403,14 +582,18 @@ Item {
                             Column {
                                 id: history
                                 spacing: 4
+                                transform: Translate { x: buttons.slide + buttons.width * (1 / page.ks - 1); y: buttons.lift }
                                 Words {
                                     text: { App.settings.storeRevision; return page.running ? "Still running" : App.settings.standing(page.game) || App.model.playedLine(page.game); }
                                     size: Theme.caption
                                     weight: Font.DemiBold
                                     color: "#e0ffffff"
                                 }
-                                Words {
+                                Changing {
                                     text: { App.model.historyChecked; App.settings.storeRevision; return App.model.hoursLine(page.game); }
+                                    leads: true
+                                    still: !page.choosing
+                                    pace: 0.46
                                     visible: text !== ""
                                     size: Theme.detail
                                     weight: Font.Medium

@@ -10,6 +10,30 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: retain the loaded image while its replacement loads.
 - Avoid: keep the last usable artwork across changes of display scale.
 
+### A row's highlight stayed over the next page of the in-game menu on PC
+- Symptom: a tab pressed quickly after pointing at a row left the row's highlight on the new page for about half a second.
+- Cause: a highlight whose row is let go of waits a moment, in case the pointer comes back, and the row had gone with its page.
+- Fix: the highlight knows which page its row was on (`page` in `Glide`), and goes with it as fast as its words do.
+- Avoid: point at a row, press a tab at once, and look at the first ten frames.
+
+### End Game pressed again at once did nothing on PC
+- Symptom: "End this game?" was called off, and End Game pressed again while it faded was not taken.
+- Cause: the question was still there and kept every press from what is under it.
+- Fix: the button that asked is taken note of, and pressed again it turns the question round (`asker` in `EndDialog`). Nothing else gets through, and Cancel pressed twice is still one answer.
+- Avoid: press what opens a panel again 0 to 200 ms after closing it.
+
+### A greyed row turned white as its page left on PC
+- Symptom: leaving Stats with the stats off, "Position" was fully white for one or two frames.
+- Cause: a page that leaves is disabled as a whole, and a row in a disabled page was drawn as if it were on.
+- Fix: a row keeps whether it is grey from before its page was disabled (`grey` in `Entry`).
+- Avoid: look at the brightest dot of a grey row in each frame of a page change.
+
+### Two pages of the in-game menu showed through each other on PC
+- Symptom: for about four frames of a tab change both pages' words were there, rows were cut by the glass, and turning back halfway made the words jump brighter.
+- Cause: a page coming and a page going read their opacity from different curves of one spring, and their side from the tab that was open just then.
+- Fix: one curve for both, a spring for where a page lies, and rows that fade with the room the glass has for them.
+- Avoid: film a change turned back after 120 ms and look at the frames in between.
+
 ### Pressing a switch on PC moved the whole row
 - Symptom: the label and switch jumped toward each other.
 - Cause: the row scaled around its centre on press.
@@ -340,3 +364,15 @@ The second half of the bug log: the interface, the account, library and settings
 - Cause: `NvstFecRecovery` looked up every packet of the block each time one arrived, to see if any was missing. The stats also kept lists that grew by three numbers a second, and were copied again each time something read them.
 - Fix: packets are counted as they arrive, which brought it to about 0.9 microseconds, and the lists are gone.
 - Avoid: nothing on the receive path may take longer the larger the frame or the longer the stream.
+
+### The browser ended on an error page after a store's sign-in on PC
+- Symptom: a store connected in Kumori, but the browser said the connection was reset in place of NVIDIA's closing page.
+- Cause: `GameStores` takes `StoreSignIn` down as soon as it hears that it worked, and the answer to the browser had not left the socket yet.
+- Fix: the answer is flushed before anyone is told.
+- Avoid: in a test, delete the object from its own signal, as the app does.
+
+### Playtime on Apple TV carried its lists out over the page
+- Symptom: turning a page, or going from By Day to By Game, moved whole groups sideways past the page's edge, and rows were drawn over each other while a day's sessions came out.
+- Cause: the list slid with its surfaces on it, the pager under it moved with each page's height, and what unfolded was in its place before the rows below had left it.
+- Fix: one list without pages that makes more rows ahead of focus. The lists take each other's place where they stand, and what unfolds takes only the room that is seen of it (`Drawer`).
+- Avoid: never move a group's surface sideways, and never fade something in where another row still is.

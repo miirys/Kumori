@@ -19,6 +19,7 @@ layout(std140, binding = 0) uniform buf {
     float keep;        // how much of the lower half still covers what is under it
     float blurred;     // how far out of focus the tile's picture is
     float calm;        // how much a bright picture is held down
+    float under;       // how much of the tile's own shade is on it
     float held;        // which part of a wide picture is kept: the tile's own at first, then the middle
     vec4 part;         // which part of it this draws: left, top, width, height
 };
@@ -85,7 +86,9 @@ void main()
               : mix(0.12, 0.0, ramp(0.66, 0.8, up));
     float side = uv.x < 0.34 ? mix(0.72, 0.34, uv.x / 0.34) : mix(0.34, 0.0, ramp(0.34, 0.62, uv.x));
     float top = 0.32 * (1.0 - ramp(0.0, 0.16, uv.y));
-    c.rgb *= mix(1.0, (1.0 - low) * (1.0 - side) * (1.0 - top), grow);
+    // The shade the tile has under its words, as card.frag draws it, goes over into the page's.
+    float own = 1.0 - (0.8 + 0.2 * under) * 0.86 * (1.0 - smoothstep(0.0, 0.72 + 0.7 * under, up));
+    c.rgb *= mix(under < 0.0 ? 1.0 : own, (1.0 - low) * (1.0 - side) * (1.0 - top), grow);
     float near = uv.x < 0.35 ? mix(0.78, 0.624, uv.x / 0.35) : mix(0.624, 0.10, ramp(0.35, 1.0, uv.x));
     c.rgb *= 1.0 - near * scrim;
     // Further down than the picture goes there is only the dark of the page, and it runs out into that.

@@ -9,6 +9,7 @@ PanePage {
     readonly property bool available: App.pads.list.some(p => p.rumble)
     readonly property bool ready: current && host.current && visible && available && Qt.application.state === Qt.ApplicationActive
     onReadyChanged: if (!ready) App.pads.calm()
+    Component.onDestruction: if (ready) App.pads.calm()
 
     function buzz(keep) {
         if (ready) App.pads.buzz(motors === "light" ? 0 : strength / 100, motors === "heavy" ? 0 : strength / 100, keep);

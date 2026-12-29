@@ -48,6 +48,8 @@ void StoreSignIn::answer(QTcpSocket* s)
     const auto r = m_server.isListening() ? stores::returned(so_far, m_store) : stores::Return();
     if (r.meant) s->write("HTTP/1.1 302 Found\r\nLocation: " + stores::closingPage(m_store, r.failed).toEncoded() + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     else s->write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+    // Out at once: whoever hears of it may take this down, and the socket with it.
+    s->flush();
     s->disconnectFromHost();
     if (!r.meant) return;
     m_server.close();

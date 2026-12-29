@@ -51,7 +51,7 @@ FocusScope {
     readonly property real home: 28 + wide
     readonly property bool previews: shown && at === 3 // the stats are seen as they are chosen
     readonly property real edge: panel.x + panel.width // how far it reaches in over the game
-    readonly property real covered: edge + (choice.item?.spread ?? 0) // and with its choices open
+    readonly property real covered: edge + choice.spread // and with its choices open
     readonly property var rates: [0, 15, 20, 30, 40, 50, 60, 75, 85, 100] // Mbps, 0 is automatic
 
     function open() {
@@ -59,7 +59,8 @@ FocusScope {
         fps = playing.height;
         mbps = App.player.bitrate;
         const asked = App.startPage.split("/").slice(1);
-        turnTo(Math.max(0, ["game", "stream", "sound", "stats", "controls", "overlay"].findIndex(n => asked.includes(n))));
+        // Opened again while it is still going, it comes back with the page it had.
+        if (slide.value < 0.02) at = Math.max(0, ["game", "stream", "sound", "stats", "controls", "overlay"].findIndex(n => asked.includes(n)));
         shown = true;
         Nav.push(menu);
         enter();
@@ -69,22 +70,13 @@ FocusScope {
         typing.active = false;
         ending.active = false;
         erasing.active = false;
-        if (choice.item) choice.item.leave();
+        choice.leave();
     }
     function enter() { const p = leaves.itemAt(at); if (p && p.item) App.enter(p.item); }
-    function turnTo(i) {
-        if (at === i) return;
-        icons.last = at;
-        at = i;
-    }
+    function turnTo(i) { at = i; }
     function choose(title, options, read, write) {
         const row = Window.window.activeFocusItem;
-        if (!row) return;
-        if (choice.item && !choice.item.done) return;
-        if (choice.item && choice.ask.row === row) { choice.item.come(); return; } // still on its way out
-        choice.active = false;
-        choice.ask = { row: row, options: options, read: read, write: write };
-        choice.active = true;
+        if (row) choice.choose(row, options, read, write);
     }
     // What a stream of this height was asked for as. An ultrawide display makes 1600 lines of 4K.
     function preset(n) { return n > 1440 ? 2160 : Name.standard(n); }
@@ -108,7 +100,7 @@ FocusScope {
         if (bar || !page || !App.enter(page)) tabs.itemAt(i).forceActiveFocus(Qt.OtherFocusReason);
     }
 
-    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) { Nav.pop(menu); menu.turnTo(0); menu.gone(); } }
+    Spring { id: slide; to: menu.shown ? 1 : 0; response: App.reduced ? 0.09 : menu.shown ? 0.38 : 0.3; damping: menu.shown ? 0.92 : 1; onMovingChanged: if (!moving && !menu.shown) { Nav.pop(menu); menu.at = 0; menu.gone(); } }
     Component.onCompleted: slide.snap(0)
 
     Behind { id: beside; page: menu.clear ? menu.ground : menu.source; area: Qt.rect(0, 0, 56 + menu.wide, Theme.h) }
@@ -169,8 +161,8 @@ FocusScope {
             corners: Qt.point(menu.corner, menu.corner)
             shapeA: Qt.vector4d(0, 0, width, bar.height)
             shapeB: Qt.vector4d(0, body.y, width, body.height)
-            shapeC: Qt.vector4d(0, foot.y, width, foot.height)
-            melt: Qt.point(70 * Math.max(0, 1 - drop.value), 70 * Math.max(0, 1 - bud.value) * Math.min(1, 8 * Math.max(0, bud.value))) // gone, it leaves no mark in the page
+            shapeC: Qt.vector4d(14 * (1 - foot.out), foot.y, width - 28 * (1 - foot.out), foot.height) // or its corners would show past the page's
+            melt: Qt.point(70 * Math.max(0, 1 - drop.value), 70 * Math.max(0, 1 - bud.value) * foot.out) // inside the page it leaves no mark on it
         }
 
         // ---- The pages' icons ----
@@ -188,7 +180,6 @@ FocusScope {
                 id: icons
                 x: 8
                 y: 8
-                property int last: 0 // the page before this one
                 Repeater {
                     id: tabs
                     property int made: 0
@@ -222,6 +213,14 @@ FocusScope {
             id: body
             readonly property Item open: { leaves.made; const l = leaves.itemAt(menu.at); return l ? l.item : null; }
             readonly property real wanted: open ? open.implicitHeight + 24 : 200
+            // The most there still is of a page that is going.
+            readonly property real parting: {
+                let most = 0;
+                for (let i = 0; leaves.made > 0 && i < leaves.count; ++i) { const l = leaves.itemAt(i); if (l && !l.now) most = Math.max(most, l.much); }
+                return most;
+            }
+            // How far down there is glass for its rows, and none of the words on what runs out from under it.
+            readonly property real room: height + (Math.min(height, foot.y - y + menu.apart) - height) * foot.opacity
             y: bar.height + menu.apart - (1 - drop.value) * 90
             width: parent.width
             height: Math.max(0, tall.value * Math.min(1, 0.2 + 0.8 * drop.value))
@@ -242,13 +241,17 @@ FocusScope {
                     asynchronous: index !== menu.at
                     onLoaded: leaves.made++
                     enabled: now
-                    // The old page is gone before the next can be read through it.
-                    Spring { id: how; to: leaf.now ? 1 : 0; response: App.reduced ? 0.09 : leaf.now ? 0.36 : 0.14; damping: 1 }
-                    opacity: leaf.now ? Math.max(0, how.value * 1.5 - 0.5) : how.value
+                    // The old page is gone before the next can be read through it. How much there is of a page
+                    // and where it lies are the same coming and going, so one turned back halfway goes on from there.
+                    readonly property real pace: App.reduced ? 0.09 : now ? 0.36 : 0.14
+                    readonly property alias slipped: slip.value
+                    Spring { id: how; to: leaf.now ? 1 : 0; response: leaf.pace; damping: 1 }
+                    Spring { id: slip; to: leaf.now || App.reduced ? 0 : leaf.index > menu.at ? 28 : -28; response: leaf.pace; damping: 1; near: 0.05 }
+                    readonly property real much: Math.max(0, how.value * 1.25 - 0.25)
+                    // Held back for the moment there is still something of the one before to be seen.
+                    opacity: now && !App.reduced ? much * Math.max(0, 1 - 10 * body.parting) : much
                     visible: leaf.now || opacity > 0.004
-                    transform: Translate { x: App.reduced ? 0 : (leaf.index > menu.at || leaf.now && leaf.index > leaf.from ? 1 : -1) * 28 * (1 - how.value) }
-                    property int from: 0
-                    onNowChanged: if (now) from = icons.last
+                    transform: Translate { x: slip.value }
                     sourceComponent: menu.pages[index].body
                 }
             }
@@ -260,6 +263,7 @@ FocusScope {
             readonly property real ways: menu.at === 0 ? outs.height : 0
             readonly property real wanted: menu.waits ? 96 : ways ? ways + 24 : 0
             property real last: 0
+            readonly property real out: Math.max(0, Math.min(1, (y + height - body.y - body.height) / 40)) // of the page
             onWantedChanged: if (wanted > 0) last = wanted
             y: body.y + body.height + menu.apart * Math.min(1, bud.value) - (1 - bud.value) * 90
             width: parent.width
@@ -281,31 +285,35 @@ FocusScope {
                 textSize: Theme.caption + 1
                 onClicked: menu.apply()
             }
-            Column {
+            // They belong to the first page, and come and go with it.
+            Leaf {
                 id: outs
-                x: 12
+                readonly property Item first: leaves.count > 0 ? leaves.itemAt(0) : null
+                x: 12 + (first ? first.slipped : 0)
                 y: 12
                 width: parent.width - 24
+                room: foot.height
                 enabled: menu.at === 0
                 visible: opacity > 0.004
-                opacity: menu.at === 0 ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 140 } }
+                opacity: first ? first.opacity : 0
                 Line { icon: "sign-out-bold"; title: "Leave Game Running"; onClicked: App.player.leave() }
                 Line { icon: "x"; title: "End Game"; danger: true; onClicked: menu.askEnd() }
             }
         }
         // The one highlight of all its rows, on either glass.
-        Glide { opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
+        Glide { page: menu.at; opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
     }
 
     // ---- Game ----
-    component Leaf: Column { width: parent ? parent.width : 0 }
-    component Note: Words { x: 28; topPadding: 20; bottomPadding: 6; size: 21; weight: Font.DemiBold; color: "#c4c4c4"; Accessible.role: Accessible.Heading }
-    component Line: Entry { soft: "#dedede"; height: detail ? implicitHeight : 66 }
+    component Leaf: Column { property real room: Infinity; width: parent ? parent.width : 0 }
+    // A row is there once the glass has come far enough for it, and gone before the edge would cut its words.
+    component Note: Words { opacity: Math.max(0, Math.min(1, ((parent?.room ?? Infinity) - y - height) / 14)); x: 28; topPadding: 20; bottomPadding: 6; size: 21; weight: Font.DemiBold; color: "#c4c4c4"; Accessible.role: Accessible.Heading }
+    component Line: Entry { rises: true; opacity: (grey ? 0.38 : 1) * Math.max(0, Math.min(1, ((parent?.room ?? Infinity) - y - height) / 14)); soft: "#dedede"; height: detail ? implicitHeight : 66 }
 
     Component {
         id: game
         Leaf {
+            room: body.room
             Item { width: 1; height: 18 }
             Words { x: 28; width: parent.width - 56; text: App.player.game.valid ? App.player.game.title : "Game"; size: 36; weight: Font.Bold; wrapMode: Text.WordWrap; maximumLineCount: 2; lineHeight: 0.98; Accessible.role: Accessible.Heading }
             // How long it has been, and how much of the session is left against the longest the plan allows.
@@ -345,6 +353,7 @@ FocusScope {
     Component {
         id: stream
         Leaf {
+            room: body.room
             Line {
                 landing: true
                 title: "Resolution"; value: Name.lines(menu.lines); picks: true
@@ -357,6 +366,7 @@ FocusScope {
             }
             Slide {
                 width: parent.width; below: true; soft: "#dedede"
+                opacity: Math.max(0, Math.min(1, (parent.room - y - height) / 14))
                 title: "Bitrate"; said: Name.bitrate(menu.mbps); label: title + ", " + said
                 from: 0; to: menu.rates.length - 1
                 value: menu.rates.reduce((best, n, i) => Math.abs(n - menu.mbps) < Math.abs(menu.rates[best] - menu.mbps) ? i : best, 0)
@@ -383,6 +393,7 @@ FocusScope {
     Component {
         id: sound
         Leaf {
+            room: body.room
             Slide { height: 66; landing: true; soft: "#dedede"; width: parent.width; title: "Volume"; said: Name.percent(menu.s.volume); label: title + ", " + said; from: 0; to: 100; step: 5; value: menu.s.volume; onMoved: v => menu.s.volume = v }
             Line { title: "Mute"; toggles: true; on: App.player.muted; onClicked: App.player.muted = !App.player.muted }
             Line { title: "Mute in the Background"; toggles: true; on: menu.s.muteAway; onClicked: menu.s.muteAway = !menu.s.muteAway }
@@ -391,6 +402,7 @@ FocusScope {
     Component {
         id: numbers
         Leaf {
+            room: body.room
             Line { landing: true; title: "Show"; value: Name.stats[menu.s.stats] ?? "Off"; picks: true; onClicked: menu.choose(title, Name.options(Name.stats), () => menu.s.stats, v => menu.s.stats = v) }
             Line { title: "Position"; enabled: menu.s.stats !== "off"; value: Name.corners[menu.s.statsCorner] ?? "Top right"; picks: true; onClicked: menu.choose(title, Name.options(Name.corners), () => menu.s.statsCorner, v => menu.s.statsCorner = v) }
         }
@@ -398,6 +410,7 @@ FocusScope {
     Component {
         id: controls
         Leaf {
+            room: body.room
             id: feel
             readonly property var speeds: [0.35, 0.5, 0.7, 1, 1.3, 1.6, 2]
             Line { landing: true; title: "Send System Keys"; toggles: true; on: menu.s.keyboardGrab; onClicked: menu.s.keyboardGrab = !menu.s.keyboardGrab }
@@ -422,12 +435,10 @@ FocusScope {
         }
     }
 
-    Loader {
-        id: choice
-        property var ask: null
+    Item {
+        id: lists
         anchors.fill: parent
-        active: false
-        sourceComponent: Pick { page: menu.source; edge: menu.edge; row: choice.ask.row; options: choice.ask.options; read: choice.ask.read; write: choice.ask.write; onClosed: choice.active = false }
+        Picks { id: choice; several: false; host: lists; page: menu.source; edge: menu.edge }
     }
     Loader { id: typing; anchors.fill: parent; active: false; sourceComponent: StreamTyping { behind: menu.behind; onClosed: typing.active = false } }
     Loader {

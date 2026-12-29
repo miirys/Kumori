@@ -88,7 +88,8 @@ Item {
             browse.putOff = 0;
             while (browse.ahead < pages.count - 1) {
                 browse.ahead++;
-                if (pages.itemAt(browse.ahead).status !== Loader.Ready) return;
+                const next = pages.itemAt(browse.ahead);
+                if (!next || next.status !== Loader.Ready) return; // there may be no place for it yet
             }
         }
     }
@@ -105,8 +106,10 @@ Item {
         }
         Nav.held = source;
         Nav.backdrop = g;
-        const at = source && source.indexOf("hero|") !== 0 ? Nav.tile(source) : null;
-        picture.tile = at || Qt.rect(0, 0, 0, 0);
+        const from = source && source.indexOf("hero|") !== 0 ? Nav.tiles[source] ?? null : null;
+        picture.card = from;
+        picture.lent = from ? from.lend() : null;
+        picture.tile = from ? from.drawn() : Qt.rect(0, 0, 0, 0);
         game = g;
         gamePage.asynchronous = false; // one still being made ahead is finished at once
         gamePage.active = true;
@@ -132,6 +135,11 @@ Item {
             gamePage.active = true;
         }
     }
+
+    // Rows out of sight are let go of as well, once the game's own page stands still over them. They
+    // are made again a little at a time when the game is over.
+    Timer { interval: 2000; running: App.player.active; onTriggered: Nav.resting = true }
+    Connections { target: App.player; function onPhaseChanged() { if (!App.player.active) Nav.resting = false; } }
 
     Item {
         id: under
@@ -183,13 +191,13 @@ Item {
                     property bool seen: index === browse.tab
                     readonly property bool now: index === browse.tab
                     onNowChanged: if (now) seen = true
-                    readonly property Carry carry: Carry { parent: place }
+                    readonly property Carry carry: Carry { parent: place; soft: place.modelData === "SettingsPage" ? 11 : 0 } // artwork stays sharp
                     Component.onCompleted: carry.put(0, 0, now ? 0 : 1)
                     enabled: now
                     layer.enabled: (carry.moving || carry.here < 0.99) && visible // also while it waits, drawn back
                     layer.live: now
                     layer.smooth: true
-                    layer.mipmap: App.rich && !App.reduced
+                    layer.mipmap: App.rich && !App.reduced && carry.soft > 0
                     layer.effect: Turn { carry: place.carry }
                     layer.textureSize: Theme.pixels(width, height)
                     anchors.fill: parent

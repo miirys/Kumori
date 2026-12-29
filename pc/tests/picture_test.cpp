@@ -8,7 +8,9 @@
 #include "ui/GameMotion.h"
 #include "ui/HdrLayer.h"
 #include "ui/HdrWindow.h"
+#include "ui/InStep.h"
 #include "ui/StreamPicture.h"
+#include "ui/Rows.h"
 
 #include <QGuiApplication>
 #include <QDir>
@@ -39,6 +41,7 @@ extern "C" {
 #ifdef Q_OS_WIN
 #include <QSGRendererInterface>
 #include <d3d11.h>
+#include <timeapi.h>
 #include <wrl/client.h>
 #endif
 
@@ -221,6 +224,43 @@ class PictureTest : public QObject {
     }
 
 private slots:
+    // A copy under glass shows a change in the frame it is made in, and asks for no other one.
+    void aCopyIsInStep()
+    {
+        qmlRegisterType<InStep>("KumoriTest", 1, 0, "InStep");
+        QQmlEngine engine;
+        QQmlComponent c(&engine);
+        c.setData("import QtQuick; import KumoriTest\n"
+                  "Item { width: 200; height: 100; property alias ink: under.color; property alias still: still.of\n"
+                  "  Rectangle { id: under; width: 100; height: 100; color: 'red' }\n"
+                  "  ShaderEffectSource { id: copy; sourceItem: under; visible: false; property InStep step: InStep { id: still } }\n"
+                  "  ShaderEffect { x: 100; width: 100; height: 100; property var source: copy } }", {});
+        std::unique_ptr<QQuickItem> item(qobject_cast<QQuickItem*>(c.create()));
+        QVERIFY2(item, qPrintable(c.errorString()));
+        QQuickWindow w;
+        w.resize(200, 100);
+        item->setParentItem(w.contentItem());
+        QQuickItem* copy = item->childItems().at(1);
+        QVERIFY(copy->inherits("QQuickShaderEffectSource"));
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QSignalSpy drawn(&w, &QQuickWindow::frameSwapped);
+        const auto change = [&](const QColor& to) {
+            QTest::qWait(200);
+            drawn.clear();
+            item->setProperty("ink", to);
+            QTest::qWait(300);
+            return int(drawn.count());
+        };
+        QVERIFY(change(Qt::green) >= 2); // what Qt does by itself; without it none of this is needed
+        item->setProperty("still", QVariant::fromValue(copy));
+        change(Qt::blue);
+        QCOMPARE(change(Qt::yellow), 1);
+        const QImage seen = w.grabWindow();
+        QCOMPARE(seen.pixelColor(150, 50), QColor(Qt::yellow));
+        item->setParentItem(nullptr);
+    }
+
     void scrollAtDifferentRefreshRates()
     {
         GameMotion slow, fast;
@@ -233,6 +273,94 @@ private slots:
         const auto lower = [](const GameMotion& page) { return page.links().at(GameMotion::Lower).value<ChainLink*>()->dy; };
         QVERIFY(lower(fast) < 500);
         QCOMPARE(lower(slow), lower(fast));
+    }
+
+    // The highlight's row is the nearest that may be chosen, by the rule written out here a second time,
+    // in any list: rows inside others, folded, hidden, out of use, or in a list with a highlight of its own.
+    void theNearestRow()
+    {
+        qmlRegisterType<Rows>("KumoriTest", 1, 0, "Rows");
+        QQmlEngine engine;
+        QQmlComponent c(&engine);
+        c.setData(R"(import QtQuick; import KumoriTest
+Item { id: list; width: 300; height: 600
+    property alias watched: rows.watched
+    property int moves: 0
+    property int seed: 1
+    function any(n) { seed = seed * 48271 % 2147483647; return seed % n; }
+    Rows { id: rows; of: list; onMoved: ++list.moves }
+    Component { id: row; Item { property bool glides: true } }
+    Component { id: plain; Item { property bool marks: false } }
+    function fill(into, deep) {
+        for (let i = 2 + any(4); i > 0; --i) {
+            const p = { x: any(40), y: any(500), width: any(200), height: any(90), visible: any(8) > 0, enabled: any(8) > 0, clip: any(3) === 0 };
+            const o = deep && any(2) ? plain.createObject(into, p) : row.createObject(into, p);
+            if (o.marks === false) { o.marks = any(6) === 0; fill(o, deep - 1); }
+            else o.glides = any(6) > 0;
+        }
+    }
+    function clear() { for (const c of Array.from(children)) { c.parent = null; c.destroy(); } }
+    function gather(item, x, y, end, out) {
+        for (const c of item.children) {
+            if (c.glides === false || !c.visible || !c.enabled || c.marks === true) continue;
+            const top = y + c.y, bottom = Math.min(end, top + c.height);
+            if (c.glides === undefined) gather(c, x + c.x, top, c.clip ? bottom : end, out);
+            else if (c.width > 0 && bottom > top) out.push({ row: c, x: x + c.x, y: top, right: x + c.x + c.width, bottom: bottom });
+        }
+        return out;
+    }
+    property Item now: null
+    function same(times) {
+        const places = gather(list, 0, 0, Infinity, []);
+        for (; times > 0; --times) {
+            const x = any(300), y = any(700) - 50, alone = any(5) === 0;
+            let best = null, least = Infinity, above = false, below = false;
+            for (const r of places) {
+                above = above || r.y <= y;
+                below = below || r.bottom > y;
+                if (alone && r.row !== now) continue;
+                const off = Math.max(0, r.y - y, y - r.bottom + 1) + Math.max(0, r.x - x, x - r.right + 1);
+                const far = off <= 0 ? -1 : r.row === now ? Math.max(0, off - 8) : off;
+                if (far < least) { least = far; best = r.row; }
+            }
+            if (rows.nearest(x, y, now, alone) !== best || rows.off !== least || rows.between !== (above && below)) return false;
+            if (!alone) now = best;
+        }
+        return true;
+    }
+    function push() { for (const c of children) c.y += 1; }
+})", {});
+        std::unique_ptr<QQuickItem> list(qobject_cast<QQuickItem*>(c.create()));
+        QVERIFY2(list, qPrintable(c.errorString()));
+        QQuickWindow w;
+        w.resize(300, 600);
+        list->setParentItem(w.contentItem());
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        list->setProperty("watched", true);
+        QVariant same;
+        for (int i = 0; i < 200; ++i) {
+            QMetaObject::invokeMethod(list.get(), "fill", Q_ARG(QVariant, QVariant::fromValue(list.get())), Q_ARG(QVariant, 3));
+            QMetaObject::invokeMethod(list.get(), "same", Q_RETURN_ARG(QVariant, same), Q_ARG(QVariant, 50));
+            QVERIFY2(same.toBool(), qPrintable(QString::number(i)));
+            QMetaObject::invokeMethod(list.get(), "clear");
+        }
+        // It is told of rows that moved, once however many they were, and not of a frame in which none did.
+        list->setProperty("seed", 5);
+        QMetaObject::invokeMethod(list.get(), "fill", Q_ARG(QVariant, QVariant::fromValue(list.get())), Q_ARG(QVariant, 3));
+        w.update();
+        QTest::qWait(100);
+        const int before = list->property("moves").toInt();
+        w.update();
+        QTest::qWait(100);
+        QCOMPARE(list->property("moves").toInt(), before);
+        QMetaObject::invokeMethod(list.get(), "push");
+        w.update();
+        QTest::qWait(100);
+        QCOMPARE(list->property("moves").toInt(), before + 1);
+        list->setProperty("watched", false);
+        QCOMPARE(list->property("moves").toInt(), before + 2);
+        list->setParentItem(nullptr);
     }
 
     void initTestCase()
@@ -364,6 +492,139 @@ private slots:
         offer(3);
         QVERIFY(feed.take(more, now += 4ms) && !more);
         QCOMPARE(feed.dropped(), 2);
+    }
+
+    // A frame of the interface goes out with the next picture where the two rates match, and at once
+    // where they do not, where that picture is late, or where one lies there already.
+    void aFrameWaitsForItsPicture()
+    {
+        using namespace std::chrono_literals;
+        using Clock = PictureFeed::Clock;
+        bool more = false;
+        const auto waits = [&](double fps, double hz, Clock::duration ago, bool lies = false, bool away = false) {
+            PictureFeed feed;
+            feed.setPace(fps, hz);
+            const auto step = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / fps));
+            const auto now = Clock::now();
+            for (int i = 3; i >= 0; --i) {
+                feed.offer(picture(AV_PIX_FMT_NV12), {}, now - ago - i * step);
+                feed.take(more, now - ago);
+                feed.shown();
+            }
+            if (lies) feed.offer(picture(AV_PIX_FMT_NV12), {}, now);
+            if (away) feed.setAway(true, now);
+            std::thread decoder([&] {
+                std::this_thread::sleep_for(20ms);
+                feed.offer(picture(AV_PIX_FMT_NV12));
+            });
+            const auto from = Clock::now();
+            feed.await(from);
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+            const bool there = bool(feed.take(more));
+            decoder.join();
+            return std::pair(ms, there);
+        };
+        auto [ms, there] = waits(25, 25, 0ms);
+        QVERIFY2(ms > 10 && ms < 45 && there, qPrintable(QStringLiteral("%1 ms").arg(ms)));
+        QVERIFY(waits(25, 60, 0ms).first < 10);              // the display has room for both
+        QVERIFY(waits(50, 25, 0ms).first < 10);              // one always lies there soon
+        QVERIFY(waits(25, 25, 70ms).first < 10);             // the picture is late, so nothing says when it comes
+        QVERIFY(waits(25, 25, 0ms, true).first < 10);
+        QVERIFY(waits(25, 25, 0ms, false, true).first < 10); // the player is in another window
+        PictureFeed fresh;
+        fresh.setPace(25, 25);
+        const auto from = Clock::now();
+        fresh.await(from);
+        QVERIFY(Clock::now() - from < 10ms);
+    }
+
+    // Pictures that each wait for the one before are a delay that stays. One is left out, once.
+    void aDelayThatStays()
+    {
+        using namespace std::chrono_literals;
+        PictureFeed feed;
+        feed.setPace(120, 120);
+        const double refresh = 1000 / 120.0;
+        const auto step = std::chrono::duration_cast<PictureFeed::Clock::duration>(std::chrono::duration<double, std::milli>(refresh));
+        auto now = PictureFeed::Clock::time_point(1h);
+        bool more = false;
+        // So many pictures, each handed over `waited` after it came. How many the window was given.
+        const auto play = [&](int n, double waited, bool other = false) {
+            int given = 0;
+            for (int i = 0; i < n; ++i) {
+                feed.offer(picture(AV_PIX_FMT_NV12), {}, now);
+                const bool there = bool(feed.take(more, now));
+                given += there;
+                if (other && i % 20 == 0) feed.handedOver(false, 0, now);
+                if (there) feed.handedOver(true, waited, now + std::chrono::duration_cast<PictureFeed::Clock::duration>(std::chrono::duration<double, std::milli>(waited)));
+                now += step;
+            }
+            return given;
+        };
+        QCOMPARE(play(400, 0.4), 400);        // on the beat
+        QCOMPARE(play(100, 6), 100);          // a burst is over sooner
+        QCOMPARE(play(400, 0.4), 400);
+        QCOMPARE(play(400, 2.5), 400);        // no room to be had: they would be late again at once
+        QCOMPARE(play(400, 6, true), 400);    // frames of the interface in between are the reason
+        QCOMPARE(play(130, 6), 129);          // a second of it
+        QCOMPARE(feed.dropped(), 1);
+        QCOMPARE(std::round(feed.stoodMs()), 6.0);
+        QCOMPARE(play(400, 0.4), 400);
+        QCOMPARE(play(130, 6), 129);          // back so soon
+        QCOMPARE(play(30, 0.4), 30);
+        QCOMPARE(play(200, 6), 200);          // so the next one has to wait longer
+        QCOMPARE(play(100, 6), 99);
+        // Where leaving one out does not help, it is not tried for ever.
+        const int given = play(12000, 6);
+        QVERIFY2(given >= 11997, qPrintable(QString::number(given)));
+    }
+
+    // On a display slower than the stream the picture is looked for as late as the drawing allows.
+    void looksLate()
+    {
+        const double refresh = 1000 / 60.0, room = spareMs(refresh);
+        LateLook look;
+        int missed = 0;
+        const auto play = [&](int n, double drawing) {
+            for (int i = 0; i < n; ++i) {
+                const double left = refresh - look.at() - drawing;
+                missed += left < 0;
+                look.handed(std::max(0.0, left), refresh);
+            }
+            return refresh - look.at() - drawing; // what a frame still waits
+        };
+        QVERIFY(std::abs(play(300, 1) - room) < 0.2);
+        QVERIFY(std::abs(play(300, 3) - room) < 0.2);  // two more milliseconds fit into the room
+        QCOMPARE(missed, 0);
+        look.handed(1, refresh);                       // a close one
+        QVERIFY(refresh - look.at() - 3 > room * 1.9);
+        play(12, 3);
+        QVERIFY(refresh - look.at() - 3 > room * 1.9); // it does not try again right away
+        play(600, 3);
+        QVERIFY(std::abs(refresh - look.at() - 3 - room) < 0.4);
+        play(20, 20);                                  // too much for this computer: as before
+        QCOMPARE(look.at(), 0.0);
+        look.handed(100, refresh);                     // nobody sees the window
+        QCOMPARE(look.at(), 0.0);
+        play(300, 1);
+        QVERIFY(look.at() > 0);
+        for (int i = 0; i < 4; ++i) look.handed(0, refresh); // the game got slower than the display
+        QCOMPARE(look.at(), 0.0);
+
+        PictureFeed feed;
+        feed.setPace(120, 60);
+        bool more = false;
+        auto now = PictureFeed::Clock::now();
+        for (int i = 0; i < 100; ++i) {
+            feed.offer(picture(AV_PIX_FMT_NV12), {}, now);
+            QVERIFY(feed.take(more, now));
+            QVERIFY(!feed.handedOver(true, 12, now)); // nothing is left out for it
+        }
+        feed.handedOver(true, 12, now = PictureFeed::Clock::now());
+        feed.await(now);
+        QVERIFY(PictureFeed::Clock::now() - now > std::chrono::milliseconds(4));
+        feed.await(now);
+        QVERIFY(PictureFeed::Clock::now() - now < std::chrono::milliseconds(16));
     }
 
     // A stream that is over leaves its last picture until it has been out of sight.
@@ -1023,6 +1284,7 @@ int main(int argc, char** argv)
 {
 #ifdef Q_OS_WIN
     qputenv("QT_D3D_NO_VBLANK_THREAD", "1"); // as the app does
+    timeBeginPeriod(1); // as Awake does for a stream, or every wait here is cut into slices of 15 ms
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
 #else
     qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");

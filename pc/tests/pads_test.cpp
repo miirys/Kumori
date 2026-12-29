@@ -1,4 +1,5 @@
 // Controllers from SDL to the rig, with a virtual one in place of a real one.
+#include "pads/PadSender.h"
 #include "pads/Pads.h"
 
 #include <QSignalSpy>
@@ -319,6 +320,53 @@ private slots:
         QTRY_VERIFY(m_rig->bitmap() == 0x0101);
         QTRY_COMPARE(says.size(), 2);
         m_pads->stop();
+    }
+
+    // On the native route the sticks never wait for a lost packet, and a press never overtakes another.
+    void lanes()
+    {
+        struct Native final : InputLink {
+            Route route() const override { return Route::Nvst; }
+            int protocolVersion() const override { return 3; }
+            std::uint64_t clockMicros() const override { return now; }
+            bool send(Lane, std::span<const std::uint8_t>) override { return false; }
+            bool sendCommand(Lane lane, std::uint16_t, std::span<const std::uint8_t> p) override
+            {
+                said.push_back(lane);
+                if (lane != Lane::Ordered) numbers.push_back(p[11] << 8 | p[12]);
+                return true;
+            }
+            void onCursor(CursorHandler) override {}
+            std::vector<Lane> said;
+            std::vector<int> numbers;
+            std::uint64_t now = 1;
+        };
+        using Lane = InputLink::Lane;
+        const auto link = std::make_shared<Native>();
+        PadSender sender;
+        sender.setLink(link);
+        const auto lane = [&](int slot, const PadState& s) {
+            link->said.clear();
+            sender.state(slot, 0b11, s);
+            return link->said.back();
+        };
+        const auto later = [&](int ms) { link->now += std::uint64_t(ms) * 1000; };
+        QCOMPARE(lane(0, {}), Lane::Unordered);
+        QCOMPARE(link->said.front(), Lane::Ordered); // the pads are announced first
+        QCOMPARE(lane(0, {.lx = 9000}), Lane::Unordered);
+        QCOMPARE(lane(0, {.buttons = pad::A, .lx = 9000}), Lane::Steps);
+        QCOMPARE(lane(1, {.lx = 9000}), Lane::Unordered); // each pad for itself
+        later(60);
+        QCOMPARE(lane(0, {.lx = 9000}), Lane::Steps);
+        later(60);
+        QCOMPARE(lane(0, {.lx = 20000}), Lane::Steps); // must not get there before the tap
+        later(100);
+        QCOMPARE(lane(0, {.lx = 21000}), Lane::Unordered);
+        QCOMPARE(lane(0, {.rt = 20, .lx = 21000}), Lane::Unordered);
+        QCOMPARE(lane(0, {.rt = 255, .lx = 21000}), Lane::Steps);
+        later(200);
+        QCOMPARE(lane(0, {.rt = 200, .lx = 21000}), Lane::Unordered); // held
+        QCOMPARE(link->numbers, (std::vector{1, 2, 3, 1, 4, 5, 6, 7, 8, 9}));
     }
 
     void cleanupTestCase()

@@ -11,8 +11,11 @@
 
 #include <QAbstractListModel>
 #include <QFuture>
+#include <QPromise>
 #include <QSet>
 #include <QTimer>
+
+#include <memory>
 
 namespace kumori {
 
@@ -136,10 +139,11 @@ class AppModel : public QObject {
     Q_PROPERTY(QVariantList regions READ regions NOTIFY regionsChanged)
     Q_PROPERTY(QStringList running READ running NOTIFY sessionsChanged)
     Q_PROPERTY(QVariantList playedGames READ playedGames NOTIFY historyChanged)
-    Q_PROPERTY(QVariantList playedDays READ playedDays NOTIFY historyChanged)
+    Q_PROPERTY(QVariantList playedWeeks READ playedWeeks NOTIFY historyChanged)
     Q_PROPERTY(bool historyChecked READ historyChecked NOTIFY historyChanged)
     Q_PROPERTY(int favoriteRevision READ favoriteRevision NOTIFY favoritesChanged) // goes up when a game is marked or not
-    // The account's own list of sessions: "none" without the helper that reads it, "sign-in", "reading", "ok",
+    // The account's own list of sessions: "none" where there can be none, "missing"
+    // without the helper that reads it, "sign-in", "reading", "ok",
     // "error", or "expired" when it was read before and needs that sign-in again.
     Q_PROPERTY(QString accountHistory MEMBER m_accountHistory NOTIFY accountHistoryChanged)
 
@@ -165,6 +169,7 @@ public:
     bool unlimited() const { return m_membership && m_membership->unlimited; }
     const std::optional<Membership>& membership() const { return m_membership; }
     plan::State plan() const { return m_plan; }
+    void setPlaying(bool on) { m_playing = on; }
     // Seconds of play left, counted down from `live` while a stream plays. Nothing when unknown.
     std::optional<double> secondsLeft(const QDateTime& live = {}) const;
 
@@ -191,7 +196,7 @@ public:
     QVariantList regions() const;
     QStringList running() const;
     QVariantList playedGames() const;
-    QVariantList playedDays() const;
+    QVariantList playedWeeks() const;
     bool historyChecked() const { return m_historyChecked; }
 
     Q_INVOKABLE void start();
@@ -220,6 +225,7 @@ public:
     Q_INVOKABLE void readAccountHistory();
     // The same, with NVIDIA's sign-in shown on the display named here.
     Q_INVOKABLE void signInToAccount(const QString& display);
+    Q_INVOKABLE QString accountDisplay() const; // a new name for the screen its page is shown on
     Q_INVOKABLE void endAccountSignIn();
     Q_INVOKABLE QString bestStream() const;
 
@@ -271,10 +277,12 @@ private:
     QCoro::Task<void> startUp();
     QCoro::Task<void> signIn(int run);
     QCoro::Task<Tokens> renewal(Tokens t, int epoch);
+    QCoro::Task<void> freshClientToken(std::shared_ptr<QPromise<void>> done);
     QCoro::Task<void> reload(int epoch);
     QCoro::Task<void> readPlan(QString token, int epoch);
     void setPlan(plan::State state, const std::optional<Membership>& m, bool failed = false);
-    QCoro::Task<void> loadAll(QString token, int epoch);
+    // `asked` is what loadAll begins with, where that is on its way already.
+    QCoro::Task<void> loadAll(QString token, int epoch, std::optional<QCoro::Task<nvidia::ServerInfo>> asked = {});
     void searchAgain(std::chrono::milliseconds pause);
     QCoro::Task<void> searchNow(QString text, int run, std::chrono::milliseconds pause);
     QCoro::Task<void> moreNow(int run);
@@ -314,6 +322,7 @@ private:
 
     Tokens m_tokens;
     std::optional<QFuture<Tokens>> m_renewing;
+    QFuture<void> m_freshening;
     // Goes up at every sign-out. Work that began before then lets go of its answer.
     int m_epoch = 0;
 
@@ -345,10 +354,14 @@ private:
     void findHelper();
     QCoro::Task<void> findPlayed();
     void askHelper(const QString& display);
+    bool canReadAccount() const;
+    void renewAccount();
     void heardFromHelper(const J& answer, bool quietly);
     int m_accountCall = 0;
-    QString m_accountHistory = QStringLiteral("none");
+    QString m_accountHistory = QStringLiteral("none"), m_accountBefore; // what it was before the sign-in was opened
     QDateTime m_accountHistoryAt;
+    QTimer m_renews;
+    bool m_playing = false;
     // Games that were played but are not in the library, by simplified title. One that GeForce NOW
     // no longer has stays invalid and is not asked for again.
     QHash<QString, Game> m_elsewhere;

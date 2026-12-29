@@ -14,6 +14,9 @@ Column {
     property int awaited: 0
     Timer { interval: 4; repeat: true; running: rows.awaited > 0; onTriggered: App.make(2) }
 
+    readonly property bool jumps: page && Math.abs(page.to - page.at) > 2 * Theme.h
+    readonly property real goal: jumps ? page.to - page.topSpace - y : 0
+
     // Of all it is asked for at once, Qt makes the last first, and the row about to come into sight would
     // wait for those far away. So they are asked for one at a time, the nearest first.
     property Item making: null
@@ -38,11 +41,12 @@ Column {
             width: rows.width
             height: rows.rowHeight
             at: rows.page ? rows.page.shelfAt - rows.y : 0
+            goal: rows.jumps ? rows.goal : at
             placed: index === 0 || y > 0
             moving: rows.page && rows.page.moving
             onAwaitedChanged: rows.awaited += awaited ? 1 : -1
             property bool due: false
-            readonly property real away: Math.max(0, onPage, -onPage - height)
+            readonly property real away: bound > 0 ? -1 : Math.max(0, onPage, -onPage - height)
             onSeenChanged: if (seen) due = true
             onWarmChanged: { if (warm) Qt.callLater(rows.next); else { due = false; rows.made(slot); } }
             onItemChanged: if (item) rows.made(slot)
@@ -58,6 +62,7 @@ Column {
                     most: rows.columns
                     place: rows.place
                     page: rows.page
+                    bound: slot.bound
                 }
             }
         }

@@ -1,5 +1,6 @@
 #include "core/Settings.h"
 
+#include <QCoreApplication>
 #include <QUuid>
 
 #include <algorithm>
@@ -12,14 +13,37 @@ Settings::Settings(QObject* parent) : QObject(parent), m_store(QSettings::IniFor
 {
     connect(this, &Settings::modeChanged, this, &Settings::changed);
     connect(this, &Settings::changed, this, &Settings::streamModeChanged);
+    m_later.setSingleShot(true);
+    m_later.setInterval(1200);
+    connect(&m_later, &QTimer::timeout, this, &Settings::write);
+    if (auto* app = QCoreApplication::instance()) connect(app, &QCoreApplication::aboutToQuit, this, &Settings::write);
 }
 
 void Settings::set(const char* key, const QVariant& v, bool mode)
 {
-    if (m_store.value(QLatin1String(key)) == v) return;
-    m_store.setValue(QLatin1String(key), v);
+    if (value(key) == v) return;
+    later(QLatin1String(key), v);
     if (mode) emit modeChanged();
     else emit changed();
+}
+
+void Settings::later(const QString& key, const QVariant& v)
+{
+    m_fresh.insert(key, v);
+    m_later.start();
+}
+
+void Settings::write()
+{
+    m_later.stop();
+    for (const auto& [key, v] : m_fresh.asKeyValueRange()) m_store.setValue(key, v);
+    m_fresh.clear();
+}
+
+QVariant Settings::look(const QString& key, const QVariant& fallback) const
+{
+    const auto it = m_fresh.constFind(key);
+    return it != m_fresh.cend() ? *it : m_store.value(key, fallback);
 }
 
 void Settings::cycleStats()
@@ -30,7 +54,7 @@ void Settings::cycleStats()
 
 const Variant* Settings::variantFor(const Game& g) const
 {
-    const QString picked = m_store.value(u"stores/"_s + g.id).toString();
+    const QString picked = look(u"stores/"_s + g.id).toString();
     if (const Variant* v = picked.isEmpty() ? nullptr : g.variant(picked)) return v;
     return g.launchVariant();
 }
@@ -80,7 +104,7 @@ void Settings::cycleStore(const Game& g)
     const Variant* now = variantFor(g);
     int i = 0;
     while (i < g.variants.size() && &g.variants[i] != now) ++i;
-    m_store.setValue(u"stores/"_s + g.id, g.variants[(i + 1) % g.variants.size()].id);
+    later(u"stores/"_s + g.id, g.variants[(i + 1) % g.variants.size()].id);
     ++m_storeRevision;
     emit changed();
 }
@@ -148,7 +172,7 @@ QString Settings::streamMode() const
 
 void Settings::useStream(const QString& name, const QVariantMap& values)
 {
-    if (streamMode().isEmpty()) keep("streamCustom", stream());
+    if (streamMode().isEmpty()) later(u"streamCustom"_s, stream());
     setBitrate(values[u"bitrate"_s].toInt());
     setCodec(values[u"codec"_s].toString());
     setUpscaling(values[u"upscaling"_s].toString());
@@ -157,8 +181,8 @@ void Settings::useStream(const QString& name, const QVariantMap& values)
     setReflex(values[u"reflex"_s].toBool());
     setLines(values[u"lines"_s].toInt());
     setFps(values[u"fps"_s].toInt());
-    keep("streamMode", name);
-    keep("streamModeValues", stream());
+    later(u"streamMode"_s, name);
+    later(u"streamModeValues"_s, stream());
     emit streamModeChanged();
 }
 
@@ -174,9 +198,9 @@ void Settings::saveProfile(const QString& text)
     if (name.isEmpty()) return;
     auto all = value("streamProfiles").toMap();
     all[name] = stream();
-    keep("streamProfiles", all);
-    keep("streamMode", u"saved/"_s + name);
-    keep("streamModeValues", stream());
+    later(u"streamProfiles"_s, all);
+    later(u"streamMode"_s, u"saved/"_s + name);
+    later(u"streamModeValues"_s, stream());
     emit streamModeChanged();
 }
 
@@ -185,8 +209,8 @@ void Settings::deleteProfile(const QString& name)
 {
     auto all = value("streamProfiles").toMap();
     all.remove(name);
-    keep("streamProfiles", all);
-    if (value("streamMode").toString() == u"saved/"_s + name) keep("streamMode", QString());
+    later(u"streamProfiles"_s, all);
+    if (value("streamMode").toString() == u"saved/"_s + name) later(u"streamMode"_s, QString());
     emit streamModeChanged();
 }
 

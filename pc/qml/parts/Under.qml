@@ -17,6 +17,7 @@ ShaderEffectSource {
         when: copy.strip && ((Nav.motion && Nav.motion.artVisible) || App.player.active)
         value: false
     }
+    readonly property InStep step: InStep { of: copy }
     smooth: true
     mipmap: true
     textureSize: Qt.size(Math.max(16, Math.ceil(seen.width * Theme.density * detail)), Math.max(16, Math.ceil(seen.height * Theme.density * detail)))

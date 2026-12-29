@@ -6,6 +6,9 @@
 //
 // Up to three pieces are one body of it: near each other they run together like drops. A `liquid`
 // body bends inwards, as a thick clear slab does, so its edge shows what lies under it turned round.
+//
+// All of it can drain into a point, and the second and third pieces on their own through a slit: only its
+// outline is drawn out, by asking of each place where it would have been, so it stays glass on the way.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -30,6 +33,11 @@ layout(std140, binding = 0) uniform buf {
     vec2 corners;   // the corners of the second and third
     vec2 melt;      // how far the second runs into the first, and the third into the second
     vec4 sheen;     // the light that runs round the first: how much, where, how fast, and how much of it is one alone
+    vec4 sinkAt;    // where all of it drains to, and the way from there to its middle
+    vec4 sink;      // how far that has got: how narrow it is, how much is gone, over what length, and the narrowest
+    vec4 slitAt;    // the same for the second and third
+    vec4 slit;
+    float aside;    // how far their middle lies to the side of the slit
 };
 layout(binding = 1) uniform sampler2D under;
 layout(binding = 2) uniform sampler2D over;
@@ -80,6 +88,26 @@ Piece joined(Piece a, Piece b, float k)
     return s;
 }
 
+// Where a place was before it was drawn towards `to.xy`, which lies `off` to the side of what drains.
+vec2 undrawn(vec2 p, vec4 to, vec4 by, float off)
+{
+    vec2 v = p - to.xy, side = vec2(-to.w, to.z);
+    float s = dot(v, to.zw), n = dot(v, side);
+    float full = mix(1.0, smoothstep(0.0, by.z, s), by.x); // 1 where it has its own width
+    float was = by.y + (s < 0.0 ? s * 0.5 : s);            // it runs faster where it is thin
+    return to.xy + to.zw * was + side * (off + (n - off * full) / mix(by.w, 1.0, full));
+}
+
+// An outline that was drawn out measures wrongly. How fast it changes here says by how much.
+Piece measured(Piece s, float fine)
+{
+    vec2 g = vec2(dFdx(s.d), dFdy(s.d));
+    float l = max(length(g), 1e-4);
+    s.d *= fine / l;
+    s.way = g / l;
+    return s;
+}
+
 vec2 place(vec2 at) { return part.xy + (at / size + 0.5) * part.zw; }
 
 // How much light the edge has here, in three colours: glass splits it a little. There are two of it,
@@ -104,11 +132,26 @@ vec3 glint(vec2 at, vec2 q, float r, float head, float run, float lone)
 void main()
 {
     vec2 at = (qt_TexCoord0 - 0.5) * size;
-    Piece s = piece(at + size * 0.5, shapeA, radius);
-    if (shapeB.z > 0.0) s = joined(s, piece(at + size * 0.5, shapeB, corners.x), melt.x);
-    if (shapeC.z > 0.0) s = joined(s, piece(at + size * 0.5, shapeC, corners.y), melt.y);
+    vec2 p = at + size * 0.5;
+    float fine = max(length(dFdx(at)), 1e-4); // one of the screen's, in points
+    bool sinks = sink.x > 0.0, slips = slit.x > 0.0;
+    if (sinks) p = undrawn(p, sinkAt, sink, 0.0);
+    Piece s = piece(p, shapeA, radius);
+    if (slips) {
+        // The first stays as it is, and they pass it by.
+        vec2 q = undrawn(p, slitAt, slit, aside);
+        Piece b = piece(q, shapeB, corners.x);
+        if (shapeC.z > 0.0) b = joined(b, piece(q, shapeC, corners.y), melt.y);
+        b = measured(b, fine);
+        if (sinks) s = measured(s, fine);
+        s = joined(s, b, 0.0);
+    } else {
+        if (shapeB.z > 0.0) s = joined(s, piece(p, shapeB, corners.x), melt.x);
+        if (shapeC.z > 0.0) s = joined(s, piece(p, shapeC, corners.y), melt.y);
+        if (sinks) s = measured(s, fine);
+    }
     float d = s.d;
-    float px = max(fwidth(d), 1e-4);
+    float px = sinks || slips ? 1.2 * fine : max(fwidth(d), 1e-4);
     float inside = clamp(0.5 - d / px, 0.0, 1.0);
     if (inside <= 0.0) { fragColor = vec4(0.0); return; }
     vec2 way = s.way;

@@ -13,7 +13,7 @@ FocusScope {
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
 
-    Swell { id: swell; onGone: sheet.closed() }
+    Swell { id: swell; waits: true; onGone: sheet.closed() }
     Behind { id: behind; page: Nav.page }
     Shield { onOutside: sheet.leave() }
     TapHandler { acceptedButtons: Qt.BackButton; onTapped: sheet.leave() }

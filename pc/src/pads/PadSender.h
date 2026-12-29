@@ -21,6 +21,7 @@ public:
 
 private:
     void announce(std::uint16_t bitmap, int first);
+    InputLink::Lane laneFor(int slot, const PadState& s, std::uint64_t now);
     void put(int slot, std::uint16_t bitmap, const PadState& s, bool ordered);
 
     std::shared_ptr<InputLink> m_link;
@@ -28,6 +29,11 @@ private:
     // Counts on for as long as the link lives: a pad that came back numbered from 1 again is
     // ignored as late.
     std::array<std::uint16_t, 4> m_sequence{};
+    struct Held {
+        std::uint32_t pressed = 0; // in the last report
+        std::uint64_t until = 0;   // when its last change is sure to have arrived
+    };
+    std::array<Held, 4> m_held{};
 };
 
 } // namespace kumori

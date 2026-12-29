@@ -20,7 +20,7 @@ FocusScope {
     Keys.onEscapePressed: leave()
     Keys.onBackPressed: leave()
 
-    Swell { id: swell; onGone: dialog.closed() }
+    Swell { id: swell; waits: true; onGone: dialog.closed() }
     Behind { id: own; page: dialog.behind === own ? Nav.page : null }
     Shield { onOutside: dialog.leave() }
     Rectangle { anchors.fill: parent; color: "black"; opacity: (dialog.behind.clear ? 0.42 : 0.6) * swell.shown }
