@@ -23,23 +23,14 @@ Item {
     // ---- Which row ----
     HoverHandler { id: over; parent: glide.parent; enabled: glide.seeks && glide.on; margin: 12; onPointChanged: if (glide.pointed) glide.seek() }
     readonly property bool pointed: over.hovered && App.mouse
-    readonly property var places: pointed && !held ? gather(parent, 0, 0, Infinity, []) : []
+    // Every row beside it, inside whatever, and where it is.
+    Rows { id: rows; of: glide.parent; watched: glide.pointed && !glide.held; onMoved: glide.seek() }
     readonly property Item focused: seeks && on && !App.mouse ? Window.activeFocusItem : null
-    onPlacesChanged: seek()
+    onPointedChanged: seek()
+    onHeldChanged: seek()
     onFocusedChanged: seek()
     onOnChanged: seek()
     onCarriedChanged: seek()
-    // Every row inside `item` and where it is. What a fold hides of them does not count.
-    function gather(item, x, y, end, out) {
-        for (const c of item.children) {
-            // Nothing else of what is no row is read here, or all this ran again each time a mark moved.
-            if (c.glides === false || !c.visible || !c.enabled || c.marks === true) continue; // one that scrolls has its own
-            const top = y + c.y, bottom = Math.min(end, top + c.height);
-            if (c.glides === undefined) gather(c, x + c.x, top, c.clip ? bottom : end, out);
-            else if (c.width > 0 && bottom > top) out.push({ row: c, x: x + c.x, y: top, right: x + c.x + c.width, bottom: bottom });
-        }
-        return out;
-    }
     function holds(item) {
         if (!item || item.glides !== true) return false;
         for (let i = item.parent; i && i.marks !== true; i = i.parent) if (i === parent) return true;
@@ -49,18 +40,9 @@ Item {
         if (!seeks) return;
         if (!App.mouse || !on || !pointed) { target = on && holds(focused) ? focused : null; return; }
         const x = Math.max(0, Math.min(parent.width - 1, over.point.position.x)), y = over.point.position.y;
-        let best = null, least = Infinity, above = false, below = false;
-        for (const r of places) {
-            above = above || r.y <= y;
-            below = below || r.bottom > y;
-            if (carried && r.row !== target) continue;
-            const off = Math.max(0, r.y - y, y - r.bottom + 1) + Math.max(0, r.x - x, x - r.right + 1);
-            // Halfway between two it does not waver, but a row the pointer is on has it at once.
-            const far = off <= 0 ? -1 : r.row === target ? Math.max(0, off - 8) : off;
-            if (far < least) { least = far; best = r.row; }
-        }
+        const best = rows.nearest(x, y, target, carried), least = rows.off;
         // It lets go where there is nothing to choose for a while, and soon past either end.
-        target = least <= (above && below ? 100 : past) ? best : null;
+        target = least <= (rows.between ? 100 : past) ? best : null;
         // The keys go on from where it lies.
         if (target && target.followsPointer && !target.activeFocus && (least < 0 || holds(Window.activeFocusItem))) target.forceActiveFocus(Qt.MouseFocusReason);
     }

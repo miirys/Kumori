@@ -10,6 +10,7 @@
 #include "ui/HdrWindow.h"
 #include "ui/InStep.h"
 #include "ui/StreamPicture.h"
+#include "ui/Rows.h"
 
 #include <QGuiApplication>
 #include <QDir>
@@ -271,6 +272,94 @@ private slots:
         const auto lower = [](const GameMotion& page) { return page.links().at(GameMotion::Lower).value<ChainLink*>()->dy; };
         QVERIFY(lower(fast) < 500);
         QCOMPARE(lower(slow), lower(fast));
+    }
+
+    // The highlight's row is the nearest that may be chosen, by the rule written out here a second time,
+    // in any list: rows inside others, folded, hidden, out of use, or in a list with a highlight of its own.
+    void theNearestRow()
+    {
+        qmlRegisterType<Rows>("KumoriTest", 1, 0, "Rows");
+        QQmlEngine engine;
+        QQmlComponent c(&engine);
+        c.setData(R"(import QtQuick; import KumoriTest
+Item { id: list; width: 300; height: 600
+    property alias watched: rows.watched
+    property int moves: 0
+    property int seed: 1
+    function any(n) { seed = seed * 48271 % 2147483647; return seed % n; }
+    Rows { id: rows; of: list; onMoved: ++list.moves }
+    Component { id: row; Item { property bool glides: true } }
+    Component { id: plain; Item { property bool marks: false } }
+    function fill(into, deep) {
+        for (let i = 2 + any(4); i > 0; --i) {
+            const p = { x: any(40), y: any(500), width: any(200), height: any(90), visible: any(8) > 0, enabled: any(8) > 0, clip: any(3) === 0 };
+            const o = deep && any(2) ? plain.createObject(into, p) : row.createObject(into, p);
+            if (o.marks === false) { o.marks = any(6) === 0; fill(o, deep - 1); }
+            else o.glides = any(6) > 0;
+        }
+    }
+    function clear() { for (const c of Array.from(children)) { c.parent = null; c.destroy(); } }
+    function gather(item, x, y, end, out) {
+        for (const c of item.children) {
+            if (c.glides === false || !c.visible || !c.enabled || c.marks === true) continue;
+            const top = y + c.y, bottom = Math.min(end, top + c.height);
+            if (c.glides === undefined) gather(c, x + c.x, top, c.clip ? bottom : end, out);
+            else if (c.width > 0 && bottom > top) out.push({ row: c, x: x + c.x, y: top, right: x + c.x + c.width, bottom: bottom });
+        }
+        return out;
+    }
+    property Item now: null
+    function same(times) {
+        const places = gather(list, 0, 0, Infinity, []);
+        for (; times > 0; --times) {
+            const x = any(300), y = any(700) - 50, alone = any(5) === 0;
+            let best = null, least = Infinity, above = false, below = false;
+            for (const r of places) {
+                above = above || r.y <= y;
+                below = below || r.bottom > y;
+                if (alone && r.row !== now) continue;
+                const off = Math.max(0, r.y - y, y - r.bottom + 1) + Math.max(0, r.x - x, x - r.right + 1);
+                const far = off <= 0 ? -1 : r.row === now ? Math.max(0, off - 8) : off;
+                if (far < least) { least = far; best = r.row; }
+            }
+            if (rows.nearest(x, y, now, alone) !== best || rows.off !== least || rows.between !== (above && below)) return false;
+            if (!alone) now = best;
+        }
+        return true;
+    }
+    function push() { for (const c of children) c.y += 1; }
+})", {});
+        std::unique_ptr<QQuickItem> list(qobject_cast<QQuickItem*>(c.create()));
+        QVERIFY2(list, qPrintable(c.errorString()));
+        QQuickWindow w;
+        w.resize(300, 600);
+        list->setParentItem(w.contentItem());
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        list->setProperty("watched", true);
+        QVariant same;
+        for (int i = 0; i < 200; ++i) {
+            QMetaObject::invokeMethod(list.get(), "fill", Q_ARG(QVariant, QVariant::fromValue(list.get())), Q_ARG(QVariant, 3));
+            QMetaObject::invokeMethod(list.get(), "same", Q_RETURN_ARG(QVariant, same), Q_ARG(QVariant, 50));
+            QVERIFY2(same.toBool(), qPrintable(QString::number(i)));
+            QMetaObject::invokeMethod(list.get(), "clear");
+        }
+        // It is told of rows that moved, once however many they were, and not of a frame in which none did.
+        list->setProperty("seed", 5);
+        QMetaObject::invokeMethod(list.get(), "fill", Q_ARG(QVariant, QVariant::fromValue(list.get())), Q_ARG(QVariant, 3));
+        w.update();
+        QTest::qWait(100);
+        const int before = list->property("moves").toInt();
+        w.update();
+        QTest::qWait(100);
+        QCOMPARE(list->property("moves").toInt(), before);
+        QMetaObject::invokeMethod(list.get(), "push");
+        w.update();
+        QTest::qWait(100);
+        QCOMPARE(list->property("moves").toInt(), before + 1);
+        list->setProperty("watched", false);
+        QCOMPARE(list->property("moves").toInt(), before + 2);
+        list->setParentItem(nullptr);
     }
 
     void initTestCase()
