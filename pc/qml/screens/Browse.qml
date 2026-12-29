@@ -88,7 +88,8 @@ Item {
             browse.putOff = 0;
             while (browse.ahead < pages.count - 1) {
                 browse.ahead++;
-                if (pages.itemAt(browse.ahead).status !== Loader.Ready) return;
+                const next = pages.itemAt(browse.ahead);
+                if (!next || next.status !== Loader.Ready) return; // there may be no place for it yet
             }
         }
     }
