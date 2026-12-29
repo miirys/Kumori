@@ -59,7 +59,8 @@ FocusScope {
             Grid {
                 anchors.horizontalCenter: parent.horizontalCenter
                 readonly property bool stacked: page.join || page.safe && page.held
-                columns: stacked ? 1 : 4
+                // As many as there are: it leaves a gap for a column with nothing in it, and is off centre then.
+                columns: stacked ? 1 : Math.max(1, (page.failed ? 1 : 0) + (page.safe ? 1 : 0) + (page.held ? 1 : 0) + 1)
                 spacing: stacked ? 16 : 20
                 Action { id: membership; under: behind.clear; over: behind.frost; visible: page.join; text: "Join GeForce NOW"; minimum: 520; onClicked: App.model.openMemberships() }
                 Action { id: again; under: behind.clear; over: behind.frost; visible: page.failed; text: page.elsewhere ? "Play Here" : "Try Again"; icon: page.elsewhere ? "play" : "arrow-clockwise"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retry() }
