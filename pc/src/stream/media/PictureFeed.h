@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Evenness.h"
+#include "StandingDelay.h"
 
 #include <QtGlobal>
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -61,6 +63,7 @@ public:
         std::scoped_lock hold(m_lock);
         m_deep = displayHz > streamFps * 0.97 ? 2 : 1;
         m_patience = int(displayHz / 3);
+        m_refreshMs = displayHz > 0 ? 1000 / displayHz : 0;
         m_came.setFps(streamFps);
         m_drawn.setFps(streamFps);
     }
@@ -85,14 +88,59 @@ public:
     void offer(FramePtr frame, Clock::time_point came = {}, Clock::time_point now = Clock::now())
     {
         std::scoped_lock hold(m_lock);
+        m_offeredAt = now;
+        if (std::exchange(m_leaveOut, false)) {
+            // This one, or the one that waits before it. What comes next then finds its way free.
+            ++m_dropped;
+            m_came.picture(now);
+            if (m_waiting.empty()) return;
+            m_waiting.pop_front();
+        }
         if (!m_lyingSince) m_lyingSince = now;
         m_waiting.push_back({std::move(frame), came, now});
+        m_arrived.notify_all();
         while (int(m_waiting.size()) > m_deep) {
             m_waiting.pop_front();
             ++m_passed;
         }
-        m_came.picture(Evenness::Clock::now());
+        m_came.picture(now);
         if (m_wake) m_wake();
+    }
+
+    // For a frame that is about to be drawn and has no picture yet, because the interface asked for it.
+    // Where pictures come as often as the display shows them, such a frame takes the place of the next
+    // picture, which then waits for a whole refresh, and so does every one after it. So it waits for
+    // that picture and they go out together. `now` is when the wait starts.
+    void await(Clock::time_point now = Clock::now())
+    {
+        std::unique_lock hold(m_lock);
+        const double usual = m_came.usualMs();
+        if (!m_waiting.empty() || m_away || !m_presented || m_deep < 2 || m_refreshMs <= 0 || usual <= 0 || usual > m_refreshMs * 1.1) return;
+        // One that is late by half its time is not waited for, and nor is any while none come.
+        const auto until = m_offeredAt + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(usual * 1.5));
+        if (now >= until) return;
+        m_arrived.wait_until(hold, until, [this, before = m_generation.load()] { return !m_waiting.empty() || m_generation != before; });
+    }
+
+    // The frame that was drawn has gone to the compositor. `waited` is how long it had to wait for the
+    // one before it to leave, where that can be told. Nothing is waited for in a frame without a picture.
+    // True when the next picture is left out to take a delay away that would stay.
+    bool handedOver(bool picture, double waited, Clock::time_point now = Clock::now())
+    {
+        std::scoped_lock hold(m_lock);
+        if (!picture || m_outSince == Clock::time_point{}) {
+            m_standing.interrupted();
+            return false;
+        }
+        const double age = std::chrono::duration<double, std::milli>(now - std::exchange(m_outSince, {})).count();
+        if (m_deep < 2) return false; // the display is slower than the stream, so one always waits
+        return m_leaveOut = m_standing.handed(waited, age, m_refreshMs, now);
+    }
+    // How long pictures had waited before one was left out.
+    double stoodMs() const
+    {
+        std::scoped_lock hold(m_lock);
+        return m_standing.before();
     }
 
     // The picture for this refresh. `more` says another is ready for the next.
@@ -130,6 +178,7 @@ public:
         else m_lyingSince.reset();
         // How long it lay through a hold says nothing about drawing. The rig hears of these waits,
         // the last one over and over while the window is away, and slows the game down for a long one.
+        m_outSince = next.offered;
         m_taken = held ? Waiting{} : Waiting{{}, next.came, next.offered};
         return std::move(next.frame);
     }
@@ -185,7 +234,11 @@ public:
         m_ageMs = -1;
         m_trace = {};
         m_taken = {};
+        m_outSince = m_offeredAt = {};
+        m_leaveOut = false;
+        m_standing = {};
         ++m_generation;
+        m_arrived.notify_all();
         if (m_wake) m_wake();
     }
 
@@ -232,6 +285,11 @@ private:
     Spread m_waits, m_ages;
     std::atomic<double> m_waitMs{0};
     int m_deep = 1, m_patience = 20, m_left = 0;
+    double m_refreshMs = 0;
+    std::condition_variable m_arrived;
+    Clock::time_point m_offeredAt{}, m_outSince{}; // the newest picture, and the one being drawn
+    StandingDelay m_standing;
+    bool m_leaveOut = false; // the next picture
     bool m_away = false, m_unseen = false; // `m_unseen` until the first picture after coming back
     Clock::time_point m_backAt{};
     int m_passed = 0; // pictures that gave way to newer ones since the last was taken

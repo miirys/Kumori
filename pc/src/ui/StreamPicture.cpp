@@ -7,6 +7,7 @@
 #include "ui/HdrWindow.h"
 #include "ui/SmallPictures.h"
 
+#include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QMatrix4x4>
 #ifndef Q_OS_WIN
@@ -600,10 +601,15 @@ public:
         setMaterial(&m_plain);
         // Once a frame, and before glass copies what is under it. Its copies draw this node as well.
         m_drawing = QObject::connect(window, &QQuickWindow::beforeRendering, window, [this] { fetch(); }, Qt::DirectConnection);
+        // On Wayland a drawn frame waits here until the one before it has left. Elsewhere this time
+        // holds other things as well and says nothing.
+        if (!QGuiApplication::platformName().startsWith(u"wayland")) return;
+        m_drawn = QObject::connect(window, &QQuickWindow::afterRendering, window, [this] { m_drawnAt = PictureFeed::Clock::now(); }, Qt::DirectConnection);
+        m_swapped = QObject::connect(window, &QQuickWindow::frameSwapped, window, [this] { handedOver(); }, Qt::DirectConnection);
     }
     ~PictureNode() override
     {
-        QObject::disconnect(m_drawing);
+        for (auto& c : {m_drawing, m_drawn, m_swapped}) QObject::disconnect(c);
         m_line->generation = -1;
         m_line->asked = false; // whatever was on its way to this node will not come
     }
@@ -678,6 +684,10 @@ private:
         const QSGNode* top = this;
         while (top->parent()) top = top->parent();
         if (top->type() != RootNodeType) return; // out of sight
+        if (m_generation == m_feed->generation()) {
+            m_line->asked = true; // the picture that is waited for is in this frame and needs no other
+            m_feed->await();
+        }
         m_line->asked = false;
         renew();
         // The window follows the picture that is in it.
@@ -692,11 +702,20 @@ private:
         if (m_generation != m_feed->generation()) return; // the item is about to replace this node
         bool more = false;
         FramePtr next = m_feed->take(more);
+        m_fresh = bool(next);
         if (next && !load(std::move(next)) && ++m_failures >= 3) {
             m_failures = 0;
             m_feed->refuse();
         }
         if (more && !m_line->asked.exchange(true)) m_window->update();
+    }
+
+    void handedOver()
+    {
+        const auto now = PictureFeed::Clock::now();
+        if (m_generation != m_feed->generation()) return;
+        if (m_feed->handedOver(std::exchange(m_fresh, false), std::chrono::duration<double, std::milli>(now - m_drawnAt).count(), now))
+            qCInfo(pictureLog).noquote() << QStringLiteral("each picture waited %1 ms for the one before it, so one was left out").arg(m_feed->stoodMs(), 0, 'f', 1);
     }
 
     void copy()
@@ -733,7 +752,9 @@ private:
     }
 
     QQuickWindow* m_window;
-    QMetaObject::Connection m_drawing;
+    QMetaObject::Connection m_drawing, m_drawn, m_swapped;
+    PictureFeed::Clock::time_point m_drawnAt{};
+    bool m_fresh = false; // there is a new picture in this frame
     std::shared_ptr<PictureFeed> m_feed;
     std::shared_ptr<PictureLine> m_line;
     Planes m_planes;

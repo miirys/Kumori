@@ -493,6 +493,99 @@ Item { id: list; width: 300; height: 600
         QCOMPARE(feed.dropped(), 2);
     }
 
+    // A frame of the interface goes out with the next picture where the two rates match, and at once
+    // where they do not, where that picture is late, or where one lies there already.
+    void aFrameWaitsForItsPicture()
+    {
+        using namespace std::chrono_literals;
+        using Clock = PictureFeed::Clock;
+        bool more = false;
+        const auto waits = [&](double fps, double hz, Clock::duration ago, bool lies = false, bool away = false) {
+            PictureFeed feed;
+            feed.setPace(fps, hz);
+            const auto step = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / fps));
+            const auto now = Clock::now();
+            for (int i = 3; i >= 0; --i) {
+                feed.offer(picture(AV_PIX_FMT_NV12), {}, now - ago - i * step);
+                feed.take(more, now - ago);
+                feed.shown();
+            }
+            if (lies) feed.offer(picture(AV_PIX_FMT_NV12), {}, now);
+            if (away) feed.setAway(true, now);
+            std::thread decoder([&] {
+                std::this_thread::sleep_for(20ms);
+                feed.offer(picture(AV_PIX_FMT_NV12));
+            });
+            const auto from = Clock::now();
+            feed.await(from);
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - from).count();
+            const bool there = bool(feed.take(more));
+            decoder.join();
+            return std::pair(ms, there);
+        };
+        auto [ms, there] = waits(25, 25, 0ms);
+        QVERIFY2(ms > 10 && ms < 45 && there, qPrintable(QStringLiteral("%1 ms").arg(ms)));
+        QVERIFY(waits(25, 60, 0ms).first < 10);              // the display has room for both
+        QVERIFY(waits(50, 25, 0ms).first < 10);              // one always lies there soon
+        QVERIFY(waits(25, 25, 70ms).first < 10);             // the picture is late, so nothing says when it comes
+        QVERIFY(waits(25, 25, 0ms, true).first < 10);
+        QVERIFY(waits(25, 25, 0ms, false, true).first < 10); // the player is in another window
+        PictureFeed fresh;
+        fresh.setPace(25, 25);
+        const auto from = Clock::now();
+        fresh.await(from);
+        QVERIFY(Clock::now() - from < 10ms);
+    }
+
+    // Pictures that each wait for the one before are a delay that stays. One is left out, once.
+    void aDelayThatStays()
+    {
+        using namespace std::chrono_literals;
+        PictureFeed feed;
+        feed.setPace(120, 120);
+        const double refresh = 1000 / 120.0;
+        const auto step = std::chrono::duration_cast<PictureFeed::Clock::duration>(std::chrono::duration<double, std::milli>(refresh));
+        auto now = PictureFeed::Clock::time_point(1h);
+        bool more = false;
+        // So many pictures, each handed over `waited` after it came. How many the window was given.
+        const auto play = [&](int n, double waited, bool other = false) {
+            int given = 0;
+            for (int i = 0; i < n; ++i) {
+                feed.offer(picture(AV_PIX_FMT_NV12), {}, now);
+                const bool there = bool(feed.take(more, now));
+                given += there;
+                if (other && i % 20 == 0) feed.handedOver(false, 0, now);
+                if (there) feed.handedOver(true, waited, now + std::chrono::duration_cast<PictureFeed::Clock::duration>(std::chrono::duration<double, std::milli>(waited)));
+                now += step;
+            }
+            return given;
+        };
+        QCOMPARE(play(400, 0.4), 400);        // on the beat
+        QCOMPARE(play(100, 6), 100);          // a burst is over sooner
+        QCOMPARE(play(400, 0.4), 400);
+        QCOMPARE(play(400, 1.5), 400);        // no room to be had: they would be late again at once
+        QCOMPARE(play(400, 6, true), 400);    // frames of the interface in between are the reason
+        QCOMPARE(play(130, 6), 129);          // a second of it
+        QCOMPARE(feed.dropped(), 1);
+        QCOMPARE(std::round(feed.stoodMs()), 6.0);
+        QCOMPARE(play(400, 0.4), 400);
+        QCOMPARE(play(130, 6), 129);          // back so soon
+        QCOMPARE(play(30, 0.4), 30);
+        QCOMPARE(play(200, 6), 200);          // so the next one has to wait longer
+        QCOMPARE(play(100, 6), 99);
+        // Where leaving one out does not help, it is not tried for ever.
+        const int given = play(12000, 6);
+        QVERIFY2(given >= 11997, qPrintable(QString::number(given)));
+        // A display slower than the stream has one waiting all the time.
+        PictureFeed slow;
+        slow.setPace(120, 60);
+        for (int i = 0; i < 300; ++i, now += 16ms) {
+            slow.offer(picture(AV_PIX_FMT_NV12), {}, now);
+            QVERIFY(slow.take(more, now));
+            QVERIFY(!slow.handedOver(true, 12, now + 12ms));
+        }
+    }
+
     // A stream that is over leaves its last picture until it has been out of sight.
     void lastPictureStays()
     {
