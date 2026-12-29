@@ -45,10 +45,13 @@ QtObject {
         else {
             left = Date.now();
             if (Nav.glint && Nav.glint.by === gleam) Nav.glint.until = left;
-            Qt.callLater(part); // by then it is known what has it next
+            Nav.parted(gleam);
         }
     }
-    Component.onDestruction: if (Nav.glint && Nav.glint.by === gleam) Nav.glint = null
+    Component.onDestruction: {
+        if (Nav.glint && Nav.glint.by === gleam) Nav.glint = null;
+        Nav.parting = Nav.parting.filter(g => g !== gleam);
+    }
 
     function start() {
         const rest = around(Qt.point(-1e5, -1e5)), corner = around(Qt.point(1e5, -1e5));
@@ -88,7 +91,7 @@ QtObject {
         lead.to = rest + (Math.round((on - rest) * 2) + way) / 2;
     }
     function part() {
-        if (!gleam || !gleam.around || lit || App.reduced || !piece) return; // its page may have gone meanwhile
+        if (lit || App.reduced || !piece) return;
         lead.to = follow.value - 0.05;
     }
     function put(at) { lead.snap(at); follow.snap(at); }

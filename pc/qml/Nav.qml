@@ -31,6 +31,11 @@ QtObject {
     property bool opening: false // the opening is over the page, which holds still until it has gone
 
     property var glint: null  // where the light on an edge is, or was last, for the next one to take it from there
+    // Lights just let go of. They go on a little once it is known what has the highlight next. One whose
+    // page is taken down before that is no longer in here, as it could not answer.
+    property var parting: []
+    function parted(gleam) { parting.push(gleam); Qt.callLater(part); }
+    function part() { const all = parting; parting = []; for (const gleam of all) gleam.part(); }
 
     property Item glide: null // the list whose highlight the pointer has, for the next one to take it over
 
@@ -41,6 +46,14 @@ QtObject {
 
     function push(layer) {
         if (scope === layer) return;
+        // One that was still leaving and is needed again comes on top of what opened after it.
+        const at = layers.findIndex(l => l.layer === layer);
+        if (at >= 0) {
+            const above = layers[at + 1];
+            above.below = layers[at].below;
+            above.back = layers[at].back;
+            layers.splice(at, 1);
+        }
         const w = layer.Window.window;
         layers.push({ layer: layer, back: w ? w.activeFocusItem : null, below: scope });
         scope = layer;

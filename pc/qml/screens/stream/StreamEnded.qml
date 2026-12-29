@@ -23,7 +23,11 @@ FocusScope {
         join = App.player.needsMembership;
         held = failed && !elsewhere && App.player.holdsSession;
     }
-    Component.onCompleted: {
+    property bool made: false
+    Component.onCompleted: { made = true; come(); }
+    // A new try can fail before the page has gone. The one for waiting had the keys by then, and is on its way out.
+    onEnabledChanged: if (enabled && made && parent) come();
+    function come() {
         read();
         Nav.push(page);
         swell.open = true;
