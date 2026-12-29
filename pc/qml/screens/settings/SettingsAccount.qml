@@ -54,7 +54,7 @@ PanePage {
         Entry {
             title: "Reload Library"
             icon: "arrow-clockwise"
-            value: page.reload === "running" ? "Reloading\u2026" : page.reload === "done" ? "Up to date" : page.reload === "failed" ? "Couldn't reload" : ""
+            value: page.reload === "running" ? "Reloading\u2026" : page.reload === "done" ? "Up to date" : page.reload === "failed" ? "Couldn\u2019t reload" : ""
             onClicked: { if (page.reload === "running") return; page.reload = "running"; App.model.load(); if (!App.model.loading) page.reload = "done"; }
         }
     }

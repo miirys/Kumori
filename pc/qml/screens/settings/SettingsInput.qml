@@ -10,6 +10,8 @@ PanePage {
         App.pads.watch(watching);
         if (!watching) App.pads.testing = false;
     }
+    // The account can go while it is open, and the pages with it.
+    Component.onDestruction: if (watching) { App.pads.watch(false); App.pads.testing = false; }
     Connections {
         target: App.pads
         function onLeaving(part) { page.leaving = part; }

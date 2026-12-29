@@ -44,7 +44,7 @@ FocusScope {
         scale: App.reduced ? 1 : 1.06 - 0.06 * viewer.shown
         // The card's picture is there at once, and the large one covers it.
         Art { anchors.centerIn: parent; width: Math.min(parent.width, parent.height * 16 / 9); height: width * 9 / 16; source: viewer.urls[viewer.index]; drawn: 1280 / Theme.density }
-        Art { anchors.centerIn: parent; width: Math.min(parent.width, parent.height * 16 / 9); height: width * 9 / 16; source: viewer.full(viewer.urls[viewer.index]) }
+        Art { anchors.centerIn: parent; width: Math.min(parent.width, parent.height * 16 / 9); height: width * 9 / 16; source: viewer.full(viewer.urls[viewer.index]); visible: !failed }
     }
     TapHandler { acceptedButtons: Qt.BackButton; onTapped: viewer.leave() }
 
