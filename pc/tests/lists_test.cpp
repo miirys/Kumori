@@ -287,6 +287,28 @@ private slots:
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(u"; "_s)));
     }
 
+    // Choosing a mode writes several settings, and none of the modes fits in between them. That is not shown.
+    void mode()
+    {
+        go(u"Settings"_s);
+        shell->settings()->saveProfile(u"AveryLongProfileNameForTheLiving"_s); // as long as they get
+        QQuickItem* b = named(u"Mode"_s);
+        QVERIFY(b);
+        QString was = b->property("value").toString();
+        for (const QString& next : {u"Balanced"_s, u"Cinematic"_s, u"AveryLongProfileNameForTheLiving"_s, u"Balanced"_s, u"Balanced"_s, u"Data Saver"_s}) {
+            press(middle(b));
+            QTest::qWait(900);
+            QQuickItem* c = choice(next);
+            QVERIFY2(c, qPrintable(next));
+            press(middle(c));
+            QCOMPARE(b->property("before").toString(), was == next ? QString() : was);
+            QCOMPARE(b->property("value").toString(), next);
+            QTRY_VERIFY(choices().isEmpty());
+            QTest::qWait(100);
+            was = next;
+        }
+    }
+
     void keys_data()
     {
         QTest::addColumn<int>("list");

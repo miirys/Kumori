@@ -20,6 +20,7 @@ Press {
     property bool danger: false
     readonly property color ink: danger ? Theme.mix(Theme.primary, Theme.danger, near.value) : Theme.primary
     property color soft: Theme.tertiary // its value; lighter on glass, which may lie over anything
+    property bool rises: false      // in a game a new value comes up into its place at once, as its list is beside it
     readonly property color inkSoft: Theme.mix(soft, Theme.secondary, near.value)
     Spring { id: near; to: entry.lit || entry.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.24; damping: 1 }
 
@@ -40,24 +41,28 @@ Press {
     opacity: grey ? 0.38 : 1
     scale: App.reduced || toggles ? 1 : 1 - 0.012 * push.value
 
-    // A new value comes up into its place. One that only tells changes too often for that.
-    // One chosen from a list stays where it is, since the glass moves there: it takes the old one's
-    // place once that has come over it.
-    onValueChanged: {
-        if (set && !told && value !== "") {
-            before = list ? shown : "";
-            if (list) turned.snap(0);
-            else { fresh.snap(0.25); fresh.to = 1; }
-        }
+    // A new value comes into focus where the old one was. One chosen from a list does so as the glass
+    // gets back to it. One that only tells changes too often for that.
+    onValueChanged: if (!list?.taking) become(false)
+    // Its list says so once all is written: choosing a mode writes several settings, and in between them
+    // none of the modes fits.
+    function become(led) {
+        if (value === shown) { before = ""; return; }
+        const says = set && !told && value !== "";
+        if (rises && says) { fresh.snap(0.25); fresh.to = 1; }
+        before = says && !rises ? shown : "";
+        entry.led = led;
+        if (before && !led) { turned.snap(0); turned.to = 1; }
         shown = value;
     }
     property bool set: false
     property var list: null       // the one that is open on it, until its glass is gone
     property string shown
     property string before
+    property bool led: false     // by the glass of its list, and not by itself
     readonly property alias middle: line
     Component.onCompleted: { look(); shown = value; set = true; }
-    Spring { id: turned; to: !entry.list || entry.list.covers ? 1 : 0; response: App.reduced ? 0.09 : 0.16; damping: 1; onMovingChanged: if (!moving && to === 1) entry.before = "" }
+    Spring { id: turned; to: 1; response: App.reduced ? 0.09 : 0.36; damping: 1; onMovingChanged: if (!moving && !entry.led) entry.before = "" }
     Spring { id: fresh; to: 1; response: 0.34; damping: 0.8 }
     Spring { id: push; to: entry.pressed && entry.lit ? 1 : 0; response: 0.2; damping: 1 }
 
@@ -90,33 +95,16 @@ Press {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: 14
-            Item {
+            Turning {
                 visible: entry.value !== ""
-                width: Math.max(now.width, entry.before ? old.width : 0)
-                height: now.height
+                text: entry.value
+                before: entry.before
+                along: !entry.led ? turned.value : entry.list ? entry.list.turned : 1
+                color: entry.inkSoft
+                most: line.width * 0.6
+                opacity: Math.max(0, Math.min(1, fresh.value))
+                transform: Translate { y: App.reduced ? 0 : 14 * (1 - fresh.value) }
                 anchors.verticalCenter: parent.verticalCenter
-                Words {
-                    id: now
-                    anchors.right: parent.right
-                    width: Math.min(implicitWidth, line.width * 0.6)
-                    color: entry.inkSoft
-                    elide: Text.ElideMiddle
-                    font.features: ({ "tnum": 1 })
-                    text: entry.value
-                    opacity: entry.before ? Math.max(0, Math.min(1, (turned.value - 0.15) / 0.6)) : Math.max(0, Math.min(1, fresh.value))
-                    transform: Translate { y: App.reduced ? 0 : 14 * (1 - fresh.value) }
-                }
-                Words {
-                    id: old
-                    anchors.right: parent.right
-                    width: Math.min(implicitWidth, line.width * 0.6)
-                    color: entry.inkSoft
-                    elide: Text.ElideMiddle
-                    font.features: ({ "tnum": 1 })
-                    visible: text !== ""
-                    text: entry.before
-                    opacity: Math.max(0, 1 - 2.2 * turned.value) // gone early, so that the two are hardly seen together
-                }
             }
             Words { visible: text !== ""; text: entry.note; size: Theme.caption; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }
             Toggle {

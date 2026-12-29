@@ -10,8 +10,8 @@ import Kumori
 // - Out of a button it is a drop. The whole list, words and all, gathers into one point under the
 //   middle of its button, runs up into it, and the button gives with it and swings out.
 // - Beside a panel and in Settings it is as narrow as what it came from before it is back at it, and
-//   its near edge stays clear of that until then. The value that was chosen comes up in place of the
-//   old one as the glass gets over it (`covers`), and does not move by itself: one thing moves there.
+//   its near edge stays clear of that until then. The value that was chosen comes into focus in place
+//   of the old one just as far as the glass is back (`turned`): one motion, and not two in one spot.
 FocusScope {
     id: pick
     property Item row               // where it opens
@@ -35,7 +35,8 @@ FocusScope {
     property bool settled: false    // out as far as it goes, more or less. Until then its rows only pass under the pointer.
     readonly property real spread: aside ? Math.max(0, drop.shape.x + drop.shape.z) : 0 // how far past that edge it reaches
     readonly property bool back: done && out.value < 0.3 // only the end of its way is left
-    property bool covers: false     // the glass going back has come over the value it belongs to
+    property bool taking: false
+    property real turned: 1         // how far the value it belongs to has become the new one, as the glass gets back to it
     readonly property Item lifted: row instanceof Entry && !aside && !App.reduced && row.enabled ? lent : null
     signal closed()
     anchors.fill: parent
@@ -68,7 +69,7 @@ FocusScope {
         came = true;
         if (row instanceof Entry) row.list = pick;
         settled = false;
-        covers = true;
+        if (turned < 1) onwards.start();
         done = false;
         steer();
         was = told.advanceWidth;
@@ -86,8 +87,12 @@ FocusScope {
     }
     function take(o) {
         if (done || o.can === false) return;
-        covers = false;
+        onwards.stop();
+        turned = 0;
+        taking = true;
         write(o.value);
+        taking = false;
+        if (row instanceof Entry) row.become(true);
         if (!several) leave();
     }
     Keys.onEscapePressed: leave()
@@ -161,7 +166,8 @@ FocusScope {
             if (!pick.came || !pick.done) return;
             if (pick.drips && was >= 0.15 && value < 0.15) give.push(2.3); // there it is
             if (!pick.aside && pick.row) pick.measure();
-            if (pick.aside || App.reduced ? value < 0.6 : drop.held > 0.55) pick.covers = true;
+            const far = pick.aside || App.reduced ? value : pick.gone;
+            pick.turned = Math.max(pick.turned, Math.min(1, (0.92 - far) / 0.9));
             pick.over();
         }
         onMovingChanged: pick.over()
@@ -170,14 +176,16 @@ FocusScope {
     // The button, as the drop runs into it: it swells, and swings out. Its glass goes meanwhile.
     Spring { id: give; to: 0; response: 0.4; damping: 0.42; near: 0.002; onMovingChanged: pick.over() }
     Spring { id: glassy; to: pick.done && out.value < 0.1 ? 0 : 1; response: pick.done ? 0.34 : 0.14; damping: 1; near: 0.004; onMovingChanged: pick.over() }
+    NumberAnimation { id: onwards; target: pick; property: "turned"; to: 1; duration: 120 } // it is opened again before that
     function over() {
         if (!came || !done) return;
         if (drips ? out.value < 0.02 && !give.moving && !glassy.moving : out.value < 0.02 || !out.moving) closed();
     }
+    function soften(t) { return t * t * (3 - 2 * t); }
     // The first of the way it only gathers behind what was pressed.
     readonly property real seat: 0.07
     readonly property real gone: Math.max(0, (out.value - seat) / (1 - seat))
-    readonly property real body: drips ? Math.max(0, Math.min(1, glassy.value)) : Math.max(0, Math.min(1, (out.value - 0.02) / (seat - 0.02)))
+    readonly property real body: drips ? Math.max(0, Math.min(1, glassy.value)) : soften(Math.max(0, Math.min(1, (out.value - 0.015) / 0.12)))
 
     Shield { enabled: !pick.done; onOutside: pick.leave() }
     TapHandler { enabled: !pick.done; acceptedButtons: Qt.BackButton; onTapped: pick.leave() }
