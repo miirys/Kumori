@@ -177,6 +177,18 @@ public final class NvstSctpAssociation: @unchecked Sendable {
         }
     }
 
+    /// Asks the rig for a sign of life right now. Added for Kumori.
+    func beat() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let socket else { return }
+        var path = sctp_paddrparams()
+        var address = Self.connectionAddress(for: token)
+        withUnsafeMutableBytes(of: &path.spp_address) { to in withUnsafeBytes(of: &address) { to.copyMemory(from: $0) } }
+        path.spp_flags = UInt32(SPP_HB_DEMAND)
+        usrsctp_setsockopt(socket, 132, SCTP_PEER_ADDR_PARAMS, &path, socklen_t(MemoryLayout<sctp_paddrparams>.size))
+    }
+
     public func isChannelOpen(_ streamID: UInt16) -> Bool {
         lock.withLock { openStreams.contains(streamID) }
     }

@@ -48,6 +48,8 @@ enum NativeStreamTenBitSurface {
 
 struct NativeStreamVideoLiveness {
     enum Action: Equatable { case none, requestKeyframe, failed }
+    /// How long without a picture is the end of the stream, in seconds.
+    var patience: UInt64 = 20
     private var lastProgressAt: UInt64
     private var lastDecoded: UInt64 = 0
     private var lastRequestAt: UInt64?
@@ -62,7 +64,7 @@ struct NativeStreamVideoLiveness {
             return .none
         }
         let age = now >= lastProgressAt ? now - lastProgressAt : 0
-        if age >= 20_000_000_000 { return .failed }
+        if age >= patience * 1_000_000_000 { return .failed }
         guard age >= 1_000_000_000 else { return .none }
         if let lastRequestAt, now >= lastRequestAt, now - lastRequestAt < 1_000_000_000 { return .none }
         lastRequestAt = now
@@ -184,6 +186,8 @@ struct NativeStreamOptions: Sendable {
     var displayFPS = 60
     var muted = false
     var way = NativeWay.oneSocket
+    /// The rig is to time several ways before the game starts, and the stream takes the best (`WayChoice`).
+    var findsWay = false
     /// The rig marks what the game draws on top of its picture and encodes that finer.
     var finerHud = false
 
@@ -202,6 +206,10 @@ actor NativeStreamNVST {
     private let onInputReady: (@Sendable () -> Void)?
     private let onTimeLeft: (@Sendable (Int) -> Void)?
     private let onDlssState: (@Sendable (DlssState) -> Void)?
+    private let onWays: (@Sendable (WaysOutcome) -> Void)?
+    /// Asked for several ways already, whatever came of it. Once is enough.
+    private var askedWays = false
+    private var movedAt: Double?
     /// The round trip by the rig's own count, once it has said one.
     private var rigRoundTrip: Double?
     private let clock = NvstSessionClock()
@@ -222,6 +230,7 @@ actor NativeStreamNVST {
     private var qos: Task<Void, Never>?
     private var inputSequence: UInt16 = 0
     private var gamepadSequences: [UInt16: UInt16] = [:]
+    private var padLane = PadLane()
     private var registeredBitmap: UInt16 = NvstGamepadPacket.connectedBitmap
     private var activatedInput = false
     private var inputStats = InputStats()
@@ -255,7 +264,8 @@ actor NativeStreamNVST {
          onRumble: (@Sendable ([NvstHapticEvent]) -> Void)? = nil,
          onInputReady: (@Sendable () -> Void)? = nil,
          onTimeLeft: (@Sendable (Int) -> Void)? = nil,
-         onDlssState: (@Sendable (DlssState) -> Void)? = nil) {
+         onDlssState: (@Sendable (DlssState) -> Void)? = nil,
+         onWays: (@Sendable (WaysOutcome) -> Void)? = nil) {
         self.options = options
         self.muted = options.muted
         self.onFrame = onFrame; self.onSample = onSample; self.onFailure = onFailure
@@ -266,6 +276,7 @@ actor NativeStreamNVST {
         self.onInputReady = onInputReady
         self.onTimeLeft = onTimeLeft
         self.onDlssState = onDlssState
+        self.onWays = onWays
     }
 
     func start() async throws {
@@ -300,7 +311,7 @@ actor NativeStreamNVST {
                 onVideoReady: { [weak self] handoff in
                     guard let self else { throw CancellationError() }
                     try await self.startVideo(handoff)
-                }, onAnnounceReady: { [weak self] _ in await self?.punchBeforePlay() })
+                }, onAnnounceReady: { [weak self] _ in try await self?.punchBeforePlay() })
             if stopped || didFinish || Task.isCancelled {
                 await negotiated.release("cancelled")
                 throw CancellationError()
@@ -308,9 +319,11 @@ actor NativeStreamNVST {
             rtsp = negotiated
             if let preparationError { throw preparationError }
             playedAt = ProcessInfo.processInfo.systemUptime
+            bundle?.played()
             // The channel can have opened before the answer to PLAY.
             if bundle?.isControlChannelOpen == true { controlOpened() }
             videoLiveness = NativeStreamVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
+            if movedAt != nil { videoLiveness.patience = 8 }
             sampling = Task { [weak self] in
                 while !Task.isCancelled {
                     await self?.sample()
@@ -336,6 +349,10 @@ actor NativeStreamNVST {
             nativeBundle.onPartiallyReliableControlOpen = { [weak self] in Task { await self?.ifCurrent(generation) { $0.qosOpened() } } }
             nativeBundle.onFeedbackChannelOpen = { [weak self] in Task { await self?.ifCurrent(generation) { $0.feedbackOpened() } } }
             nativeBundle.onInputProtocolNegotiated = { [weak self] _ in Task { await self?.ifCurrent(generation) { $0.activateInput() } } }
+            nativeBundle.onWayGivenUp = { [onWays, onDiagnostic] in
+                onDiagnostic?("ways: back to the first one, the pictures didn't come by the other")
+                onWays?(.kept)
+            }
             nativeBundle.onSeatTermination = { [weak self] event in
                 Task { await self?.ifCurrent(generation) { $0.terminate(event) } }
             }
@@ -413,9 +430,26 @@ actor NativeStreamNVST {
         if !oneSocket { try receiver.start() }
     }
 
-    private func punchBeforePlay() async {
+    private func punchBeforePlay() async throws {
         if !oneSocket { receiver?.beginHolePunch() }
         try? await Task.sleep(nanoseconds: 60_000_000)
+        if options.findsWay, oneSocket, !askedWays { try await findWay() }
+    }
+
+    /// The way back from the rig can't be seen from here, so the rig times a few. It takes 0.1 to 0.3 s,
+    /// and a rig whose channels aren't open in time is told to play without.
+    private func findWay() async throws {
+        for _ in 0..<40 where bundle?.isControlChannelOpen == false && !stopped {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard !stopped, let bundle, bundle.isControlChannelOpen else { return }
+        askedWays = true
+        onWays?(.asking)
+        guard let found = await bundle.findWay() else { return }
+        onDiagnostic?(found.line)
+        onWays?(found.outcome)
+        if found.outcome == .moved { movedAt = ProcessInfo.processInfo.systemUptime }
+        if found.outcome == .silent { throw NvstNativeBundle.BundleError.associationUnavailable }
     }
 
     private func ifCurrent(_ generation: UInt64, _ action: @Sendable (isolated NativeStreamNVST) -> Void) {
@@ -569,7 +603,8 @@ actor NativeStreamNVST {
             leftStickX: Int16(clamping: lx), leftStickY: Int16(clamping: ly),
             rightStickX: Int16(clamping: rx), rightStickY: Int16(clamping: ry),
             gamepadIndex: index, connectedBitmap: bitmap)
-        let sent = (try? pad.command.encoded).map { bundle.sendInput($0) } ?? false
+        let inTurn = padLane.keepsTurn(slot: Int(index), buttons: buttons, lt: lt, rt: rt, now: DispatchTime.now().uptimeNanoseconds / 1000)
+        let sent = (try? pad.command.encoded).map { bundle.sendInput($0, inTurn: inTurn) } ?? false
         inputStats.record(.partial, accepted: sent)
         return sent
     }
@@ -659,6 +694,7 @@ actor NativeStreamNVST {
             fail("No packet of the picture arrived.")
             return
         }
+        if let movedAt, sampledAt - movedAt > WaysBlame.breaks { videoLiveness.patience = 20 }
         switch videoLiveness.observe(decoded: decoded, now: DispatchTime.now().uptimeNanoseconds) {
         case .none: break
         case .requestKeyframe: if !oneSocket || stats.authenticatedPackets > 0 { requestKeyframe() }

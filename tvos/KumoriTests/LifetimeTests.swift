@@ -127,7 +127,7 @@ final class LifetimeTests: XCTestCase {
     func testABundleThatConnectedIsFreedWhenItCloses() async throws {
         let before = openDescriptors()
         var held: [Watch] = []
-        for _ in 0..<8 { held += try await connectAndClose() }
+        for i in 0..<8 { held += try await connectAndClose(asking: i < 2) }
         let freed = await wait { held.allSatisfy { $0.object == nil } && self.openDescriptors() < before + 6 }
         XCTAssertTrue(freed, "\(held.filter { $0.object != nil }.count) of \(held.count) held, descriptors \(before) then \(openDescriptors())")
     }
@@ -139,7 +139,7 @@ final class LifetimeTests: XCTestCase {
         func set() { lock.withLock { isSet = true } }
     }
 
-    private func connectAndClose() async throws -> [Watch] {
+    private func connectAndClose(asking: Bool) async throws -> [Watch] {
         let rigIdentity = try NvstDtlsIdentity()
         let rigSocket = try NvstUdpPortReservation.bindEphemeral()
         let connected = Flag()
@@ -156,8 +156,16 @@ final class LifetimeTests: XCTestCase {
         XCTAssertTrue(ready, "the two ends never connected")
         // Long enough for the bundle's own channels to start being set up.
         try await Task.sleep(nanoseconds: 100_000_000)
+        // This rig has no channels to answer on, so the sockets that were tried go again.
+        if asking {
+            let found = await bundle.findWay()
+            XCTAssertEqual(found?.outcome, .silent)
+            XCTAssertEqual(found?.chosen, 0)
+        }
         bundle.close()
         rig.close()
+        let late = await bundle.findWay()
+        XCTAssertNil(late, "a closed bundle has nobody to ask")
         return [Watch(object: bundle), Watch(object: rig), Watch(object: handshake)]
     }
 }
