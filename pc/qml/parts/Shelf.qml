@@ -261,7 +261,6 @@ Item {
                         posterWidth: shelf.posterWidth
                         posterHeight: shelf.posterHeight
                         index: slot.index
-                        shelfHeld: shelf.heldIndex
                         away: slot.out > 0.6
                         row: shelf
                         place: slot

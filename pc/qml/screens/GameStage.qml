@@ -10,6 +10,8 @@ Item {
     property GameMotion motion
     property var tile: motion.origin // where the tile is now, on the way back
     property real shift: 0 // how far Home was scrolled when its banner was opened
+    property Item card: null // and the tile itself
+    property var lent: null  // with its words, which the page takes along
     property bool fromTile: tile.width > 0 && !motion.sinks
 
     readonly property real g: motion.grow
@@ -71,6 +73,7 @@ Item {
         readonly property real blurred: App.rich ? stage.g1 * stage.g1 * (3 - 2 * stage.g1) * stage.vague : 0
         // A tile's art is as bright as it likes, and the page's is held down.
         readonly property real calm: stage.fromTile ? stage.g1 : 1
+        readonly property real under: stage.fromTile ? stage.card ? stage.card.p : 1 : -1
         readonly property real grow: stage.g1
         readonly property real dim: 0.62 * Math.max(0, Math.min(1, stage.motion.below)) * stage.g1
         readonly property real scrolled: App.reduced ? 0 : Math.max(0, stage.motion.scroll)
@@ -107,6 +110,7 @@ Item {
             readonly property real heroAmount: picture.heroAmount
             readonly property real blurred: picture.blurred
             readonly property real calm: picture.calm
+            readonly property real under: picture.under
             readonly property real grow: picture.grow
             readonly property real dim: picture.dim
             readonly property real zoom: picture.zoom

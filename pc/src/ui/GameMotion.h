@@ -5,7 +5,9 @@
 #include <QRectF>
 #include <QVariantList>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 
 namespace kumori {
@@ -51,7 +53,17 @@ class GameMotion : public QObject, public Frames::Client {
     QML_ELEMENT
     Q_PROPERTY(double grow READ grow NOTIFY moved)          // 0 at the tile, 1 filling the window
     Q_PROPERTY(double presence READ presence NOTIFY moved)
+    // The row of buttons: Play, the ones that come out of it, and the last of those. They go a little
+    // past their places and settle, and draw out along the way they go.
     Q_PROPERTY(double morph READ morph NOTIFY moved)
+    Q_PROPERTY(double bud READ bud NOTIFY moved)
+    Q_PROPERTY(double trail READ trail NOTIFY moved)
+    Q_PROPERTY(double budPull READ budPull NOTIFY moved)
+    Q_PROPERTY(double trailPull READ trailPull NOTIFY moved)
+    // Over a tile its name and the line under it go all the way with the picture: `handover` is how far
+    // they are the page's own by now. The rest of the tile's words goes first, and of the page's comes last.
+    Q_PROPERTY(double handover READ handover NOTIFY moved)
+    Q_PROPERTY(double tileWords READ tileWords NOTIFY moved)
     Q_PROPERTY(double glass READ glass NOTIFY moved)
     Q_PROPERTY(double below READ below NOTIFY moved)
     Q_PROPERTY(double cover READ cover NOTIFY moved)
@@ -81,6 +93,12 @@ public:
     double grow() const;
     double presence() const { return m_presence.x; }
     double morph() const { return m_morph.x; }
+    double bud() const { return m_bud.x; }
+    double trail() const { return m_trail.x; }
+    double budPull() const { return pull(m_bud); }
+    double trailPull() const { return pull(m_trail); }
+    double handover() const;
+    double tileWords() const;
     double glass() const { return m_chain[Buttons].x; }
     double below() const { return m_below.x; }
     double cover() const;
@@ -130,8 +148,9 @@ private:
     void go();
     void measure();
     void settleDown();
+    static double pull(const SpringMath& s) { return std::min(0.1, 0.028 * std::abs(s.v)); }
 
-    SpringMath m_art, m_morph, m_below, m_presence, m_catch;
+    SpringMath m_art, m_morph, m_bud, m_trail, m_below, m_presence, m_catch;
     Landing m_landing;
     std::array<SpringMath, PieceCount> m_chain, m_follow; // following the picture, and the scroll
     std::array<ChainLink*, PieceCount> m_links;

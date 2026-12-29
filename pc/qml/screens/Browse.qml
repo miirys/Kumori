@@ -105,8 +105,10 @@ Item {
         }
         Nav.held = source;
         Nav.backdrop = g;
-        const at = source && source.indexOf("hero|") !== 0 ? Nav.tile(source) : null;
-        picture.tile = at || Qt.rect(0, 0, 0, 0);
+        const from = source && source.indexOf("hero|") !== 0 ? Nav.tiles[source] ?? null : null;
+        picture.card = from;
+        picture.lent = from ? from.lend() : null;
+        picture.tile = from ? from.drawn() : Qt.rect(0, 0, 0, 0);
         game = g;
         gamePage.asynchronous = false; // one still being made ahead is finished at once
         gamePage.active = true;

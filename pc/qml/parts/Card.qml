@@ -41,6 +41,22 @@ Press {
     signal opened()
     signal closed()
 
+    // Its words while it is held up for its page, which takes them along and brings them back: where they
+    // stand in the card and what they say.
+    readonly property bool lent: mine && !App.reduced && Nav.motion.artVisible && !Nav.motion.sinks && Nav.motion.origin.width > 0
+    function lend() {
+        const f = words.item;
+        if (!f) return null;
+        const at = i => { const o = i.mapToItem(f, 0, 0); return { x: o.x, y: o.y, width: i.width, height: i.height, scale: i.scale }; };
+        const w = f.about.item, told = i => Object.assign(at(i), { text: i.text, base: i.baselineOffset, drawn: i.contentWidth, lines: i.lineCount, color: i.color });
+        return { width: width, logo: f.drawn ? Object.assign(at(f.logo), { source: f.logo.source }) : null, name: told(f.name),
+            line: w && w.line.text ? told(w.line) : null, about: w && w.summary.text ? told(w.summary) : null, lit: f.lit };
+    }
+    // Where it is drawn at this moment, for a page that sets off from it.
+    function drawn() {
+        const o = mapToItem(Nav.scopeRoot, 0, 0);
+        return Qt.rect(o.x, o.y, width * scaler.xScale, height * scaler.yScale);
+    }
     function frame() {
         // As it is once open, whatever it is doing now.
         // Only a press still counts, since the page starts from there.
@@ -128,16 +144,7 @@ Press {
 
     // ---- Under a game's page ----
     readonly property bool mine: Nav.motion && Nav.motion.source === source
-    readonly property real aside: {
-        const m = Nav.motion;
-        if (App.reduced || !m || !m.artVisible || m.sinks || mine || !shelfHolds) return 0;
-        const right = index > shelfHeld;
-        const d = Math.abs(index - shelfHeld);
-        return (right ? 70 : -70) * Math.max(0, Math.min(1, m.grow)) * Math.max(0, Math.min(1, m.presence)) / Math.max(1, d * 0.7);
-    }
     property int index: 0
-    property int shelfHeld: -1
-    readonly property bool shelfHolds: shelfHeld >= 0
     opacity: mine && !App.reduced && Nav.motion.hidesTile ? 0 : (veil === 0 ? 1 : there + (1 - there) * Math.max(0, Math.min(1, lift.value))) * (1 - 0.22 * (row ? row.hush : 0) * (1 - Math.max(p, lift.value)))
 
     // While the page's picture dissolves into this tile, the tile is drawn where the picture is.
@@ -157,7 +164,7 @@ Press {
             yScale: xScale
         },
         Translate {
-            x: card.aside + (card.rides ? Nav.motion.grow * (Theme.w / 2 - Nav.motion.origin.x - Nav.motion.origin.width / 2) : 0)
+            x: (card.rides ? Nav.motion.grow * (Theme.w / 2 - Nav.motion.origin.x - Nav.motion.origin.width / 2) : 0)
             y: card.shift + (card.rides ? Nav.motion.grow * (Theme.h / 2 - Nav.motion.origin.y - Nav.motion.origin.height / 2) : 0)
         }
     ]
@@ -212,10 +219,11 @@ Press {
     }
     // The logo lies on the art. When the card comes up it makes room for the words under it.
     Loader {
+        id: words
         width: card.width
         height: card.height
         // Letters cannot go out of focus with the art, so they are gone sooner.
-        opacity: (card.row ? card.row.letters : 1) * (card.dim === 0 ? 1 : Math.max(0, 1 - 2 * Math.abs(card.dim)))
+        opacity: card.lent ? 0 : (card.row ? card.row.letters : 1) * (card.dim === 0 ? 1 : Math.max(0, 1 - 2 * Math.abs(card.dim)))
         sourceComponent: Item {
             id: face
             readonly property real edge: 26
@@ -223,6 +231,11 @@ Press {
             readonly property real up: App.reduced ? (card.p >= 0.5 ? 1 : 0) : spring.value
             readonly property real turn: App.reduced ? Math.abs(2 * card.p - 1) : 1
             property real room: 0
+            readonly property alias logo: logo
+            readonly property alias name: name
+            readonly property alias about: about
+            readonly property alias lit: more.opacity
+            readonly property bool drawn: !!card.game.logo && logo.status === Image.Ready
             Image {
                 id: logo
                 asynchronous: true
@@ -243,6 +256,7 @@ Press {
                 Behavior on seen { NumberAnimation { duration: App.reduced ? 90 : 220; easing.type: Easing.OutQuad } }
             }
             Words {
+                id: name
                 visible: !card.game.logo || logo.status === Image.Error
                 opacity: face.turn
                 x: face.edge
@@ -257,6 +271,7 @@ Press {
             }
             // The words come up from under the edge right behind the logo, so the two never meet.
             Item {
+                id: more
                 anchors.fill: parent
                 clip: true
                 visible: opacity > 0.001
@@ -271,7 +286,10 @@ Press {
                     width: parent.width - 2 * face.edge
                     sourceComponent: Column {
                         spacing: 4
+                        readonly property alias line: line
+                        readonly property alias summary: summary
                         Words {
+                            id: line
                             width: parent.width
                             text: card.running ? "Still running" : card.game.line
                             visible: text !== ""
@@ -279,7 +297,7 @@ Press {
                             weight: Font.Medium
                             color: card.running ? Theme.primary : Theme.secondary
                         }
-                        Summary { width: parent.width; whole: card.game.summary; maximumLineCount: 3; color: Theme.primary }
+                        Summary { id: summary; width: parent.width; whole: card.game.summary; maximumLineCount: 3; color: Theme.primary }
                     }
                 }
             }
