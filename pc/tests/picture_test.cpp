@@ -8,6 +8,7 @@
 #include "ui/GameMotion.h"
 #include "ui/HdrLayer.h"
 #include "ui/HdrWindow.h"
+#include "ui/InStep.h"
 #include "ui/StreamPicture.h"
 
 #include <QGuiApplication>
@@ -221,6 +222,43 @@ class PictureTest : public QObject {
     }
 
 private slots:
+    // A copy under glass shows a change in the frame it is made in, and asks for no other one.
+    void aCopyIsInStep()
+    {
+        qmlRegisterType<InStep>("KumoriTest", 1, 0, "InStep");
+        QQmlEngine engine;
+        QQmlComponent c(&engine);
+        c.setData("import QtQuick; import KumoriTest\n"
+                  "Item { width: 200; height: 100; property alias ink: under.color; property alias still: still.of\n"
+                  "  Rectangle { id: under; width: 100; height: 100; color: 'red' }\n"
+                  "  ShaderEffectSource { id: copy; sourceItem: under; visible: false; InStep { id: still } }\n"
+                  "  ShaderEffect { x: 100; width: 100; height: 100; property var source: copy } }", {});
+        std::unique_ptr<QQuickItem> item(qobject_cast<QQuickItem*>(c.create()));
+        QVERIFY2(item, qPrintable(c.errorString()));
+        QQuickWindow w;
+        w.resize(200, 100);
+        item->setParentItem(w.contentItem());
+        QQuickItem* copy = item->childItems().at(1);
+        QVERIFY(copy->inherits("QQuickShaderEffectSource"));
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QSignalSpy drawn(&w, &QQuickWindow::frameSwapped);
+        const auto change = [&](const QColor& to) {
+            QTest::qWait(200);
+            drawn.clear();
+            item->setProperty("ink", to);
+            QTest::qWait(300);
+            return int(drawn.count());
+        };
+        QVERIFY(change(Qt::green) >= 2); // what Qt does by itself; without it none of this is needed
+        item->setProperty("still", QVariant::fromValue(copy));
+        change(Qt::blue);
+        QCOMPARE(change(Qt::yellow), 1);
+        const QImage seen = w.grabWindow();
+        QCOMPARE(seen.pixelColor(150, 50), QColor(Qt::yellow));
+        item->setParentItem(nullptr);
+    }
+
     void scrollAtDifferentRefreshRates()
     {
         GameMotion slow, fast;
