@@ -126,7 +126,8 @@ void PortRace::run()
         std::vector<pollfd> fds;
         for (auto& l : lanes) {
             l.runner->socket->limitHops(l.hops);
-            l.before = l.runner->asked;
+            if (l.runner->hops == l.hops) l.before = l.runner->asked; // what another router says of an older one is no time to this one
+            l.runner->hops = l.hops;
             fds.push_back({int(l.runner->socket->handle()), 0, 0});
         }
         const auto began = Clock::now();

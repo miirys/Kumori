@@ -123,6 +123,7 @@ private:
     View m_inbox; // the datagram being read
     bool m_shaken = false;
     std::chrono::steady_clock::time_point m_spoke{}; // the last step on our side, until it is answered
+    bool m_repeated = false; // that step was sent more than once
     std::vector<double> m_steps;
 
     std::shared_mutex m_sctp; // held alone only to take the socket away

@@ -140,7 +140,13 @@ struct SctpHooks {
     {
         auto* b = static_cast<Bundle*>(BIO_get_data(bio));
         BIO_clear_retry_flags(bio);
-        if (!b->m_up) b->m_spoke = Clock::now();
+        if (!b->m_up) {
+            // Said again after a while, it was lost, or the answer was, and which of the two is answered
+            // then is anybody's guess. The packets of one step are close together.
+            const auto now = Clock::now();
+            if (b->m_spoke != Clock::time_point{} && now - b->m_spoke > 20ms) b->m_repeated = true;
+            b->m_spoke = now;
+        }
         b->m_socket->send({reinterpret_cast<const std::uint8_t*>(data), std::size_t(size)}, b->m_deal.peers[0]);
         return size;
     }
@@ -391,9 +397,7 @@ void Bundle::shake()
     {
         std::scoped_lock hold(m_tls);
         ERR_clear_error();
-        // Sends the last flight again when it has gone unanswered. Which of the two is answered then is
-        // anybody's guess.
-        if (DTLSv1_handle_timeout(m_ssl) > 0) m_spoke = {};
+        DTLSv1_handle_timeout(m_ssl); // sends the last flight again when it has gone unanswered
         const int r = SSL_do_handshake(m_ssl);
         if (r == 1) {
             done = true;
@@ -410,7 +414,10 @@ void Bundle::readRecords(View datagram)
     {
         std::scoped_lock hold(m_tls);
         m_inbox = datagram;
-        if (!m_up && m_spoke != Clock::time_point{}) m_steps.push_back(std::chrono::duration<double, std::milli>(Clock::now() - std::exchange(m_spoke, {})).count());
+        if (!m_up && m_spoke != Clock::time_point{}) {
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - std::exchange(m_spoke, {})).count();
+            if (!std::exchange(m_repeated, false)) m_steps.push_back(ms);
+        }
     }
     if (!m_shaken) shake();
     while (m_shaken && !m_quit) {

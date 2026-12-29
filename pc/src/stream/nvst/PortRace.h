@@ -38,7 +38,8 @@ private:
         std::unique_ptr<Udp> socket;
         double atNear = -1, atFar = -1; // milliseconds to either router and back, or -1 without an answer
         std::uint8_t count = 0;         // the last packet's number
-        std::chrono::steady_clock::time_point asked{}; // when the last one left that no answer came to
+        std::chrono::steady_clock::time_point asked{}; // when the last one left that no answer came to,
+        int hops = 0;                                  // and for which router
     };
     void run();
     Peer m_rig;
