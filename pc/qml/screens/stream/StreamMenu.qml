@@ -301,7 +301,7 @@ FocusScope {
             }
         }
         // The one highlight of all its rows, on either glass.
-        Glide { opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
+        Glide { page: menu.at; opacity: body.opacity; past: 24; inset: 0; radius: menu.corner - 12; strength: 0.13 } // runs along the corner it lies in
     }
 
     // ---- Game ----

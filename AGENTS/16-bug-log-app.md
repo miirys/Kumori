@@ -10,6 +10,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: retain the loaded image while its replacement loads.
 - Avoid: keep the last usable artwork across changes of display scale.
 
+### A row's highlight stayed over the next page of the in-game menu on PC
+- Symptom: a tab pressed quickly after pointing at a row left the row's highlight on the new page for about half a second.
+- Cause: a highlight whose row is let go of waits a moment, in case the pointer comes back, and the row had gone with its page.
+- Fix: the highlight knows which page its row was on (`page` in `Glide`), and goes with it as fast as its words do.
+- Avoid: point at a row, press a tab at once, and look at the first ten frames.
+
 ### A greyed row turned white as its page left on PC
 - Symptom: leaving Stats with the stats off, "Position" was fully white for one or two frames.
 - Cause: a page that leaves is disabled as a whole, and a row in a disabled page was drawn as if it were on.

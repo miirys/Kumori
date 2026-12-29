@@ -10,6 +10,7 @@ Item {
     property bool on: true          // its list is in use
     property bool carried: false    // the list is being scrolled, and it along with its row
     property bool held: false       // the rows are changing: it lets go, and asks where they are once they rest
+    property int page: 0            // which of several its rows are on: on one that is left it goes with it, and at once
     property bool seeks: true       // else it is told its target
     property Item target: null      // the row it belongs on
     property Item other: null       // another mark, which it never adds to: where both lie, only that one shows
@@ -60,8 +61,9 @@ Item {
     onHomeChanged: if (row) spot = home
     onTargetChanged: {
         if (seeks && row) row.marked = false;
-        if (!target) { linger.restart(); return; }
+        if (!target) { if (passed) quit(); else linger.restart(); return; }
         linger.stop();
+        of = page;
         if (seeks) target.marked = true;
         const was = Qt.rect(spot.x, spot.y, spot.width, spot.height), same = row === target;
         row = target;
@@ -75,6 +77,10 @@ Item {
         if (pointed) { Nav.glide = glide; scope = Nav.scope; }
     }
     property Item scope: null       // the layer it was seen on
+    property int of: 0              // the page its row is on
+    readonly property bool passed: of !== page
+    onPassedChanged: if (passed && !target) quit()
+    function quit() { linger.stop(); amount.to = 0; }
     function hand(to) {
         if (amount.value < 0.1) return 0;
         const at = mapToItem(to, mark.x, mark.y), much = mark.opacity * strength / to.strength;
@@ -100,7 +106,7 @@ Item {
     }
     // Out of the list and back in again within a moment, nothing happens.
     Timer { id: linger; interval: 160; onTriggered: amount.to = 0 }
-    Spring { id: amount; to: 0; response: App.reduced ? 0.09 : to ? 0.16 : 0.3; damping: 1 }
+    Spring { id: amount; to: 0; response: App.reduced ? 0.09 : to ? 0.16 : glide.passed ? 0.14 : 0.3; damping: 1 }
     readonly property real met: {
         if (!other) return 0;
         const o = other;

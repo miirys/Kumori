@@ -1,4 +1,4 @@
-// Who has the keys after a stream stopped, in the app's own interface with made-up games. Nothing is
+// Who has the keys after a stream stopped, and in the in-game menu, in the app's own interface with made-up games. Nothing is
 // drawn, so no screen or graphics driver is needed.
 
 #include "app/Player.h"
@@ -51,6 +51,52 @@ class KeysTest : public QObject {
         show(Phase::Starting);
         if (after) QTest::qWait(after);
         show(Phase::Ended, true);
+    }
+
+    // The topmost with this name that can be used.
+    QQuickItem* named(const QString& name, QQuickItem* in = nullptr) const
+    {
+        if (!in) in = m_window->contentItem();
+        if (!in->isVisible() || !in->isEnabled()) return nullptr;
+        const auto inside = in->childItems();
+        for (auto c = inside.crbegin(); c != inside.crend(); ++c) if (auto* i = named(name, *c)) return i;
+        return in->property("landing").isValid() && (in->property("label") == name || in->property("title") == name) ? in : nullptr;
+    }
+    QPoint middle(const QString& name) const
+    {
+        const auto* i = named(name);
+        return i ? i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint() : QPoint(-1, -1);
+    }
+    void click(QPoint at)
+    {
+        QTest::mouseMove(m_window, at);
+        QTest::mousePress(m_window, Qt::LeftButton, {}, at);
+        QTest::qWait(35);
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, at);
+    }
+    void menu()
+    {
+        show(Phase::Live);
+        m_player->setMenuOpen(true);
+        QTRY_VERIFY(named(u"Reconnect"_s));
+        QTest::qWait(Gone);
+    }
+    void noMenu()
+    {
+        m_player->setMenuOpen(false);
+        QTest::qWait(Gone);
+        show(Phase::Ended, true);
+        m_player->dismiss();
+        QTest::qWait(Gone);
+    }
+    // How strong the highlight of the menu's rows is.
+    double highlight(QQuickItem* in = nullptr) const
+    {
+        if (!in) in = named(u"Reconnect"_s);
+        for (; in; in = in->parentItem())
+            for (const auto* c : in->childItems())
+                if (c->property("strength").isValid() && c->property("carried").isValid()) return c->property("shape").value<QQuickItem*>()->opacity();
+        return -1;
     }
 
 private slots:
@@ -189,6 +235,22 @@ private slots:
             m_player->dismiss();
             QTest::qWait(Gone);
         }
+    }
+
+    // The highlight of a row does not stay behind over the next page.
+    void highlightGoesWithItsPage()
+    {
+        menu();
+        const QPoint row = middle(u"Reconnect"_s), tab = middle(u"Sound"_s);
+        QTest::mouseMove(m_window, row - QPoint(9, 0));
+        QTest::mouseMove(m_window, row);
+        QTRY_VERIFY(highlight() > 0.95);
+        QQuickItem* in = named(u"Reconnect"_s);
+        QTest::mouseMove(m_window, tab);
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, tab);
+        QTest::qWait(140);
+        QVERIFY2(highlight(in) < 0.25, qPrintable(QString::number(highlight(in))));
+        noMenu();
     }
 
     // Nothing may be asked of a page that is being taken down.
