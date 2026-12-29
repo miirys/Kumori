@@ -28,7 +28,7 @@ FocusScope {
             opens: true
             text: bar.named("Store", "stores", bar.filters.stores, bar.filters.storeChoices)
             selected: bar.filters.stores.length > 0
-            onClicked: bar.choose(stores, bar.filters.storeChoices, () => bar.filters.stores, v => bar.filters.toggleStore(v))
+            onClicked: picks.choose(stores, bar.filters.storeChoices, () => bar.filters.stores, v => bar.filters.toggleStore(v))
         }
         Chip {
             id: genres
@@ -36,7 +36,7 @@ FocusScope {
             opens: true
             text: bar.named("Genre", "genres", bar.filters.genres, bar.filters.genreChoices)
             selected: bar.filters.genres.length > 0
-            onClicked: bar.choose(genres, bar.filters.genreChoices, () => bar.filters.genres, v => bar.filters.toggleGenre(v))
+            onClicked: picks.choose(genres, bar.filters.genreChoices, () => bar.filters.genres, v => bar.filters.toggleGenre(v))
         }
         Chip { id: clear; visible: bar.filters.any; text: "Clear"; icon: "x"; onClicked: { bar.first(); bar.filters.clear(); } }
     }
@@ -46,21 +46,7 @@ FocusScope {
         if (on.length === 0) return none;
         return on.length === 1 ? choices.find(c => c.value === on[0])?.text ?? none : on.length + " " + several;
     }
-    function choose(row, options, read, write) {
-        if (menu.item && !menu.item.done) return;
-        menu.active = false;
-        menu.ask = { row: row, options: options, read: read, write: write };
-        menu.active = true;
-    }
-    Loader {
-        id: menu
-        property var ask: null
-        parent: Nav.scopeRoot
-        anchors.fill: parent
-        active: false
-        z: 90
-        sourceComponent: Pick { several: true; row: menu.ask.row; options: menu.ask.options; read: menu.ask.read; write: menu.ask.write; onClosed: menu.active = false }
-    }
+    Picks { id: picks }
 
     component Chip: Action {
         id: chip

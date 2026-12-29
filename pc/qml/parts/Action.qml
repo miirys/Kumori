@@ -21,7 +21,9 @@ Press {
     property bool centred: true
     property real minimum: 0
     property real most: 0.4
-    readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, platter.amount)
+    // Over the platter they turn dark all at once, half way: turning as slowly as it comes, they
+    // were the same grey as it for a moment.
+    readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, (platter.amount - 0.38) / 0.14)
     Spring { id: shine; to: action.lit ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.56; damping: 1; near: 0.002 }
     // The words are carried along a hair by the highlight coming in, and swing back.
     Gleam { id: gleam; piece: action; radius: action.height / 2; lit: action.lit && !!action.under; varied: true; main: action.main; steady: action.danger; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
