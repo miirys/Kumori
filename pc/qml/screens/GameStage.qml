@@ -61,15 +61,16 @@ Item {
             const t = Math.min(1, left / (1.5 * most));
             return round * t * (2 - t);
         }
-        readonly property variant tile: small
-        readonly property variant hero: stage.taken ? large : small
-        readonly property real tileAspect: small.implicitHeight > 0 ? small.implicitWidth / small.implicitHeight : 0
+        readonly property variant tile: copy
+        readonly property variant hero: stage.taken ? large : copy
+        readonly property Image copy: middle.status === Image.Ready && middle.source === small.source ? middle : small
+        readonly property real tileAspect: copy.implicitHeight > 0 ? copy.implicitWidth / copy.implicitHeight : 0
         readonly property real heroAspect: stage.taken && large.implicitHeight > 0 ? large.implicitWidth / large.implicitHeight : 0
         readonly property real held: stage.fromTile ? Theme.lean + (0.5 - Theme.lean) * stage.g1 : 0.5
         // A screenshot in its place is not what the tile shows, so it comes and goes on the way.
         readonly property real heroAmount: stage.sharp * (stage.stood && stage.fromTile ? eased(stage.g1 / 0.5) : 1)
         function eased(x) { const t = Math.min(1, x); return t * t * (3 - 2 * t); }
-        // Until then the tile's picture goes softly out of focus as it grows, instead of coarse.
+        // With only the tile's own copy it goes softly out of focus as it grows, instead of coarse.
         readonly property real blurred: App.rich ? stage.g1 * stage.g1 * (3 - 2 * stage.g1) * stage.vague : 0
         // A tile's art is as bright as it likes, and the page's is held down.
         readonly property real calm: stage.fromTile ? stage.g1 : 1
@@ -126,9 +127,21 @@ Item {
         visible: false
         mipmap: true // as the tile has it: they share one texture
         asynchronous: true
-        source: stage.game ? stage.game.card : ""
-        sourceSize.width: Theme.wideSource(Theme.artHeight(Theme.w))
+        source: stage.tiled(stage.game)
+        sourceSize.width: Theme.wideSource(Theme.artHeight(Theme.w) * 1.022)
     }
+    // The same picture with all the dots it came with. It is on disk already, so it is read as soon as the
+    // tile is pointed at and is there when the tile sets off.
+    Image {
+        id: middle
+        visible: false
+        mipmap: true
+        asynchronous: true
+        source: stage.tiled(stage.whose)
+        sourceSize.width: 1280
+        onStatusChanged: if (status === Image.Loading) Artwork.first(source)
+    }
+    function tiled(of) { return of && of.card ? "image://tile/" + encodeURIComponent(of.card) : ""; }
 
     // ---- The full picture ----
 
@@ -150,40 +163,37 @@ Item {
         if (failing !== wanted) { failing = wanted; attempt = 0; }
         if (attempt === 0) again.restart();
         else if (attempt === 1 && spare !== "") attempt = 2;
-        else { missed = wanted; giveUp.start(); }
+        else missed = wanted;
     }
     Timer { id: again; interval: 1000; onTriggered: stage.attempt = 1 }
     function fresh() { again.stop(); attempt = 0; failing = ""; }
-    // One that comes in while the page moves waits until it is still: a picture this large takes
-    // the graphics card longer than a frame.
+    // One that comes in while the page moves is taken at once. Handing one this large to the graphics card
+    // may take a frame, and waiting until the page is still kept a coarse one up for most of a second.
     property bool taken: false
     property string missed
     property real sharp: 0
-    property real vague: 1
-    onWantedChanged: { fresh(); focusing.stop(); giveUp.stop(); taken = false; sharp = 0; vague = 1; warm.on = false; Qt.callLater(take); }
+    // With none to come, the small one is as good as it gets.
+    property real vague: middle.status === Image.Ready || missed !== "" && missed === wanted ? 0 : 1
+    Behavior on vague { enabled: stage.motion.artVisible; NumberAnimation { duration: App.reduced ? 90 : 200; easing.type: Easing.InOutSine } }
+    readonly property real fine: taken ? large.implicitWidth : 0 // how many dots across its two pictures have
+    readonly property real coarse: picture.copy.implicitWidth
+    onWantedChanged: { fresh(); focusing.stop(); taken = false; sharp = 0; warm.on = false; Qt.callLater(take); }
     Component.onCompleted: take()
     function take() {
         if (taken || large.status !== Image.Ready) return;
-        // In the first moment nothing has moved far enough for a late frame to show.
-        if (motion.artVisible && !motion.calm && Math.min(motion.grow, motion.presence) > 0.01) return;
         taken = true;
-        if (motion.artVisible && motion.calm) focusing.start();
+        if (motion.artVisible && Math.min(motion.grow, motion.presence) > 0.01) focusing.start();
         else sharp = 1;
     }
-    NumberAnimation { id: focusing; target: stage; property: "sharp"; to: 1; duration: App.reduced ? 90 : 420; easing.type: Easing.InOutSine }
-    // With none to come, the small one is as good as it gets.
-    NumberAnimation { id: giveUp; target: stage; property: "vague"; to: 0; duration: App.reduced ? 90 : 420; easing.type: Easing.InOutSine }
+    NumberAnimation { id: focusing; target: stage; property: "sharp"; to: 1; duration: App.reduced ? 90 : 200; easing.type: Easing.InOutSine }
     onGameChanged: if (!game) next = null // a stream needs the memory more
     Connections {
         target: stage.motion
-        function onCalmChanged() { stage.take(); }
         function onStateChanged() {
             if (!stage.motion.artVisible) { stage.take(); return; }
             stage.next = null;
             // Nothing came the last time this page was open. The network may be back.
             if (stage.missed !== "" && stage.missed === stage.wanted && Math.min(stage.motion.grow, stage.motion.presence) <= 0.01) {
-                giveUp.stop();
-                stage.vague = 1;
                 stage.missed = "";
                 stage.fresh();
             }
@@ -214,7 +224,7 @@ Item {
     }
     Timer {
         id: ahead
-        interval: 140
+        interval: stage.wanted !== art ? 40 : 140
         repeat: true
         readonly property var game: Nav.backdrop
         readonly property string art: game && game.valid ? game.hero : ""
