@@ -4,8 +4,10 @@
 #include "gfn/Models.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QObject>
 #include <QSettings>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -63,6 +65,7 @@ class Settings : public QObject {
 
 public:
     explicit Settings(QObject* parent = nullptr);
+    ~Settings() override { write(); }
 
     int lines() const { return value("lines", 1440).toInt(); }
     int fps() const { return value("fps", 60).toInt(); }
@@ -188,8 +191,12 @@ public:
     // that ends it all name the same device.
     QString stableId(const char* key);
 
-    QVariant value(const char* key, const QVariant& fallback = {}) const { return m_store.value(QLatin1String(key), fallback); }
-    void keep(const char* key, const QVariant& v) { m_store.setValue(QLatin1String(key), v); }
+    QVariant value(const char* key, const QVariant& fallback = {}) const { return look(QLatin1String(key), fallback); }
+    void keep(const char* key, const QVariant& v)
+    {
+        m_fresh.remove(QLatin1String(key));
+        m_store.setValue(QLatin1String(key), v);
+    }
 
 signals:
     void changed();
@@ -199,7 +206,14 @@ signals:
 private:
     QVariantMap stream() const;
     void set(const char* key, const QVariant& v, bool mode = false);
+    // What the player sets answers with something that moves, and the file is only safe once the disk says
+    // so, which can hold that up. So it is written a moment later.
+    void later(const QString& key, const QVariant& v);
+    void write();
+    QVariant look(const QString& key, const QVariant& fallback = {}) const;
     QSettings m_store;
+    QHash<QString, QVariant> m_fresh; // not written yet
+    QTimer m_later;
     int m_storeRevision = 0;
 };
 

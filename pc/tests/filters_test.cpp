@@ -326,6 +326,43 @@ private slots:
         }
         QCOMPARE(f.profiles().size(), 3);
     }
+
+    // A choice is there at once and in the file a little later, also when the app ends before that.
+    void settingsAreWrittenALittleLater()
+    {
+        const auto kept = [this](const char* key) {
+            QFile f(m_home.path() + u"/kumori/kumori.ini"_s); // not by QSettings, which shares what it has not written
+            if (!f.open(QIODevice::ReadOnly)) return QString();
+            for (const auto& line : f.readAll().split('\n')) if (line.startsWith(QByteArray(key) + '=')) return QString::fromUtf8(line.sliced(qsizetype(strlen(key)) + 1));
+            return QString();
+        };
+        {
+            Settings settings;
+            settings.setVolume(35);
+            settings.setLines(1080);
+            QCOMPARE(settings.volume(), 35);
+            settings.setVolume(40);
+            QCOMPARE(settings.volume(), 40);
+            settings.saveProfile(u"Mine"_s);
+            QCOMPARE(settings.streamMode(), u"saved/Mine"_s);
+            settings.setLines(1440);
+            QCOMPARE(settings.streamMode(), QString());
+            settings.useProfile(u"Mine"_s);
+            QCOMPARE(settings.lines(), 1080);
+            QTest::qWait(300);
+            QVERIFY(kept("volume") != u"40"_s);
+            QTRY_COMPARE(kept("volume"), u"40"_s);
+            settings.setVolume(45);
+        }
+        Settings again;
+        QCOMPARE(again.volume(), 45);
+        QCOMPARE(again.streamMode(), u"saved/Mine"_s);
+        again.setVolume(50);
+        again.keep("volume", 55); // what is written at once counts, whatever still waited
+        QCOMPARE(again.volume(), 55);
+        QTest::qWait(1400);
+        QCOMPARE(again.volume(), 55);
+    }
 };
 
 int main(int argc, char** argv)
