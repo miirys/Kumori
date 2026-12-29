@@ -51,7 +51,7 @@ FocusScope {
     readonly property real home: 28 + wide
     readonly property bool previews: shown && at === 3 // the stats are seen as they are chosen
     readonly property real edge: panel.x + panel.width // how far it reaches in over the game
-    readonly property real covered: edge + (choice.item?.spread ?? 0) // and with its choices open
+    readonly property real covered: edge + choice.spread // and with its choices open
     readonly property var rates: [0, 15, 20, 30, 40, 50, 60, 75, 85, 100] // Mbps, 0 is automatic
 
     function open() {
@@ -70,18 +70,13 @@ FocusScope {
         typing.active = false;
         ending.active = false;
         erasing.active = false;
-        if (choice.item) choice.item.leave();
+        choice.leave();
     }
     function enter() { const p = leaves.itemAt(at); if (p && p.item) App.enter(p.item); }
     function turnTo(i) { at = i; }
     function choose(title, options, read, write) {
         const row = Window.window.activeFocusItem;
-        if (!row) return;
-        if (choice.item && !choice.item.done) return;
-        if (choice.item && choice.ask.row === row) { choice.item.come(); return; } // still on its way out
-        choice.active = false;
-        choice.ask = { row: row, options: options, read: read, write: write };
-        choice.active = true;
+        if (row) choice.choose(row, options, read, write);
     }
     // What a stream of this height was asked for as. An ultrawide display makes 1600 lines of 4K.
     function preset(n) { return n > 1440 ? 2160 : Name.standard(n); }
@@ -440,12 +435,10 @@ FocusScope {
         }
     }
 
-    Loader {
-        id: choice
-        property var ask: null
+    Item {
+        id: lists
         anchors.fill: parent
-        active: false
-        sourceComponent: MenuPick { page: menu.source; edge: menu.edge; row: choice.ask.row; options: choice.ask.options; read: choice.ask.read; write: choice.ask.write; onClosed: choice.active = false }
+        Picks { id: choice; several: false; host: lists; page: menu.source; edge: menu.edge }
     }
     Loader { id: typing; anchors.fill: parent; active: false; sourceComponent: StreamTyping { behind: menu.behind; onClosed: typing.active = false } }
     Loader {

@@ -35,9 +35,23 @@ Press {
     scale: App.reduced || toggles ? 1 : 1 - 0.012 * push.value
 
     // A new value comes up into its place. One that only tells changes too often for that.
-    onValueChanged: if (set && !told && value !== "") { fresh.snap(0.25); fresh.to = 1; }
+    // One chosen from a list stays where it is, since the glass moves there: it takes the old one's
+    // place once that has come over it.
+    onValueChanged: {
+        if (set && !told && value !== "") {
+            before = list ? shown : "";
+            if (list) turned.snap(0);
+            else { fresh.snap(0.25); fresh.to = 1; }
+        }
+        shown = value;
+    }
     property bool set: false
-    Component.onCompleted: set = true
+    property var list: null       // the one that is open on it, until its glass is gone
+    property string shown
+    property string before
+    readonly property alias middle: line
+    Component.onCompleted: { shown = value; set = true; }
+    Spring { id: turned; to: !entry.list || entry.list.covers ? 1 : 0; response: App.reduced ? 0.09 : 0.16; damping: 1; onMovingChanged: if (!moving && to === 1) entry.before = "" }
     Spring { id: fresh; to: 1; response: 0.34; damping: 0.8 }
     Spring { id: push; to: entry.pressed && entry.lit ? 1 : 0; response: 0.2; damping: 1 }
 
@@ -66,19 +80,37 @@ Press {
         }
         Row {
             id: ending
+            parent: entry.list?.lifted ?? line // the glass goes behind its words, and not over them
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: 14
-            Words {
-                visible: text !== ""
-                width: Math.min(implicitWidth, line.width * 0.6)
-                opacity: Math.max(0, Math.min(1, fresh.value))
-                transform: Translate { y: App.reduced ? 0 : 14 * (1 - fresh.value) }
-                text: entry.value
-                color: entry.inkSoft
-                elide: Text.ElideMiddle
-                font.features: ({ "tnum": 1 })
+            Item {
+                visible: entry.value !== ""
+                width: Math.max(now.width, entry.before ? old.width : 0)
+                height: now.height
                 anchors.verticalCenter: parent.verticalCenter
+                Words {
+                    id: now
+                    anchors.right: parent.right
+                    width: Math.min(implicitWidth, line.width * 0.6)
+                    color: entry.inkSoft
+                    elide: Text.ElideMiddle
+                    font.features: ({ "tnum": 1 })
+                    text: entry.value
+                    opacity: entry.before ? Math.max(0, Math.min(1, (turned.value - 0.15) / 0.6)) : Math.max(0, Math.min(1, fresh.value))
+                    transform: Translate { y: App.reduced ? 0 : 14 * (1 - fresh.value) }
+                }
+                Words {
+                    id: old
+                    anchors.right: parent.right
+                    width: Math.min(implicitWidth, line.width * 0.6)
+                    color: entry.inkSoft
+                    elide: Text.ElideMiddle
+                    font.features: ({ "tnum": 1 })
+                    visible: text !== ""
+                    text: entry.before
+                    opacity: Math.max(0, 1 - 2.2 * turned.value) // gone early, so that the two are hardly seen together
+                }
             }
             Words { visible: text !== ""; text: entry.note; size: Theme.caption; color: entry.inkSoft; anchors.verticalCenter: parent.verticalCenter }
             Toggle {

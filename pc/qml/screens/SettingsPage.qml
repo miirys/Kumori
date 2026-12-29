@@ -60,12 +60,7 @@ Item {
     // A menu of choices, over the row that was pressed.
     function choose(title, options, read, write) {
         const row = Window.window.activeFocusItem;
-        if (!row) return;
-        if (menu.item && !menu.item.done) return;
-        if (menu.item && menu.ask.row === row) { menu.item.come(); return; } // still on its way out
-        menu.active = false;
-        menu.ask = { row: row, options: options, read: read, write: write };
-        menu.active = true;
+        if (row) picks.choose(row, options, read, write);
     }
     function back() {
         if (slots.length < 2) { first(); return; }
@@ -202,15 +197,7 @@ Item {
         TapHandler { acceptedButtons: Qt.BackButton; onTapped: if (settings.slots.length > 1) settings.back() }
     }
 
-    Loader {
-        id: menu
-        property var ask: null
-        parent: Nav.scopeRoot
-        anchors.fill: parent
-        active: false
-        z: 90
-        sourceComponent: Pick { row: menu.ask.row; options: menu.ask.options; read: menu.ask.read; write: menu.ask.write; onClosed: menu.active = false }
-    }
+    Picks { id: picks; several: false }
     Loader {
         id: asking
         parent: Nav.scopeRoot
