@@ -13,6 +13,7 @@ FocusScope {
     property bool held: false
     property bool join: false
     property int steps: 0
+    readonly property bool stopped: failed && !elsewhere && !join // it can be tried again, in more than one way
     function read() {
         failed = App.player.failed;
         elsewhere = App.player.takenOver;
@@ -26,7 +27,7 @@ FocusScope {
         read();
         Nav.push(page);
         swell.open = true;
-        (join ? membership : failed && !elsewhere ? again : close).forceActiveFocus(Qt.OtherFocusReason);
+        if (stopped) pane.enter(); else (join ? membership : close).forceActiveFocus(Qt.OtherFocusReason);
     }
     Component.onDestruction: Nav.pop(page)
     // The panel goes first, so its words never lie over the page's own. A new try can fail before it
@@ -38,7 +39,32 @@ FocusScope {
     Swell { id: swell }
     StreamBackdrop { id: art; anchors.fill: parent }
     Behind { id: behind; page: art }
+    Question {
+        id: pane
+        visible: page.stopped
+        anchors.centerIn: parent
+        large: true
+        value: swell.value
+        behind: page.behind
+        icon: "warning"
+        above: App.player.game.valid ? App.player.game.title : ""
+        title: "The stream stopped"
+        message: page.message
+        first: "again"
+        choices: {
+            const out = [];
+            if (page.safe) out.push({ what: "safe", text: "Try 1080p at 60 fps" });
+            if (page.held) out.push({ what: "end", text: "End Game", danger: true });
+            out.push({ what: "close", text: "Close" }, { what: "again", text: "Try Again" });
+            return out;
+        }
+        onChosen: what => {
+            const p = App.player;
+            if (what === "again") p.retry(); else if (what === "safe") p.retrySafe(); else if (what === "end") p.quit(); else p.dismiss();
+        }
+    }
     Item {
+        visible: !page.stopped
         anchors.centerIn: parent
         width: 1000
         height: words.height + 108
