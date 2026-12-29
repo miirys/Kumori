@@ -191,13 +191,13 @@ Item {
                     property bool seen: index === browse.tab
                     readonly property bool now: index === browse.tab
                     onNowChanged: if (now) seen = true
-                    readonly property Carry carry: Carry { parent: place }
+                    readonly property Carry carry: Carry { parent: place; soft: place.modelData === "SettingsPage" ? 11 : 0 } // artwork stays sharp
                     Component.onCompleted: carry.put(0, 0, now ? 0 : 1)
                     enabled: now
                     layer.enabled: (carry.moving || carry.here < 0.99) && visible // also while it waits, drawn back
                     layer.live: now
                     layer.smooth: true
-                    layer.mipmap: App.rich && !App.reduced
+                    layer.mipmap: App.rich && !App.reduced && carry.soft > 0
                     layer.effect: Turn { carry: place.carry }
                     layer.textureSize: Theme.pixels(width, height)
                     anchors.fill: parent
