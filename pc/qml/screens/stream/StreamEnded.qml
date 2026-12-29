@@ -53,7 +53,7 @@ FocusScope {
         first: "again"
         choices: {
             const out = [];
-            if (page.safe) out.push({ what: "safe", text: "Try 1080p at 60 fps" });
+            if (page.safe) out.push({ what: "safe", text: "Try in Safe Mode", lit: "1080p at 60 fps" });
             if (page.held) out.push({ what: "end", text: "End Game", danger: true });
             out.push({ what: "close", text: "Close" }, { what: "again", text: "Try Again" });
             return out;
@@ -90,7 +90,7 @@ FocusScope {
                 spacing: stacked ? 16 : 20
                 Action { id: membership; under: behind.clear; over: behind.frost; visible: page.join; text: "Join GeForce NOW"; minimum: 520; onClicked: App.model.openMemberships() }
                 Action { id: again; under: behind.clear; over: behind.frost; visible: page.failed; text: page.elsewhere ? "Play Here" : "Try Again"; icon: page.elsewhere ? "play" : "arrow-clockwise"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retry() }
-                Action { under: behind.clear; over: behind.frost; visible: page.safe; text: "Try 1080p at 60 fps"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retrySafe() }
+                Action { under: behind.clear; over: behind.frost; visible: page.safe; text: "Try in Safe Mode"; litText: "1080p at 60 fps"; minimum: parent.stacked ? 520 : 0; onClicked: App.player.retrySafe() }
                 Action { under: behind.clear; over: behind.frost; visible: page.held; text: "End Game"; danger: true; minimum: parent.stacked ? 520 : 0; onClicked: App.player.quit() }
                 Action { id: close; under: behind.clear; over: behind.frost; text: page.failed ? "Close" : "Done"; minimum: parent.stacked ? 520 : 200; onClicked: App.player.dismiss() }
             }

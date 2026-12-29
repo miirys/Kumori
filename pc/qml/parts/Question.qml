@@ -11,7 +11,7 @@ Item {
     property string above        // whose news it is
     property string title
     property string message
-    property var choices: []     // what, text; danger: its words turn red under focus
+    property var choices: []     // what, text; lit: what it says under focus; danger: its words turn red under focus
     property string first        // the one that has the focus
     property bool large: false   // a page's own news, and not asked over something else
     property real value: 1       // of a Swell
@@ -72,6 +72,7 @@ Item {
                 under: question.behind?.clear ?? null
                 over: question.behind?.frost ?? null
                 text: choice.text
+                litText: choice.lit ?? ""
                 danger: choice.danger === true
                 onClicked: question.chosen(what)
             }

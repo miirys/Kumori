@@ -6,6 +6,7 @@ import Kumori
 Press {
     id: action
     property string text
+    property string litText      // what it says while it is lit, if that is something else
     property string icon
     property bool danger: false  // its words turn red under focus, and not before
     property bool warns: false   // unless there is nothing else to say so: then they always are
@@ -30,13 +31,18 @@ Press {
     Gleam { id: gleam; piece: action; radius: action.height / 2; lit: action.lit && !!action.under; varied: true; main: action.main; steady: action.danger; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
     Spring { id: sway; to: 0; response: 0.5; damping: 0.62; near: 0.02 }
 
-    label: text
+    label: litText ? text + ", " + litText : text
     implicitWidth: Math.max(minimum, row.implicitWidth + inset * 2)
     implicitHeight: 72
     width: implicitWidth
     height: implicitHeight
     opacity: enabled ? 1 : 0.38
     z: lit ? 1 : 0
+
+    // On the way out with its page it stays as it was.
+    property bool says: false
+    onLitChanged: if (enabled) says = lit
+    onEnabledChanged: if (enabled) says = lit
 
     // For one that has a scale of its own to add it to.
     // A wide one grows by no more than a short one does, so it keeps off the edge of what it sits in.
@@ -67,8 +73,14 @@ Press {
             color: action.ink
             anchors.verticalCenter: parent.verticalCenter
         }
+        Loader {
+            active: action.litText !== ""
+            visible: active
+            anchors.verticalCenter: parent.verticalCenter
+            sourceComponent: Changing { text: action.says ? action.litText : action.text; other: action.litText; size: action.textSize; weight: Font.DemiBold; color: action.ink }
+        }
         Words {
-            visible: action.text !== ""
+            visible: action.text !== "" && !action.litText
             text: action.text
             size: action.textSize
             weight: Font.DemiBold
