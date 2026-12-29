@@ -445,7 +445,7 @@ FocusScope {
         property var ask: null
         anchors.fill: parent
         active: false
-        sourceComponent: Pick { page: menu.source; edge: menu.edge; row: choice.ask.row; options: choice.ask.options; read: choice.ask.read; write: choice.ask.write; onClosed: choice.active = false }
+        sourceComponent: MenuPick { page: menu.source; edge: menu.edge; row: choice.ask.row; options: choice.ask.options; read: choice.ask.read; write: choice.ask.write; onClosed: choice.active = false }
     }
     Loader { id: typing; anchors.fill: parent; active: false; sourceComponent: StreamTyping { behind: menu.behind; onClosed: typing.active = false } }
     Loader {
