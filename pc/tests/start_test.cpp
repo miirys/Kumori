@@ -551,6 +551,35 @@ private slots:
         player->setDisplay({}, 60);
         QVERIFY(!pair());
     }
+    // KUMORI_WAYS: a rig that answers whoever spoke last, one that keeps to the first port, and one that
+    // falls silent at the second. That one is asked again without, and nothing else is held against it.
+    void severalWays_data()
+    {
+        QTest::addColumn<QByteArray>("moves");
+        QTest::newRow("follows") << QByteArray("1");
+        QTest::newRow("keeps to the first") << QByteArray();
+        QTest::newRow("takes offence") << QByteArray("2");
+    }
+    void severalWays()
+    {
+        QFETCH(QByteArray, moves);
+        qputenv("KUMORI_WAYS", "1");
+        qputenv("MOVES", moves);
+        const auto after = qScopeGuard([] {
+            qunsetenv("KUMORI_WAYS");
+            qunsetenv("MOVES");
+        });
+        player->play(game());
+        QVERIFY(wait([this] { return live(); }, 25000));
+        QTest::qWait(1500);
+        QVERIFY(live());
+        const bool offended = moves == "2";
+        QCOMPARE(trace().contains(u"trial failed"), offended);
+        QCOMPARE(m_asked, offended ? QStringList({u"POST native"_s, u"PUT native"_s}) : QStringList{u"POST native"_s});
+        QVERIFY(!settings->deepFailed());
+        QVERIFY(settings->nativeFailedIn().isEmpty());
+        QCOMPARE(player->asked(), QSize(1440, 60));
+    }
     void takenOver()
     {
         m_rigMode = u"taken"_s;

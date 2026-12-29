@@ -1203,6 +1203,12 @@ bool Player::fallBack(const QString& detail)
 {
     if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
     if (!m_resumed && !m_fresh) return false;
+    // It is the trial that failed, and there is none the next time.
+    if (m_engine && m_engine->onTrial() && m_session.ready()) {
+        note(u"trial failed"_s, detail);
+        reconnect(u"Trying another way"_s, m_asked);
+        return true;
+    }
     // The least to give up is HDR.
     if (m_hdr && m_answered && m_session.ready() && (!m_worked || !m_workedHdr)) {
         note(u"HDR failed"_s, detail);
