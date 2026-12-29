@@ -36,6 +36,7 @@ FocusScope {
     property bool came: false       // its springs also speak up while it is being made
     property bool settled: false    // out as far as it goes, more or less. Until then its rows only pass under the pointer.
     readonly property real spread: aside ? Math.max(0, drop.shape.x + drop.shape.z) : 0 // how far past that edge it reaches
+    readonly property bool back: done && out.value < 0.3 // only the end of its way is left
     signal closed()
     anchors.fill: parent
 

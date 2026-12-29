@@ -39,6 +39,7 @@ FocusScope {
     readonly property bool both: filter.full + sort.full <= room
     function press(pane) {
         const open = !pane.out, sorts = pane === sort;
+        if (pane === filter) picks.settle();
         if (open) sortLast = sorts;
         if (sorts || open && !both) sorting = sorts && open;
         if (!sorts || open && !both) filtering = !sorts && open;
@@ -110,6 +111,22 @@ FocusScope {
         head: mark
         grip: mark.wide
         rests: mark.wide + (bar.told ? summary.width + 8 : 4)
+        // Up to three that are on go along into the closed glass, and their light patches become one.
+        kept: {
+            if (App.reduced) return [];
+            const on = [];
+            for (const o of options.children) if (o.selected === true && o.visible) on.push(o);
+            return on.length > 3 ? [] : on;
+        }
+        slots: {
+            const at = [];
+            let x = summary.x + 20;
+            for (const o of kept) { at.push(x); x += o.word + comma.advanceWidth; }
+            return at;
+        }
+        pill: Qt.rect(summary.x, summary.y, summary.width, summary.height)
+        inner: list.x
+        TextMetrics { id: comma; font: tells.font; text: ", " }
         full: list.x + list.width + 6
 
         Press {
@@ -124,7 +141,8 @@ FocusScope {
             Icon { x: 26; anchors.verticalCenter: parent.verticalCenter; name: "sliders-horizontal"; size: 30 }
             Words { id: says; x: 72; anchors.verticalCenter: parent.verticalCenter; text: "Filter"; size: Theme.caption; weight: Font.DemiBold }
         }
-        // Closed, what is on lies in the same light patch as when it is open.
+        // Closed, what is on lies in the same light patch as when it is open. This one only shows where
+        // they do not go there themselves.
         Rectangle {
             id: summary
             x: mark.wide
@@ -133,7 +151,7 @@ FocusScope {
             height: 48
             radius: 24
             color: "#2effffff"
-            opacity: bar.told ? filter.shut : 0
+            opacity: bar.told && filter.kept.length === 0 ? filter.shut : 0
             visible: opacity > 0.004
             Words { id: tells; x: 20; width: Math.min(implicitWidth, parent.width - 40); anchors.verticalCenter: parent.verticalCenter; text: bar.told; size: Theme.caption; weight: Font.DemiBold }
         }
@@ -170,7 +188,7 @@ FocusScope {
                 }
                 Option { pane: filter; visible: bar.filters.any; label: "Clear Filters"; icon: "x"; onClicked: { bar.first(); bar.filters.clear(); } }
             }
-            Glide { on: filter.out; opacity: filter.there(list.x + shape.x + shape.width); inset: 0; radius: 26; strength: 0.1; past: 12 } // never outside the glass
+            Glide { on: filter.out; opacity: filter.there(list.x + shape.x + shape.width) * Math.max(0, Math.min(1, (filter.way - 0.75) / 0.25)); inset: 0; radius: 26; strength: 0.1; past: 12 } // never outside the glass, nor where one that stays has left
         }
     }
     Picks { id: picks }
@@ -273,6 +291,10 @@ FocusScope {
         property bool backwards: false  // it grows to the left
         property Press head
         property real grip: 64          // how much of it that is, when open
+        property var kept: []           // of its choices those that stay to be seen when it is closed,
+        property var slots: []          // where the words of each then begin,
+        property rect pill              // and the patch they lie in together
+        property real inner: 0          // where its choices begin
         property real rests: 64         // its length closed
         property real full: 64          // and open
         readonly property real way: full > rests ? (length - rests) / (full - rests) : 0
@@ -329,24 +351,45 @@ FocusScope {
         readonly property bool round: true  // for the list that comes out of it
         readonly property bool glides: true
         readonly property real there: pane.there(parent.parent.x + x + width)
+        readonly property real word: words.implicitWidth
+        readonly property int slot: pane.kept.indexOf(option)
+        readonly property bool stays: slot >= 0
+        readonly property real gone: stays ? 1 - Math.max(0, Math.min(1, pane.way)) : 0 // how far it is on its way to its slot
+        readonly property real shift: stays ? (pane.slots[slot] - pane.inner - x - 24) * gone : 0
+        // One that goes waits until those that stay are past its place.
+        readonly property real clear: {
+            let least = 1;
+            if (!stays) for (const o of pane.kept) if (o.x > x) least = Math.min(least, (o.x + 24 + o.shift - x - 24 - word - 20) / 24);
+            return Math.max(0, least);
+        }
         label: text
         width: icon ? 52 : Math.ceil(words.implicitWidth) + 48 + (opens ? 30 : 0)
         height: 52
         activeFocusOnTab: pane.out
-        opacity: there
-        transform: Translate { x: App.reduced ? 0 : -14 * (1 - option.there) }
+        opacity: stays ? 1 : Math.min(there, clear)
+        transform: Translate { x: App.reduced ? 0 : option.stays ? option.shift : -14 * (1 - option.there) }
         Accessible.role: opens ? Accessible.ButtonMenu : icon ? Accessible.Button : Accessible.CheckBox
         Accessible.checked: selected
         Spring { id: on; to: option.selected ? 1 : 0; response: App.reduced ? 0.09 : 0.26; damping: 1 }
         Spring { id: near; to: option.lit || option.marked ? 1 : 0; response: App.reduced ? 0.09 : 0.22; damping: 1 }
         Spring { id: press; to: option.pressed ? 1 : 0; response: to ? 0.16 : 0.34; damping: to ? 1 : 0.7; near: 0.002 }
         readonly property color ink: Theme.mix(Theme.secondary, Theme.primary, Math.max(on.value, near.value))
-        Rectangle { anchors.fill: parent; anchors.margins: 1; radius: height / 2; color: "#ffffff"; opacity: 0.18 * on.value }
+        Rectangle {
+            readonly property real slotX: option.pane.pill.x - option.pane.inner - option.x
+            x: 1 + (slotX - 1) * option.gone - option.shift
+            y: 1 + (option.pane.pill.y - 7) * option.gone
+            width: option.width - 2 + (option.pane.pill.width - option.width + 2) * option.gone
+            height: 50 - 2 * option.gone
+            radius: height / 2
+            color: "#ffffff"
+            opacity: 0.18 * on.value * (1 - option.gone + option.gone / Math.max(1, option.pane.kept.length))
+        }
         Item {
             anchors.fill: parent
             scale: App.reduced ? 1 : 1 - 0.04 * press.value
             Words { id: words; x: 24; anchors.verticalCenter: parent.verticalCenter; text: option.text; size: Theme.caption; weight: Font.DemiBold; color: option.ink }
-            Icon { visible: option.opens; anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter; name: "caret-down"; size: 22; color: option.ink }
+            Words { visible: option.stays && option.slot < option.pane.kept.length - 1; anchors.left: words.right; anchors.baseline: words.baseline; text: ","; size: Theme.caption; weight: Font.DemiBold; color: option.ink; opacity: option.gone }
+            Icon { visible: option.opens; opacity: Math.max(0, 1 - 2.5 * option.gone); anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter; name: "caret-down"; size: 22; color: option.ink }
             Icon { visible: option.icon !== ""; anchors.centerIn: parent; name: option.icon; size: 24; color: option.ink }
         }
     }
