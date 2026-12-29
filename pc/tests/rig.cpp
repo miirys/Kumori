@@ -83,7 +83,7 @@ struct Rig {
     // RIG=away has the network gone from the third second to the seventh, both ways, with more pictures
     // missed than their numbers can tell.
     std::chrono::steady_clock::time_point playedAt{};
-    std::atomic<bool> back{false};
+    std::atomic<bool> back{false}, offended{false};
     bool gone() const
     {
         static const bool away = qgetenv("RIG") == "away";
@@ -248,7 +248,7 @@ struct Rig {
             for (Peer from;;) {
                 auto d = port.read(buffer, &from);
                 if (d.empty()) break;
-                if (gone()) continue;
+                if (gone() || offended) continue;
                 if (stun::isRequest(d)) {
                     Reader r(d);
                     r.skip(22);
@@ -257,7 +257,10 @@ struct Rig {
                     std::scoped_lock hold(lock);
                     if (who == Payload.toStdString() + ":" + user) videoPeer = from;
                     else if (who != expected) ++wrongName;
+                    // What a real rig does when the port changes under way is not known. It keeps to the first
+                    // here, or with MOVES=1 answers whoever spoke last, or with MOVES=2 takes offence.
                     else if (!punched++) bundlePeer = from;
+                    else if (const auto moves = qgetenv("MOVES"); from.port != bundlePeer.port && !moves.isEmpty()) moves == "1" ? void(bundlePeer = from) : void(offended = true);
                     continue;
                 }
                 if (d[0] < 20 || d[0] > 63) continue;

@@ -159,7 +159,8 @@ std::unique_ptr<NvstRun> NvstEngine::makeRun()
         here([this, why] {
             if (!m_live) qCInfo(nvstLog).noquote() << "the rig ended it before a picture came:" << QString::number(why, 16) << "|" << m_shape;
             // Another client connected, or the account signed in somewhere else.
-            if (why == 0x8003001e || why == 0x80030016) fail(u"The session was taken over by another device."_s, u"taken over, %1"_s.arg(why, 0, 16), Ending::Taken);
+            if (onTrial()) fail(u"The rig ended the stream."_s, u"ended by the rig, %1, after several ports asked"_s.arg(why, 0, 16));
+            else if (why == 0x8003001e || why == 0x80030016) fail(u"The session was taken over by another device."_s, u"taken over, %1"_s.arg(why, 0, 16), Ending::Taken);
             else if (why == 0x8003000e) fail(u"The rig paused the stream. Your game is still open, so try again to go back to it."_s, u"paused by the rig"_s, Ending::Paused);
             else fail(u"The rig ended the stream."_s, u"ended by the rig, %1"_s.arg(why, 0, 16), Ending::Over);
         });
@@ -212,6 +213,14 @@ static QByteArray randomText(int length)
 // Where rigs take a stream. The answer to SETUP says so for certain, but by then there is no time left
 // to look for the best way there.
 static int usualPort = 5004;
+
+// KUMORI_WAYS=1 has the rig itself time a few ways before the game starts, and takes the best. Whether a
+// real rig puts up with one connection's packets from several ports is not known, so nobody has it who
+// does not ask for it. The log line "ways:" is the answer. After a try without a picture the rest of the
+// run goes without.
+static constexpr std::size_t OtherWays = 9;
+static bool waysFailed = false;
+static bool severalWays() { return !waysFailed && qEnvironmentVariableIntValue("KUMORI_WAYS") > 0; }
 
 QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoint)
 {
@@ -270,7 +279,9 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         step = 3;
         m_run = makeRun();
         const auto race = std::move(m_race);
-        if (!m_run->open(race ? race->take() : nullptr)) co_return refuse(u"no sockets"_s);
+        if (!m_run->open(race ? race->take(severalWays() ? OtherWays : 0) : nullptr)) co_return refuse(u"no sockets"_s);
+        m_otherWays.clear();
+        if (race) for (auto& o : race->others()) m_otherWays.emplace_back(o.number, std::move(o.socket));
         bool shared = rig.shared || m_config.way == EngineConfig::OneSocket;
         const int mine = shared ? m_run->bundle().port() : m_run->video().port();
         const QByteArray ports = "unicast;X-GS-ClientPort=" + QByteArray::number(mine) + '-' + QByteArray::number(mine + 1);
@@ -381,6 +392,15 @@ QCoro::Task<std::optional<NvstEngine::Refusal>> NvstEngine::attempt(QUrl endpoin
         while (!gone() && !m_run->bundle().ready() && waited.elapsed() < 2500) co_await QCoro::sleepFor(10ms);
         if (gone()) co_return refuse(u"called off"_s);
         qCInfo(nvstLog) << "before PLAY: control" << (m_run->bundle().ready() ? "open" : m_run->bundle().isOpen(Bundle::Control) ? "partly open" : "closed") << "after" << waited.elapsed() << "ms" << "| replies" << m_run->video().heard().replies.load() << "and" << m_run->bundle().replies() << "| round trip" << int(rtsps->rttMs()) << "ms on the control line, steps of the handshake on the stream's own socket" << m_run->bundle().steps().c_str() << "ms";
+        if (shared && !m_otherWays.empty() && m_run->bundle().ready()) {
+            m_trial = waysFailed = true;
+            m_run->bundle().compare(std::exchange(m_otherWays, {}), race->taken());
+            while (!gone() && m_run->bundle().comparing() && waited.elapsed() < 4000) co_await QCoro::sleepFor(5ms);
+            if (gone()) co_return refuse(u"called off"_s);
+            qCInfo(nvstLog).noquote() << "ways:" << m_run->bundle().compared().c_str();
+            m_way += u" | ways: "_s + QString::fromStdString(m_run->bundle().compared()); // so that one line has it all
+            if (!m_run->bundle().reached()) co_return refuse(u"the rig fell silent when several ports asked"_s);
+        }
         if (rig.play) {
             a = co_await rtsps->ask("PLAY", m_address, m_common);
             if (gone()) co_return refuse(u"called off"_s);
@@ -408,6 +428,7 @@ void NvstEngine::watch()
     m_run->setRtt(m_rtsps ? m_rtsps->rttMs() : -1);
     if (const qint64 n = m_run->pictures(); n != m_seen) {
         m_seen = n;
+        if (m_trial) waysFailed = false;
         if (!std::exchange(m_live, true)) qCInfo(nvstLog).noquote() << "first picture:" << m_shape << (m_run->video().heard().shared ? "| on the bundle's socket" : "| on its own socket");
         m_sincePicture.restart();
         if (++m_watched == 5) {
@@ -417,7 +438,8 @@ void NvstEngine::watch()
                 .arg(c.packets).arg(c.lost).arg(c.repaired).arg(c.asked).arg(c.resent).arg(room.bytes / 1024).arg(room.dropped);
             // Beside each other, so that one start tells whether what was known before it foretold the rig's
             // own number.
-            qCInfo(nvstLog).noquote() << u"the way: %1 | the rig answered the handshake in %2 ms | the round trip shown is %3 ms"_s.arg(m_way, QString::fromStdString(m_run->bundle().steps())).arg(m_run->rttMs(-1), 0, 'f', 0);
+            qCInfo(nvstLog).noquote() << u"the way: %1 | the rig answered the handshake in %2 ms | the round trip shown is %3 ms"_s.arg(m_way, QString::fromStdString(m_run->bundle().steps())).arg(m_run->rttMs(-1), 0, 'f', 0)
+                                          << (m_trial ? u"| came by the way in use %1, by the first one after it was left %2"_s.arg(m_run->bundle().came().first).arg(m_run->bundle().came().second) : QString());
         }
         return;
     }

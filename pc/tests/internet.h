@@ -45,6 +45,8 @@ public:
         std::set<int> silent{1 + 6, 1 + 8, 1 + 10, 1 + 11, 1 + 12}; // routers that never answer
         std::map<int, int> atOnce{{10, 4}};                         // that answer this many at once, and one more every 10 ms
         double sway = 0;                                            // up to so many milliseconds on top of each packet
+        int lost = 0;                                               // so many in a hundred, each way
+        bool noUdp = false;                                         // nothing of it gets through to the rig
         std::uint32_t salt = 1;
     };
     static constexpr const char* Here = "10.200.0.2";
@@ -109,6 +111,11 @@ public:
     double ms(std::uint16_t from, const kumori::Peer& to, int hop = 99) const { return ms(17, from, to.ip, htons(to.port), hop); }
     int arrived() const { return m_arrived; } // datagrams that got as far as the rig
     int sent() const { return m_sent; }
+    std::size_t ports() const // from how many ports those came that arrived
+    {
+        std::scoped_lock hold(m_lock);
+        return m_ports.size();
+    }
     void change(Plan plan)
     {
         std::scoped_lock hold(m_lock);
@@ -160,8 +167,14 @@ private:
         if (kind == 17) ++m_sent;
         m_dice = mixed(m_dice + 1);
         const double sway = m_plan.sway * (m_dice % 1000) / 1000;
+        if (kind == 17 && int(m_dice >> 10 & 1023) * 100 < m_plan.lost * 1024) return;
         if (hops > int(m_plan.hops.size())) {
-            if (kind == 17) ++m_arrived;
+            if (kind == 17) {
+                ++m_arrived;
+                std::scoped_lock hold(m_lock);
+                m_ports.insert(from);
+            }
+            if (kind == 17 && m_plan.noUdp) return;
             // One half there and the other back, which is longer by what `back` has for it.
             if (m_rigs >= 0) post(ms(kind, ntohs(from), ip, to, 98) - m_plan.rig / 2 + sway, m_rigs, std::move(p));
             return;
@@ -206,8 +219,10 @@ private:
         std::memcpy(&from, &p[head], 2);
         std::memcpy(&to, &p[head + 2], 2);
         const int kind = p[9];
+        m_dice = mixed(m_dice + 1);
+        if (kind == 17 && int(m_dice >> 10 & 1023) * 100 < m_plan.lost * 1024) return;
         const double longer = kind == 6 || kind == 17 ? ms(kind, ntohs(to), ip, from, 99) - ms(kind, ntohs(to), ip, from, 98) : 0;
-        post(m_plan.rig / 2 + longer, m_door, std::move(p));
+        post(m_plan.rig / 2 + longer + m_plan.sway * (m_dice % 1000) / 1000, m_door, std::move(p));
     }
 
     void run()
@@ -232,6 +247,7 @@ private:
     const int m_door, m_rigs;
     std::uint32_t m_dice = 7;
     std::atomic<int> m_arrived{0}, m_sent{0};
+    std::set<std::uint16_t> m_ports;
     std::map<int, std::pair<int, Clock::time_point>> m_left;
     std::multimap<Clock::time_point, std::pair<int, std::vector<std::uint8_t>>> m_mail;
     std::atomic<bool> m_quit{false};

@@ -34,7 +34,7 @@ public:
     // With a socket that is open already, or one of its own.
     bool open(std::unique_ptr<Udp> socket);
     std::uint16_t port() const { return m_socket->port(); }
-    Udp::Room room() const { return m_socket->room(); }
+    Udp::Room room() const { return m_by.load()->room(); }
     // Whether a late packet was late or only read late: the longest this thread was away from the
     // socket since it was last asked, for how much of that it had no processor, how many pages had to
     // come back from the disk, and the longest a packet lay there. The bundle's thread.
@@ -61,6 +61,16 @@ public:
     // How long the rig took to answer each step of the two handshakes, in milliseconds: the first there is
     // to know of the way there and back on this very socket. Numbers for the log.
     std::string steps() const;
+    // An experiment that nobody meets who does not ask for it. Once the channels are open and before
+    // PLAY, the rig is asked for a sign of life by each of these sockets as well, one after the other.
+    // Where it answers whichever spoke last, the stream goes on by the one with the shortest way there
+    // and back. Where it does not, or that one is not better, all stays as it is.
+    void compare(std::vector<std::pair<int, std::unique_ptr<Udp>>> others, int first);
+    bool comparing() const { return m_comparing; }
+    std::string compared() const { return m_compared; } // for the log, once that is over
+    bool reached() const { return m_reached; }          // and whether the rig still answered at the end
+    // How many datagrams came by the socket that is in use, and by the first one after it was left.
+    std::pair<int, int> came() const { return {m_cameBy, m_cameFirst}; }
     int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
     // The rig has said yes to every channel a stream needs.
@@ -95,6 +105,11 @@ private:
     friend struct SctpHooks;
 
     void run();
+    void read(const Udp& socket, std::span<std::uint8_t> buffer);
+    void open(const Udp& by, const std::string& user);
+    void tryWays(const std::string& user);
+    void beat();
+    void noteBeats(View packet, bool ours);
     void noteAway(double ms);
     void shake();
     void readRecords(View datagram);
@@ -111,6 +126,27 @@ private:
     const int m_wanted;
     std::atomic<float> m_volume;
     std::unique_ptr<Udp> m_socket;
+    std::atomic<Udp*> m_by{nullptr}; // what everything goes out by: that one, but for the experiment
+    struct Way {
+        int number;
+        std::unique_ptr<Udp> other; // none for the first
+        Udp* socket;
+        std::vector<double> ms; // there and back, for each answer that came where it was asked for
+        std::vector<double> astray; // and for each that came to another
+    };
+    struct Beat {
+        Bytes mark;
+        std::size_t way;
+        std::chrono::steady_clock::time_point at;
+    };
+    std::vector<Way> m_ways;
+    std::unique_ptr<Udp> m_chosen; // when it is not the first
+    std::vector<Beat> m_beats; // around m_tls
+    std::size_t m_asker = 0, m_reader = 0; // the way that asks, and the one that is being read
+    std::atomic<bool> m_comparing{false};
+    std::string m_compared;
+    std::atomic<bool> m_reached{true};
+    std::atomic<int> m_cameBy{0}, m_cameFirst{0};
     NvstDeal m_deal;
     std::string m_fingerprint;
     std::atomic<bool> m_quit{false};

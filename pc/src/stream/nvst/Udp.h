@@ -3,6 +3,7 @@
 #include "stream/Bytes.h"
 
 #include <string>
+#include <vector>
 
 namespace kumori {
 
@@ -31,6 +32,8 @@ public:
     std::intptr_t handle() const { return m_handle; }
     // Waits up to `ms` for something to read.
     bool wait(int ms) const;
+    // The same for several, and which of them have something.
+    static std::vector<bool> wait(std::span<const Udp* const> any, int ms);
     // What the system lets this socket hold, and how many datagrams it has thrown away for want of
     // room. -1 where it does not say.
     struct Room {

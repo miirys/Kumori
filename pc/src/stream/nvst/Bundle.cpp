@@ -18,6 +18,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <numeric>
 
 #ifdef __linux__
 #include <sys/resource.h>
@@ -105,6 +106,7 @@ struct SctpHooks {
         std::scoped_lock tls(b.m_tls);
         if (!b.m_ssl || !b.m_shaken) return ENOTCONN;
         ERR_clear_error();
+        if (b.m_comparing) b.noteBeats({static_cast<const std::uint8_t*>(data), size}, true);
         return SSL_write(b.m_ssl, data, int(size)) > 0 ? 0 : EIO;
     }
 
@@ -147,7 +149,7 @@ struct SctpHooks {
             if (b->m_spoke != Clock::time_point{} && now - b->m_spoke > 20ms) b->m_repeated = true;
             b->m_spoke = now;
         }
-        b->m_socket->send({reinterpret_cast<const std::uint8_t*>(data), std::size_t(size)}, b->m_deal.peers[0]);
+        b->m_by.load()->send({reinterpret_cast<const std::uint8_t*>(data), std::size_t(size)}, b->m_deal.peers[0]);
         return size;
     }
     static int read(BIO* bio, char* data, int size)
@@ -232,6 +234,7 @@ bool Bundle::open(std::unique_ptr<Udp> socket)
         m_socket = std::make_unique<Udp>();
         if (!m_socket->open(8 << 20)) return false;
     }
+    m_by = m_socket.get();
     m_context = SSL_CTX_new(DTLS_client_method());
     EVP_PKEY* const key = EVP_EC_gen("P-256");
     X509* const certificate = X509_new();
@@ -314,7 +317,7 @@ void Bundle::run()
     auto punchAt = began, tickAt = began, measureAt = began, looked = began;
     while (!m_quit && !m_failed) {
         const int most = onWait ? onWait() : 5;
-        m_socket->wait(most);
+        m_by.load()->wait(most);
         const auto now = Clock::now();
         if (const double away = std::chrono::duration<double, std::milli>(now - std::exchange(looked, now)).count() - most; away > 4) noteAway(away);
         if (now >= punchAt) {
@@ -326,23 +329,18 @@ void Bundle::run()
                     std::copy_n(request.begin() + 8, name.size(), name.begin());
                     at = now;
                 }
-                m_socket->send(request, m_deal.peers[0]);
+                m_by.load()->send(request, m_deal.peers[0]);
             }
             punchAt = now + (m_shaken ? 100ms : 27ms);
         }
         if (!m_shaken && now - began > 35ms) shake();
-        for (int i = 0; i < 128; ++i) {
-            Peer from;
-            const auto datagram = m_socket->read(buffer, &from);
-            if (datagram.empty()) break;
-            if (!i) m_away.lay = std::max(m_away.lay, m_socket->layMs());
-            if (from.ip != m_deal.peers[0].ip) continue;
-            if (datagram[0] >= 20 && datagram[0] <= 63) readRecords(datagram);
-            else if (datagram[0] >> 6 == 2) sound(datagram);
-            else if (stun::isMessage(datagram) && !stun::isRequest(datagram)) answered(datagram);
-            else if (stun::isRequest(datagram)) m_socket->send(stun::answer(datagram, from, m_deal.localPassword), from);
-        }
+        read(*m_by, buffer);
+        if (m_by != m_socket.get()) read(*m_socket, buffer); // a rig may have pictures for the first one all the same
         if (m_up && !m_asked) openChannels();
+        if (m_comparing) {
+            tryWays(user);
+            looked = Clock::now();
+        }
         if (now >= measureAt) {
             measure();
             noteAway(0);
@@ -359,6 +357,22 @@ void Bundle::run()
             onTick();
             tickAt = now + 5ms;
         }
+    }
+}
+
+void Bundle::read(const Udp& socket, std::span<std::uint8_t> buffer)
+{
+    for (int i = 0; i < 128; ++i) {
+        Peer from;
+        const auto datagram = socket.read(buffer, &from);
+        if (datagram.empty()) break;
+        if (!i) m_away.lay = std::max(m_away.lay, socket.layMs());
+        if (from.ip != m_deal.peers[0].ip) continue;
+        if (!m_compared.empty()) ++(&socket == m_by ? m_cameBy : m_cameFirst);
+        if (datagram[0] >= 20 && datagram[0] <= 63) readRecords(datagram);
+        else if (datagram[0] >> 6 == 2) sound(datagram);
+        else if (stun::isMessage(datagram) && !stun::isRequest(datagram)) answered(datagram);
+        else if (stun::isRequest(datagram)) socket.send(stun::answer(datagram, from, m_deal.localPassword), from);
     }
 }
 
@@ -387,6 +401,149 @@ void Bundle::measure()
     sctp_status status{};
     socklen_t size = sizeof status;
     if (m_association && m_up && usrsctp_getsockopt(m_association, IPPROTO_SCTP, SCTP_STATUS, &status, &size) == 0 && status.sstat_primary.spinfo_srtt) m_channelRtt = status.sstat_primary.spinfo_srtt;
+}
+
+// ---- Several ways, an experiment ----
+
+void Bundle::compare(std::vector<std::pair<int, std::unique_ptr<Udp>>> others, int first)
+{
+    m_ways.push_back({first, nullptr, m_socket.get(), {}});
+    for (auto& [number, socket] : others) {
+        auto* const s = socket.get();
+        m_ways.push_back({number, std::move(socket), s, {}});
+    }
+    m_comparing = true; // from here on they are the bundle's thread's
+}
+
+// Asks the other end of the association for a sign of life, which SCTP has a message for.
+void Bundle::beat()
+{
+    std::shared_lock hold(m_sctp);
+    sctp_paddrparams path{};
+    sockaddr_conn address{};
+    address.sconn_family = AF_CONN;
+#ifdef HAVE_SCONN_LEN
+    address.sconn_len = sizeof address;
+#endif
+    address.sconn_port = htons(SctpPort);
+    address.sconn_addr = reinterpret_cast<void*>(m_id);
+    std::memcpy(&path.spp_address, &address, sizeof address);
+    path.spp_flags = SPP_HB_DEMAND;
+    if (m_association) usrsctp_setsockopt(m_association, IPPROTO_SCTP, SCTP_PEER_ADDR_PARAMS, &path, sizeof path);
+}
+
+// The answer repeats the question's mark, so each is known for what it is, wherever and whenever it
+// comes. Called with `ours` while m_tls is held.
+void Bundle::noteBeats(View packet, bool ours)
+{
+    constexpr std::uint8_t Question = 4, Answer = 5;
+    const auto now = Clock::now();
+    std::unique_lock hold(m_tls, std::defer_lock);
+    if (!ours) hold.lock();
+    for (std::size_t at = 12; at + 4 <= packet.size();) {
+        const std::size_t size = std::size_t(packet[at + 2]) << 8 | packet[at + 3];
+        if (size < 4 || at + size > packet.size()) break;
+        const View mark = packet.subspan(at + 4, size - 4);
+        if (ours && packet[at] == Question) m_beats.push_back({Bytes(mark.begin(), mark.end()), m_asker, now});
+        else if (!ours && packet[at] == Answer) {
+            if (const auto b = std::ranges::find_if(m_beats, [&](const Beat& b) { return std::ranges::equal(b.mark, mark); }); b != m_beats.end()) {
+                auto& way = m_ways[b->way];
+                (b->way == m_reader ? way.ms : way.astray).push_back(std::chrono::duration<double, std::milli>(now - b->at).count());
+                m_beats.erase(b);
+            }
+        }
+        at += (size + 3) & ~std::size_t(3);
+    }
+}
+
+// What tells the rig's front door whom the packets from here are for.
+void Bundle::open(const Udp& by, const std::string& user)
+{
+    for (int i = 0; i < 3; ++i) by.send(stun::request(user, m_deal.remotePassword), m_deal.peers[0]);
+}
+
+void Bundle::tryWays(const std::string& user)
+{
+    // The rig answers whoever spoke last, so the questions are further apart than two ways can differ
+    // by. It is long enough for that between most of them, and an answer that goes astray is not used.
+    static constexpr auto Apart = 8ms, Patience = 120ms;
+    static constexpr double Better = 0.8; // less than this is not worth a change
+    alignas(16) std::array<std::uint8_t, 4096> buffer;
+    std::vector<const Udp*> sockets;
+    for (const auto& w : m_ways) sockets.push_back(w.socket);
+    const auto pump = [&](Clock::time_point until, auto done) {
+        while (!m_quit && !m_failed && !done()) {
+            const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now()).count();
+            if (left <= 0) return;
+            const auto there = Udp::wait(sockets, int(left));
+            for (m_reader = 0; m_reader < m_ways.size(); ++m_reader) if (there[m_reader]) read(*m_ways[m_reader].socket, buffer);
+        }
+    };
+    const auto ask = [&](std::size_t way) {
+        {
+            std::scoped_lock hold(m_tls);
+            m_asker = way;
+            m_by = m_ways[way].socket;
+        }
+        open(*m_by, user);
+        beat();
+    };
+    const auto least = [&](std::size_t way) { return m_ways[way].ms.empty() ? 1e9 : std::ranges::min(m_ways[way].ms); };
+    const auto round = [&](const std::vector<std::size_t>& which) {
+        for (const auto way : which) {
+            ask(way);
+            pump(Clock::now() + Apart, [] { return false; });
+        }
+        pump(Clock::now() + Patience, [&] {
+            std::scoped_lock hold(m_tls); // SCTP's own thread can ask as well
+            return m_beats.empty();
+        });
+        std::scoped_lock hold(m_tls);
+        m_beats.clear();
+    };
+    const auto began = Clock::now();
+    std::vector<std::size_t> all(m_ways.size());
+    std::iota(all.begin(), all.end(), 0);
+    round(all);
+    const auto follows = std::ranges::count_if(all, [&](std::size_t way) { return way && !m_ways[way].ms.empty(); });
+    std::size_t chosen = 0;
+    if (follows) {
+        // The best few once more, so that one lucky or unlucky answer does not decide.
+        std::ranges::sort(all, {}, least);
+        std::vector<std::size_t> few(all.begin(), all.begin() + std::ptrdiff_t(std::min<std::size_t>(3, all.size())));
+        round(few);
+        round(few);
+        chosen = std::ranges::min(few, {}, least);
+        if (least(chosen) > least(0) - Better) chosen = 0;
+    }
+    // It has to be the last to have spoken, and the rig has to have answered it once more.
+    bool there = false;
+    for (int time = 0; time < 4 && !there; ++time) {
+        if (time == 2) chosen = 0;
+        const auto before = m_ways[chosen].ms.size();
+        ask(chosen);
+        pump(Clock::now() + Patience, [&] { return m_ways[chosen].ms.size() > before; });
+        there = m_ways[chosen].ms.size() > before;
+    }
+    m_reached = there;
+    const auto list = [](const std::vector<double>& all) {
+        QByteArrayList times;
+        for (const double ms : all) times << QByteArray::number(ms, 'f', 1);
+        return times.isEmpty() ? QByteArray("-") : times.join(' ');
+    };
+    QByteArrayList told;
+    for (const auto& w : m_ways) told << QByteArray::number(w.number) + ": " + list(w.ms) + (w.astray.empty() ? "" : " (" + list(w.astray) + " elsewhere)");
+    const bool astray = std::ranges::any_of(m_ways, [](const Way& w) { return !w.astray.empty(); });
+    const QByteArray answers = follows ? "the rig answered " + QByteArray::number(qsizetype(follows + !m_ways[0].ms.empty())) + " where they asked"
+        : astray ? QByteArray("the rig answered the first one only") : QByteArray("the rig answered none of the others");
+    m_compared = (QByteArray::number(qsizetype(m_ways.size())) + " in " + QByteArray::number(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count()) + " ms, " + answers
+                  + " | number and ms there and back: " + told.join(", ") + " | " + (chosen ? "went on by number " : "stayed with number ") + QByteArray::number(m_ways[chosen].number)
+                  + (there ? "" : ", but the rig fell silent")).toStdString();
+    std::scoped_lock hold(m_tls);
+    m_beats.clear();
+    m_chosen = std::move(m_ways[chosen].other);
+    m_ways.clear();
+    m_comparing = false;
 }
 
 // ---- DTLS ----
@@ -434,6 +591,7 @@ void Bundle::readRecords(View datagram)
                 break;
             }
         }
+        if (m_comparing) noteBeats({record.data(), std::size_t(n)}, false);
         std::shared_lock hold(m_sctp);
         if (m_association) usrsctp_conninput(reinterpret_cast<void*>(m_id), record.data(), std::size_t(n), 0);
     }

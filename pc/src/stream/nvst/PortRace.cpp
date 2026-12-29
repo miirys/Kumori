@@ -52,27 +52,41 @@ void PortRace::start(const Peer& rig)
     };
     add();
 #ifdef __linux__
-    if (m_runners.empty() || !rig.valid() || (ntohl(rig.ip) >> 24) == 127) return;
+    if (m_runners.empty() || !rig.valid()) return;
     while (m_runners.size() < Runners) {
         const auto before = m_runners.size();
         add();
         if (m_runners.size() == before) break;
     }
+    if ((ntohl(rig.ip) >> 24) == 127) return; // no routers in between
     m_thread = std::thread([this] { run(); });
 #endif
 }
 
-std::unique_ptr<Udp> PortRace::take()
+std::unique_ptr<Udp> PortRace::take(std::size_t more)
 {
     m_quit = true;
     if (m_thread.joinable()) m_thread.join();
     if (m_runners.empty()) return nullptr;
-    const auto best = std::ranges::min_element(m_runners, {}, [](const Runner& r) { return std::tuple(r.atFar < 0, r.atFar, r.atNear < 0, r.atNear); });
+    const auto rank = [](const Runner& r) { return std::tuple(r.atFar < 0, r.atFar, r.atNear < 0, r.atNear); };
+    const auto best = std::ranges::min_element(m_runners, {}, rank);
     const auto told = [](double ms) { return ms < 0 ? QByteArray("-") : QByteArray::number(ms, 'f', 1); };
     m_told = QByteArray::number(m_runners.size()) + " ports, ms to hop " + QByteArray::number(m_near) + " and " + QByteArray::number(m_far) + ':';
     for (const auto& r : m_runners) m_told += ' ' + told(r.atNear) + (r.atFar < 0 ? QByteArray() : '/' + told(r.atFar));
     m_told += " | took number " + QByteArray::number(best - m_runners.begin() + 1) + " by " + (best->atFar >= 0 ? "hop " + QByteArray::number(m_far) : best->atNear >= 0 ? "hop " + QByteArray::number(m_near) : QByteArray("chance")) + ", " + told(best->atNear) + " and " + told(best->atFar);
     auto chosen = std::move(best->socket);
+    m_taken = int(best - m_runners.begin()) + 1;
+    if (more) {
+        std::vector<Other> rest;
+        for (auto& r : m_runners) if (r.socket) rest.push_back({int(&r - m_runners.data()) + 1, std::move(r.socket)});
+        std::ranges::stable_sort(rest, {}, [&](const Other& o) { return rank(m_runners[std::size_t(o.number - 1)]); });
+        more = std::min(more, rest.size());
+        const std::size_t slow = std::min<std::size_t>(more / 4, rest.size() - more);
+        std::move(rest.end() - std::ptrdiff_t(slow), rest.end(), rest.begin() + std::ptrdiff_t(more - slow));
+        rest.resize(more);
+        for (const auto& o : rest) o.socket->limitHops(0);
+        m_others = std::move(rest);
+    }
     m_runners.clear();
     chosen->limitHops(0);
     return chosen;

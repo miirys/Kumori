@@ -96,6 +96,9 @@ public:
     virtual qint64 packetsReceived() const = 0;
     // The rig has hung up on this device, whatever else still works.
     virtual bool letGo() const { return false; }
+    // It was trying something out that only who asks for it gets, and there is no picture yet. When it
+    // fails now, that says nothing against the mode, the codec or the route.
+    virtual bool onTrial() const { return false; }
     // Another device has the session. From here on the rig is told nothing that could disturb it.
     void handOver() { m_handedOver = true; }
 
