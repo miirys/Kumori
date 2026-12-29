@@ -7,11 +7,13 @@ FocusScope {
     signal closed()
     readonly property string name: field.text.trim()
     readonly property bool taken: App.settings.streamProfiles.includes(name)
+    property string settled // what its button said when it was pressed: once saved, the name is taken
     Component.onCompleted: { Nav.push(panel); swell.open = true; if (!letters.first()) field.forceActiveFocus(Qt.OtherFocusReason); }
     Component.onDestruction: Nav.pop(panel)
     function leave() { swell.open = false; }
     function save() {
         if (!name || !swell.open) return;
+        settled = yes.text;
         App.settings.saveProfile(name);
         leave();
     }
@@ -26,11 +28,12 @@ FocusScope {
         anchors.centerIn: parent
         width: 860
         height: column.height + 112
-        opacity: swell.shown
         scale: swell.grow
-        Sheet { anchors.fill: parent; behind: own }
+        // Glass first and last, words only while it is whole, or they would lie over the page's own.
+        Sheet { anchors.fill: parent; behind: own; opacity: App.reduced ? swell.shown : Math.min(1, 3 * swell.shown) }
         Column {
             id: column
+            opacity: App.reduced ? swell.shown : Math.max(0, 1.4 * swell.shown - 0.4)
             x: 56
             y: 56
             width: parent.width - 112
@@ -66,7 +69,7 @@ FocusScope {
                 spacing: 18
                 anchors.right: parent.right
                 Action { under: own.clear; over: own.frost; text: "Cancel"; minimum: 200; onClicked: panel.leave() }
-                Action { under: own.clear; over: own.frost; text: panel.taken ? "Replace" : "Save"; minimum: 200; enabled: panel.name !== "" || activeFocus; onClicked: panel.save() }
+                Action { id: yes; under: own.clear; over: own.frost; text: panel.settled || (panel.taken ? "Replace" : "Save"); minimum: 200; enabled: panel.name !== "" || activeFocus; onClicked: panel.save() }
             }
         }
     }
