@@ -17,7 +17,7 @@ Item {
     property real value: 1       // of a Swell
     signal chosen(string what)
 
-    readonly property real inset: large ? 36 : 20 // round the buttons
+    readonly property real inset: large ? 36 : 32 // round the buttons
     readonly property real gap: 14
     readonly property real tall: large ? 80 : 76
     readonly property real foot: large ? 50 : 42 // from the words to the buttons
@@ -30,7 +30,7 @@ Item {
     readonly property real body: App.reduced ? shown : Math.min(1, 3 * shown)
     readonly property real said: App.reduced ? shown : Math.max(0, 1.4 * shown - 0.4)
 
-    width: large ? 932 : 620
+    width: large ? 932 : 644
     height: words.y + words.height + foot + lines * (tall + gap) - gap + inset
     scale: App.reduced ? 1 : 0.86 + 0.14 * value
     Accessible.role: Accessible.AlertMessage
