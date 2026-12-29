@@ -34,6 +34,7 @@ FocusScope {
     property rect from: Qt.rect(0, 0, 0, 0)
     property bool done: true
     property bool came: false       // its springs also speak up while it is being made
+    property bool settled: false    // out as far as it goes, more or less. Until then its rows only pass under the pointer.
     readonly property real spread: aside ? Math.max(0, drop.shape.x + drop.shape.z) : 0 // how far past that edge it reaches
     signal closed()
     anchors.fill: parent
@@ -56,7 +57,10 @@ FocusScope {
         if (drips) give.push(-0.7); // it draws in a little as it lets go of the drop
         measure();
         came = true;
+        settled = false;
         done = false;
+        glide.seeks = true;
+        glide.seek();
         was = told.advanceWidth;
         Nav.push(pick);
         start = Math.max(0, chosen);
@@ -66,6 +70,7 @@ FocusScope {
     // The row has the keys again at once, while the glass is still going.
     function leave() {
         if (done) return;
+        glide.seeks = false; // it goes with its row, and does not let go of it first
         done = true;
         Nav.pop(pick);
     }
@@ -111,6 +116,7 @@ FocusScope {
         onValueChanged: {
             const was = last;
             last = value;
+            if (pick.came && !pick.done && value > 0.96) pick.settled = true;
             if (!pick.came || !pick.done) return;
             if (pick.drips && was >= 0.15 && value < 0.15) give.push(2.3); // there it is
             if (!pick.aside && pick.row) pick.measure();
@@ -230,8 +236,22 @@ FocusScope {
         readonly property real thread: { const t = Math.max(0, Math.min(1, (1 - out.value) / 0.6)); return 46 * t * t * (3 - 2 * t) * Math.max(0, Math.min(1, (out.value - 0.04) / 0.1)); }
         readonly property vector4d hold: App.reduced ? Qt.vector4d(0, 0, 0, 0)
             : pick.drips ? Qt.vector4d(root.x - x - root.width * swell.x / 2, root.y - y - root.height * swell.y / 2, root.width * (1 + swell.x), root.height * (1 + swell.y))
-            : !pick.aside ? held <= 0.01 ? Qt.vector4d(0, 0, 0, 0) : Qt.vector4d(root.x - x, root.y - y + (down ? root.height * (1 - held) : 0), root.width, root.height * held)
+            : !pick.aside ? held <= 0.01 ? Qt.vector4d(0, 0, 0, 0) : risen()
             : neck <= 0 ? Qt.vector4d(0, 0, 0, 0) : Qt.vector4d(-60, pick.from.y + pick.from.height / 2 - y - 34, 50 + 16 * neck, 68)
+
+        // In Settings: a mound on the list that rises over the value and sinks back into it. It stands with
+        // its foot well inside, and in a little from where both end, since two edges in line that run into
+        // one another bulge out past them.
+        function risen() {
+            const sunk = 1 - held, ry = root.y - y, end = shape.y + shape.w, foot = 60, narrow = root.width * 0.22 * sunk;
+            const left = root.x - x + narrow, wide = root.width - 2 * narrow - (1 - 0.5 * sunk) * 18 * neck;
+            if (down) {
+                const top = between(ry, shape.y + foot / 2, sunk), low = Math.min(end, Math.max(ry + root.height, shape.y + foot));
+                return Qt.vector4d(left, top, wide, low - top);
+            }
+            const low = between(ry + root.height, end - foot / 2, sunk), top = Math.max(shape.y, Math.min(ry, end - foot));
+            return Qt.vector4d(left, top, wide, low - top);
+        }
 
         Glass {
             anchors.fill: parent
@@ -251,7 +271,7 @@ FocusScope {
             corners: Qt.point(pick.aside ? 30 : drop.root.height / 2, 30)
             shapeA: drop.shape
             shapeB: drop.hold
-            melt: Qt.point(pick.drips ? drop.thread : 56 * drop.neck, 0)
+            melt: Qt.point(pick.drips ? drop.thread : (pick.aside ? 56 : 30) * drop.neck, 0)
         }
         MouseArea { anchors.fill: panel; enabled: !pick.done; acceptedButtons: Qt.AllButtons } // a press between its rows is not one outside it
 
@@ -347,7 +367,7 @@ FocusScope {
                             }
                         }
                     }
-                    Glide { carried: scroll.moving && Math.abs(scroll.speed) > 140; inset: 0; radius: 20; strength: 0.13 }
+                    Glide { id: glide; on: !App.mouse || pick.settled; carried: scroll.moving && Math.abs(scroll.speed) > 140; inset: 0; radius: 20; strength: 0.13 }
                 }
             }
         }
