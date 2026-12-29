@@ -133,6 +133,11 @@ Item {
         }
     }
 
+    // Rows out of sight are let go of as well, once the game's own page stands still over them. They
+    // are made again a little at a time when the game is over.
+    Timer { interval: 2000; running: App.player.active; onTriggered: Nav.resting = true }
+    Connections { target: App.player; function onPhaseChanged() { if (!App.player.active) Nav.resting = false; } }
+
     Item {
         id: under
         anchors.fill: parent

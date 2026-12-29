@@ -17,8 +17,9 @@ Item {
     // Before the Column lays them out, every shelf appears to be the first one.
     // Keep a shelf a little longer on the way out in case the wheel turns back.
     // A hard flick goes past several screens in a moment, too fast to make any on the way.
-    readonly property bool near: placed && onPage < Theme.h * 4 && onPage + height > -Theme.h * 2
-    readonly property bool far: onPage > Theme.h * 4.5 || onPage + height < -Theme.h * 2.5
+    // While a game is played only what will be there when it ends is kept, with its pictures.
+    readonly property bool near: Nav.resting ? seen : placed && onPage < Theme.h * 4 && onPage + height > -Theme.h * 2
+    readonly property bool far: Nav.resting ? !seen : onPage > Theme.h * 4.5 || onPage + height < -Theme.h * 2.5
     property bool warm: near
     property bool known: false // it has been seen before, also by a shelf made here earlier
 

@@ -27,6 +27,7 @@ QtObject {
     property var ground: null // a small copy of the background, for the glass that lies on it
     property var banner: null // Home's: where its words are, for the page that grows out of them
     property string looked: "" // the tile that is open now
+    property bool resting: false // a game covers all of it, which needs the memory more
     property bool opening: false // the opening is over the page, which holds still until it has gone
 
     property var glint: null  // where the light on an edge is, or was last, for the next one to take it from there
