@@ -1,37 +1,34 @@
 import SwiftUI
 
 /// Settings › Playtime: what has been played on GeForce NOW, on every device. The month at a
-/// glance on top, then day by day, or the games by hours, a page at a time.
+/// glance on top, then day by day, or the games by hours, as one list that goes on for as long as
+/// there is more. There are no pages to turn: focus only ever moves down the list and back up.
 struct PlaytimePage: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.tvReduceMotion) private var reduced
     @State private var byGame = false
-    @State private var dayPage = 0
-    @State private var gamePage = 0
     @State private var expanded: String?
-    /// Which way the list turns: 1 on, -1 back.
-    @State private var way: CGFloat = 1
-    /// The pager's arrows: -1 back, 1 on.
-    @FocusState private var arrow: Int?
+    /// How many rows are made. More are added well before focus gets to the end of them.
+    @State private var rows = Self.batch
+    /// Whether the list on show took the place of the other one, rather than came with the page.
+    @State private var turned = false
     @Namespace private var glide
 
-    private static let perPage = 6
+    private static let batch = 14
 
     var body: some View {
         // Worked out once for the whole page: every part of it reads the same sessions.
         let mine = local
-        let sessions = app.playSessions.isEmpty ? mine : app.playSessions
-        let totals = app.playSessions.isEmpty ? Playtime.byGame(mine) : app.gameTotals
-        let days = Playtime.pages(of: Playtime.byDay(sessions), rows: Self.perPage)
-        let pages = max(1, byGame ? (totals.count + Self.perPage - 1) / Self.perPage : days.count)
-        let page = min(byGame ? gamePage : dayPage, pages - 1)
+        let here = app.playSessions.isEmpty
+        let sessions = here ? mine : app.playSessions
+        let totals = here ? Playtime.byGame(mine) : app.gameTotals
         SettingsPage(symbol: "clock", title: "Playtime") {
             Section {
-                PlaytimeSummary(figures: figures(sessions), top: Array(totals.prefix(3)))
+                PlaytimeSummary(month: month, lately: lately(sessions), here: here)
             }
             // Always there, so that Select on the category has somewhere to go, and focus stays
             // where it is when the history arrives.
-            Section { tabs }.settingsBare()
+            Section { tabs(from: totals.isEmpty ? nil : here ? "On this Apple TV" : "On every device") }.settingsBare()
             if totals.isEmpty {
                 Section {
                     Text(app.playHistoryChecked ? "No playtime yet" : "Loading your play history\u{2026}")
@@ -40,39 +37,37 @@ struct PlaytimePage: View {
                 }
             } else {
                 Section {
-                    // The next page of the list takes the place of the last one, and what is
-                    // below makes room.
+                    // One list takes the other's place where it stands. Nothing slides: a list
+                    // that did carried its surfaces out over the edge of the page.
                     ZStack(alignment: .topLeading) {
-                        list(days: days, totals: totals, page: page)
-                            .id(ListKey(byGame: byGame, page: page))
-                            .transition(turning)
+                        if byGame {
+                            GamesList(totals: Array(totals.prefix(rows)), most: max(1, totals.first?.seconds ?? 1),
+                                      reached: { more($0, made: min(rows, totals.count), of: totals.count) })
+                                .transition(leaving)
+                        } else {
+                            let days = Playtime.byDay(sessions)
+                            let shown = Playtime.pages(of: days, rows: rows).first ?? []
+                            DaysList(days: shown, expanded: $expanded,
+                                     reached: { more($0, made: shown.reduce(0) { $0 + $1.games.count }, of: days.reduce(0) { $0 + $1.games.count }) })
+                                .transition(leaving)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .environment(\.playtimeArrives, turned)
                 }
                 .settingsBare()
-                if pages > 1 { Section { pager(page, of: pages) }.settingsBare() }
             }
         }
     }
 
-    private struct ListKey: Hashable {
-        let byGame: Bool
-        let page: Int
+    /// The old list is gone at once, as a Settings page's words are. The new one brings its own rows in.
+    private var leaving: AnyTransition {
+        .asymmetric(insertion: .identity, removal: .opacity.animation(.linear(duration: reduced ? 0.1 : SettingsFolds.handOver)))
     }
 
-    @ViewBuilder private func list(days: [[Playtime.Day]], totals: [Playtime.GameTotal], page: Int) -> some View {
-        if byGame {
-            GamesList(totals: Array(totals.dropFirst(page * Self.perPage).prefix(Self.perPage)),
-                      most: max(1, totals.first?.seconds ?? 1), here: app.playSessions.isEmpty)
-        } else {
-            DaysList(days: days.indices.contains(page) ? days[page] : [], expanded: $expanded)
-        }
-    }
-
-    private var turning: AnyTransition {
-        reduced ? .opacity : .asymmetric(
-            insertion: .modifier(active: Carried(x: 96 * way), identity: Carried(x: 0)),
-            removal: .modifier(active: Carried(x: -72 * way), identity: Carried(x: 0)).animation(.easeOut(duration: 0.22)))
+    /// Focus is on a row this far down. The next ones are made while they are still out of sight.
+    private func more(_ row: Int, made: Int, of all: Int) {
+        if row >= made - 8, made < all { rows += Self.batch }
     }
 
     /// The streams this Apple TV has played itself. They stand in for the account's history
@@ -87,105 +82,50 @@ struct PlaytimePage: View {
         }
     }
 
-    private func figures(_ sessions: [PlayedSession]) -> [PlaytimeSummary.Figure] {
-        var out: [PlaytimeSummary.Figure] = []
-        let m = app.membership
-        if let total = m?.hoursTotal, let left = m?.hoursLeft, m?.unlimited != true {
-            out.append(.init(value: PlaytimeFormat.duration(Int(max(0, total - left) * 3600)), label: "this month"))
-        }
+    /// What the plan says about this month.
+    private var month: PlaytimeSummary.Month? {
+        guard let m = app.membership else { return nil }
+        if m.unlimited { return .unlimited }
+        guard let left = m.hoursLeft else { return nil }
+        return .hours(left: max(0, left), whole: m.hoursTotal.flatMap { $0 > 0 ? $0 : nil })
+    }
+
+    private func lately(_ sessions: [PlayedSession]) -> Int {
         let since = Date().addingTimeInterval(-30 * 86400)
-        let used = sessions.filter { ($0.startDate ?? .distantPast) >= since }.reduce(0) { $0 + $1.seconds }
-        out.append(.init(value: PlaytimeFormat.duration(used), label: app.playSessions.isEmpty ? "last 30 days on this Apple TV" : "last 30 days"))
-        if m?.unlimited == true {
-            out.append(.init(value: "Unlimited", label: "time left"))
-        } else if let left = m?.hoursLeft {
-            // "86 h", as "left" is in the words under it.
-            out.append(.init(value: PlaytimeFormat.duration(Int(left * 3600)), label: "left this month"))
-        }
-        return out
+        return sessions.filter { ($0.startDate ?? .distantPast) >= since }.reduce(0) { $0 + $1.seconds }
     }
 
-    // MARK: Turning
-
-    private var tabs: some View {
-        HStack(spacing: 6) {
-            ForEach([false, true], id: \.self) { games in
-                Button { turn(byGame: games) } label: { Text(games ? "By Game" : "By Day") }
-                    .buttonStyle(PlaytimeTabStyle(chosen: byGame == games, glide: glide))
-                    .accessibilityAddTraits(byGame == games ? .isSelected : [])
-                    .settingsFocus(.item(.playtime, games ? 1 : 0))
-                    .accessibilityIdentifier(games ? "playtime-by-game" : "playtime-by-day")
+    /// The two lists, and at the far end of the line where what is in them comes from.
+    private func tabs(from source: String?) -> some View {
+        HStack(spacing: TVTokens.group) {
+            HStack(spacing: 6) {
+                ForEach([false, true], id: \.self) { games in
+                    Button { show(byGame: games) } label: { Text(games ? "By Game" : "By Day") }
+                        .buttonStyle(PlaytimeTabStyle(chosen: byGame == games, glide: glide))
+                        .accessibilityAddTraits(byGame == games ? .isSelected : [])
+                        .settingsFocus(.item(.playtime, games ? 1 : 0))
+                        .accessibilityIdentifier(games ? "playtime-by-game" : "playtime-by-day")
+                }
+            }
+            .padding(6)
+            .background { RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.white.opacity(0.075)) }
+            .fixedSize()
+            Spacer(minLength: 0)
+            if let source {
+                Text(source).font(TVType.caption.weight(.semibold)).foregroundStyle(TVColor.tertiary).lineLimit(1)
             }
         }
-        .padding(6)
-        .background { RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.white.opacity(0.075)) }
-        .fixedSize()
         .focusSection()
     }
 
-    /// "2 of 8" between two arrows.
-    private func pager(_ current: Int, of pages: Int) -> some View {
-        HStack(spacing: 22) {
-            // Not disabled at the ends: the press that reaches the last page would disable the
-            // button under focus and throw focus out of the page. The arrow dims instead.
-            Button { turn(to: current - 1, of: pages) } label: {
-                Image(systemName: "chevron.left").opacity(current == 0 ? 0.3 : 1)
-            }
-                .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
-                .fixedSize()
-                .accessibilityLabel("Previous page")
-                .focused($arrow, equals: -1)
-                .accessibilityIdentifier("playtime-previous")
-            Text("\(current + 1) of \(pages)")
-                .font(TVType.callout.weight(.semibold).monospacedDigit())
-                .foregroundStyle(TVColor.secondary)
-                .contentTransition(reduced ? .opacity : .numericText())
-                .frame(minWidth: 120)
-            Button { turn(to: current + 1, of: pages) } label: {
-                Image(systemName: "chevron.right").opacity(current >= pages - 1 ? 0.3 : 1)
-            }
-                .buttonStyle(TVActionStyle(shape: .capsule, height: 64, alignment: .center))
-                .fixedSize()
-                .accessibilityLabel("Next page")
-                .focused($arrow, equals: 1)
-                .accessibilityIdentifier("playtime-next")
-        }
-        .frame(maxWidth: .infinity)
-        .focusSection()
-        // Down from the list lands on the arrow that does something: on to the next page, or
-        // back from the last one.
-        .defaultFocus($arrow, current >= pages - 1 ? -1 : 1, priority: .userInitiated)
-    }
-
-    private var motion: Animation { reduced ? TVMotion.reducedFade : .spring(response: 0.42, dampingFraction: 1) }
-
-    private func turn(to p: Int, of pages: Int) {
-        guard (0..<pages).contains(p) else { return }
-        turn(p > (byGame ? gamePage : dayPage) ? 1 : -1) { if byGame { gamePage = p } else { dayPage = p } }
-    }
-
-    private func turn(byGame games: Bool) {
+    private func show(byGame games: Bool) {
         guard games != byGame else { return }
-        turn(games ? 1 : -1) { byGame = games }
-    }
-
-    /// The way is set a moment ahead, so that the page leaving takes the right side too.
-    private func turn(_ to: CGFloat, _ change: @escaping () -> Void) {
-        way = to
-        DispatchQueue.main.async {
-            withAnimation(motion) {
-                change()
-                expanded = nil
-            }
+        turned = true
+        withAnimation(reduced ? TVMotion.reducedFade : TVMotion.glide) {
+            byGame = games
+            expanded = nil
+            rows = Self.batch
         }
-    }
-}
-
-private struct Carried: ViewModifier {
-    let x: CGFloat
-
-    func body(content: Content) -> some View {
-        content.opacity(x == 0 ? 1 : 0).blur(radius: x == 0 ? 0 : 9).offset(x: x)
     }
 }
 
@@ -262,56 +202,172 @@ enum PlaytimeFormat {
     }
 }
 
-// MARK: Summary
+// MARK: Arriving
 
-/// The month at a glance, and the most played games.
-private struct PlaytimeSummary: View {
-    struct Figure: Identifiable {
-        let value: String
-        let label: String
-        var id: String { label }
+private struct PlaytimeArrivesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The list has just taken the other's place, so its rows come in one after another. With the
+    /// page itself they come as every Settings page's do.
+    fileprivate var playtimeArrives: Bool {
+        get { self[PlaytimeArrivesKey.self] }
+        set { self[PlaytimeArrivesKey.self] = newValue }
+    }
+}
+
+/// A row of a list that has just come in: up out of a soft blur, by less than the room it has
+/// above and below its words, so that it never shows outside its group.
+private struct Arriving: ViewModifier {
+    let order: Int
+    @Environment(\.playtimeArrives) private var arrives
+    @Environment(\.tvReduceMotion) private var reduced
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        let on = shown || reduced || !arrives || order > Self.last
+        content
+            .opacity(on ? 1 : 0.02)
+            .blur(radius: on ? 0 : 6)
+            .offset(y: on ? 0 : 10)
+            .onAppear {
+                guard !shown else { return }
+                let rise = Animation.spring(duration: 0.42, bounce: 0).delay(0.05 + Double(min(order, Self.last)) * 0.024)
+                withAnimation(arrives && !reduced ? rise : nil) { shown = true }
+            }
     }
 
-    let figures: [Figure]
-    let top: [Playtime.GameTotal]
+    /// Those after it are below the screen.
+    private static let last = 9
+}
+
+/// A group's surface comes as the one before it goes, so there is never none and never two.
+private struct ArrivingSurface: View {
+    @Environment(\.playtimeArrives) private var arrives
+    @State private var shown = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            HStack(alignment: .firstTextBaseline, spacing: 64) {
-                ForEach(figures) { f in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(f.value)
-                            .font(.system(size: 52, weight: .bold).monospacedDigit())
-                            .foregroundStyle(TVColor.primary)
-                        Text(f.label)
-                            .font(TVType.detail.weight(.medium))
-                            .foregroundStyle(TVColor.tertiary)
+        SettingsGroupSurface()
+            .opacity(shown || !arrives ? 1 : 0)
+            .onAppear { withAnimation(.linear(duration: SettingsFolds.handOver)) { shown = true } }
+    }
+}
+
+/// What lies under a row and comes out of it. The room it takes is what is seen of it, in every
+/// frame, so the rows below are moved along by its edge and nothing is ever drawn over them.
+private struct Drawer<Content: View>: View {
+    let open: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Unfolding(share: open ? 1 : 0) { VStack(alignment: .leading, spacing: 0) { content() } }
+            // As wide as the group: a row in here comes out past the text edge under focus.
+            .clipShape(Opening())
+            .opacity(open ? 1 : 0)
+            .disabled(!open)
+            .accessibilityHidden(!open)
+    }
+
+    private struct Opening: Shape {
+        func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: -SettingsMetrics.platterOutset - SettingsMetrics.groupInset, dy: 0)) }
+    }
+
+    private struct Unfolding: Layout {
+        var share: CGFloat
+
+        var animatableData: CGFloat {
+            get { share }
+            set { share = newValue }
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let whole = subviews.first?.sizeThatFits(.init(width: proposal.width, height: nil)) ?? .zero
+            return CGSize(width: proposal.width ?? whole.width, height: whole.height * min(1, max(0, share)))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: .init(width: bounds.width, height: nil))
+        }
+    }
+}
+
+/// Tells how far down the list focus has come, from inside a row's button.
+private struct Reached: ViewModifier {
+    let row: Int
+    let tell: (Int) -> Void
+    @Environment(\.isFocused) private var focused
+
+    func body(content: Content) -> some View {
+        content.onChange(of: focused) { _, now in if now { tell(row) } }
+    }
+}
+
+// MARK: Summary
+
+/// The month at a glance, as the account has it: what was played and what is left on the two ends
+/// of one line, over a bar. The lists below may only know this Apple TV, so none of their sums is in
+/// here: beside the account's hours they read as a contradiction.
+private struct PlaytimeSummary: View {
+    enum Month: Equatable {
+        case unlimited
+        case hours(left: Double, whole: Double?)
+    }
+
+    let month: Month?
+    /// Seconds in the last thirty days, for a plan that counts no hours.
+    let lately: Int
+    let here: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(alignment: .firstTextBaseline, spacing: TVTokens.group) {
+                switch month {
+                case .hours(let left, let whole?):
+                    large(hours(max(0, whole - left)), "played this month", .leading)
+                    Spacer(minLength: 0)
+                    large(hours(left), "left of \(hours(whole))", .trailing)
+                case .hours(let left, nil):
+                    large(hours(left), "left this month", .leading)
+                case .unlimited, nil:
+                    large(PlaytimeFormat.duration(lately), here ? "last 30 days on this Apple TV" : "last 30 days", .leading)
+                    if month == .unlimited {
+                        Spacer(minLength: 0)
+                        large("Unlimited", "play time", .trailing)
                     }
                 }
             }
-            if !top.isEmpty {
-                HStack(spacing: 28) {
-                    ForEach(top, id: \.key) { g in
-                        HStack(spacing: 16) {
-                            Thumb(title: g.title)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(g.title)
-                                    .font(TVType.detail.weight(.semibold))
-                                    .foregroundStyle(TVColor.primary)
-                                    .lineLimit(1)
-                                Text(PlaytimeFormat.duration(g.seconds))
-                                    .font(TVType.detail.monospacedDigit())
-                                    .foregroundStyle(TVColor.tertiary)
-                            }
-                        }
-                        .frame(maxWidth: 360, alignment: .leading)
-                    }
-                }
+            if case .hours(let left, let whole?)? = month {
+                bar(min(1, max(0, whole - left) / whole), low: left / whole < 0.1)
             }
         }
         .padding(.vertical, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("playtime-summary")
+    }
+
+    private func hours(_ h: Double) -> String { PlaytimeFormat.duration(Int(h * 3600)) }
+
+    private func large(_ value: String, _ label: String, _ side: HorizontalAlignment) -> some View {
+        VStack(alignment: side, spacing: 2) {
+            Text(value).font(TVType.title.monospacedDigit()).foregroundStyle(TVColor.primary)
+            Text(label).font(TVType.detail.weight(.medium)).foregroundStyle(TVColor.tertiary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+
+    private func bar(_ share: Double, low: Bool) -> some View {
+        Capsule().fill(Color.white.opacity(0.16))
+            .overlay {
+                GeometryReader { geo in
+                    Capsule().fill(low ? TVColor.low : Color.white.opacity(0.88))
+                        .frame(width: share > 0 ? max(8, geo.size.width * share) : 0)
+                }
+            }
+            .frame(height: 8)
+            .accessibilityHidden(true)
     }
 }
 
@@ -321,6 +377,8 @@ private struct PlaytimeSummary: View {
 private struct PlaytimeGroup<Rows: View>: View {
     let title: String
     var aside: String?
+    /// How far down the list its first row is.
+    let order: Int
     @ViewBuilder let rows: () -> Rows
 
     var body: some View {
@@ -332,10 +390,11 @@ private struct PlaytimeGroup<Rows: View>: View {
             }
             .font(TVType.caption.weight(.semibold))
             .foregroundStyle(TVColor.tertiary)
+            .modifier(Arriving(order: order))
             VStack(alignment: .leading, spacing: 0) { rows() }
                 .font(TVType.body)
                 .background {
-                    SettingsGroupSurface()
+                    ArrivingSurface()
                         .padding(.horizontal, -SettingsMetrics.platterOutset - SettingsMetrics.groupInset)
                         .padding(.vertical, -SettingsMetrics.groupInset)
                 }
@@ -346,89 +405,102 @@ private struct PlaytimeGroup<Rows: View>: View {
 private struct DaysList: View {
     let days: [Playtime.Day]
     @Binding var expanded: String?
+    let reached: (Int) -> Void
     @EnvironmentObject private var app: AppModel
     @Environment(\.openGamePage) private var openGame
     @Environment(\.tvReduceMotion) private var reduced
 
     var body: some View {
+        // How far down the list each day begins.
+        let starts = days.reduce(into: [0]) { $0.append(($0.last ?? 0) + $1.games.count) }
         VStack(alignment: .leading, spacing: SettingsMetrics.groupGap) {
-            ForEach(days) { day in
-                PlaytimeGroup(title: PlaytimeFormat.day(day.date), aside: PlaytimeFormat.duration(day.seconds)) {
-                    ForEach(day.games) { game in
-                        let several = game.sessions.count > 1
-                        let known = app.game(titled: game.title)
-                        Button {
-                            if several {
-                                withAnimation(reduced ? TVMotion.reducedFade : .spring(response: 0.4, dampingFraction: 0.9)) {
-                                    expanded = expanded == game.id ? nil : game.id
-                                }
-                            } else if let known {
-                                openGame?(known)
-                            }
-                        } label: {
-                            PlayedRow(game: game, open: several && expanded == game.id, mark: several ? "chevron.down" : known == nil ? nil : "chevron.forward")
-                        }
-                        if several, expanded == game.id, let known {
-                            Button { openGame?(known) } label: { SettingsRow(title: "Open \(known.title)", chevron: true) }
-                                .transition(reduced ? .opacity : .opacity.combined(with: .offset(x: 0, y: -24)))
+            ForEach(Array(days.enumerated()), id: \.element.id) { at, day in
+                PlaytimeGroup(title: PlaytimeFormat.day(day.date), aside: PlaytimeFormat.duration(day.seconds), order: starts[at]) {
+                    ForEach(Array(day.games.enumerated()), id: \.element.id) { i, game in
+                        row(game, starts[at] + i)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ game: Playtime.DayGame, _ at: Int) -> some View {
+        let several = game.sessions.count > 1, open = several && expanded == game.id
+        let known = app.game(titled: game.title)
+        let when = PlaytimeFormat.hours(from: game.sessions.first?.startDate, to: game.sessions.last?.endDate)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if several {
+                    withAnimation(reduced ? nil : .spring(response: 0.36, dampingFraction: 1)) { expanded = open ? nil : game.id }
+                } else if let known {
+                    openGame?(known)
+                }
+            } label: {
+                PlaytimeRow(title: game.title, seconds: game.seconds,
+                            says: several ? "\(PlaytimeFormat.sessions(game.sessions.count)), \(when)" : when,
+                            mark: several ? "chevron.down" : known == nil ? nil : "chevron.forward", turned: open)
+                    .modifier(Reached(row: at, tell: reached))
+            }
+            .accessibilityIdentifier("playtime-row-\(at)")
+            if several {
+                // On the group's own surface and not in the row, so that the platter under focus
+                // keeps its size while this comes out below it.
+                Drawer(open: open) {
+                    SessionTimes(sessions: game.sessions)
+                    if let known {
+                        Button { openGame?(known) } label: { SettingsRow(title: "Open \(known.title)", chevron: true).padding(.leading, Thumb.width + 22) }
+                            .accessibilityIdentifier("playtime-open-\(at)")
+                    }
+                }
+            }
+        }
+        .modifier(Arriving(order: at))
+    }
+}
+
+/// When each of a day's sessions was, three to a line.
+private struct SessionTimes: View {
+    let sessions: [PlayedSession]
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 56, verticalSpacing: 10) {
+            ForEach(Array(stride(from: 0, to: sessions.count, by: 3)), id: \.self) { i in
+                GridRow {
+                    ForEach(sessions[i..<min(i + 3, sessions.count)]) { s in
+                        HStack(spacing: 14) {
+                            Text(PlaytimeFormat.hours(from: s.startDate, to: s.endDate)).fontWeight(.semibold).foregroundStyle(TVColor.primary)
+                            Text(PlaytimeFormat.duration(s.seconds)).foregroundStyle(TVColor.tertiary)
                         }
                     }
                 }
             }
         }
+        .font(TVType.detail.monospacedDigit())
+        .lineLimit(1)
+        .padding(.leading, Thumb.width + 22)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
     }
 }
 
 private struct GamesList: View {
     let totals: [Playtime.GameTotal]
     let most: Int
-    let here: Bool
+    let reached: (Int) -> Void
     @EnvironmentObject private var app: AppModel
     @Environment(\.openGamePage) private var openGame
 
     var body: some View {
-        PlaytimeGroup(title: here ? "On This Apple TV" : "All Time") {
-            ForEach(totals, id: \.key) { t in
+        PlaytimeGroup(title: "Most Played", order: 0) {
+            ForEach(Array(totals.enumerated()), id: \.element.key) { i, t in
                 let known = app.game(titled: t.title)
                 Button { if let known { openGame?(known) } } label: {
                     PlaytimeRow(title: t.title, seconds: t.seconds, says: PlaytimeFormat.sessions(t.count),
                                 share: CGFloat(t.seconds) / CGFloat(most), mark: known == nil ? nil : "chevron.forward")
+                        .modifier(Reached(row: i, tell: reached))
                 }
-            }
-        }
-    }
-}
-
-/// A game on one day. With several sessions, each of them comes out under it.
-private struct PlayedRow: View {
-    let game: Playtime.DayGame
-    let open: Bool
-    let mark: String?
-    @Environment(\.tvReduceMotion) private var reduced
-
-    var body: some View {
-        let when = PlaytimeFormat.hours(from: game.sessions.first?.startDate, to: game.sessions.last?.endDate)
-        VStack(alignment: .leading, spacing: 18) {
-            PlaytimeRow(title: game.title, seconds: game.seconds,
-                        says: game.sessions.count > 1 ? "\(PlaytimeFormat.sessions(game.sessions.count)), \(when)" : when,
-                        mark: mark, turned: open)
-            if open {
-                Grid(alignment: .leading, horizontalSpacing: 56, verticalSpacing: 8) {
-                    ForEach(Array(stride(from: 0, to: game.sessions.count, by: 3)), id: \.self) { i in
-                        GridRow {
-                            ForEach(game.sessions[i..<min(i + 3, game.sessions.count)]) { s in
-                                HStack(spacing: 14) {
-                                    Text(PlaytimeFormat.hours(from: s.startDate, to: s.endDate)).fontWeight(.semibold)
-                                    Text(PlaytimeFormat.duration(s.seconds)).foregroundStyle(.rowSecondary)
-                                }
-                            }
-                        }
-                    }
-                }
-                .font(TVType.detail.monospacedDigit())
-                .padding(.leading, Thumb.width + 22)
-                .padding(.bottom, 6)
-                .transition(reduced ? .opacity : .opacity.combined(with: .offset(x: 0, y: -16)))
+                .accessibilityIdentifier("playtime-row-\(i)")
+                .modifier(Arriving(order: i))
             }
         }
     }
@@ -451,9 +523,7 @@ private struct PlaytimeRow: View {
                 Text(title).lineLimit(1)
                 HStack(spacing: 18) {
                     if let share {
-                        Capsule().fill(Color.primary.opacity(0.14))
-                            .overlay(alignment: .leading) { Capsule().fill(Color.primary.opacity(0.7)).frame(width: max(8, 420 * share)) }
-                            .frame(width: 420, height: 6)
+                        ShareBar(share: share)
                     }
                     Text(says)
                         .font(TVType.detail)
@@ -472,6 +542,23 @@ private struct PlaytimeRow: View {
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// A game's part of the most played one's time. It fills as its list comes in, inside its own track.
+private struct ShareBar: View {
+    let share: CGFloat
+    @Environment(\.playtimeArrives) private var arrives
+    @Environment(\.tvReduceMotion) private var reduced
+    @State private var filled = false
+
+    var body: some View {
+        Capsule().fill(Color.primary.opacity(0.14))
+            .overlay(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.7)).frame(width: filled || !arrives || reduced ? max(8, 420 * min(1, share)) : 8)
+            }
+            .frame(width: 420, height: 6)
+            .onAppear { withAnimation(.spring(duration: 0.7, bounce: 0).delay(0.12)) { filled = true } }
     }
 }
 

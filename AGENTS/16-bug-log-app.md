@@ -370,3 +370,9 @@ The second half of the bug log: the interface, the account, library and settings
 - Cause: `GameStores` takes `StoreSignIn` down as soon as it hears that it worked, and the answer to the browser had not left the socket yet.
 - Fix: the answer is flushed before anyone is told.
 - Avoid: in a test, delete the object from its own signal, as the app does.
+
+### Playtime on Apple TV carried its lists out over the page
+- Symptom: turning a page, or going from By Day to By Game, moved whole groups sideways past the page's edge, and rows were drawn over each other while a day's sessions came out.
+- Cause: the list slid with its surfaces on it, the pager under it moved with each page's height, and what unfolded was in its place before the rows below had left it.
+- Fix: one list without pages that makes more rows ahead of focus. The lists take each other's place where they stand, and what unfolds takes only the room that is seen of it (`Drawer`).
+- Avoid: never move a group's surface sideways, and never fade something in where another row still is.

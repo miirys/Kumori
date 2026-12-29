@@ -177,20 +177,83 @@ final class AppFocusTests: XCTestCase {
         XCTAssertFalse(rail.contains(now) || now.isEmpty, "Select on \(id) didn't go into its page (on \(now))", line: line)
     }
 
-    /// Paging to the last page and past it keeps focus on the pager.
-    func testPlaytimePagerKeepsFocus() {
+    /// The Playtime page, all of it by remote: a day's sessions come out under their row and go
+    /// back, the list goes on past what was made at first, and the two lists take each other's
+    /// place. Focus stays where it was put all along, and nothing lies outside the page.
+    func testPlaytimeKeepsFocus() {
         let app = FixtureHarness.launch("app-settings-playtime")
         // The fixture moves focus into the page a moment after it shows.
         Thread.sleep(forTimeInterval: 1.5)
         enter(app, "settings-playtime")
-        XCTAssertTrue(pressUntil(app, .down, times: 12) { $0 == "playtime-next" },
-                      "Never reached the pager (ended on \(focused(app)))")
-        check(app, is: "playtime-next", "Down onto the pager on the first page")
-        for i in 1...3 {
-            FixtureHarness.press(.select)
-            Thread.sleep(forTimeInterval: 0.6)
-            check(app, is: "playtime-next", "Select #\(i) on Next Page")
+        let summary = app.descendants(matching: .any)["playtime-summary"].firstMatch.frame
+        XCTAssertGreaterThan(summary.width, 900, "The summary fills the page: \(summary)")
+
+        XCTAssertTrue(pressUntil(app, .down, times: 3) { $0 == "playtime-row-0" }, "Never reached the list (on \(focused(app)))")
+        // Whatever the row's lift adds on each side, it stays on the page.
+        func inside(_ id: String, _ when: String, line: UInt = #line) {
+            let f = app.buttons[id].firstMatch.frame
+            XCTAssertGreaterThanOrEqual(f.minX, summary.minX - 60, "\(id) \(when) starts left of the page: \(f) against \(summary)", line: line)
+            XCTAssertLessThanOrEqual(f.maxX, summary.maxX + 60, "\(id) \(when) ends right of the page: \(f) against \(summary)", line: line)
         }
+        let below = app.buttons["playtime-row-1"].firstMatch
+        let row = app.buttons["playtime-row-0"].firstMatch
+        // From row to row, since the page may have scrolled in between.
+        let closed = below.frame.minY - row.frame.maxY
+        FixtureHarness.press(.select)
+        inside("playtime-row-1", "while the row above opens")
+        Thread.sleep(forTimeInterval: 0.8)
+        check(app, is: "playtime-row-0", "Select unfolds the sessions and stays")
+        let open = app.buttons["playtime-open-0"].firstMatch
+        XCTAssertTrue(open.exists && open.isEnabled, "The sessions didn't come out")
+        XCTAssertLessThanOrEqual(open.frame.maxY, below.frame.minY + 4, "The next day lies over what came out: \(open.frame), \(below.frame)")
+        // Where everything lies, for whoever reads the log.
+        for e in app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'playtime-'")).allElementsBoundByIndex {
+            print("playtime frame \(e.identifier) \(e.frame) \(e.label)")
+        }
+        FixtureHarness.capture("playtime-unfolded", in: self)
+        FixtureHarness.press(.down)
+        check(app, is: "playtime-open-0", "Down into what came out")
+        FixtureHarness.press(.up)
+        check(app, is: "playtime-row-0", "Up back to the row")
+        FixtureHarness.press(.select)
+        Thread.sleep(forTimeInterval: 0.8)
+        check(app, is: "playtime-row-0", "Select folds them again and stays")
+        XCTAssertEqual(below.frame.minY - row.frame.maxY, closed, accuracy: 3, "The list didn't come back to where it was")
+        FixtureHarness.press(.down)
+        check(app, is: "playtime-row-1", "What is folded away can't be reached")
+
+        // To the far end, one row at a time. The fixture holds more than is made at first.
+        var last = 1
+        while last < 40 {
+            FixtureHarness.press(.down)
+            let now = focused(app)
+            guard now.hasPrefix("playtime-row-"), let at = Int(now.dropFirst("playtime-row-".count)) else {
+                XCTFail("Down from row \(last) lost the list (on \(now))")
+                break
+            }
+            if at == last { break }
+            XCTAssertEqual(at, last + 1, "Down goes one row at a time")
+            inside(now, "far down")
+            last = at
+        }
+        XCTAssertGreaterThan(last, 13, "The list ended where the first rows did")
+        FixtureHarness.capture("playtime-end", in: self)
+
+        XCTAssertTrue(pressUntil(app, .up, times: last + 2) { $0.hasPrefix("playtime-by-") }, "Never came back up to the lists (on \(focused(app)))")
+        if focused(app) != "playtime-by-game" { FixtureHarness.press(.right) }
+        check(app, is: "playtime-by-game", "Right to By Game")
+        let day = app.buttons["playtime-row-0"].firstMatch.label
+        FixtureHarness.press(.select)
+        inside("playtime-row-0", "while the lists change")
+        Thread.sleep(forTimeInterval: 0.8)
+        check(app, is: "playtime-by-game", "Select changes the list and stays")
+        XCTAssertNotEqual(app.buttons["playtime-row-0"].firstMatch.label, day, "The list didn't change")
+        XCTAssertEqual(app.buttons.matching(identifier: "playtime-row-0").count, 1, "The old list is still there")
+        FixtureHarness.capture("playtime-by-game", in: self)
+        FixtureHarness.press(.down)
+        check(app, is: "playtime-row-0", "Down into the games")
+        FixtureHarness.press(.menu)
+        check(app, is: "settings-playtime", "Back returns to the category")
     }
 
     func testSettingsRows() {
