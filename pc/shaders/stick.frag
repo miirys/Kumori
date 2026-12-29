@@ -39,7 +39,8 @@ void main()
     c.rgb += 0.10 * bell((r - gate + 1.0) / 1.3) * smoothstep(0.1, 1.0, out_.y) * in_;
 
     // Light in the edge where the stick rests against it. Going round, it draws a tail.
-    float off = atan(way.x * p.y - way.y * p.x, dot(way, p));
+    // Never from nought to nought, which Direct3D has no angle for.
+    float off = atan(way.x * p.y - way.y * p.x, dot(way, p) + (r < 1e-3 ? 1.0 : 0.0));
     float wide = off * drag > 0.0 ? 0.34 + abs(drag) : 0.34;
     float there = edge * bell(off / wide);
     c.rgb += there * in_ * (0.85 * bell((r - gate + 2.4) / 2.0) + 0.10 * exp((r - gate) / 16.0));

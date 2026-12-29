@@ -20,7 +20,8 @@ void main()
     float box = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
     float full = swell * (1.0 - smoothstep(0.9, 1.0, level));
     float top = size.y * (1.0 - level) - full * (0.5 - 1.5 * x * x);
-    float d = max(box, (top - p.y) / sqrt(1.0 + pow(6.0 * full * x / size.x, 2.0)));
+    float steep = 6.0 * full * x / size.x;
+    float d = max(box, (top - p.y) / sqrt(1.0 + steep * steep));
     // A little brighter just under the surface.
     float v = 0.93 + 0.07 * exp(-max(p.y - top, 0.0) / 26.0);
     float a = clamp(0.5 - d / px, 0.0, 1.0) * smoothstep(0.0, 0.004, level);
