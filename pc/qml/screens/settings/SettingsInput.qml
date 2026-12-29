@@ -37,12 +37,18 @@ PanePage {
                 keyed = false; // The test takes the release of the button that started it.
                 App.pads.testing = !App.pads.testing;
             }
-            Rectangle {
-                visible: App.pads.testing && page.leaving > 0
-                height: 6
-                color: Theme.primary
-                width: parent.width * page.leaving
-                radius: 3
+            // In the foot of the row, which keeps its height.
+            Item {
+                width: parent.width
+                height: 0
+                Rectangle {
+                    visible: App.pads.testing && page.leaving > 0
+                    y: -4
+                    width: parent.width * page.leaving
+                    height: 6
+                    radius: 3
+                    color: Theme.primary
+                }
             }
         }
         InputPicture {
