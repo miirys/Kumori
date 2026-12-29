@@ -254,8 +254,8 @@ void Pads::step(Device& d, std::int64_t now)
 void Pads::steer(Device& d, std::int64_t now)
 {
     std::uint16_t b = d.raw.buttons;
-    constexpr int far = 18000, near = 11000;
-    const auto stick = [&](int v, std::uint16_t bit) { if (v > (d.navDown & bit ? near : far)) b |= bit; };
+    constexpr int pressed = 18000, released = 11000;
+    const auto stick = [&](int v, std::uint16_t bit) { if (v > (d.navDown & bit ? released : pressed)) b |= bit; };
     // A stick held diagonally must not start a fresh press with every little wobble.
     const int x = std::abs(d.raw.lx), y = std::abs(d.raw.ly);
     const int margin = d.navDown & (pad::Left | pad::Right) ? -3000 : d.navDown & (pad::Up | pad::Down) ? 3000 : 0;

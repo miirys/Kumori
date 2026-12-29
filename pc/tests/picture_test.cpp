@@ -41,6 +41,7 @@ extern "C" {
 #ifdef Q_OS_WIN
 #include <QSGRendererInterface>
 #include <d3d11.h>
+#include <timeapi.h>
 #include <wrl/client.h>
 #endif
 
@@ -1283,6 +1284,7 @@ int main(int argc, char** argv)
 {
 #ifdef Q_OS_WIN
     qputenv("QT_D3D_NO_VBLANK_THREAD", "1"); // as the app does
+    timeBeginPeriod(1); // as Awake does for a stream, or every wait here is cut into slices of 15 ms
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
 #else
     qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");
