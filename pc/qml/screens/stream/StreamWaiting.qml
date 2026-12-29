@@ -35,7 +35,6 @@ FocusScope {
         over = connecting = false;
         aim = from = setUp = since = joined = 0;
         setupMs = -1;
-        progress.snap(0);
         cancel.forceActiveFocus(Qt.OtherFocusReason);
     }
     Connections { target: App.player; function onPhaseChanged() { page.read(); } }

@@ -10,6 +10,12 @@ The second half of the bug log: the interface, the account, library and settings
 - Fix: retain the loaded image while its replacement loads.
 - Avoid: keep the last usable artwork across changes of display scale.
 
+### Two pages of the in-game menu showed through each other on PC
+- Symptom: for about four frames of a tab change both pages' words were there, rows were cut by the glass, and turning back halfway made the words jump brighter.
+- Cause: a page coming and a page going read their opacity from different curves of one spring, and their side from the tab that was open just then.
+- Fix: one curve for both, a spring for where a page lies, and rows that fade with the room the glass has for them.
+- Avoid: film a change turned back after 120 ms and look at the frames in between.
+
 ### Pressing a switch on PC moved the whole row
 - Symptom: the label and switch jumped toward each other.
 - Cause: the row scaled around its centre on press.
