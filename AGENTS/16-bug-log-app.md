@@ -364,3 +364,9 @@ The second half of the bug log: the interface, the account, library and settings
 - Cause: `NvstFecRecovery` looked up every packet of the block each time one arrived, to see if any was missing. The stats also kept lists that grew by three numbers a second, and were copied again each time something read them.
 - Fix: packets are counted as they arrive, which brought it to about 0.9 microseconds, and the lists are gone.
 - Avoid: nothing on the receive path may take longer the larger the frame or the longer the stream.
+
+### The browser ended on an error page after a store's sign-in on PC
+- Symptom: a store connected in Kumori, but the browser said the connection was reset in place of NVIDIA's closing page.
+- Cause: `GameStores` takes `StoreSignIn` down as soon as it hears that it worked, and the answer to the browser had not left the socket yet.
+- Fix: the answer is flushed before anyone is told.
+- Avoid: in a test, delete the object from its own signal, as the app does.

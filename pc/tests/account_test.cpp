@@ -6,7 +6,9 @@
 #include "gfn/Plan.h"
 #include "gfn/Stores.h"
 
+#include <QCoroTask>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTest>
 
@@ -187,6 +189,40 @@ private slots:
         QCOMPARE(done.size(), 1);
         QCOMPARE(done[0][0].toBool(), true);
         QCOMPARE(ask("/?platform=EPIC"), "refused"); // closed again
+    }
+    // Whoever asked takes it down as soon as it hears, and the browser still goes on to NVIDIA's page.
+    void answersBeforeItIsGone()
+    {
+        auto* s = new StoreSignIn(u"EPIC"_s);
+        QVERIFY(s->listen({0}));
+        connect(s, &StoreSignIn::done, s, &QObject::deleteLater);
+        QTcpSocket c;
+        c.connectToHost(QHostAddress::LocalHost, quint16(QUrl(s->address()).port()));
+        QVERIFY(c.waitForConnected(1000));
+        c.write("GET /?platform=EPIC HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        QTRY_COMPARE(c.state(), QAbstractSocket::UnconnectedState);
+        QVERIFY(c.readAll().startsWith("HTTP/1.1 302"));
+    }
+    // A list that was cut off on its way is asked for once more; what is refused is not.
+    void readsAgain()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QList<QByteArray> answers{"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{\"a\":", "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+                                  "HTTP/1.1 404 No\r\nContent-Length: 2\r\n\r\n{}"};
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto* s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                s->readAll();
+                s->write(answers.takeFirst());
+                s->disconnectFromHost();
+            });
+        });
+        const HttpRequest r{.url = u"http://127.0.0.1:%1/"_s.arg(server.serverPort())};
+        QCOMPARE(QCoro::waitFor(http::read(r))["a"].integer(), 1);
+        QCOMPARE(answers.size(), 1);
+        QVERIFY_THROWS_EXCEPTION(ApiError, QCoro::waitFor(http::read(r)));
+        QVERIFY(answers.isEmpty());
     }
     void givesUpOnTheBrowser()
     {
