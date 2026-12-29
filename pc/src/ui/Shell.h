@@ -187,6 +187,7 @@ private:
     QPointF m_lastMouse;
     Awake m_screen;
     bool m_awake = true, m_rich = true, m_fromPad = false, m_demo = false, m_pointing = true;
+    bool m_tabbing = false; // the Down or Up being sent is a Tab
     QTimer m_idle;
     // The pointer's speed in widths of the window a second, and the timers that notice it stop.
     double m_speed = 0;

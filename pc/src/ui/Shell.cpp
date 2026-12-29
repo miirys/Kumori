@@ -562,7 +562,9 @@ bool Shell::eventFilter(QObject* watched, QEvent* event)
             setMode(Mode::Keys);
             nudge();
             QKeyEvent on(QEvent::KeyPress, k->key() == Qt::Key_Tab ? Qt::Key_Down : Qt::Key_Up, Qt::NoModifier);
+            m_tabbing = true;
             QCoreApplication::sendEvent(m_window, &on);
+            m_tabbing = false;
             return true;
         }
         if (!m_fromPad) {
@@ -672,6 +674,16 @@ bool Shell::move(QQuickItem* scope, int key)
         const double centre = across ? std::abs(r.center().y() - from.center().y()) : std::abs(r.left() - from.left());
         const double cost = std::max(0.0, ahead) + aside * 2 + centre * 0.05;
         if (cost < least) least = cost, best = i;
+    }
+    // Buttons that stand side by side, as in a dialog, may have nothing under them. Tab goes along their
+    // row then, and never to anything but another button of it.
+    if (!best && m_tabbing && !across && holder->property("abreast").toBool()) {
+        for (auto* i : all) {
+            if (i == holder || i->parentItem() != holder->parentItem() || !i->property("abreast").toBool()) continue;
+            const QRectF r = onScreen(i);
+            const double way = (key == Qt::Key_Down ? 1 : -1) * (r.center().x() - row.center().x());
+            if (std::abs(r.center().y() - row.center().y()) < row.height() * 0.5 && way > 0 && way < least) least = way, best = i;
+        }
     }
     if (!best) return false;
     // Entering a group from outside lands on the part of it that is in use.

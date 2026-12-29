@@ -14,6 +14,7 @@ Press {
     property var over: null
     property point nudge: Qt.point(0, 0)
     property bool selected: false
+    readonly property bool abreast: true // Tab goes on to the one beside it where nothing lies below
     property bool bright: false  // the one thing to do next
     property bool busy: false
     property real textSize: Theme.body
