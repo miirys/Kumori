@@ -226,6 +226,47 @@ private slots:
         QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(u"; "_s)));
     }
 
+    // With the Library's bar open, the keys on Filter or on the sort mark show there.
+    void heads_data()
+    {
+        QTest::addColumn<bool>("pad");
+        QTest::addRow("keyboard") << false;
+        QTest::addRow("controller") << true;
+    }
+    void heads()
+    {
+        QFETCH(bool, pad);
+        go(u"Library"_s);
+        const auto head = [](const QString& label) {
+            const auto found = all([&](QQuickItem* i) { return i->property("landing").isValid() && i->property("label").toString().startsWith(label) && i->property("wide").isValid(); });
+            return found.isEmpty() ? nullptr : found.first();
+        };
+        const auto light = [](QQuickItem* on) {
+            double most = 0;
+            for (QQuickItem* i : all([](QQuickItem* i) { return i->objectName() == u"headLight"; })) if (i->mapRectToScene(i->boundingRect()).intersects(on->mapRectToScene(on->boundingRect()))) most = std::max(most, i->opacity());
+            return most;
+        };
+        QQuickItem *filter = head(u"Filter"_s), *sort = head(u"Sort"_s);
+        QVERIFY(filter && sort);
+        QVERIFY(named(u"Store"_s)); // open
+        press(middle(sort));
+        QTest::qWait(900);
+        QVERIFY(named(u"Last Played"_s));
+        for (auto [on, away, back] : {std::tuple(filter, Qt::Key_Right, Qt::Key_Left), std::tuple(sort, Qt::Key_Left, Qt::Key_Right)}) {
+            on->forceActiveFocus(Qt::OtherFocusReason);
+            key(away, pad);
+            QTest::qWait(700);
+            QVERIFY(!on->hasActiveFocus());
+            QVERIFY(light(on) < 0.01);
+            key(back, pad);
+            QTest::qWait(700);
+            QVERIFY(on->hasActiveFocus());
+            QVERIFY(light(on) > 0.1);
+        }
+        press(middle(sort));
+        QTest::qWait(900);
+    }
+
     void lights_data()
     {
         QTest::addColumn<int>("list");

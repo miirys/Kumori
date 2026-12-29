@@ -330,6 +330,7 @@ FocusScope {
         }
         // Open, its head is lit like one of the choices.
         Rectangle {
+            objectName: "headLight"
             x: pane.backwards ? pane.width - width - 6 : 6
             y: 6
             width: pane.grip - 12
