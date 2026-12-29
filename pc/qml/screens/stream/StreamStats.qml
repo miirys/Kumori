@@ -92,15 +92,25 @@ Item {
         if (drops) {
             if (!open && !card_.poured) { note_.out = false; head.snap(9); tail.snap(39); girth.snap(96); gulp.push(App.reduced ? 0 : -60); }
             slipped = false;
-            if (!open && read.value < 0.01) holds = true;
+            if (!open) hold();
             open = true;
         } else if (open && more) slipped = false; // wanted again before it was gone
         else if (open && drains) slipped = true;
         else if (!slipped) open = false;
     }
     // The glass swings a little as it lands. Its words do not swing with it: they come where they will stay.
+    // Wanted again while they can still be read, they go there softly from where they have got to.
     property bool holds: false
-    readonly property bool landed: !head.moving && !tail.moving && !girth.moving
+    readonly property bool landed: !head.moving && !tail.moving && !girth.moving && !offX.moving && !offY.moving && !offWide.moving
+    function hold() {
+        const at = plate.item && read.value > 0.01 ? plate.item.astray() : Qt.rect(0, 0, 0, 0);
+        offX.snap(at.x); offY.snap(at.y); offWide.snap(at.width);
+        offX.to = 0; offY.to = 0; offWide.to = 0;
+        holds = true;
+    }
+    Spring { id: offX; response: 0.36; damping: 1; near: 0.02 }
+    Spring { id: offY; response: 0.36; damping: 1; near: 0.02 }
+    Spring { id: offWide; response: 0.36; damping: 1; near: 0.02 }
     onLandedChanged: if (landed) holds = false
     onOpenChanged: if (!open) holds = false
     // Gone, and as if it had never been out.
@@ -191,8 +201,10 @@ Item {
             // How far its words are from where the card would carry them. Let go of early, they go on with it from there.
             property point last: Qt.point(0, 0)
             readonly property rect place: lay(stats.cardAt, stats.listHeight, stats.wide)
-            readonly property point stay: App.reduced ? Qt.point(0, 0) : stats.holds ? Qt.point(place.x - card.x, place.y - card.y) : stats.landed ? Qt.point(0, 0) : last
+            readonly property point stay: App.reduced ? Qt.point(0, 0) : stats.holds ? Qt.point(place.x - card.x + offX.value, place.y - card.y + offY.value) : stats.landed ? Qt.point(0, 0) : last
             onStayChanged: if (stats.holds) last = stay
+            readonly property real span: stats.holds ? stats.wide - 56 + offWide.value : Math.max(280, card.width - 56)
+            function astray() { return Qt.rect(card.x + stay.x - place.x, card.y + stay.y - place.y, span - stats.wide + 56, 0); }
             readonly property rect note: App.reduced ? lay(stats.noteAt, stats.wordsHeight, stats.wide) : run(noteHead.value, noteTail.value, noteGirth.value, stats.wordsHeight)
             // What the glass covers and copies: one size while anything in it moves.
             readonly property rect used: {
@@ -313,7 +325,7 @@ Item {
                     function clear(at, tall) { return body.clear(y + at, tall); }
                     x: 28 + body.stay.x
                     y: 24 + body.stay.y
-                    width: stats.holds ? stats.wide - 56 : Math.max(280, body.card.width - 56)
+                    width: body.span
                     onHeightChanged: stats.listHeight = Math.ceil(height) + 48
                     Component.onCompleted: stats.listHeight = Math.ceil(height) + 48
                     RigName { width: parent.width; name: App.player.rig || "GeForce NOW"; on: read.value > 0.05; opacity: all.part(0) * body.clear(all.y, height) }

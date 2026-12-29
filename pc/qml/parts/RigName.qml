@@ -2,7 +2,8 @@ import QtQuick
 import Kumori
 
 // The rig a game is on, by its graphics card: the name cut from glass. As it comes one slow light passes
-// over the letters, which hold still, and nothing changes after that.
+// over the letters, which hold still. Then it wanders over them, hardly to be noticed, and only with the
+// frames that the game brings: it has none drawn itself.
 Item {
     id: rig
     property string name
@@ -22,10 +23,9 @@ Item {
         weight: Font.Bold
         layer.enabled: true
         layer.textureSize: Theme.pixels(width, height)
-        layer.effect: ShaderEffect {
-            readonly property size size: Qt.size(width, height)
-            readonly property real light: shine.value
-            fragmentShader: "qrc:/shaders/cut.frag.qsb"
+        layer.effect: CutLight {
+            light: shine.value
+            wanders: rig.on && shine.value === 1 && !lead.moving && App.rich && !App.reduced
         }
     }
 }
