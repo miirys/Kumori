@@ -1,12 +1,11 @@
 import QtQuick
 import Kumori
 
-// The filters over a page of games: one row, of which any number can be on at once.
+// The filters over the search in all of GeForce NOW: one row, of which any number can be on at once. The
+// library has its own, in LibraryBar.
 FocusScope {
     id: bar
     property var filters
-    property bool catalogue: false // over all of GeForce NOW, and not the library
-    default property alias aside: end.data // at the other end of the row
     signal taken()                 // the keys have come to it
     width: parent.width
     height: 64
@@ -17,11 +16,9 @@ FocusScope {
         id: chips
         x: Theme.safeX
         spacing: 12
-        Chip { visible: bar.catalogue || bar.filters.anyFree; text: "Free to Play"; selected: bar.filters.free; onClicked: bar.filters.toggle("free") }
-        Chip { visible: bar.catalogue; text: "RTX"; selected: bar.filters.rays; onClicked: bar.filters.toggle("rays") }
-        Chip { visible: bar.catalogue; text: "In Library"; selected: bar.filters.owned; onClicked: bar.filters.toggle("owned") }
-        Chip { visible: !bar.catalogue && bar.filters.anyFavorite; text: "Favorites"; selected: bar.filters.favorite; onClicked: bar.filters.toggle("favorite") }
-        Chip { visible: !bar.catalogue && bar.filters.anyUnplayed; text: "Not Played Yet"; selected: bar.filters.unplayed; onClicked: bar.filters.toggle("unplayed") }
+        Chip { text: "Free to Play"; selected: bar.filters.free; onClicked: bar.filters.toggle("free") }
+        Chip { text: "RTX"; selected: bar.filters.rays; onClicked: bar.filters.toggle("rays") }
+        Chip { text: "In Library"; selected: bar.filters.owned; onClicked: bar.filters.toggle("owned") }
         Chip {
             id: stores
             visible: bar.filters.storeChoices.length > 1
@@ -40,7 +37,6 @@ FocusScope {
         }
         Chip { id: clear; visible: bar.filters.any; text: "Clear"; icon: "x"; onClicked: { bar.first(); bar.filters.clear(); } }
     }
-    Row { id: end; anchors.right: parent.right; anchors.rightMargin: Theme.safeX }
 
     function named(none, several, on, choices) {
         if (on.length === 0) return none;

@@ -81,7 +81,7 @@ Item {
             }
         }
 
-        FilterRow { id: chips; filters: search.filters; catalogue: true; onTaken: { Nav.column = -1; view.scrollTo(0); } }
+        FilterRow { id: chips; filters: search.filters; onTaken: { Nav.column = -1; view.scrollTo(0); } }
         Letters { id: letters; x: Theme.safeX; width: 900; into: field; plain: true; onActiveFocusChanged: if (activeFocus) view.scrollTo(0) }
 
         Item {
