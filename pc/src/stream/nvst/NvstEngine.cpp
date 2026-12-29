@@ -42,8 +42,8 @@ public:
         if (!m_run) return false;
         if (code == PointerInVideo && !payload.empty()) qCInfo(nvstLog) << "pointer in the video:" << int(payload[0]);
         const auto channel = lane == Lane::Ordered ? Bundle::Control : code == ri::PadEvent ? Bundle::Input : Bundle::LooseControl;
-        // Movement that waits for a lost packet before it comes to the game as a jerk.
-        const auto how = channel != Bundle::LooseControl ? Bundle::InTurn : lane == Lane::Newest ? Bundle::Once : Bundle::AnyTurn;
+        // Movement that waits for a lost packet before it comes to the game as a jerk. So does a stick's.
+        const auto how = channel == Bundle::Control || lane == Lane::Steps ? Bundle::InTurn : lane == Lane::Newest ? Bundle::Once : Bundle::AnyTurn;
         return m_run->bundle().command(channel, code, payload, how);
     }
 
