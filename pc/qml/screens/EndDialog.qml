@@ -35,7 +35,7 @@ FocusScope {
         behind: dialog.behind
         title: "End " + dialog.game + "?"
         message: "Unsaved progress will be lost."
-        choices: [{ what: "no", text: "Cancel" }, { what: "yes", text: "End Game", danger: true }]
+        choices: [{ what: "no", text: "Cancel" }, { what: "yes", text: "End Game", danger: true, quiet: true }]
         first: "no"
         onChosen: what => {
             if (dialog.done) { if (dialog.again && dialog.away) dialog.come(); return; }

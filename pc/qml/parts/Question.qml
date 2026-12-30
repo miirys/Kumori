@@ -3,7 +3,7 @@ import Kumori
 
 // What is asked or told, over what can be done about it: a small pane of glass whose foot is filled by
 // buttons of one size, two side by side, the way back on the left. An odd one lies across, above them.
-// A page's own news is as round as they are; one that comes up over something else is squarer and roomier.
+// Its corners run round theirs.
 Item {
     id: question
     property var behind          // a Behind
@@ -11,16 +11,16 @@ Item {
     property string above        // whose news it is
     property string title
     property string message
-    property var choices: []     // what, text; lit: what it says under focus; danger: its words turn red under focus
+    property var choices: []     // what, text; lit: what it says under focus; danger: its words turn red under focus; quiet: and nothing else of it changes
     property string first        // the one that has the focus
     property bool large: false   // a page's own news, and not asked over something else
     property real value: 1       // of a Swell
     signal chosen(string what)
 
-    readonly property real inset: large ? 36 : 44 // round the buttons
-    readonly property real gap: large ? 14 : 20
-    readonly property real tall: large ? 80 : 70
-    readonly property real foot: large ? 50 : 48 // from the words to the buttons
+    readonly property real inset: large ? 36 : 32 // round the buttons
+    readonly property real gap: 14
+    readonly property real tall: large ? 80 : 76
+    readonly property real foot: large ? 50 : 42 // from the words to the buttons
     readonly property real half: (width - 2 * inset - gap) / 2
     readonly property int odd: choices.length % 2
     readonly property int lines: Math.ceil(choices.length / 2)
@@ -30,7 +30,7 @@ Item {
     readonly property real body: App.reduced ? shown : Math.min(1, 3 * shown)
     readonly property real said: App.reduced ? shown : Math.max(0, 1.4 * shown - 0.4)
 
-    width: large ? 932 : 720
+    width: large ? 932 : 644
     height: words.y + words.height + foot + lines * (tall + gap) - gap + inset
     scale: App.reduced ? 1 : 0.86 + 0.14 * value
     Accessible.role: Accessible.AlertMessage
@@ -40,11 +40,11 @@ Item {
         for (let i = 0; i < rows.count; ++i) if (rows.itemAt(i)?.what === first) { rows.itemAt(i).forceActiveFocus(Qt.OtherFocusReason); return; }
     }
 
-    Sheet { anchors.fill: parent; opacity: question.body; behind: question.behind; radius: question.large ? question.inset + question.tall / 2 : 40; tint: 0.36 }
+    Sheet { anchors.fill: parent; opacity: question.body; behind: question.behind; radius: question.inset + question.tall / 2; tint: 0.36 }
     Column {
         id: words
-        x: question.inset + (question.large ? 24 : 12)
-        y: question.large ? 48 : question.icon ? 38 : 56
+        x: question.inset + 24
+        y: question.large ? 48 : question.icon ? 38 : 46
         width: parent.width - 2 * x
         opacity: question.said
         Icon { visible: name !== ""; name: question.icon; size: question.large ? 72 : 52; anchors.horizontalCenter: parent.horizontalCenter }
@@ -69,12 +69,12 @@ Item {
                 y: Math.floor(place / 2) * (question.tall + question.gap)
                 width: alone ? question.width - 2 * question.inset : question.half
                 height: question.tall
-                rounding: question.large ? height / 2 : 22
                 under: question.behind?.clear ?? null
                 over: question.behind?.frost ?? null
                 text: choice.text
                 litText: choice.lit ?? ""
                 danger: choice.danger === true
+                quiet: choice.quiet === true
                 onClicked: question.chosen(what)
             }
         }

@@ -12,6 +12,7 @@ Press {
     property string icon
     property bool danger: false  // its words turn red under focus, and not before
     property bool warns: false   // unless there is nothing else to say so: then they always are
+    property bool quiet: false   // its glass stays as it is: all that tells of focus is its words, with a light passing over them
     property bool main: false    // what its page is for
     property var under: null     // the picture it floats over, and another over that
     property var over: null
@@ -29,9 +30,10 @@ Press {
     // Over the platter they turn dark all at once, half way: turning as slowly as it comes, they
     // were the same grey as it for a moment.
     readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, (platter.amount - 0.38) / 0.14)
+    readonly property real shines: quiet ? 0 : shine.value // in the glass
     Spring { id: shine; to: action.lit ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.56; damping: 1; near: 0.002 }
     // The words are carried along a hair by the highlight coming in, and swing back.
-    Gleam { id: gleam; piece: action; radius: action.rounding; lit: action.lit && !!action.under; varied: true; main: action.main; steady: action.danger; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
+    Gleam { id: gleam; piece: action; radius: action.rounding; lit: action.lit && !!action.under && !action.quiet; varied: true; main: action.main; steady: action.danger; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
     Spring { id: sway; to: 0; response: 0.5; damping: 0.62; near: 0.02 }
 
     label: litText ? text + ", " + litText : text
@@ -49,7 +51,7 @@ Press {
 
     // For one that has a scale of its own to add it to.
     // A wide one grows by no more than a short one does, so it keeps off the edge of what it sits in.
-    readonly property real rise: App.reduced ? 0 : 0.045 * Math.min(1, 260 / width) * (lift.value - push.value)
+    readonly property real rise: App.reduced || quiet ? 0 : 0.045 * Math.min(1, 260 / width) * (lift.value - push.value)
     scale: 1 + rise
     Spring { id: lift; to: action.lit ? 1 : 0; response: to ? 0.42 : 0.56; damping: to ? 0.7 : 0.94; near: 0.002 }
     Spring { id: push; to: action.pressed && action.lit ? 1 : 0; response: to ? 0.18 : 0.4; damping: to ? 1 : 0.7; near: 0.002 }
@@ -58,9 +60,9 @@ Press {
     Loader {
         anchors.fill: parent
         active: !!action.under
-        sourceComponent: Glass { under: action.under; over: action.over; nudge: action.nudge; radius: action.rounding; tint: action.over && action.over.edge ? 0.5 : 0; open: 0.3; most: action.danger ? action.most - 0.24 * (action.warns ? 1 : shine.value) : action.most; // red words need it darker
-            soft: 1.2 - 0.5 * shine.value; sheen: Qt.vector4d(gleam.amount, gleam.head, gleam.run, gleam.lone)
-            lift: action.selected ? 0.2 : 0.09; glow: shine.value * (action.danger ? 0.2 : 1); rim: 1 + (action.danger ? 0.5 * shine.value : 0) }
+        sourceComponent: Glass { under: action.under; over: action.over; nudge: action.nudge; radius: action.rounding; tint: action.over && action.over.edge ? 0.5 : 0; open: 0.3; most: action.danger ? action.most - 0.24 * (action.warns ? 1 : action.shines) : action.most; // red words need it darker
+            soft: 1.2 - 0.5 * action.shines; sheen: Qt.vector4d(gleam.amount, gleam.head, gleam.run, gleam.lone)
+            lift: action.selected ? 0.2 : 0.09; glow: action.shines * (action.danger ? 0.2 : 1); rim: 1 + (action.danger ? 0.5 * action.shines : 0) }
     }
     Platter { id: platter; on: action.lit && !action.under; radius: action.rounding }
 
@@ -83,12 +85,35 @@ Press {
             sourceComponent: Changing { text: action.says && action.litText ? action.litText : action.text; other: action.litText; flows: action.turns; still: action.still; pace: action.turns ? 0.46 : 0.62; size: action.textSize; weight: Font.DemiBold; color: action.ink }
         }
         Words {
+            id: words
             visible: action.text !== "" && !action.litText && !action.turns
             text: action.text
             size: action.textSize
             weight: Font.DemiBold
             color: action.ink
             anchors.verticalCenter: parent.verticalCenter
+        }
+    }
+    Loader {
+        readonly property real round: 14
+        x: row.x + words.x - round
+        y: row.y + words.y - round
+        width: words.width + 2 * round
+        height: words.height + 2 * round
+        active: action.quiet && shine.value > 0.002
+        sourceComponent: ShaderEffect {
+            id: ember
+            readonly property var source: ShaderEffectSource {
+                sourceItem: words
+                sourceRect: Qt.rect(-14, -14, words.width + 28, words.height + 28)
+                textureSize: Theme.pixels(words.width + 28, words.height + 28)
+            }
+            readonly property real much: Math.max(0, Math.min(1, shine.value))
+            readonly property real light: App.reduced ? 0 : 1
+            readonly property size size: Qt.size(width, height)
+            property real turn: 0.12
+            NumberAnimation on turn { running: !App.reduced; from: 0.12; to: 1.12; duration: 2600; loops: Animation.Infinite }
+            fragmentShader: "qrc:/shaders/ember.frag.qsb"
         }
     }
 }
