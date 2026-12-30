@@ -308,7 +308,9 @@ QCoro::Task<void> Player::work(int run, Obtain obtain)
         if (m_closing.isValid()) {
             const auto closing = m_closing;
             for (int i = 0; i < 80 && !closing.isFinished(); ++i) co_await QCoro::sleepFor(50ms);
-            if (m_closedAt.isValid() && m_closedAt.elapsed() < 1500) co_await QCoro::sleepFor(std::chrono::milliseconds(1500 - m_closedAt.elapsed()));
+            // It can be over a moment before that was written down here.
+            const qint64 ago = m_closedAt.isValid() ? m_closedAt.elapsed() : closing.isFinished() ? 0 : 1500;
+            if (ago < 1500) co_await QCoro::sleepFor(std::chrono::milliseconds(1500 - ago));
             if (run != m_run) co_return;
             m_closing = {};
         }
@@ -657,13 +659,6 @@ void Player::reconnect(const QString& step, std::optional<Mode> mode)
 
 // ---- The stream ----
 
-// Where the rig is, by the service's name for it. Its rigs are taken to be alike in what they put up with.
-QString Player::zone() const
-{
-    const QString by = Cloudmatch::hostOf(m_session.controlBase), asked = Cloudmatch::hostOf(m_place);
-    return Cloudmatch::isZoneHost(by) ? by : asked.isEmpty() ? u"elsewhere"_s : asked;
-}
-
 // Left to Kumori, it is as many as the sound output has. One that was picked is asked for as it is,
 // and mixed down here if it has to be.
 int Player::speakers() const { return m_settings->audioChannels(m_settings->audioLayout() == u"auto" ? AudioOut::deviceChannels() : 8); }
@@ -691,7 +686,6 @@ void Player::connectTo(const CloudSession& s)
     c.volume = loudness();
     c.feed = m_feed;
     c.way = m_way;
-    c.tryWays = !m_safe && !m_waysTried && !m_settings->waysUseless(zone());
     note(u"connect"_s, u"%1, %2%3"_s.arg(modeName(m), s.transport == Transport::Nvst ? u"native"_s : u"web"_s, m_hdr ? u", in HDR"_s : wantsHdr(m) ? u", HDR not agreed to"_s : QString()));
 
     auto* e = m_engine = StreamEngine::make(c, this);
@@ -702,7 +696,6 @@ void Player::connectTo(const CloudSession& s)
         if (m_phase == Phase::Connecting) m_watchdog.start(SignalingPolicy().firstPictureMs);
     });
     connect(e, &StreamEngine::inputReady, this, [this] { note(u"input ready"_s); });
-    connect(e, &StreamEngine::waysUseless, this, [this] { m_settings->setWaysUseless(zone()); });
     connect(e, &StreamEngine::rumble, m_pads, &Pads::rumble);
     connect(e, &StreamEngine::timeWarning, this, &Player::sessionEnds);
     connect(e, &StreamEngine::told, this, &Player::heardFromRig);
@@ -1211,16 +1204,8 @@ void Player::afterPause(int ms, std::function<void()> then)
 // client.
 bool Player::fallBack(const QString& detail)
 {
-    if (m_route != Route::Native || !m_game.valid() || m_shutting) return false;
-    // The rig may have minded being asked by several ways, so it is gone back to without that.
-    if (m_engine && m_engine->onTrial() && m_session.ready()) {
-        note(u"several ways failed"_s, detail);
-        m_settings->setWaysUseless(zone());
-        setMenuOpen(false);
-        reconnect(u"Trying another way"_s, m_asked);
-        return true;
-    }
-    if (m_liveSince.isValid() || (!m_resumed && !m_fresh)) return false;
+    if (m_route != Route::Native || m_liveSince.isValid() || !m_game.valid() || m_shutting) return false;
+    if (!m_resumed && !m_fresh) return false;
     // The least to give up is HDR.
     if (m_hdr && m_answered && m_session.ready() && (!m_worked || !m_workedHdr)) {
         note(u"HDR failed"_s, detail);

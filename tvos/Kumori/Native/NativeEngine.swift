@@ -25,15 +25,6 @@ final class NativeEngine {
     var onRumble: (_ slot: Int, _ low: Double, _ high: Double, _ seconds: Double) -> Void = { _, _, _, _ in }
     /// The rig takes input now: what the controllers hold should be sent.
     var onInputReady: () -> Void = {}
-    /// The rig gets nothing out of being asked by several ways, so it need not be asked again for a while.
-    var onWaysUseless: () -> Void = {}
-    private var ways: WaysOutcome?
-    private var hasMoved = false
-    private var pictureAt: Double?
-    /// Whether the stream may have ended because the rig was asked by several ways.
-    func mayMindWays(endedByRig: Bool = false) -> Bool {
-        WaysBlame.falls(on: ways, moved: hasMoved, sincePicture: pictureAt.map { ProcessInfo.processInfo.systemUptime - $0 }, endedByRig: endedByRig)
-    }
     /// What happened to controller input in this stream, as of the last sample.
     private(set) var input = InputStats()
     var trace: LaunchTrace?
@@ -100,8 +91,7 @@ final class NativeEngine {
             onRumble: { [weak self] events in Task { @MainActor in self?.rumbled(events) } },
             onInputReady: { [weak self] in Task { @MainActor in self?.inputReady() } },
             onTimeLeft: { [weak self] seconds in Task { @MainActor in self?.timeLeft(seconds) } },
-            onDlssState: { [weak self] state in Task { @MainActor in self?.dlss(state) } },
-            onWays: { [weak self] outcome in Task { @MainActor in self?.asked(outcome) } })
+            onDlssState: { [weak self] state in Task { @MainActor in self?.dlss(state) } })
         self.stream = stream
         let (queue, orders) = AsyncStream.makeStream(of: Order.self)
         self.orders = orders
@@ -191,13 +181,6 @@ final class NativeEngine {
         onProgress(Self.step(stage))
     }
 
-    private func asked(_ outcome: WaysOutcome) {
-        guard !closed else { return }
-        ways = outcome
-        if outcome == .moved { hasMoved = true }
-        if outcome == .kept || outcome == .silent { onWaysUseless() }
-    }
-
     private func inputReady() {
         guard !closed else { return }
         Self.logger.notice("native input ready")
@@ -231,7 +214,6 @@ final class NativeEngine {
             stats.lossPct = got + lost > 0 ? Double(lost) / Double(got + lost) * 100 : nil
         }
         packets = s.packets
-        if s.decoded > 0, pictureAt == nil { pictureAt = ProcessInfo.processInfo.systemUptime }
         lastSample = (at, s.decoded, s.bytes, s.lost, s.packets)
         input = s.input
         stats.rttMs = s.pingMilliseconds

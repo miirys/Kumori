@@ -34,7 +34,7 @@ public:
     // With a socket that is open already, or one of its own.
     bool open(std::unique_ptr<Udp> socket);
     std::uint16_t port() const { return m_socket->port(); }
-    Udp::Room room() const { return m_by.load()->room(); }
+    Udp::Room room() const { return m_socket->room(); }
     // Whether a late packet was late or only read late: the longest this thread was away from the
     // socket since it was last asked, for how much of that it had no processor, how many pages had to
     // come back from the disk, and the longest a packet lay there. The bundle's thread.
@@ -58,21 +58,6 @@ public:
     // by the rig's answers to what opens the way, or else by those on the control channels.
     double rttMs() const { return m_rtt > 0 ? m_rtt : m_channelRtt; }
     double channelRttMs() const { return m_channelRtt; }
-    // How long the rig took to answer each step of the two handshakes, in milliseconds: the first there is
-    // to know of the way there and back on this very socket. Numbers for the log.
-    std::string steps() const;
-    // Once the channels are open and before PLAY, the rig is asked for a sign of life by each of these
-    // sockets as well, one after the other. Where it answers whichever spoke last, the stream goes on by
-    // the one with the shortest way there and back, if that is clearly shorter. Never during a game.
-    void compare(std::vector<std::pair<int, std::unique_ptr<Udp>>> others, int first);
-    bool comparing() const { return m_comparing; }
-    std::string compared() const { return m_compared; } // for the log, once that is over
-    // What came of it: the first way was good enough, another one is in use, the rig keeps to the first
-    // one, or it has not answered since.
-    enum class Ways { Unasked, Stayed, Moved, Kept, Silent };
-    Ways ways() const { return m_outcome; }
-    // PLAY was sent. From here on it shows whether the pictures come the new way too.
-    void played() { m_played = true; }
     int sounds() const { return m_sounds; }
     bool isOpen(Channel channel) const { return m_open & (1u << channel); }
     // The rig has said yes to every channel a stream needs.
@@ -107,12 +92,6 @@ private:
     friend struct SctpHooks;
 
     void run();
-    void read(const Udp& socket, std::span<std::uint8_t> buffer);
-    void open(const Udp& by, const std::string& user, int times);
-    void tryWays(const std::string& user);
-    void beat();
-    void follow(std::chrono::steady_clock::time_point now);
-    void noteBeats(View packet, bool ours);
     void noteAway(double ms);
     void shake();
     void readRecords(View datagram);
@@ -129,45 +108,17 @@ private:
     const int m_wanted;
     std::atomic<float> m_volume;
     std::unique_ptr<Udp> m_socket;
-    std::atomic<Udp*> m_by{nullptr}; // what everything goes out by: that one, or a better one
-    struct Way {
-        int number;
-        std::unique_ptr<Udp> other; // none for the first
-        Udp* socket;
-        std::vector<double> ms, again; // there and back, by the first question and by those that decide
-        std::vector<double> astray;    // where the answer came to another
-    };
-    struct Beat {
-        Bytes mark;
-        std::size_t way;
-        bool again;
-        std::chrono::steady_clock::time_point at;
-    };
-    std::vector<Way> m_ways;
-    std::unique_ptr<Udp> m_chosen; // when it is not the first
-    std::vector<Beat> m_beats; // around m_tls
-    bool m_again = false; // the next question is one of those that decide
-    std::size_t m_asker = 0, m_reader = 0; // the way that asks, and the one that is being read
-    std::atomic<bool> m_comparing{false};
-    std::string m_compared;
-    std::atomic<Ways> m_outcome{Ways::Unasked};
-    std::atomic<bool> m_played{false};
-    std::chrono::steady_clock::time_point m_playedAt{}, m_lookAt{}, m_heardAt{};
-    std::size_t m_cameBy = 0, m_cameFirst = 0; // bytes of sound and pictures since the last look
     NvstDeal m_deal;
     std::string m_fingerprint;
     std::atomic<bool> m_quit{false};
     std::thread m_thread;
     bool m_failed = false;
 
-    mutable std::mutex m_tls; // around every use of the connection
+    std::mutex m_tls; // around every use of the connection
     SSL_CTX* m_context = nullptr;
     SSL* m_ssl = nullptr;
     View m_inbox; // the datagram being read
     bool m_shaken = false;
-    std::chrono::steady_clock::time_point m_spoke{}; // the last step on our side, until it is answered
-    bool m_repeated = false; // that step was sent more than once
-    std::vector<double> m_steps;
 
     std::shared_mutex m_sctp; // held alone only to take the socket away
     socket* m_association = nullptr;

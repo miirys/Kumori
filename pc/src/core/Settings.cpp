@@ -16,6 +16,7 @@ Settings::Settings(QObject* parent) : QObject(parent), m_store(QSettings::IniFor
     m_later.setSingleShot(true);
     m_later.setInterval(1200);
     connect(&m_later, &QTimer::timeout, this, &Settings::write);
+    m_store.remove(u"waysUseless"_s); // 2.2.0 kept it, and nothing reads it any more
     if (auto* app = QCoreApplication::instance()) connect(app, &QCoreApplication::aboutToQuit, this, &Settings::write);
 }
 

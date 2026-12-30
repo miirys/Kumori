@@ -92,7 +92,6 @@ public:
     QString modeText() const;
     QString rig() const;
     QString region() const;
-    QString zone() const;
     QString shortfall() const { return m_shortfallWords; }
     double idleLeft() const { return m_idleLeft; }
     double idleIn() const { return m_idle.on() ? m_idle.left(m_clock.elapsed() / 1000.0) : -1; }

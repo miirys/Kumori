@@ -52,41 +52,27 @@ void PortRace::start(const Peer& rig)
     };
     add();
 #ifdef __linux__
-    if (m_runners.empty() || !rig.valid()) return;
+    if (m_runners.empty() || !rig.valid() || (ntohl(rig.ip) >> 24) == 127) return;
     while (m_runners.size() < Runners) {
         const auto before = m_runners.size();
         add();
         if (m_runners.size() == before) break;
     }
-    if ((ntohl(rig.ip) >> 24) == 127) return; // no routers in between
     m_thread = std::thread([this] { run(); });
 #endif
 }
 
-std::unique_ptr<Udp> PortRace::take(std::size_t more)
+std::unique_ptr<Udp> PortRace::take()
 {
     m_quit = true;
     if (m_thread.joinable()) m_thread.join();
     if (m_runners.empty()) return nullptr;
-    const auto rank = [](const Runner& r) { return std::tuple(r.atFar < 0, r.atFar, r.atNear < 0, r.atNear); };
-    const auto best = std::ranges::min_element(m_runners, {}, rank);
+    const auto best = std::ranges::min_element(m_runners, {}, [](const Runner& r) { return std::tuple(r.atFar < 0, r.atFar, r.atNear < 0, r.atNear); });
     const auto told = [](double ms) { return ms < 0 ? QByteArray("-") : QByteArray::number(ms, 'f', 1); };
     m_told = QByteArray::number(m_runners.size()) + " ports, ms to hop " + QByteArray::number(m_near) + " and " + QByteArray::number(m_far) + ':';
     for (const auto& r : m_runners) m_told += ' ' + told(r.atNear) + (r.atFar < 0 ? QByteArray() : '/' + told(r.atFar));
     m_told += " | took number " + QByteArray::number(best - m_runners.begin() + 1) + " by " + (best->atFar >= 0 ? "hop " + QByteArray::number(m_far) : best->atNear >= 0 ? "hop " + QByteArray::number(m_near) : QByteArray("chance")) + ", " + told(best->atNear) + " and " + told(best->atFar);
     auto chosen = std::move(best->socket);
-    m_taken = int(best - m_runners.begin()) + 1;
-    if (more) {
-        std::vector<Other> rest;
-        for (auto& r : m_runners) if (r.socket) rest.push_back({int(&r - m_runners.data()) + 1, std::move(r.socket)});
-        std::ranges::stable_sort(rest, {}, [&](const Other& o) { return rank(m_runners[std::size_t(o.number - 1)]); });
-        more = std::min(more, rest.size());
-        const std::size_t slow = std::min<std::size_t>(more / 4, rest.size() - more);
-        std::move(rest.end() - std::ptrdiff_t(slow), rest.end(), rest.begin() + std::ptrdiff_t(more - slow));
-        rest.resize(more);
-        for (const auto& o : rest) o.socket->limitHops(0);
-        m_others = std::move(rest);
-    }
     m_runners.clear();
     chosen->limitHops(0);
     return chosen;
@@ -131,8 +117,9 @@ void PortRace::run()
     struct Pace {
         std::size_t group;
         Clock::duration between, longest;
-        bool all = false; // waits for the slow ones too
-        double floor = 0; // an answer this quick is taken for one to the packet before, if there was one
+        bool all = false;  // waits for the slow ones too
+        double enough = 0; // one as fast as this ends it
+        double floor = 0;  // an answer this quick is taken for one to the packet before, if there was one
     };
     // Every lane sends one packet, a little after the one before it and in groups, and has until the
     // end of the round to hear of it, or until it can no longer be among the fast ones.
@@ -147,7 +134,7 @@ void PortRace::run()
         const auto began = Clock::now();
         const auto due = [&](std::size_t i) { return began + i * 500us + i / pace.group * pace.between; };
         double least = 1e9;
-        for (std::size_t sent = 0, heard = 0; !m_quit && heard < lanes.size() && Clock::now() < due(lanes.size() - 1) + pace.longest;) {
+        for (std::size_t sent = 0, heard = 0; !m_quit && heard < lanes.size() && least > pace.enough && Clock::now() < due(lanes.size() - 1) + pace.longest;) {
             if (!pace.all && sent == lanes.size() && std::ranges::none_of(lanes, [&, now = Clock::now()](const Lane& l) { return l.waiting && since(l.sent, now) < least + Hopeless; })) break;
             for (; sent < lanes.size() && Clock::now() >= due(sent); ++sent) {
                 auto& l = lanes[sent];
@@ -218,7 +205,12 @@ void PortRace::run()
         if (m_quit) return;
         if (answered() >= m_runners.size() / 2) break;
     }
-    if (!answered()) return;
+    if (!answered()) {
+        // The way there has other routers by now, so the next race looks for them again.
+        std::scoped_lock hold(lock);
+        last = {};
+        return;
+    }
     {
         std::scoped_lock hold(lock);
         last = {m_rig.ip, hops};
@@ -232,16 +224,11 @@ void PortRace::run()
     for (const int hop : hops) {
         if (hop <= m_near || m_quit) break;
         m_far = hop;
-        // Whoever is not heard from is asked once more. All of them count: a router farther out can have a
-        // shorter way back than the near one, so no time there says that nothing faster is to come.
-        for (int time = 0; time < 2 && !m_quit; ++time) {
+        // Whoever is not heard from is asked once more.
+        for (int time = 0; time < 2 && !m_quit && std::ranges::none_of(close, [least](const Runner* r) { return r->atFar >= 0 && r->atFar <= least + 0.5; }); ++time) {
             std::vector<Lane> lanes;
-            double best = 1e9;
-            for (auto* r : close) {
-                if (r->atFar < 0) lanes.push_back({r, hop, &r->atFar});
-                else best = std::min(best, r->atFar);
-            }
-            if (!lanes.empty()) race(std::move(lanes), {Few, 10ms, Round, false, !time ? 0 : best < 1e9 ? best - 0.5 : least / 2});
+            for (auto* r : close) if (r->atFar < 0) lanes.push_back({r, hop, &r->atFar});
+            if (!lanes.empty()) race(std::move(lanes), {Few, 10ms, Round, false, least + 0.5, least * 0.7}); // no way is shorter than to the near one
         }
         if (std::ranges::any_of(close, [](const Runner* r) { return r->atFar >= 0; })) break;
     }

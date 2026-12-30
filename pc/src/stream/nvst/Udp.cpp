@@ -26,7 +26,7 @@ namespace kumori {
 #ifdef _WIN32
 using Handle = SOCKET;
 static void shut(Handle h) { closesocket(h); }
-static int waitOn(pollfd* p, int ms, int n = 1) { return WSAPoll(p, ULONG(n), ms); }
+static int waitOn(pollfd* p, int ms) { return WSAPoll(p, 1, ms); }
 static void startNetwork()
 {
     static const int started = [] {
@@ -38,7 +38,7 @@ static void startNetwork()
 #else
 using Handle = int;
 static void shut(Handle h) { ::close(h); }
-static int waitOn(pollfd* p, int ms, int n = 1) { return ::poll(p, nfds_t(n), ms); }
+static int waitOn(pollfd* p, int ms) { return ::poll(p, 1, ms); }
 static void startNetwork() {}
 #endif
 
@@ -113,15 +113,6 @@ bool Udp::wait(int ms) const
 {
     pollfd p{Handle(m_handle), POLLIN, 0};
     return waitOn(&p, ms) > 0;
-}
-
-std::vector<bool> Udp::wait(std::span<const Udp* const> any, int ms)
-{
-    std::vector<pollfd> all;
-    for (const auto* one : any) all.push_back({Handle(one->m_handle), POLLIN, 0});
-    std::vector<bool> out(all.size());
-    if (waitOn(all.data(), ms, int(all.size())) > 0) for (std::size_t i = 0; i < all.size(); ++i) out[i] = all[i].revents != 0;
-    return out;
 }
 
 Udp::Room Udp::room() const

@@ -33,11 +33,7 @@ public:
     const char* start(const NvstDeal& deal);
 
     // The rig has been told to play. Nothing is said on the control channel before that.
-    void played()
-    {
-        m_played = true;
-        m_bundle.played();
-    }
+    void played() { m_played = true; }
 
     VideoPort& video() { return m_video; }
     Bundle& bundle() { return m_bundle; }

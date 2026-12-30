@@ -82,19 +82,6 @@ public:
     // Ten bits brought no picture. It is tried again after a week.
     bool deepFailed() const { return value("deepFailedAt").toDateTime().daysTo(QDateTime::currentDateTimeUtc()) < 7 && value("deepFailedAt").isValid(); }
     void setDeepFailed() { keep("deepFailedAt", QDateTime::currentDateTimeUtc()); }
-    // Rigs in this place got nothing out of being asked by several ways, or minded it. A week later they are
-    // asked again.
-    bool waysUseless(const QString& zone) const
-    {
-        const auto at = value("waysUseless").toMap().value(zone).toDateTime();
-        return at.isValid() && at.daysTo(QDateTime::currentDateTimeUtc()) < 7;
-    }
-    void setWaysUseless(const QString& zone)
-    {
-        auto all = value("waysUseless").toMap();
-        all[zone] = QDateTime::currentDateTimeUtc();
-        keep("waysUseless", all);
-    }
     QString codec() const { return value("codec", QStringLiteral("auto")).toString(); }
     QString region() const { return value("region").toString(); }
     QString upscaling() const { return value("upscaling", QStringLiteral("enhanced")).toString(); }

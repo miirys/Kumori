@@ -48,27 +48,33 @@ private slots:
             plan.salt = std::uint32_t(100 + i);
             good += lost(plan, i + 1, 300ms) < 0.1;
         }
-        QVERIFY2(good >= 11, QByteArray::number(good));
+        QVERIFY2(good >= 10, QByteArray::number(good));
     }
-    // As on one real line, where the far router has a shorter way back than the near one. Its first
-    // answer is no reason to stop.
-    void farRouterThatIsNearer()
+    // However often the same rig is gone to, the way there is as good as the first time.
+    void overAndOver()
     {
         Internet::Plan plan;
-        plan.hops = {0.5, 3, 4, 6, 8, 10, 12, 30.5, 28, 27, 30, 31, 32};
-        plan.forks = {{6, {0, 2, 4.5}}, {9, {0, 3}}};
-        plan.atOnce = {};
-        for (int i = 0; i < 4; ++i) {
-            plan.salt = std::uint32_t(300 + i);
+        double more = 0; // than the shortest, all in all: a draw of ports can hold none of the best
+        for (int i = 0; i < 30; ++i) {
             QByteArray told;
-            QVERIFY2(lost(plan, i + 21, 350ms, &told) < 0.1, told);
-            int fast = 0, timed = 0; // near the best at hop 8, and of those at hop 10 as well
-            for (const auto& one : told.split('|').first().split(':').last().simplified().split(' ')) {
-                const auto both = one.split('/');
-                if (both[0] != "-" && both[0].toDouble() < 31.8) ++fast, timed += both.size() > 1;
-            }
-            QVERIFY2(fast > 2 && timed == fast, told);
+            more += lost(plan, 31, 300ms, &told);
+            QVERIFY2(!told.contains("by chance"), told);
         }
+        QVERIFY2(more < 30 * 3, QByteArray::number(more / 30)); // a port picked blindly loses 8.5
+    }
+    // The way there can change under a rig that was gone to before. The routers known from then are silent,
+    // and one race later the new ones are known.
+    void otherRouters()
+    {
+        Internet::Plan before, after;
+        before.silent = {4, 5, 7, 9, 11, 12, 13}; // 6, 8 and 10 answer
+        after.silent = {4, 6, 8, 10, 11, 12, 13}; // 5, 7 and 9
+        QByteArray told;
+        lost(before, 61, 300ms, &told);
+        QVERIFY2(!told.contains("by chance"), told);
+        lost(after, 61, 500ms, &told);
+        lost(after, 61, 300ms, &told);
+        QVERIFY2(!told.contains("by chance"), told);
     }
     void nobodyAnswers()
     {

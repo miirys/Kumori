@@ -8,6 +8,7 @@
 #include "app/AppModel.h"
 #include "app/Player.h"
 #include "core/Http.h"
+#include "internet.h"
 #include "pads/Pads.h"
 #include "pretend.h"
 #include "stream/media/Hardware.h"
@@ -30,17 +31,18 @@
 
 #include <algorithm>
 #include <csignal>
-#include <mutex>
 
 using namespace kumori;
 using namespace Qt::StringLiterals;
 
 namespace kumori {
 
-// What the log said about the ways to the rig.
-static std::mutex s_waysLock;
-static QStringList s_ways;
-static QtMessageHandler s_handler;
+// The race for a way to the rig needs routers in between, so where the system allows it the rigs of one test
+// are at the far end of a pretend internet.
+static int s_near = -1, s_far = -1, s_there = -1;
+
+// What this process holds open: files and threads.
+static std::pair<int, int> held() { return {int(QDir(u"/proc/self/fd"_s).count()), int(QDir(u"/proc/self/task"_s).count())}; }
 
 class StartTest : public QObject {
     Q_OBJECT
@@ -59,6 +61,7 @@ class StartTest : public QObject {
     bool m_deepFails = false; // but the rig sends no picture then
     bool m_hdr = false;      // the same for HDR
     bool m_hdrFails = false, m_hdrDeclined = false;
+    bool m_farAway = false;  // the rigs are behind the pretend internet
     bool m_nobody = false;   // there is a session, but nothing listens where it is said to be
     QString m_clip;
     QJsonArray m_ads; // while there are any the queue stands still
@@ -86,13 +89,18 @@ class StartTest : public QObject {
         if (!m_rigMode.isEmpty()) env.insert(u"RIG"_s, m_rigMode);
         if (native && !m_kept.isEmpty()) env.insert(u"KEPT"_s, QString::fromUtf8(m_kept));
         if ((m_deep && m_deepFails) || (m_hdr && m_hdrFails)) env.insert(u"RIG"_s, u"silent"_s);
+        const QString place = m_farAway ? u"198.51.100.7"_s : u"127.0.0.1"_s;
+        if (m_farAway) {
+            env.insert(u"RIG_AT"_s, place);
+            p->setChildProcessModifier([] { ::setns(s_there, CLONE_NEWNET); });
+        }
         p->setProcessEnvironment(env);
         const QString beside = QCoreApplication::applicationDirPath(), clip = m_clip;
         if (native) p->start(beside + u"/rig"_s, {u"--serve"_s, clip, m_dir.path(), u"0"_s, u"0"_s});
         else p->start(beside + u"/webrig"_s, {u"--serve"_s, clip, m_dir.path()});
         p->waitForReadyRead(5000);
         const int port = p->readAllStandardOutput().split(' ').first().trimmed().toInt();
-        if (native) m_place = {{u"usage"_s, 16}, {u"port"_s, port}, {u"ip"_s, u"127.0.0.1"_s}};
+        if (native) m_place = {{u"usage"_s, 16}, {u"port"_s, port}, {u"ip"_s, place}};
         else m_place = {{u"usage"_s, 14}, {u"port"_s, port}, {u"ip"_s, u"127.0.0.1"_s}, {u"resourcePath"_s, u"wss://127.0.0.1:%1/nvst"_s.arg(port)}};
         if (m_nobody) p->kill(), p->waitForFinished();
         m_rigs.push_back(std::move(p));
@@ -229,7 +237,7 @@ private slots:
         m_rigMode.clear();
         m_status = 3;
         m_checksUntilReturn = 0;
-        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = m_nobody = false;
+        m_deep = m_deepFails = m_hdr = m_hdrFails = m_hdrDeclined = m_nobody = m_farAway = false;
         m_clip = qEnvironmentVariable("CLIP");
         m_ads = m_told = {};
         m_provider = 0;
@@ -557,71 +565,49 @@ private slots:
         player->setDisplay({}, 60);
         QVERIFY(!pair());
     }
-    // All that a rig might do when several ports ask it (rig.cpp has the list), none of which may keep the
-    // player out of the game or be held against anything else.
-    void severalWays_data()
+    // Reconnect, again and again: at rest, pressed twice, and once more while the last one is under way. Each
+    // ends in a picture by the native route, and nothing is left behind.
+    void manyReconnects()
     {
-        QTest::addColumn<QByteArray>("moves");
-        QTest::addColumn<int>("slow");
-        QTest::addColumn<QString>("line");
-        QTest::addColumn<bool>("useless");
-        QTest::addColumn<bool>("again");
-        QTest::newRow("follows") << QByteArray("1") << 6 << u"went on by number"_s << false << false;
-        QTest::newRow("no way is better") << QByteArray("1") << 0 << u"stayed with number"_s << false << false;
-        QTest::newRow("keeps to the first") << QByteArray() << 6 << u"stayed with number"_s << true << false;
-        QTest::newRow("takes offence") << QByteArray("2") << 0 << u"fell silent"_s << true << true;
-        QTest::newRow("pictures stay behind") << QByteArray("3") << 6 << u"back to the first one"_s << true << false;
-        QTest::newRow("no picture by another") << QByteArray("4") << 6 << u"back to the first one"_s << true << false;
-        QTest::newRow("takes it for another device") << QByteArray("5") << 6 << u"went on by number"_s << true << true;
-        QTest::newRow("silent under way") << QByteArray("6") << 6 << u"went on by number"_s << true << true;
-    }
-    void severalWays()
-    {
-        QFETCH(QByteArray, moves);
-        QFETCH(int, slow);
-        QFETCH(QString, line);
-        QFETCH(bool, useless);
-        QFETCH(bool, again);
-        qputenv("MOVES", moves);
-        qputenv("SLOW", QByteArray::number(slow));
-        const auto after = qScopeGuard([] {
-            qunsetenv("MOVES");
-            qunsetenv("SLOW");
-            qInstallMessageHandler(s_handler);
-        });
-        s_ways.clear();
-        s_handler = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& c, const QString& text) {
-            {
-                std::scoped_lock hold(s_waysLock);
-                if (text.startsWith(u"ways:")) s_ways << text;
-            }
-            s_handler(type, c, text);
-        });
-        const auto said = [] {
-            std::scoped_lock hold(s_waysLock);
-            return s_ways;
-        };
+        std::unique_ptr<Internet> net;
+        if (s_near >= 0) {
+            net = std::make_unique<Internet>(Internet::Plan(), std::exchange(s_near, -1), std::exchange(s_far, -1));
+            m_farAway = true;
+        } else qWarning("no network of its own, so no race either");
         player->play(game());
-        QVERIFY(wait([this] { return live(); }, 25000));
-        // Whatever the rig minds, the player gets back into the game without doing anything.
-        const auto asked = again ? QStringList({u"POST native"_s, u"PUT native"_s}) : QStringList{u"POST native"_s};
-        QVERIFY(wait([&] { return m_asked == asked && live(); }, 14000));
-        QTest::qWait(4000);
-        QVERIFY(live());
-        QCOMPARE(m_asked, asked);
-        QCOMPARE(trace().contains(u"several ways failed"), again);
-        QVERIFY2(said().join(u'\n').contains(line), qPrintable(said().join(u'\n')));
-        QCOMPARE(settings->waysUseless(player->zone()), useless);
-        QVERIFY(!settings->deepFailed());
+        QVERIFY(wait([this] { return live(); }, 15000));
+        QStringList asked{u"POST native"_s};
+        std::pair<int, int> early;
+        for (int i = 0; i < 36; ++i) {
+            player->renew();
+            if (i % 3 == 1) player->renew();
+            if (i % 3 == 2) {
+                // Another bitrate is the one thing that can be asked for while it connects.
+                QVERIFY(wait([this] { return player->phase() == Player::Phase::Connecting; }, 8000));
+                QTest::qWait(i * 23 % 400);
+                asked << u"PUT native"_s;
+                player->changeStream(1440, 60, i % 2 ? 40 : 50);
+            }
+            asked << u"PUT native"_s;
+            QVERIFY2(wait([&] { return m_asked.size() >= asked.size() && live(); }, 15000), QByteArray::number(i));
+            QTest::qWait(300);
+            QVERIFY2(live(), QByteArray::number(i));
+            QCOMPARE(m_asked, asked);
+            QCOMPARE(player->asked(), QSize(1440, 60));
+            QCOMPARE(settings->value("nativeWay").toInt(), 0);
+            while (m_rigs.size() > 1) {
+                read(*m_rigs.front());
+                m_rigs.erase(m_rigs.begin());
+            }
+            if (i == 8) early = held();
+        }
         QVERIFY(settings->nativeFailedIn().isEmpty());
-        QCOMPARE(player->asked(), QSize(1440, 60));
-        // Known by then, so nobody is asked, or else all are once more.
-        const auto before = said().size();
-        player->renew();
-        QVERIFY(wait([&] { return m_asked.size() > asked.size() && live(); }, 15000));
-        QCOMPARE(said().size() > before, !useless);
-        QTest::qWait(1000);
-        QVERIFY(live());
+        const auto late = held();
+        qInfo() << "files and threads after 9 and 36:" << early << late;
+        QVERIFY(late.first <= early.first + 6 && late.second <= early.second + 4);
+        player->leave();
+        QVERIFY(wait([this] { return player->settled(); }, 5000));
+        if (net) QVERIFY(net->ports() >= 36);
     }
     void takenOver()
     {
@@ -737,5 +723,16 @@ private slots:
 
 } // namespace kumori
 
-QTEST_MAIN(kumori::StartTest)
+int main(int argc, char** argv)
+{
+    // Before there are any threads: one network for the rigs, and one for everything else.
+    if (Internet::apart()) {
+        kumori::s_far = Internet::door("198.51.100.7");
+        kumori::s_there = ::open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
+        if (kumori::s_far < 0 || ::unshare(CLONE_NEWNET) != 0 || (kumori::s_near = Internet::door(Internet::Here)) < 0) return 1;
+    }
+    QGuiApplication app(argc, argv);
+    kumori::StartTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "start_test.moc"
