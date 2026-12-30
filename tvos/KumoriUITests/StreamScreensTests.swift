@@ -104,6 +104,13 @@ final class StreamScreensTests: XCTestCase {
         picture("stream-end-game-focused")
         XCUIRemote.shared.press(.menu)
         expect(app, "menu-end", "Back returns to End Game")
+        XCUIRemote.shared.press(.select)
+        expect(app, "confirm-cancel", "it asks again")
+        XCUIRemote.shared.press(.select)
+        let menu = app.buttons["menu-end"], until = Date().addingTimeInterval(4)
+        while menu.exists, Date() < until { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertFalse(menu.exists, "Keep Playing goes back to the game, without the menu")
+        XCTAssertFalse(app.buttons["confirm-cancel"].exists, "and the question is gone")
         app.terminate()
     }
 
