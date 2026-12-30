@@ -1,10 +1,12 @@
-Kumori 2.2.2 gives Apple TV a new question before a game ends.
+Kumori 2.2.2 gives Apple TV a new question before a game ends, and calms the End Game button on Linux and Windows.
 
 ## Apple TV
 
 - When you end a game from the menu, the picture steps back like it does for the Overlay settings, and the question comes up under it. Keep Playing goes straight back to the game
 
-Linux and Windows work as in 2.2.1.
+## Linux and Windows
+
+- Under the pointer, the End Game button's words fade to a plain red. No light passes over them any more
 
 ## Downloads
 
