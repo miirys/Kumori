@@ -23,6 +23,14 @@ final class FramedPictureTests: XCTestCase {
         player.framed = false
         try await wait { picture.transform.isIdentity && !picture.layer.masksToBounds }
         XCTAssertEqual(picture.layer.cornerRadius, 0)
+
+        // Asked whether to end the game, it stands in the middle, with room under it.
+        player.asksEnd = true
+        try await wait { picture.frame.width < 1200 }
+        XCTAssertEqual(picture.frame.midX, 960, accuracy: 1)
+        XCTAssertEqual(picture.frame.maxY, EndSessionUnderPicture.picture.maxY, accuracy: 1)
+        player.asksEnd = false
+        try await wait { picture.transform.isIdentity && !picture.layer.masksToBounds }
         c.letGo()
     }
 

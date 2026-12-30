@@ -116,19 +116,26 @@ extension View {
     func endSessionConfirmation(
         isPresented: Binding<Bool>,
         title: String,
+        under: EndSessionUnderPicture.Stage? = nil,
+        onStay: @escaping () -> Void = {},
         onCancel: @escaping () -> Void = {},
         onEnd: @escaping () -> Void
     ) -> some View {
-        modifier(EndSessionPresenter(isPresented: isPresented, title: title, onCancel: onCancel, onEnd: onEnd))
+        modifier(EndSessionPresenter(isPresented: isPresented, title: title, under: under, onStay: onStay, onCancel: onCancel, onEnd: onEnd))
     }
 }
 
 private struct EndSessionPresenter: ViewModifier {
     @Binding var isPresented: Bool
     let title: String
+    /// Over a stream: the question goes under the picture, which steps back for it.
+    let under: EndSessionUnderPicture.Stage?
+    let onStay: () -> Void
     let onCancel: () -> Void
     let onEnd: () -> Void
     @State private var confirmed = false
+    /// Keep Playing was pressed, which goes back to the game and not to what asked.
+    @State private var stays = false
     /// End already ran for this presentation (the fallback beat the dismissal), so the
     /// dismissal that follows must report neither End nor Cancel.
     @State private var handled = false
@@ -141,32 +148,58 @@ private struct EndSessionPresenter: ViewModifier {
             } else if confirmed {
                 confirmed = false
                 onEnd()
+            } else if stays {
+                stays = false
+                onStay()
             } else {
                 onCancel()
             }
         }) {
-            EndSessionConfirmation(
-                title: title,
-                cancel: { isPresented = false },
-                end: {
-                    confirmed = true
-                    isPresented = false
-                    // Don't rely on the cover's dismissal alone: presented over the stream it
-                    // didn't always report back, and the session was never ended. Whichever
-                    // comes first ends it, once.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        guard confirmed else { return }
-                        confirmed = false
-                        // The cover may still report its dismissal after this; that report
-                        // is then ignored. If it already reported, it saw `confirmed` and ended.
-                        handled = true
-                        onEnd()
-                    }
+            Group {
+                if let under {
+                    EndSessionUnderPicture(
+                        title: title, stage: under,
+                        stay: stay,
+                        // Its words are gone by now. Left to the system, as the pane is, so that it
+                        // gives the focus back to what asked.
+                        cancel: { isPresented = false },
+                        end: end
+                    )
+                } else {
+                    EndSessionConfirmation(title: title, cancel: { isPresented = false }, end: end)
                 }
-            )
+            }
             .presentationBackground(.clear)
             // A dismissal that never reported must not swallow the next one's.
             .onAppear { handled = false }
+        }
+    }
+
+    private func end() {
+        confirmed = true
+        isPresented = false
+        // Don't rely on the cover's dismissal alone: presented over the stream it
+        // didn't always report back, and the session was never ended. Whichever
+        // comes first ends it, once.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard confirmed else { return }
+            confirmed = false
+            // The cover may still report its dismissal after this; that report
+            // is then ignored. If it already reported, it saw `confirmed` and ended.
+            handled = true
+            onEnd()
+        }
+    }
+
+    private func stay() {
+        stays = true
+        withoutAnimation { isPresented = false }
+        // As above.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard stays else { return }
+            stays = false
+            handled = true
+            onStay()
         }
     }
 }
@@ -205,6 +238,154 @@ private struct EndGlass: ViewModifier {
                 .tint(EndGlassInk.glow.opacity(0.55))
         } else {
             content.buttonStyle(TVActionStyle(shape: .capsule, height: 86, alignment: .center))
+        }
+    }
+}
+
+/// Runs a change without the system's own animation for it.
+func withoutAnimation(_ change: () -> Void) {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction, change)
+}
+
+/// "End this game?" over a running game. The game steps back onto its screen, as it does for the
+/// menu's Overlay page, and the question comes up under it from the foot of the TV, with it. On the
+/// way out both go back together. The same promises as `EndSessionConfirmation`: focus starts on the
+/// way back, Back never ends anything, and only one answer counts.
+struct EndSessionUnderPicture: View {
+    /// What the screen around it does along with the question.
+    struct Stage {
+        /// Said before what will be lost.
+        let told: String
+        /// The question is on screen: the picture sets off.
+        let arrive: () -> Void
+        /// It goes, back to the menu or to the game.
+        let leave: (_ toMenu: Bool) -> Void
+    }
+
+    /// Where the picture stands, on a stage of 1920 by 1080.
+    static let picture = CGRect(x: 365, y: 105, width: 1190, height: 669.375)
+
+    let title: String
+    let stage: Stage
+    let stay: () -> Void
+    let cancel: () -> Void
+    let end: () -> Void
+
+    private enum Choice: Hashable { case stay, end }
+
+    @FocusState private var focus: Choice?
+    @State private var shown = false
+    @State private var done = false
+    @Environment(\.tvReduceMotion) private var reduced
+
+    var body: some View {
+        HStack(spacing: 60) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("End \(title)?")
+                    .font(TVType.title)
+                    .foregroundStyle(TVColor.primary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                Text(stage.told + "Unsaved progress will be lost.")
+                    .font(TVType.body)
+                    .foregroundStyle(TVColor.secondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 36) {
+                Button("Keep Playing") { leave(toMenu: false) }
+                    .buttonStyle(FrostedStyle())
+                    .focused($focus, equals: .stay)
+                    .accessibilityIdentifier("confirm-cancel")
+                Button("End Game") {
+                    guard !done else { return }
+                    done = true
+                    end()
+                }
+                .buttonStyle(FrostedStyle(ending: true))
+                .focused($focus, equals: .end)
+                .accessibilityHint("Unsaved progress will be lost.")
+                .accessibilityIdentifier("confirm-end")
+            }
+            .fixedSize()
+            .focusSection()
+        }
+        .frame(width: Self.picture.width)
+        .padding(.top, Self.picture.maxY + 56)
+        // It hangs under the picture, whose lower edge comes up from the foot of the screen.
+        .offset(y: shown || reduced ? 0 : 1080 - Self.picture.maxY)
+        // Never fully clear, or the focus engine would skip it.
+        .opacity(shown ? 1 : 0.02)
+        .animation(motion, value: shown)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
+        .defaultFocus($focus, .stay)
+        .onAppear {
+            shown = true
+            stage.arrive()
+        }
+        .task {
+            // As in EndSessionConfirmation: ask until focus is there.
+            for wait in [30, 150, 400, 800] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if focus != nil || done { return }
+                focus = .stay
+            }
+        }
+        .onBack { leave(toMenu: true) }
+    }
+
+    /// The picture's own springs (StreamController.frame), as SwiftUI counts them.
+    private var motion: Animation {
+        reduced ? TVMotion.reducedFade : shown ? .spring(response: 0.47, dampingFraction: 0.84) : .spring(response: 0.34, dampingFraction: 1)
+    }
+
+    private func leave(toMenu: Bool) {
+        guard !done else { return }
+        done = true
+        shown = false
+        stage.leave(toMenu)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduced ? 0.12 : toMenu ? 0.22 : 0.32)) { toMenu ? cancel() : stay() }
+    }
+
+    /// Soft and matt: frost with hardly an edge to it. Under focus it lifts and turns light as
+    /// buttons on Apple TV do, and End Game red.
+    private struct FrostedStyle: ButtonStyle {
+        var ending = false
+
+        func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, ending: ending) }
+
+        private struct Face: View {
+            let configuration: ButtonStyleConfiguration
+            let ending: Bool
+            @Environment(\.isFocused) private var focused
+            @Environment(\.tvReduceMotion) private var reduced
+
+            var body: some View {
+                configuration.label
+                    .font(TVType.body.weight(.semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(focused && !ending ? Color.black.opacity(0.88) : TVColor.primary)
+                    .padding(.horizontal, 44)
+                    .frame(minHeight: 86)
+                    .background {
+                        ZStack {
+                            Capsule().fill(.ultraThinMaterial)
+                            Capsule().fill(Color.white.opacity(0.1))
+                            Capsule().fill(ending ? Color(red: 0xC8 / 255, green: 0x32 / 255, blue: 0x2B / 255) : Color.white.opacity(0.92))
+                                .opacity(focused ? 1 : 0)
+                            Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                        }
+                    }
+                    .shadow(color: .black.opacity(focused ? 0.4 : 0), radius: 20, y: 12)
+                    .scaleEffect(reduced ? 1 : configuration.isPressed ? 1 : focused ? 1.06 : 1)
+                    .animation(reduced ? TVMotion.reducedFade : .spring(response: 0.34, dampingFraction: 0.8), value: focused)
+                    .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            }
         }
     }
 }

@@ -4,9 +4,13 @@ import XCTest
 final class StreamScreensTests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
+    /// Read from one look at the screen. Asked for one by one, an element can lose the focus in between.
     private func focused(_ app: XCUIApplication) -> String {
-        app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).allElementsBoundByIndex
-            .last { !$0.identifier.isEmpty }?.identifier ?? ""
+        func last(_ s: XCUIElementSnapshot) -> String? {
+            for child in s.children.reversed() { if let found = last(child) { return found } }
+            return s.hasFocus && !s.identifier.isEmpty ? s.identifier : nil
+        }
+        return (try? app.snapshot()).flatMap(last) ?? ""
     }
 
     private func expect(_ app: XCUIApplication, _ id: String, _ what: String, line: UInt = #line) {
@@ -81,7 +85,23 @@ final class StreamScreensTests: XCTestCase {
         expect(app, "menu-end", "End Game")
         picture("stream-menu-end")
         XCUIRemote.shared.press(.select)
-        expect(app, "confirm-cancel", "it asks, with Cancel first")
+        expect(app, "confirm-cancel", "it asks, with Keep Playing first")
+        Thread.sleep(forTimeInterval: 1)
+        picture("stream-end-game")
+        // Under the picture, which ends at 774, beside each other and on the screen.
+        let stay = app.buttons["confirm-cancel"].frame, end = app.buttons["confirm-end"].frame
+        let asks = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'End ' AND label ENDSWITH '?'")).firstMatch.frame
+        for (what, r) in [("the question", asks), ("Keep Playing", stay), ("End Game", end)] {
+            XCTAssertGreaterThan(r.height, 20, what)
+            XCTAssertGreaterThan(r.minY, 780, "\(what) is clear of the picture: \(r)")
+            XCTAssertLessThan(r.maxY, 1060, "\(what) is on the screen: \(r)")
+        }
+        XCTAssertLessThan(asks.maxX, stay.minX, "the words end before the buttons")
+        XCTAssertLessThan(stay.maxX, end.minX, "the buttons stand apart")
+        XCTAssertLessThan(end.maxX, 1600, "\(end)")
+        FixtureHarness.press(.right)
+        expect(app, "confirm-end", "Right goes to End Game")
+        picture("stream-end-game-focused")
         XCUIRemote.shared.press(.menu)
         expect(app, "menu-end", "Back returns to End Game")
         app.terminate()

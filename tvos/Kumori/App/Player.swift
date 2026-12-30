@@ -30,12 +30,14 @@ final class Player: ObservableObject {
     @Published var menuOpen = false {
         didSet {
             pads.paused = menuOpen
-            if !menuOpen { menuClosedAt = Date(); framed = false; showsStats = false; filters.bare = false }
+            if !menuOpen { menuClosedAt = Date(); framed = false; asksEnd = false; showsStats = false; filters.bare = false }
             touched()
         }
     }
     /// The picture stands back beside the menu, seen whole while what lies over it is changed.
     @Published var framed = false
+    /// The menu asks whether to end the game: the picture stands back in the middle, over the question.
+    @Published var asksEnd = false
     /// The menu is on its Stats page, so they show beside it.
     @Published var showsStats = false
     /// A shoulder button in the menu: the page before (-1) or after (1).

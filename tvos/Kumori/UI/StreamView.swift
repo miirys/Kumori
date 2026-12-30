@@ -144,12 +144,26 @@ final class StreamController: GCEventViewController {
             Awake.shared.stream(phase != nil && !over)
             self.matchDisplay(phase != nil && !over)
         }.store(in: &watching)
-        player.$framed.removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] on in self?.frame(on) }.store(in: &watching)
+        player.$framed.combineLatest(player.$asksEnd).map { framed, asks in asks ? Pose.centre : framed ? .beside : .whole }
+            .removeDuplicates().dropFirst().receive(on: RunLoop.main).sink { [weak self] pose in
+                // Ended from its frame, it dissolves with the screen from where it stands.
+                guard let self, !(pose == .whole && self.isBeingDismissed) else { return }
+                self.frame(pose)
+            }.store(in: &watching)
     }
 
-    /// Where the picture stands while the menu's Overlay page is open: in the middle of what the
-    /// menu leaves free.
-    private var stand: CGRect {
+    /// How the picture stands: all over the screen, beside the menu's Overlay page, or in the
+    /// middle over "End this game?".
+    private enum Pose { case whole, beside, centre }
+    private var pose = Pose.whole
+
+    /// Where the picture stands in its frame. Beside the menu that is the middle of what the menu
+    /// leaves free.
+    private func stand(_ pose: Pose) -> CGRect {
+        if pose == .centre {
+            let k = view.bounds.width / 1920, p = EndSessionUnderPicture.picture
+            return CGRect(x: p.minX * k, y: p.minY * k, width: p.width * k, height: p.height * k)
+        }
         // The menu is wider with large text.
         let left: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 1060 : 860
         let free = CGRect(x: left, y: 0, width: 1840 - left, height: 1080)
@@ -157,10 +171,12 @@ final class StreamController: GCEventViewController {
         return CGRect(x: free.minX * k, y: (free.midY - height / 2) * k, width: free.width * k, height: height * k)
     }
 
-    /// Springs the running picture back into a frame beside the menu, or out to the whole screen
-    /// again. Only its transform moves. The frames go on arriving as they did.
-    private func frame(_ on: Bool) {
-        let to = stand, scale = to.width / max(1, view.bounds.width)
+    /// Springs the running picture back into its frame, or out to the whole screen again, the same
+    /// way for both places. Only its transform moves. The frames go on arriving as they did.
+    private func frame(_ next: Pose) {
+        pose = next
+        let on = next != .whole
+        let to = stand(next), scale = to.width / max(1, view.bounds.width)
         let small = CGAffineTransform(translationX: to.midX - view.bounds.midX, y: to.midY - view.bounds.midY).scaledBy(x: scale, y: scale)
         let edge: CGFloat = 14, round: CGFloat = 22
         bezel.bounds = CGRect(x: 0, y: 0, width: view.bounds.width + 2 * edge / scale, height: view.bounds.height + 2 * edge / scale)
@@ -174,7 +190,7 @@ final class StreamController: GCEventViewController {
             videoView.layer.cornerRadius = on ? round / scale : 0
         }
         let done: (Bool) -> Void = { [weak self] _ in
-            guard let self, !self.player.framed else { return }
+            guard let self, self.pose == .whole else { return }
             self.videoView.layer.masksToBounds = false
         }
         if UIAccessibility.isReduceMotionEnabled {

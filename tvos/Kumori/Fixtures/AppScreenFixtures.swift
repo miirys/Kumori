@@ -83,9 +83,10 @@ struct AppScreenFixture: View {
                 if player.phase == .live, let g = player.game {
                     // Stands back as `StreamController` has the picture do, for the Overlay page.
                     TVArtwork(source: g.tvHero, title: "", titleOnPlaceholder: false, fill: true)
-                        .clipShape(RoundedRectangle(cornerRadius: player.framed ? 43 : 0, style: .continuous))
-                        .scaleEffect(player.framed ? (typeSize.isAccessibilitySize ? 780.0 : 980.0) / 1920 : 1)
-                        .offset(x: player.framed ? (typeSize.isAccessibilitySize ? 490 : 390) : 0)
+                        .clipShape(RoundedRectangle(cornerRadius: player.asksEnd ? 35 : player.framed ? 43 : 0, style: .continuous))
+                        .scaleEffect(player.asksEnd ? EndSessionUnderPicture.picture.width / 1920 : player.framed ? (typeSize.isAccessibilitySize ? 780.0 : 980.0) / 1920 : 1)
+                        .offset(x: player.framed && !player.asksEnd ? (typeSize.isAccessibilitySize ? 490 : 390) : 0,
+                                y: player.asksEnd ? EndSessionUnderPicture.picture.midY - 540 : 0)
                         .ignoresSafeArea()
                 }
                 StreamOverlay()

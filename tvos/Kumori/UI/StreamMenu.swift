@@ -40,6 +40,8 @@ struct StreamMenu: View {
     @State private var tab = Tab.game
     @State private var overlayPage = StreamOverlayTab.Page.main
     @State private var confirmEnd = false
+    /// Out of the way of "End this game?".
+    @State private var away = false
     @State private var typing = false
     @State private var staged: StreamMode?
     @State private var stagedRate: Int?
@@ -64,6 +66,11 @@ struct StreamMenu: View {
                 .modifier(GlassReveal(shown: shown, delay: 0.1))
         }
         .frame(width: width)
+        // Never fully clear or off the screen: the focus engine would forget that End Game had the
+        // focus, and nothing in the menu had it once the question was gone.
+        .offset(x: away && !reduced ? -TVTokens.safeX : 0)
+        .opacity(away ? 0.02 : 1)
+        .animation(reduced ? TVMotion.reducedFade : .spring(response: 0.38, dampingFraction: 0.92), value: away)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(reduced ? TVMotion.reducedFade : .spring(response: 0.42, dampingFraction: 0.88), value: tab)
         .animation(reduced ? TVMotion.reducedFade : .spring(response: 0.42, dampingFraction: 0.88), value: overlayPage)
@@ -99,7 +106,14 @@ struct StreamMenu: View {
         }
         .endSessionConfirmation(
             isPresented: $confirmEnd, title: player.game?.title ?? "this game",
-            onCancel: { land("menu-end") },
+            under: EndSessionUnderPicture.Stage(
+                told: played,
+                arrive: { away = true; player.asksEnd = true },
+                // To the game it goes without the menu coming back first.
+                leave: { toMenu in player.asksEnd = false; if toMenu { away = false } }
+            ),
+            onStay: { player.menuOpen = false },
+            onCancel: { away = false; player.asksEnd = false; land("menu-end") },
             onEnd: { player.quit() }
         )
         .fullScreenCover(isPresented: $typing, onDismiss: { land("menu-type") }) {
@@ -110,6 +124,11 @@ struct StreamMenu: View {
         // identifiers of the buttons inside it.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("stream-menu")
+    }
+
+    private var played: String {
+        guard let t = player.playingFor, t >= 60 else { return "" }
+        return "You’ve played for \(StreamTime.duration(t)). "
     }
 
     /// What lies behind the menu follows the page: the picture stands back for its filters,
@@ -129,7 +148,7 @@ struct StreamMenu: View {
 
     /// Asks for focus until it is there: what it is asked for may only just have been made.
     private func settle(_ id: String, ifNone: Bool = false) async {
-        for wait in [20, 80, 160, 400] {
+        for wait in [20, 80, 160, 400, 600] {
             try? await Task.sleep(for: .milliseconds(wait))
             if Task.isCancelled || focus == id || confirmEnd || typing { return }
             if ifNone ? focus != nil || landing != nil : landing != id { return }
@@ -425,7 +444,7 @@ struct StreamMenu: View {
                     .buttonStyle(StreamRowStyle(alignment: .center))
                     .focused($focus, equals: "menu-leave")
                     .accessibilityIdentifier("menu-leave")
-                Button { confirmEnd = true } label: { Text("End Game") }
+                Button { withoutAnimation { confirmEnd = true } } label: { Text("End Game") }
                     .buttonStyle(StreamRowStyle(alignment: .center, ending: true))
                     .focused($focus, equals: "menu-end")
                     .accessibilityIdentifier("menu-end")
@@ -492,7 +511,7 @@ private struct StreamTime: View {
         .minimumScaleFactor(0.7)
     }
 
-    private static func duration(_ t: TimeInterval) -> String {
+    static func duration(_ t: TimeInterval) -> String {
         let m = Int(t) / 60
         if m < 60 { return "\(max(m, 1)) min" }
         return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min"
