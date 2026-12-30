@@ -12,7 +12,7 @@ Press {
     property string icon
     property bool danger: false  // its words turn red under focus, and not before
     property bool warns: false   // unless there is nothing else to say so: then they always are
-    property bool quiet: false   // its glass stays as it is: all that tells of focus is its words, with a light passing over them
+    property bool quiet: false   // its glass stays as it is: all that tells of focus is its words, which fade to red and back
     property bool main: false    // what its page is for
     property var under: null     // the picture it floats over, and another over that
     property var over: null
@@ -29,7 +29,10 @@ Press {
     property real rounding: height / 2
     // Over the platter they turn dark all at once, half way: turning as slowly as it comes, they
     // were the same grey as it for a moment.
-    readonly property color ink: bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, (platter.amount - 0.38) / 0.14)
+    readonly property color ink: quiet ? Theme.mix(Theme.primary, deep, red) : bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, (platter.amount - 0.38) / 0.14)
+    readonly property color deep: "#ff453a" // a plain red, only for these words
+    property real red: quiet && lit ? 1 : 0
+    Behavior on red { enabled: action.quiet; NumberAnimation { duration: App.reduced ? 90 : action.lit ? 180 : 250; easing.type: Easing.InOutQuad } }
     readonly property real shines: quiet ? 0 : shine.value // in the glass
     Spring { id: shine; to: action.lit ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.56; damping: 1; near: 0.002 }
     // The words are carried along a hair by the highlight coming in, and swing back.
@@ -85,35 +88,12 @@ Press {
             sourceComponent: Changing { text: action.says && action.litText ? action.litText : action.text; other: action.litText; flows: action.turns; still: action.still; pace: action.turns ? 0.46 : 0.62; size: action.textSize; weight: Font.DemiBold; color: action.ink }
         }
         Words {
-            id: words
             visible: action.text !== "" && !action.litText && !action.turns
             text: action.text
             size: action.textSize
             weight: Font.DemiBold
             color: action.ink
             anchors.verticalCenter: parent.verticalCenter
-        }
-    }
-    Loader {
-        readonly property real round: 14
-        x: row.x + words.x - round
-        y: row.y + words.y - round
-        width: words.width + 2 * round
-        height: words.height + 2 * round
-        active: action.quiet && shine.value > 0.002
-        sourceComponent: ShaderEffect {
-            id: ember
-            readonly property var source: ShaderEffectSource {
-                sourceItem: words
-                sourceRect: Qt.rect(-14, -14, words.width + 28, words.height + 28)
-                textureSize: Theme.pixels(words.width + 28, words.height + 28)
-            }
-            readonly property real much: Math.max(0, Math.min(1, shine.value))
-            readonly property real light: App.reduced ? 0 : 1
-            readonly property size size: Qt.size(width, height)
-            property real turn: 0.12
-            NumberAnimation on turn { running: !App.reduced; from: 0.12; to: 1.12; duration: 2600; loops: Animation.Infinite }
-            fragmentShader: "qrc:/shaders/ember.frag.qsb"
         }
     }
 }
