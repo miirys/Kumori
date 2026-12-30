@@ -168,6 +168,7 @@ Item {
             Under {
                 id: copy
                 sourceItem: ground
+                apart: 4 // there is nothing fine in it
                 // Refresh the background before the tabs and banner need it again.
                 live: !App.player.active && (!growth.artVisible || (growth.leaving && growth.grow < 0.65))
                 Component.onCompleted: Nav.ground = copy

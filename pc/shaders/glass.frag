@@ -17,7 +17,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 part;      // where this lies in the picture: left, top, width, height
     vec4 tint;      // laid over the picture, its alpha how thickly
     vec2 size;
-    vec2 pixel;     // one of the picture's
+    vec2 pixel;     // one of the picture's, as fine as it looks
     float radius;
     float bend;     // how far in the edge reaches, in points
     float lift;     // white over all of it
@@ -38,6 +38,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 slitAt;    // the same for the second and third
     vec4 slit;
     float aside;    // how far their middle lies to the side of the slit
+    vec3 level;     // the copy of each picture that looks like that, and whether they are read softer still
 };
 layout(binding = 1) uniform sampler2D under;
 layout(binding = 2) uniform sampler2D over;
@@ -46,9 +47,10 @@ float second;
 
 vec3 one(vec2 uv, float lod)
 {
-    if (second >= 0.99 && edge > 0.0) return textureLod(over, uv, lod).rgb;
-    vec3 c = textureLod(under, uv, lod).rgb;
-    if (second > 0.0) { vec4 o = textureLod(over, uv, lod) * second; c = c * (1.0 - o.a) + o.rgb; }
+    lod *= level.z;
+    if (second >= 0.99 && edge > 0.0) return textureLod(over, uv, lod + level.y).rgb;
+    vec3 c = textureLod(under, uv, lod + level.x).rgb;
+    if (second > 0.0) { vec4 o = textureLod(over, uv, lod + level.y) * second; c = c * (1.0 - o.a) + o.rgb; }
     return c;
 }
 

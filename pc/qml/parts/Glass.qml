@@ -63,7 +63,8 @@ Item {
             readonly property vector4d part: Qt.vector4d((glass.at.x - seen.x) / seen.width, (glass.at.y - seen.y) / seen.height, glass.width / seen.width, glass.height / seen.height)
             readonly property vector4d tint: Qt.vector4d(glass.shade.r, glass.shade.g, glass.shade.b, glass.tint)
             readonly property size size: Qt.size(width, height)
-            readonly property point pixel: Qt.point(1 / glass.under.textureSize.width, 1 / glass.under.textureSize.height)
+            readonly property point pixel: Qt.point(1 / glass.under.look.width, 1 / glass.under.look.height)
+            readonly property vector3d level: Qt.vector3d(glass.under.level, over.level, glass.under.softens ? 1 : 0)
             readonly property real radius: glass.radius
             readonly property real bend: glass.reach
             readonly property real liquid: glass.liquid ? 1 : 0

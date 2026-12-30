@@ -13,6 +13,12 @@ QtObject {
     // A layer is drawn at the size it has on screen. At any other its words turn soft while it
     // moves and snap sharp when it lands.
     function pixels(width, height) { return Qt.size(Math.max(1, Math.ceil(width * density)), Math.max(1, Math.ceil(height * density))); }
+    // A part of the stage out to whole squares of so many of the screen's dots, but not past its edge.
+    function whole(r, dots) {
+        const d = density, x = Math.max(0, Math.floor(r.x * d / dots) * dots), y = Math.max(0, Math.floor(r.y * d / dots) * dots);
+        return Qt.rect(x / d, y / d, Math.max(dots, Math.min(Math.ceil((r.x + r.width) * d / dots) * dots, Math.round(w * d)) - x) / d,
+                       Math.max(dots, Math.min(Math.ceil((r.y + r.height) * d / dots) * dots, Math.round(h * d)) - y) / d);
+    }
     // Looked at from a couch, so things are as large as on a television.
     property bool couch: false
 

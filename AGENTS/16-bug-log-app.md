@@ -382,3 +382,9 @@ The second half of the bug log: the interface, the account, library and settings
 - Cause: the list slid with its surfaces on it, the pager under it moved with each page's height, and what unfolded was in its place before the rows below had left it.
 - Fix: one list without pages that makes more rows ahead of focus. The lists take each other's place where they stand, and what unfolds takes only the room that is seen of it (`Drawer`).
 - Avoid: never move a group's surface sideways, and never fade something in where another row still is.
+
+### What moved under glass shook on PC
+- Symptom: under every glass panel and popup, most of all over a game, what moved flickered and seemed to vibrate, while the panel stood still.
+- Cause: the small copies the glass reads were drawn at their small size at once, so most of the picture's dots were left out, and other ones in every frame. No copy was late: that was measured.
+- Fix: copies are drawn at half the screen's size or more and made smaller by averaging. The glass has the same softness as before (`level` in `glass.frag`).
+- Avoid: never draw a page or a stream straight into a texture less than half its size. More blur only turns the flicker into a swim.

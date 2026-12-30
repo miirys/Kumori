@@ -25,7 +25,7 @@ FocusScope {
     HoverHandler { blocking: true }
     RectangularShadow { anchors.fill: parent; radius: bar.tabRadius + bar.inset; blur: 32; offset.y: 6; color: "#33000000" }
     // Whatever passes under it shows through, so only the strip it covers is copied.
-    Under { id: strip; sourceItem: bar.ground; sourceRect: Qt.rect(bar.x - 60, 0, bar.width + 120, bar.height + 90); detail: 0.5; live: bar.visible }
+    Under { id: strip; sourceItem: bar.ground; sourceRect: Theme.whole(Qt.rect(bar.x - 60, 0, bar.width + 120, bar.height + 90), 16); detail: 0.5; live: bar.visible }
     Glass { anchors.fill: parent; radius: bar.tabRadius + bar.inset; under: strip; shade: "#101011"; tint: 0.2; lift: 0.05; soft: 1.6; most: 0.3 }
 
     // The selected tab's drop of glass flows from one to the next.
