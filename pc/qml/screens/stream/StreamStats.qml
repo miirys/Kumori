@@ -10,6 +10,9 @@ import Kumori
 // and the screen's edge. In a corner below the order turns round, and they are poured out over the edge.
 // They are one body of glass. It is drawn again with every one of the game's pictures, so it copies
 // and covers only what is under it, and small.
+// Anything may be asked for while it is still busy with something else. So what shows goes by the springs
+// alone, and the flags only say where those go: each turns round from where it is, as fast as it goes. A
+// spring is put somewhere at once only while nothing of what it moves can be seen.
 Item {
     id: stats
     property Item source    // the game
@@ -81,22 +84,28 @@ Item {
     readonly property bool drains: !low && !App.reduced && !gliding
     property bool sunk: false   // all of it, into the corner
     property bool slipped: false // the card and what hangs on it, through the gap
+    property bool back: false    // the card, into the line again
+    readonly property bool inside: gliding || back
     readonly property bool still: open && !sunk && !slipped
     function sort() {
         if (!on) {
-            if (drains && come.value > 0.4) sunk = true; else if (!sunk) open = false;
+            if (drains && come.value > 0.4) sunk = true; else if (!sunk) shut();
             return;
         }
         sunk = false;
         long = more;
         if (drops) {
-            if (!open && !card_.poured) { note_.out = false; head.snap(9); tail.snap(39); girth.snap(96); gulp.push(App.reduced ? 0 : -60); }
-            slipped = false;
+            if (!open && !card_.poured && !note_.poured) { note_.out = false; head.snap(9); tail.snap(39); girth.snap(96); sure.snap(1); gulp.push(App.reduced ? 0 : -60); }
+            slipped = back = false;
             if (!open) hold();
             open = true;
         } else if (open && more) slipped = false; // wanted again before it was gone
-        else if (open && drains) slipped = true;
-        else if (!slipped) open = false;
+        else if (open && drains && head.value > cardAt - 4) slipped = true;
+        else if (!slipped) { back = back || open && drains; shut(); } // it still hangs on the line, and is drawn up into it
+    }
+    function shut() {
+        if (landed) sure.snap(0); // its words can all be read, and may go as the line gets to them
+        open = false;
     }
     // The glass swings a little as it lands. Its words do not swing with it: they come where they will stay.
     // Wanted again while they can still be read, they go there softly from where they have got to.
@@ -106,6 +115,7 @@ Item {
         const at = plate.item && read.value > 0.01 ? plate.item.astray() : Qt.rect(0, 0, 0, 0);
         offX.snap(at.x); offY.snap(at.y); offWide.snap(at.width);
         offX.to = 0; offY.to = 0; offWide.to = 0;
+        if (at.width !== 0 || at.y !== 0) offY.push(low ? -tail.speed : head.speed);
         holds = true;
     }
     Spring { id: offX; response: 0.36; damping: 1; near: 0.02 }
@@ -113,28 +123,34 @@ Item {
     Spring { id: offWide; response: 0.36; damping: 1; near: 0.02 }
     onLandedChanged: if (landed) holds = false
     onOpenChanged: if (!open) holds = false
-    // Gone, and as if it had never been out.
+    // Gone, and as if it had never been out: all of it, or the card alone, while the line may still be on its way.
     function dry() {
         if (sunk) { sunk = false; come.snap(0); stretch.snap(0); long = false; }
-        slipped = false;
+        suck.snap(0);
+        dried();
+    }
+    function dried() {
+        slipped = back = false;
+        slide.snap(0);
         told = false;
-        open = false;
+        shut();
         note_.out = false;
         head.snap(-330); tail.snap(-brink - 130); girth.snap(0.34 * wide); // where they rest while there is none
         noteHead.snap(-230); noteTail.snap(-brink - 130); noteGirth.snap(0.44 * wide);
         read.snap(0); noteRead.snap(0);
-        suck.snap(0); slide.snap(0);
     }
     Spring { id: suck; to: stats.sunk ? 1.1 : 0; response: to ? 0.84 : 0.5; damping: 1; onValueChanged: if (stats.sunk && value > 1) stats.dry() }
-    Spring { id: slide; to: stats.slipped ? 1.1 : 0; response: to ? 0.84 : 0.5; damping: 1; onValueChanged: if (stats.slipped && value > 1) stats.dry() }
+    Spring { id: slide; to: stats.slipped ? 1.1 : 0; response: to ? 0.84 : 0.5; damping: 1; onValueChanged: if (stats.slipped && value > 1) stats.dried() }
     function ease(v) { const t = clamp(v); return t * t * (3 - 2 * t); }
     QtObject { id: card_; readonly property bool poured: stats.open || tail.value > -stats.brink - 2 && (head.moving || tail.moving) } // there is a card, or some of it
-    Spring { id: head; to: stats.open ? stats.cardAt : stats.gliding ? 9 : -330; response: App.reduced ? 0.09 : stats.open ? 0.72 : 0.68; damping: stats.open && !App.reduced ? 0.76 : 1; near: 0.05 }
+    Spring { id: head; to: stats.open ? stats.cardAt : stats.inside ? 9 : -330; response: App.reduced ? 0.09 : stats.open ? 0.72 : 0.68; damping: stats.open && !App.reduced ? 0.76 : 1; near: 0.05 }
     readonly property bool lets: head.value < -40 // go of where it was
-    Spring { id: tail; to: stats.open ? stats.cardEnd : stats.gliding ? 39 : stats.lets ? -stats.brink - 130 : stats.cardEnd - 16; response: App.reduced ? 0.09 : stats.open ? 0.62 : 0.72; damping: stats.open && !App.reduced ? 0.66 : 1; near: 0.05 }
-    Spring { id: girth; to: stats.open ? stats.wide : stats.gliding ? 96 : 0.34 * stats.wide; response: App.reduced ? 0.09 : stats.open ? 0.66 : 0.8; damping: stats.open && !App.reduced ? 0.7 : 1; near: 0.05 }
+    Spring { id: tail; to: stats.open ? stats.cardEnd : stats.inside ? 39 : stats.lets ? -stats.brink - 130 : stats.cardEnd - 16; response: App.reduced ? 0.09 : stats.open ? 0.62 : 0.72; damping: stats.open && !App.reduced ? 0.66 : 1; near: 0.05 }
+    Spring { id: girth; to: stats.open ? stats.wide : stats.inside ? 96 : 0.34 * stats.wide; response: App.reduced ? 0.09 : stats.open ? 0.66 : 0.8; damping: stats.open && !App.reduced ? 0.7 : 1; near: 0.05 }
     // Its words come once there is room for them, and are not gone at a stroke.
     Spring { id: read; to: stats.still && tail.value > stats.cardEnd * 0.86 && girth.value > stats.wide * 0.9 ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.3; damping: 1 }
+    // Whether they stay however close the line is, as while the card comes out of it.
+    Spring { id: sure; to: stats.open ? 1 : 0; response: 0.3; damping: 1 }
     // The line gives a little as a drop leaves it.
     Spring { id: gulp; to: 0; response: 0.44; damping: 0.5; near: 0.02 }
 
@@ -152,18 +168,21 @@ Item {
     // The same out of the card, and back into it once all is well. With the card, it leaves after it.
     readonly property bool warns: still && wrong && read.value > 0.5
     property bool told: false
-    onWarnsChanged: {
+    onWarnsChanged: warn()
+    onStillChanged: warn()
+    onWrongChanged: warn()
+    function warn() {
         if (sunk || slipped) return; // it goes with the card
         if (warns && !note_.poured) { noteHead.snap(cardEnd - 58); noteTail.snap(cardEnd - 22); noteGirth.snap(120); note_.out = true; }
-        told = warns;
+        told = warns || told && still && wrong; // and comes back with it
     }
     QtObject {
         id: note_
         property bool out: false // or its springs only follow the card, unseen
         readonly property bool poured: stats.told || out && noteTail.value > -stats.brink - 2 && (noteHead.moving || noteTail.moving)
     }
-    Spring { id: noteHead; to: stats.told ? stats.noteAt : stats.open ? stats.cardEnd - 58 : stats.gliding ? 9 : -230; response: App.reduced ? 0.09 : stats.told ? 0.7 : stats.open ? 0.42 : 0.72; damping: stats.told && !App.reduced ? 0.76 : 1; near: 0.05 }
-    Spring { id: noteTail; to: stats.told ? stats.depth : stats.open ? stats.cardEnd - 22 : stats.gliding ? 39 : stats.lets ? -stats.brink - 130 : stats.depth - 8; response: App.reduced ? 0.09 : stats.told ? 0.6 : stats.open ? 0.54 : 0.8; damping: stats.told && !App.reduced ? 0.68 : 1; near: 0.05; onMovingChanged: if (!moving && !stats.told) note_.out = false }
+    Spring { id: noteHead; to: stats.told ? stats.noteAt : stats.open ? stats.cardEnd - 58 : stats.inside ? 9 : -230; response: App.reduced ? 0.09 : stats.told ? 0.7 : stats.open ? 0.42 : 0.72; damping: stats.told && !App.reduced ? 0.76 : 1; near: 0.05 }
+    Spring { id: noteTail; to: stats.told ? stats.depth : stats.open ? stats.cardEnd - 22 : stats.inside ? 39 : stats.lets ? -stats.brink - 130 : stats.depth - 8; response: App.reduced ? 0.09 : stats.told ? 0.6 : stats.open ? 0.54 : 0.8; damping: stats.told && !App.reduced ? 0.68 : 1; near: 0.05; onMovingChanged: if (!moving && !stats.told) note_.out = false }
     Spring { id: noteGirth; to: stats.told ? stats.wide : stats.open ? 120 : 0.44 * stats.wide; response: App.reduced ? 0.09 : stats.told ? 0.62 : 0.6; damping: stats.told && !App.reduced ? 0.7 : 1; near: 0.05 }
     Spring { id: noteRead; to: stats.told && stats.still && noteTail.value > stats.noteAt + 0.8 * stats.wordsHeight && noteGirth.value > stats.wide * 0.88 ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.36 : 0.28; damping: 1 }
 
@@ -201,9 +220,10 @@ Item {
             // How far its words are from where the card would carry them. Let go of early, they go on with it from there.
             property point last: Qt.point(0, 0)
             readonly property rect place: lay(stats.cardAt, stats.listHeight, stats.wide)
+            property real lastWide: 0
             readonly property point stay: App.reduced ? Qt.point(0, 0) : stats.holds ? Qt.point(place.x - card.x + offX.value, place.y - card.y + offY.value) : stats.landed ? Qt.point(0, 0) : last
-            onStayChanged: if (stats.holds) last = stay
-            readonly property real span: stats.holds ? stats.wide - 56 + offWide.value : Math.max(280, card.width - 56)
+            onStayChanged: if (stats.holds) { last = stay; lastWide = stats.wide + offWide.value - card.width; }
+            readonly property real span: stats.holds ? stats.wide - 56 + offWide.value : Math.max(280, card.width - 56 + (stats.landed ? 0 : lastWide))
             function astray() { return Qt.rect(card.x + stay.x - place.x, card.y + stay.y - place.y, span - stats.wide + 56, 0); }
             readonly property rect note: App.reduced ? lay(stats.noteAt, stats.wordsHeight, stats.wide) : run(noteHead.value, noteTail.value, noteGirth.value, stats.wordsHeight)
             // What the glass covers and copies: one size while anything in it moves.
@@ -215,10 +235,13 @@ Item {
             // Into the corner, from the middle of all there is.
             readonly property point nook: Qt.point(stats.leftward ? -stats.brink : width + stats.brink, -stats.brink)
             readonly property vector4d draw: { // the way to the middle, how far it is to the far end, and how much has gone
-                const w = home.width + stats.brink, h = (noted ? stats.depth : carded ? stats.cardEnd : stats.thick) + stats.brink;
+                const w = home.width + stats.brink, h = deep.value + stats.brink;
                 const x = (w + stats.brink) / 2, y = (h + stats.brink) / 2, l = Math.hypot(x, y), far = (w * x + h * y) / l;
                 return Qt.vector4d((stats.leftward ? x : -x) / l, y / l, far, (far + 30) * Math.pow(stats.clamp((body.sinks - 0.06) / 0.94), 1.5));
             }
+            // How deep all of it is. A piece can come or go while the rest is being drained, which may not shake that.
+            Spring { id: deep; to: body.noted ? stats.depth : body.carded ? stats.cardEnd : stats.thick; response: 0.3; damping: 1; near: 0.05; onToChanged: if (suck.value === 0 && slide.value === 0) snap(to) }
+            readonly property real cards: stats.clamp((deep.value - stats.thick) / (stats.cardEnd - stats.thick)) // whether there is a card in it
             // Words are gone at once, and only then does the glass give way under where they were.
             readonly property real told: stats.clamp(1 - Math.sqrt(Math.max(suck.value, slide.value) / 0.07))
             readonly property real sinks: Math.max(0, (suck.value - 0.07) / 0.93)
@@ -228,17 +251,19 @@ Item {
             function drawn(r, part, deeper) { const by = r.width * stats.clamp(part); return Qt.rect(stats.leftward ? r.x : r.x + by, r.y, r.width - by, r.height + deeper); }
             readonly property real slot: stats.brink / 2 // the middle of the gap
             readonly property real mouth: stats.thick + 2
-            readonly property real drop: (noted ? stats.depth : stats.cardEnd) - mouth
+            readonly property real drop: Math.max(stats.cardEnd, deep.value) - mouth
             function piece(r) { return Qt.vector4d(r.x - used.x, r.y - used.y, r.width, r.height); }
+            // The last piece over the edge lets go of a line that is itself on its way, or that would twitch as it is gone.
+            readonly property real holdsOn: stats.between(1, stats.clamp((noteTail.value + stats.brink + 2) / 24), stats.clamp(8 - 8 * come.value))
             // How far it runs together with what it comes from: not yet while it is inside, and no more once it is off.
             function neck(from, far, apart) { return App.reduced ? 0 : 54 * stats.clamp((far - from) / 46) * stats.clamp(1.5 - 1.5 * apart); }
 
             function round(girth) { return App.reduced ? 0 : 64 * stats.clamp(1.3 - 1.3 * girth / stats.wide); }
             // Going over the edge of the screen it clings to it a little, as if there were more of it out there.
-            readonly property bool clings: carded && !noted && !App.reduced && !stats.open && head.value < -stats.brink
+            readonly property bool clings: carded && !noted && !App.reduced && head.value < -stats.brink
             readonly property rect beyond: { const r = run(-stats.brink - 60, -stats.brink - 4, girth.value * 1.1, 999); return r; }
             // Words are gone by the time they get to the line, or they would run through its own.
-            function clear(y, h) { return stats.open || App.reduced ? 1 : stats.clamp((stats.low ? home.y - card.y - y - h : card.y + y - home.y - home.height) / 34 + 0.2) * roomy(card, 0.75); }
+            function clear(y, h) { return App.reduced ? 1 : stats.between(stats.clamp((stats.low ? home.y - card.y - y - h : card.y + y - home.y - home.height) / 34 + 0.2) * roomy(card, 0.75), 1, sure.value); }
             // Nor are they cut as it draws in.
             function roomy(r, least) { return stats.clamp((r.width / stats.wide - least) / 0.14); }
 
@@ -267,23 +292,23 @@ Item {
                 reach: 24
                 radius: 24
                 corners: Qt.point(32 + body.round(girth.value) + 96 * body.runs, 28 + body.round(noteGirth.value) + 40 * body.runs) // rounder while there is less of it
-                shapeA: body.piece(body.carded ? body.drawn(body.line, 0.34 * body.sinks, 28 * stats.clamp(2 * body.sinks)) : body.line)
+                shapeA: body.piece(body.drawn(body.line, 0.34 * body.sinks * body.cards, 28 * stats.clamp(2 * body.sinks) * body.cards))
                 shapeB: body.carded ? body.piece(body.drawn(body.card, 0.5 * body.slips, 0)) : Qt.vector4d(0, 0, 0, 0)
                 shapeC: body.noted ? body.piece(body.drawn(body.note, 0.6 * body.slips, 0)) : body.clings ? body.piece(body.beyond) : Qt.vector4d(0, 0, 0, 0)
                 sinkAt: Qt.vector4d(body.nook.x - body.used.x, body.nook.y - body.used.y, body.draw.x, body.draw.y)
-                sink: Qt.vector4d(stats.ease(body.sinks / 0.4), body.draw.w, 0.9 * body.draw.z, body.carded ? 0.05 : 0.13)
+                sink: Qt.vector4d(stats.ease(body.sinks / 0.4), body.draw.w, 0.9 * body.draw.z, stats.between(0.13, 0.05, body.cards))
                 slitAt: Qt.vector4d((stats.leftward ? -body.slot : body.width + body.slot) - body.used.x, body.mouth - body.used.y, 0, 1)
                 slit: Qt.vector4d(stats.ease(body.slips / 0.34), (body.drop + 60) * Math.pow(stats.clamp((body.slips - 0.27) / 0.73), 1.25), 0.8 * body.drop, 18 / stats.wide)
                 aside: (stats.leftward ? -1 : 1) * (body.width / 2 + body.slot)
-                melt: Qt.point(body.sinks > 0 ? 60 * body.runs : body.neck(39, tail.value, (head.value - 9) / (stats.cardAt - 9)),
-                               body.sinks > 0 || body.slips > 0 ? 60 * body.runs : body.clings ? 46 * stats.clamp((-stats.brink - head.value) / 60) * stats.clamp((tail.value + stats.brink) / 50)
-                                   : body.neck(tail.value, noteTail.value, (noteHead.value - tail.value + 58) / (58 + stats.gap)))
+                melt: Qt.point(Math.max(60 * stats.ease(body.sinks / 0.45), body.neck(39, tail.value, (head.value - 9) / (stats.cardAt - 9))),
+                               Math.max(60 * body.runs, body.clings ? 46 * stats.clamp((-stats.brink - head.value) / 60) * stats.clamp((tail.value + stats.brink) / 50)
+                                   : body.neck(tail.value, noteTail.value, (noteHead.value - tail.value + 58) / (58 + stats.gap)) * body.holdsOn))
             }
 
             // ---- The line ----
             Item {
                 x: body.home.x; y: body.home.y; width: body.home.width; height: body.home.height
-                opacity: (App.reduced ? 1 : stats.clamp(come.value * 2 - 0.9)) * (suck.value > 0 ? body.told : 1)
+                opacity: (App.reduced ? 1 : stats.clamp(come.value * 2 - 0.9)) * stats.clamp(1 - Math.sqrt(Math.max(0, suck.value) / 0.07))
                 readonly property real inset: 12 * stretch.value // long, it begins where the card's words do
                 Words { id: rate; x: parent.inset + 58 - width; anchors.verticalCenter: parent.verticalCenter; text: stats.n(stats.s.fps, 0); size: 22; weight: Font.Bold; color: stats.ink(stats.slow); Behavior on color { ColorAnimation { duration: 260 } } font.features: ({ "tnum": 1 }) }
                 Words { x: parent.inset + 63; anchors.baseline: rate.baseline; text: "fps"; size: 18; weight: Font.Medium; color: stats.soft }

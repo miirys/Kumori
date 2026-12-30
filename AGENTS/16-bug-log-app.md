@@ -4,6 +4,12 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### The stats jumped when Ctrl+N was pressed quickly on PC
+- Symptom: pressed again while the stats were still changing, their numbers went out for a while and came back at once, the line sprang to its full shape halfway out of the corner, or the card flashed over the line.
+- Cause: what was drawn asked flags as well as springs. The line's words followed the card's way out as well as their own, the end of the card's way out cut short the line's, a card that still hung on the line was sent through the gap, and how far two pieces run together was swapped for another number as soon as the stats were switched off.
+- Fix: what shows in `StreamStats.qml` goes by springs alone, and flags only say where those go. A card that has not let go of the line yet is drawn up into it (`back`). The line and the card each finish their own way out (`dry`, `dried`).
+- Avoid: `stats_test` presses at every moment of every change, in all four corners, and compares each frame with the ones next to it. Never put a spring somewhere at once while something it moves can be seen, and never pick between two values by a flag if both can be on screen.
+
 ### Fullscreen could leave gaps in the Home shelf on PC
 - Symptom: some thumbnails went blank while changing window size.
 - Cause: changing the requested decode size dropped the texture still in use by the card.

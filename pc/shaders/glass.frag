@@ -138,13 +138,11 @@ void main()
     if (sinks) p = undrawn(p, sinkAt, sink, 0.0);
     Piece s = piece(p, shapeA, radius);
     if (slips) {
-        // The first stays as it is, and they pass it by.
+        // The first stays as it is, and they pass it by, unless all of it is being drained as well.
         vec2 q = undrawn(p, slitAt, slit, aside);
         Piece b = piece(q, shapeB, corners.x);
         if (shapeC.z > 0.0) b = joined(b, piece(q, shapeC, corners.y), melt.y);
-        b = measured(b, fine);
-        if (sinks) s = measured(s, fine);
-        s = joined(s, b, 0.0);
+        s = sinks ? measured(joined(s, b, melt.x), fine) : joined(s, measured(b, fine), 0.0);
     } else {
         if (shapeB.z > 0.0) s = joined(s, piece(p, shapeB, corners.x), melt.x);
         if (shapeC.z > 0.0) s = joined(s, piece(p, shapeC, corners.y), melt.y);
