@@ -11,7 +11,7 @@ Item {
     property string above        // whose news it is
     property string title
     property string message
-    property var choices: []     // what, text; lit: what it says under focus; danger: its words turn red under focus; quiet: and nothing else of it changes
+    property var choices: []     // what, text; lit: what it says under focus; danger: its words turn red under focus; quiet: and no light comes into its glass
     property string first        // the one that has the focus
     property bool large: false   // a page's own news, and not asked over something else
     property real value: 1       // of a Swell

@@ -107,7 +107,7 @@ The wording rules matter as much as the visuals. Copy that sounds machine writte
 - The panes are glass and the rows on them are not: glass on glass turns flat grey. The row with focus is a white platter that comes a little closer.
 - A slider is one row. Left and Right move it by a fortieth of its way, Up and Down leave it. It must also be registered with `LinkNavigator`, which moves focus itself.
 - A change of resolution, frame rate or bitrate waits for one button at the foot, so the stream reconnects once.
-- End Game is plain until it has focus, then its words are red.
+- End Game is plain until it has focus, then its words are a calm red. On PC it also rises under focus as Cancel beside it does, and no light comes into its glass. `#ff453a` was too much.
 - The Overlay page has the picture spring back into a frame beside the menu, never under it (`StreamController.frame`).
 - Stats (`StreamStats.swift`) come as one line (rate, latency, loss) or as a list with the name left and the value right: the connection, the picture, the rig. A value is amber or red only when it can be felt (`StreamTrouble`), and then one sentence says what that means. Rigs go by the card people know, "RTX 4080", never "4080h / L40S" (`RigName`).
 - The waiting screen has a plain bar (`WaitProgress`), which never stands still and never turns back, and a ring that turns evenly beside the message.

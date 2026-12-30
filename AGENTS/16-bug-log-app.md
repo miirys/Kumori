@@ -4,6 +4,12 @@ The second half of the bug log: the interface, the account, library and settings
 
 ## Interface
 
+### The stats pulled back before they went on when Ctrl+N was pressed again on PC
+- Symptom: detailed stats on their way into the corner came back out of it on the next press, and only then left again through the gap.
+- Cause: the line and the card shared one way into the corner, so the line could not turn round without the card.
+- Fix: the card has a way of its own (`going` and `swallow` in `StreamStats.qml`, `sunk` in `glass.frag`). It goes on out while the line comes back, and turns round only when detailed is asked for again.
+- Avoid: `neverBack` in `stats_test` holds the card to what it covers when it is left alone. A press may only bring back what the next state shows.
+
 ### The stats jumped when Ctrl+N was pressed quickly on PC
 - Symptom: pressed again while the stats were still changing, their numbers went out for a while and came back at once, the line sprang to its full shape halfway out of the corner, or the card flashed over the line.
 - Cause: what was drawn asked flags as well as springs. The line's words followed the card's way out as well as their own, the end of the card's way out cut short the line's, a card that still hung on the line was sent through the gap, and how far two pieces run together was swapped for another number as soon as the stats were switched off.

@@ -30,6 +30,7 @@ Item {
     // and the way from there to the middle; the other how narrow, how much is gone, over what length, the narrowest.
     property vector4d sinkAt: Qt.vector4d(0, 0, 0, 1)
     property vector4d sink: Qt.vector4d(0, 0, 1, 1)
+    property vector3d sunk: Qt.vector3d(sink.x, sink.y, 0) // how narrow and how much of the second and third, and how far they are from going with the first
     property vector4d slitAt: Qt.vector4d(0, 0, 0, 1)
     property vector4d slit: Qt.vector4d(0, 0, 1, 1)
     property real aside: 0
@@ -80,6 +81,7 @@ Item {
             readonly property vector4d sheen: glass.sheen
             readonly property vector4d sinkAt: glass.sinkAt
             readonly property vector4d sink: glass.sink
+            readonly property vector3d sunk: glass.sunk
             readonly property vector4d slitAt: glass.slitAt
             readonly property vector4d slit: glass.slit
             readonly property real aside: glass.aside

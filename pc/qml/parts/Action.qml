@@ -12,7 +12,7 @@ Press {
     property string icon
     property bool danger: false  // its words turn red under focus, and not before
     property bool warns: false   // unless there is nothing else to say so: then they always are
-    property bool quiet: false   // its glass stays as it is: all that tells of focus is its words, which fade to red and back
+    property bool quiet: false   // no light comes into its glass: under focus it rises like any other, and its words fade to red and back
     property bool main: false    // what its page is for
     property var under: null     // the picture it floats over, and another over that
     property var over: null
@@ -30,13 +30,13 @@ Press {
     // Over the platter they turn dark all at once, half way: turning as slowly as it comes, they
     // were the same grey as it for a moment.
     readonly property color ink: quiet ? Theme.mix(Theme.primary, deep, red) : bright ? Theme.ink : under ? Theme.mix(Theme.primary, danger ? Theme.danger : Theme.primary, warns ? 1 : shine.value) : Theme.mix(Theme.primary, danger ? Theme.dangerInk : Theme.ink, (platter.amount - 0.38) / 0.14)
-    readonly property color deep: "#ff453a" // a plain red, only for these words
+    readonly property color deep: "#f26d66" // a calm red, only for these words
     property real red: quiet && lit ? 1 : 0
     Behavior on red { enabled: action.quiet; NumberAnimation { duration: App.reduced ? 90 : action.lit ? 180 : 250; easing.type: Easing.InOutQuad } }
     readonly property real shines: quiet ? 0 : shine.value // in the glass
     Spring { id: shine; to: action.lit ? 1 : 0; response: App.reduced ? 0.09 : to ? 0.4 : 0.56; damping: 1; near: 0.002 }
     // The words are carried along a hair by the highlight coming in, and swing back.
-    Gleam { id: gleam; piece: action; radius: action.rounding; lit: action.lit && !!action.under && !action.quiet; varied: true; main: action.main; steady: action.danger; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
+    Gleam { id: gleam; piece: action; radius: action.rounding; lit: action.lit && !!action.under; varied: true; main: action.main; steady: action.danger && !action.quiet; chosen: action.selected; pressed: action.pressed; onCame: way => sway.push(52 * way) }
     Spring { id: sway; to: 0; response: 0.5; damping: 0.62; near: 0.02 }
 
     label: litText ? text + ", " + litText : text
@@ -54,7 +54,7 @@ Press {
 
     // For one that has a scale of its own to add it to.
     // A wide one grows by no more than a short one does, so it keeps off the edge of what it sits in.
-    readonly property real rise: App.reduced || quiet ? 0 : 0.045 * Math.min(1, 260 / width) * (lift.value - push.value)
+    readonly property real rise: App.reduced ? 0 : 0.045 * Math.min(1, 260 / width) * (lift.value - push.value)
     scale: 1 + rise
     Spring { id: lift; to: action.lit ? 1 : 0; response: to ? 0.42 : 0.56; damping: to ? 0.7 : 0.94; near: 0.002 }
     Spring { id: push; to: action.pressed && action.lit ? 1 : 0; response: to ? 0.18 : 0.4; damping: to ? 1 : 0.7; near: 0.002 }
@@ -64,7 +64,7 @@ Press {
         anchors.fill: parent
         active: !!action.under
         sourceComponent: Glass { under: action.under; over: action.over; nudge: action.nudge; radius: action.rounding; tint: action.over && action.over.edge ? 0.5 : 0; open: 0.3; most: action.danger ? action.most - 0.24 * (action.warns ? 1 : action.shines) : action.most; // red words need it darker
-            soft: 1.2 - 0.5 * action.shines; sheen: Qt.vector4d(gleam.amount, gleam.head, gleam.run, gleam.lone)
+            soft: 1.2 - 0.5 * action.shines; sheen: Qt.vector4d(action.quiet ? 0 : gleam.amount, gleam.head, gleam.run, gleam.lone)
             lift: action.selected ? 0.2 : 0.09; glow: action.shines * (action.danger ? 0.2 : 1); rim: 1 + (action.danger ? 0.5 * action.shines : 0) }
     }
     Platter { id: platter; on: action.lit && !action.under; radius: action.rounding }

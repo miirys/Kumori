@@ -19,6 +19,7 @@
 #include <QSGRendererInterface>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QVector3D>
 #include <QVector4D>
 
 #include <algorithm>
@@ -37,6 +38,7 @@ class Still : public QAnimationDriver {
 
 struct Glassy {
     QVector4D a, b, c, sinkAt, sink, slitAt, slit;
+    QVector3D sunk;
     QPointF corners, melt;
     double radius = 24, aside = 0;
 
@@ -66,30 +68,47 @@ struct Glassy {
         const double d = f(p);
         return d / std::max(std::hypot(f(p + QPointF(1, 0)) - d, f(p + QPointF(0, 1)) - d), 1e-4);
     }
-    double first(QPointF p) const { return piece(sink.x() > 0 ? undrawn(p, sinkAt, sink, 0) : p, a, radius); }
+    bool sinks() const { return sink.x() > 0 || sunk.x() > 0; }
+    QPointF loose(QPointF p) const { return sinks() ? undrawn(p, sinkAt, {sunk.x(), sunk.y(), sink.z(), sink.w()}, 0) : p; } // for the second and third
+    double first(QPointF p) const { return piece(sinks() ? undrawn(p, sinkAt, sink, 0) : p, a, radius); }
     double others(QPointF p) const
     {
-        const QPointF q = undrawn(sink.x() > 0 ? undrawn(p, sinkAt, sink, 0) : p, slitAt, slit, aside);
+        const QPointF q = slit.x() > 0 ? undrawn(loose(p), slitAt, slit, aside) : loose(p);
         const double s = piece(q, b, corners.x());
         return c.z() > 0 ? joined(s, piece(q, c, corners.y()), melt.y()) : s;
     }
+    double parted(QPointF p) const
+    {
+        return joined(measured(p, [&](QPointF q) { return first(q); }), measured(p, [&](QPointF q) { return others(q); }), 20 * std::max(sink.x(), sunk.x()));
+    }
     double all(QPointF p) const
     {
-        if (sink.x() > 0) p = undrawn(p, sinkAt, sink, 0);
-        double s = piece(p, a, radius);
-        if (b.z() > 0) s = joined(s, piece(p, b, corners.x()), melt.x());
-        if (c.z() > 0) s = joined(s, piece(p, c, corners.y()), melt.y());
+        const QPointF q = loose(p);
+        double s = first(p);
+        if (b.z() > 0) s = joined(s, piece(q, b, corners.x()), melt.x());
+        if (c.z() > 0) s = joined(s, piece(q, c, corners.y()), melt.y());
         return s;
+    }
+    // And outside the card and what hangs on it.
+    double card(QPointF p) const
+    {
+        if (b.z() <= 0 && c.z() <= 0) return 1e9;
+        return measured(p, [&](QPointF o) {
+            const QPointF q = slit.x() > 0 ? undrawn(loose(o), slitAt, slit, aside) : loose(o);
+            const double s = b.z() > 0 ? piece(q, b, corners.x()) : 1e9;
+            return c.z() > 0 ? std::min(s, piece(q, c, corners.y())) : s;
+        });
     }
     // How far outside the glass a place is.
     double at(QPointF p) const
     {
-        const bool sinks = sink.x() > 0;
         if (slit.x() > 0) {
-            if (sinks) return measured(p, [&](QPointF q) { return joined(first(q), others(q), melt.x()); });
+            if (sinks()) return mix(measured(p, [&](QPointF q) { return joined(first(q), others(q), melt.x()); }), parted(p), sunk.z());
             return joined(first(p), measured(p, [&](QPointF q) { return others(q); }), 0);
         }
-        return sinks ? measured(p, [&](QPointF q) { return all(q); }) : all(p);
+        if (!sinks()) return all(p);
+        const double s = measured(p, [&](QPointF q) { return all(q); });
+        return sunk.z() > 0 && b.z() > 0 ? mix(s, parted(p), sunk.z()) : s;
     }
 };
 
@@ -103,6 +122,7 @@ constexpr int Cell = 8;
 struct Look {
     std::vector<float> glass;
     QList<Word> words;
+    double card = 0; // how much of the screen the card covers
     double bare = 0; // words on the bare game
 };
 
@@ -165,13 +185,14 @@ class StatsTest : public QObject {
         for (auto* c : body->childItems()) if (c->property("sinkAt").isValid() && c->property("shapeA").isValid()) g = c;
         Glassy s;
         const auto v = [&](const char* n) { return g->property(n).value<QVector4D>(); };
-        s.a = v("shapeA"), s.b = v("shapeB"), s.c = v("shapeC"), s.sinkAt = v("sinkAt"), s.sink = v("sink"), s.slitAt = v("slitAt"), s.slit = v("slit");
+        s.a = v("shapeA"), s.b = v("shapeB"), s.c = v("shapeC"), s.sinkAt = v("sinkAt"), s.sink = v("sink"), s.slitAt = v("slitAt"), s.slit = v("slit"), s.sunk = g->property("sunk").value<QVector3D>();
         s.corners = g->property("corners").toPointF(), s.melt = g->property("melt").toPointF(), s.radius = g->property("radius").toDouble(), s.aside = g->property("aside").toDouble();
         const QPointF off = QPointF(p->x() + g->x(), p->y() + g->y());
         const QRectF reach(0, 0, g->width(), g->height());
         const double x0 = left ? 0 : W - nx * Cell;
         for (int y = 0; y < ny; ++y) for (int x = 0; x < nx; ++x) {
             const QPointF at = QPointF(x0 + (x + 0.5) * Cell, (y + 0.5) * Cell) - off;
+            if (reach.contains(at)) l.card += std::clamp(0.5 - s.card(at) / Cell, 0.0, 1.0) * Cell * Cell;
             if (reach.contains(at)) l.glass[y * nx + x] = float(std::clamp(0.5 - s.at(at) / Cell, 0.0, 1.0) * p->opacity());
         }
         std::function<void(QQuickItem*, double, QRectF)> walk = [&](QQuickItem* i, double shown, QRectF cut) {
@@ -198,11 +219,13 @@ class StatsTest : public QObject {
         return sum * Cell * Cell;
     }
 
-    void begin() { m_faults.clear(), m_last.clear(), m_glass.clear(), m_moved.clear(), m_now = 0; }
+    std::vector<double> m_card;
+    void begin() { m_card.clear(), m_faults.clear(), m_last.clear(), m_glass.clear(), m_moved.clear(), m_now = 0; }
     // A frame has been: is the one before it out of line with the two next to it?
     void judge()
     {
         m_last.push_back(look());
+        m_card.push_back(m_last.back().card);
         if (m_last.size() > 2) m_last.erase(m_last.begin());
         if (m_last.size() < 2) return;
         const Look &a = m_last[0], &b = m_last[1];
@@ -355,6 +378,24 @@ private slots:
         go();
         for (const auto& from : {u"off"_s, u"compact"_s, u"detailed"_s}) for (int ms = 20; ms < 1500; ms += 130)
             if (const QString s = press(from, {{0, after(from)}, {ms, after(after(from))}}); !s.isEmpty()) QFAIL(qPrintable(s));
+    }
+    // The card on its way out goes on as if left alone, although the line comes back meanwhile, or goes again.
+    void neverBack()
+    {
+        go();
+        for (const auto& first : {u"off"_s, u"compact"_s}) {
+            press(u"detailed"_s, {{0, first}});
+            const std::vector<double> alone = m_card;
+            const QString next = first == u"off" ? u"compact"_s : u"off"_s;
+            for (int ms = 25; ms < 900; ms += 125) for (const bool again : {false, true}) {
+                QList<std::pair<int, QString>> asked{{0, first}, {ms, next}};
+                if (again) asked.append({90, first});
+                if (const QString s = press(u"detailed"_s, asked); !s.isEmpty()) QFAIL(qPrintable(s));
+                for (std::size_t i = 0; i < m_card.size(); ++i)
+                    if (const double most = i < alone.size() ? alone[i] : 0; m_card[i] > most + 1500)
+                        QFAIL(qPrintable(u"%1, %2 ms, %3%4: at %5 s the card covers %6, and left alone %7"_s.arg(first).arg(ms).arg(next, again ? u", and again"_s : QString()).arg(double(i) * step).arg(m_card[i]).arg(most)));
+            }
+        }
     }
     // And over and over, now and then with a choice made in Settings between. KUMORI_SEED is where chance begins,
     // KUMORI_RUNS how often.

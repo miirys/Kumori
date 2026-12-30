@@ -37,6 +37,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 sink;      // how far that has got: how narrow it is, how much is gone, over what length, and the narrowest
     vec4 slitAt;    // the same for the second and third
     vec4 slit;
+    vec3 sunk;      // how far the second and third have got to that point: as `sink`, and then how far apart they are from the first
     float aside;    // how far their middle lies to the side of the slit
     vec3 level;     // the copy of each picture that looks like that, and whether they are read softer still
 };
@@ -110,6 +111,16 @@ Piece measured(Piece s, float fine)
     return s;
 }
 
+Piece between(Piece a, Piece b, float t)
+{
+    Piece s;
+    s.d = mix(a.d, b.d, t);
+    s.way = normalize(mix(a.way, b.way, t) + 1e-5);
+    s.along = mix(a.along, b.along, t);
+    s.bend = mix(a.bend, b.bend, t);
+    return s;
+}
+
 vec2 place(vec2 at) { return part.xy + (at / size + 0.5) * part.zw; }
 
 // How much light the edge has here, in three colours: glass splits it a little. There are two of it,
@@ -136,19 +147,31 @@ void main()
     vec2 at = (qt_TexCoord0 - 0.5) * size;
     vec2 p = at + size * 0.5;
     float fine = max(length(dFdx(at)), 1e-4); // one of the screen's, in points
-    bool sinks = sink.x > 0.0, slips = slit.x > 0.0;
-    if (sinks) p = undrawn(p, sinkAt, sink, 0.0);
+    bool sinks = sink.x > 0.0 || sunk.x > 0.0, slips = slit.x > 0.0;
+    float loose = 20.0 * max(sink.x, sunk.x); // how far they run together when each goes its own way
+    vec2 q = p;
+    if (sinks) {
+        q = undrawn(p, sinkAt, vec4(sunk.xy, sink.zw), 0.0);
+        p = undrawn(p, sinkAt, sink, 0.0);
+    }
     Piece s = piece(p, shapeA, radius);
     if (slips) {
         // The first stays as it is, and they pass it by, unless all of it is being drained as well.
-        vec2 q = undrawn(p, slitAt, slit, aside);
+        q = undrawn(q, slitAt, slit, aside);
         Piece b = piece(q, shapeB, corners.x);
         if (shapeC.z > 0.0) b = joined(b, piece(q, shapeC, corners.y), melt.y);
-        s = sinks ? measured(joined(s, b, melt.x), fine) : joined(s, measured(b, fine), 0.0);
+        s = sinks ? between(measured(joined(s, b, melt.x), fine), joined(measured(s, fine), measured(b, fine), loose), sunk.z) : joined(s, measured(b, fine), 0.0);
     } else {
-        if (shapeB.z > 0.0) s = joined(s, piece(p, shapeB, corners.x), melt.x);
-        if (shapeC.z > 0.0) s = joined(s, piece(p, shapeC, corners.y), melt.y);
+        Piece a = s;
+        if (shapeB.z > 0.0) s = joined(s, piece(q, shapeB, corners.x), melt.x);
+        if (shapeC.z > 0.0) s = joined(s, piece(q, shapeC, corners.y), melt.y);
         if (sinks) s = measured(s, fine);
+        if (sunk.z > 0.0 && shapeB.z > 0.0) {
+            // Each drawn out by another amount, they can only be joined once both are measured.
+            Piece b = piece(q, shapeB, corners.x);
+            if (shapeC.z > 0.0) b = joined(b, piece(q, shapeC, corners.y), melt.y);
+            s = between(s, joined(measured(a, fine), measured(b, fine), loose), sunk.z);
+        }
     }
     float d = s.d;
     float px = sinks || slips ? 1.2 * fine : max(fwidth(d), 1e-4);
